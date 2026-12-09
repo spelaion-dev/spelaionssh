@@ -30,7 +30,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, watch};
 
 use crate::route::{self, Plan, RouteSecrets};
-use crate::routes::{Asker, Lease, Routes, Unavailable};
+use crate::routes::{Asker, BeforeRun, Lease, Routes, Unavailable};
 
 mod in_container;
 
@@ -339,6 +339,10 @@ struct Opener {
     /// The container of the host whose files these are (CONT-5, SSH-97): every command runs in
     /// it through the host's engine. `None`: the server's own.
     inside: Option<Inside>,
+    /// Whether the server's tool that runs before connecting runs when its route must connect
+    /// again for these files: for the person's explorer and its transfers, never an agent's
+    /// (ADR-018, SSH-180).
+    before: BeforeRun,
 }
 
 /// How SFTP starts on a channel.
@@ -446,9 +450,9 @@ impl Opener {
                 &self.connection,
                 route,
                 asker,
+                self.before.clone(),
                 self.interaction.clone(),
-                None,
-                None,
+                crate::routes::Watch::default(),
             )
             .await
             .map_err(|unavailable| match unavailable {
@@ -460,6 +464,9 @@ impl Opener {
                     None => FilesError::Unavailable(error.to_string()),
                 },
                 Unavailable::Refused(refused) => FilesError::NoFreeSession(refused.message),
+                // With the tool's output: shown where the explorer or the transfer shows its
+                // error.
+                Unavailable::BeforeConnect(stopped) => FilesError::Unavailable(stopped.described()),
             })
     }
 
@@ -721,7 +728,8 @@ struct Names {
 
 impl Files {
     /// Opens the explorer's channel on `connection`'s route (logging in with `route`, its
-    /// secrets read, when the server has no connection yet), as `asker`'s work.
+    /// secrets read, when the server has no connection yet), as `asker`'s work, running the
+    /// server's before-connect tool as `before` says when the route must connect.
     pub(crate) async fn open(
         routes: Routes,
         connection: ResolvedConnection,
@@ -729,28 +737,8 @@ impl Files {
         interaction: Arc<dyn Interaction>,
         as_user: Option<&str>,
         asker: Asker,
+        before: BeforeRun,
     ) -> Result<Files, FilesError> {
-        Files::open_in(routes, connection, route, interaction, as_user, asker, None).await
-    }
-
-    /// [`Files::open`], or with `inside`, the files of that container of the host (CONT-5,
-    /// SSH-97): no SFTP is tried, and every command runs in the container.
-    pub(crate) async fn open_in(
-        routes: Routes,
-        connection: ResolvedConnection,
-        route: RouteSpec,
-        interaction: Arc<dyn Interaction>,
-        as_user: Option<&str>,
-        asker: Asker,
-        inside: Option<Inside>,
-    ) -> Result<Files, FilesError> {
-        if matches!(connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
-            return Err(FilesError::NotSsh);
-        }
-        let label = connection.files.name_encoding.trim();
-        let name_encoding = encoding_rs::Encoding::for_label(label.as_bytes())
-            .ok_or_else(|| FilesError::UnknownNameEncoding(label.to_owned()))?;
-        let forced = connection.files.protocol;
         let how = match as_user {
             None => How::Subsystem,
             Some(user) if plain_user(user) => How::Sudo {
@@ -764,15 +752,52 @@ impl Files {
                 });
             }
         };
-        let in_container = inside.is_some();
         let opener = Opener {
             routes,
             connection,
             interaction,
             how,
             asker,
-            inside,
+            inside: None,
+            before,
         };
+        Files::begin(opener, route).await
+    }
+
+    /// The files of `inside`, a container of the host (CONT-5, SSH-97): no SFTP is tried, and
+    /// every command runs in the container.
+    pub(crate) async fn open_in(
+        routes: Routes,
+        connection: ResolvedConnection,
+        route: RouteSpec,
+        interaction: Arc<dyn Interaction>,
+        asker: Asker,
+        before: BeforeRun,
+        inside: Inside,
+    ) -> Result<Files, FilesError> {
+        let opener = Opener {
+            routes,
+            connection,
+            interaction,
+            how: How::Subsystem,
+            asker,
+            inside: Some(inside),
+            before,
+        };
+        Files::begin(opener, route).await
+    }
+
+    /// [`Files::open`] and [`Files::open_in`], once they know how and where.
+    async fn begin(opener: Opener, route: RouteSpec) -> Result<Files, FilesError> {
+        if matches!(opener.connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
+            return Err(FilesError::NotSsh);
+        }
+        let label = opener.connection.files.name_encoding.trim();
+        let name_encoding = encoding_rs::Encoding::for_label(label.as_bytes())
+            .ok_or_else(|| FilesError::UnknownNameEncoding(label.to_owned()))?;
+        let forced = opener.connection.files.protocol;
+        let asker = opener.asker;
+        let in_container = opener.inside.is_some();
         if in_container {
             return Files::in_container(opener, route, name_encoding).await;
         }
@@ -1885,6 +1910,7 @@ impl Opener {
             how: How::Subsystem,
             asker: self.asker,
             inside: self.inside.clone(),
+            before: self.before.clone(),
         }
     }
 

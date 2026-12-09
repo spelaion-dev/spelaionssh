@@ -527,11 +527,21 @@ impl Core {
             })?;
         let opened = self
             .routes()
-            .session(&connection, route, Asker::Person, interaction, None, None)
+            .session(
+                &connection,
+                route,
+                Asker::Person,
+                self.person_before(),
+                interaction,
+                crate::routes::Watch::default(),
+            )
             .await
             .map_err(|unavailable| match unavailable {
                 Unavailable::Failed(error) => ContainerError::Unavailable(error.to_string()),
                 Unavailable::Refused(refused) => ContainerError::NoFreeSession(refused.message),
+                Unavailable::BeforeConnect(stopped) => {
+                    ContainerError::Unavailable(stopped.described())
+                }
             })?;
         Ok((opened.channel, opened.lease))
     }

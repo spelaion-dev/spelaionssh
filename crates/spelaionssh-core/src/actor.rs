@@ -27,13 +27,12 @@ use crate::event::{CoreEvent, SessionNotice};
 use crate::output::RecentOutput;
 use crate::pacing::{self, Typing};
 use crate::route::{self, Plan};
-use crate::routes::{Asker, Opened, Routes, Unavailable};
+use crate::routes::{Asker, BeforeRun, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
 use crate::session::{
-    BeforeConnectProblem, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure,
-    FailureKind, LoginTried, ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize,
-    ViewId,
+    ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LoginTried,
+    ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize, ViewId,
 };
 use crate::session_log::LogFile;
 use crate::telnet::Negotiation;
@@ -367,9 +366,12 @@ impl Actor {
                 });
             }
         };
-        if let Err(stopped) = self.before_connect(connection, &interaction).await {
-            return stopped.map(|failure| SessionState::Failed { failure: *failure });
-        }
+        let ran_before = match self.before_connect(connection, &interaction).await {
+            Ok(ran) => ran,
+            Err(stopped) => {
+                return stopped.map(|failure| SessionState::Failed { failure: *failure });
+            }
+        };
         let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
             Ok(planned) => planned,
             Err(failure) => return Some(SessionState::Failed { failure: *failure }),
@@ -380,7 +382,19 @@ impl Actor {
         let interaction: Arc<dyn Interaction> = remembering.clone();
         match plan {
             Plan::Connection { route } => {
-                self.live_ssh(route, connection, interaction, &remembering)
+                // Ran just now and shown here: not again for this connection. Else, when the
+                // route's connection has gone meanwhile (or a second one opens), its actor runs
+                // it, and its output comes with the failure it causes.
+                let before = match ran_before {
+                    true => BeforeRun::Ran,
+                    false => match self.core.upgrade() {
+                        Some(core) => BeforeRun::Runs {
+                            personal: core.personal_folder(),
+                        },
+                        None => return None,
+                    },
+                };
+                self.live_ssh(route, connection, interaction, &remembering, before)
                     .await
             }
             Plan::Stream { route, target } => {
@@ -391,88 +405,63 @@ impl Actor {
     }
 
     /// Runs the person's tool that runs before connecting, when the server names one
-    /// (ADR-018), then moves on to the route. A team folder's first ask for a given tool is put
-    /// to the person, and a yes is kept in their own folder. `Err` with why the session failed,
-    /// or `None` if the person closed it meanwhile.
+    /// (ADR-018) and its route has no connection up (a route already up does not run it
+    /// again, SSH-180), then moves on to the route. A team folder's first ask for a given tool
+    /// is put to the person, and a yes is kept in their own folder. Its output is shown in the
+    /// terminal, never logged. `Ok(true)` when it ran just now: the route then opens without
+    /// running it again. `Err` with why the session failed, or `None` if the person closed it
+    /// meanwhile.
     async fn before_connect(
         &mut self,
         connection: &ResolvedConnection,
         interaction: &Arc<dyn Interaction>,
-    ) -> Result<(), Option<Box<Failure>>> {
+    ) -> Result<bool, Option<Box<Failure>>> {
         let Some(before) = &connection.before_connect else {
-            return Ok(());
+            return Ok(false);
         };
-        let name = before.name.clone();
-        let stage = ConnectStage::BeforeConnect { tool: name.clone() };
+        let routed = matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. });
+        if routed && self.routes.is_up(connection).await {
+            self.set_state(route_state(connection));
+            return Ok(false);
+        }
+        let stage = ConnectStage::BeforeConnect {
+            tool: before.name.clone(),
+        };
         self.set_state(SessionState::Connecting {
             stage: stage.clone(),
         });
-        let fail = |kind: FailureKind| {
-            let message = crate::before_connect::failure_message(&kind);
-            Err(Some(Box::new(Failure {
-                stage: stage.clone(),
-                kind,
-                message,
-            })))
+        let Some(personal) = self.core.upgrade().map(|core| core.personal_folder()) else {
+            return Err(None);
         };
-        let stopped = |problem: BeforeConnectProblem| FailureKind::BeforeConnect {
-            tool: name.clone(),
-            problem,
-        };
-        let Some(definition) = &before.definition else {
-            return fail(stopped(BeforeConnectProblem::NotDefined));
-        };
-        if let Some(root) = &connection.key.folder {
-            let Some(personal) = self.core.upgrade().map(|core| core.personal_folder()) else {
-                return Err(None);
-            };
-            match spelaionssh_config::before_connect_allowed(&personal, root, &name) {
-                Ok(true) => {}
-                Ok(false) => {
-                    let request = spelaion_transport::ToolBeforeConnecting {
-                        tool: name.clone(),
-                        program: definition.program.clone(),
-                        folder: root.as_path().to_path_buf(),
-                    };
-                    let asking = interaction.confirm_tool_before_connecting(&request);
-                    let Some(yes) = self.while_connecting(asking, None, 0).await else {
-                        return Err(None);
-                    };
-                    if !yes {
-                        return fail(FailureKind::Cancelled);
-                    }
-                    if let Err(error) =
-                        spelaionssh_config::allow_before_connect(&personal, root, &name)
-                    {
-                        return fail(stopped(BeforeConnectProblem::AnswerNotKept {
-                            detail: error.to_string(),
-                        }));
-                    }
-                }
-                Err(problem) => {
-                    return fail(stopped(BeforeConnectProblem::AnswersUnreadable {
-                        detail: problem.to_string(),
-                    }));
-                }
-            }
-        }
-        let values = crate::before_connect::values_of(connection);
-        let running = crate::before_connect::run(definition, &values);
+        let preparing = crate::before_connect::prepare(connection, &personal, interaction.as_ref());
         // Closing the session drops the run, which kills the tool.
-        let Some(ran) = self.while_connecting(running, None, 0).await else {
+        let Some(prepared) = self.while_connecting(preparing, None, 0).await else {
             return Err(None);
         };
         // Shown, and never logged: past the session's log, which holds the server's output.
-        let shown = crate::before_connect::for_the_terminal(&ran);
-        if !shown.is_empty() {
-            self.emit_utf8(&shown);
-        }
-        match ran.result {
-            Ok(()) => {
-                self.set_state(route_state(connection));
-                Ok(())
+        let ran = match &prepared {
+            Ok(ran) => ran.as_ref(),
+            Err(stopped) => stopped.ran.as_ref(),
+        };
+        if let Some(ran) = ran {
+            let shown = crate::before_connect::for_the_terminal(ran);
+            if !shown.is_empty() {
+                self.emit_utf8(&shown);
             }
-            Err(problem) => fail(stopped(problem)),
+        }
+        match prepared {
+            Ok(_) => {
+                self.set_state(route_state(connection));
+                Ok(true)
+            }
+            Err(stopped) => {
+                let message = crate::before_connect::failure_message(&stopped.kind);
+                Err(Some(Box::new(Failure {
+                    stage,
+                    kind: stopped.kind,
+                    message,
+                })))
+            }
         }
     }
 
@@ -497,6 +486,7 @@ impl Actor {
         connection: &ResolvedConnection,
         interaction: Arc<dyn Interaction>,
         remembering: &KeychainInteraction,
+        before: BeforeRun,
     ) -> Option<SessionState> {
         let total = hops(connection);
         let (stages_sender, mut stages) = mpsc::unbounded_channel();
@@ -508,9 +498,12 @@ impl Actor {
             connection,
             route,
             Asker::Person,
+            before,
             interaction,
-            Some(stages_sender),
-            Some(Arc::new(log)),
+            crate::routes::Watch {
+                stages: Some(stages_sender),
+                log: Some(Arc::new(log)),
+            },
         );
         let opened = self
             .while_connecting(request, Some(&mut stages), total)
@@ -1449,9 +1442,21 @@ impl Actor {
     }
 
     /// The failure for a channel the route could not give.
-    fn unavailable(&self, unavailable: Unavailable) -> SessionState {
+    fn unavailable(&mut self, unavailable: Unavailable) -> SessionState {
         match unavailable {
             Unavailable::Failed(error) => self.failed(&error),
+            // The route's connection had gone, and the tool that runs before a new one
+            // stopped it: shown in the terminal as when the session runs it.
+            Unavailable::BeforeConnect(stopped) => {
+                if let Some(ran) = &stopped.ran {
+                    let shown = crate::before_connect::for_the_terminal(ran);
+                    if !shown.is_empty() {
+                        self.emit_utf8(&shown);
+                    }
+                }
+                let message = crate::before_connect::failure_message(&stopped.kind);
+                self.failure(stopped.kind, message)
+            }
             Unavailable::Refused(refused) => self.failure(
                 FailureKind::SessionRefused {
                     hop: FailedHop::at(refused.hop, &refused.host),

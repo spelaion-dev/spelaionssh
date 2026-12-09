@@ -1,24 +1,145 @@
-//! The person's tool that runs before a session connects (ADR-018, CONN-8, SSH-129).
+//! The person's tool that runs before a server's route connects (ADR-018, CONN-8, SSH-129,
+//! SSH-180).
 //!
 //! A server's `before_connect` names one of the person's own tools (`ssh/tools.toml`), never a
-//! program and never one the app brings. The session's actor runs it as the first stage of
-//! connecting ([`crate::session::ConnectStage::BeforeConnect`]): to its end, within its time
-//! limit, from its list of arguments, never a shell line. If it fails, runs out of time or
-//! cannot start, the connection does not start. Its output is shown in the session's terminal,
-//! and never written to the session's log.
+//! program and never one the app brings. It runs to its end, within its time limit, from its
+//! list of arguments, never a shell line. If it fails, runs out of time or cannot start, the
+//! connection does not start.
+//!
+//! - A terminal session runs it as the first stage of connecting
+//!   ([`crate::session::ConnectStage::BeforeConnect`]) when its route has no connection up,
+//!   and shows its output in the terminal, never in the session's log.
+//! - The explorer, transfers and forwards run it in the route's actor
+//!   ([`crate::routes`]) before each connection of the route opens: a route already up does
+//!   not run it again. A tool started on the server ([`crate::tools`]) runs it before its own
+//!   route opens. Their output is shown with their error when it stops them.
 //!
 //! No secret is handed to it: its placeholders are the server's name, host, port, user and
-//! tags, as for any tool. It runs only for a session the person opened: an agent's call to
-//! such a server is refused ([`crate::agents`]).
+//! tags, as for any tool. It runs only for something the person started: an agent's call to
+//! such a server is refused ([`crate::agents`]), and the app's own work does not open such a
+//! route. A team folder's first ask for a given tool is put to the person, and only a yes is
+//! kept, in their own folder.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use spelaion_transport::Interaction;
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ToolDefinition};
 use tokio::io::AsyncReadExt;
 
 use crate::session::{BeforeConnectProblem, FailureKind};
 use crate::tools::{ToolValues, tool_arguments};
+
+/// The most of its output an error shown as text carries (a forward's row, the explorer's
+/// message): its last lines, the ones that say why.
+const OUTPUT_IN_A_MESSAGE: usize = 2 * 1024;
+
+/// Why the tool stopped a connection: as a session's failure kind, with how it ran when it did.
+#[derive(Debug)]
+pub(crate) struct Stopped {
+    pub(crate) kind: FailureKind,
+    /// `None` when it never started: not defined, not let by the person, the answers unread.
+    pub(crate) ran: Option<Ran>,
+}
+
+impl Stopped {
+    /// In English, and with the last of the tool's output: for an action that shows its error
+    /// as text (the explorer, a transfer, a forward, a tool).
+    pub(crate) fn described(&self) -> String {
+        let message = failure_message(&self.kind);
+        let Some(ran) = &self.ran else {
+            return message;
+        };
+        let text = String::from_utf8_lossy(&ran.output);
+        let text = text.trim();
+        if text.is_empty() {
+            return message;
+        }
+        let cut = text.len() > OUTPUT_IN_A_MESSAGE;
+        let tail = if cut {
+            let mut start = text.len() - OUTPUT_IN_A_MESSAGE;
+            while !text.is_char_boundary(start) {
+                start += 1;
+            }
+            &text[start..]
+        } else {
+            text
+        };
+        let said = if cut || ran.truncated {
+            "the last of what it said"
+        } else {
+            "it said"
+        };
+        format!("{message}; {said}:\n{tail}")
+    }
+}
+
+/// Runs the server's tool before a connection of its route opens, for something the person
+/// started: `Ok(None)` when the server names none, `Ok(Some(ran))` when it ran and ended well.
+/// A team server's tool the person has not let yet is asked about through `interaction`, and
+/// a yes is kept in `personal`. Dropping the future kills the tool.
+pub(crate) async fn prepare(
+    connection: &ResolvedConnection,
+    personal: &Path,
+    interaction: &dyn Interaction,
+) -> Result<Option<Ran>, Box<Stopped>> {
+    let Some(before) = &connection.before_connect else {
+        return Ok(None);
+    };
+    let name = before.name.clone();
+    let stopped = |problem: BeforeConnectProblem| {
+        Box::new(Stopped {
+            kind: FailureKind::BeforeConnect {
+                tool: name.clone(),
+                problem,
+            },
+            ran: None,
+        })
+    };
+    let Some(definition) = &before.definition else {
+        return Err(stopped(BeforeConnectProblem::NotDefined));
+    };
+    if let Some(root) = &connection.key.folder {
+        match spelaionssh_config::before_connect_allowed(personal, root, &name) {
+            Ok(true) => {}
+            Ok(false) => {
+                let request = spelaion_transport::ToolBeforeConnecting {
+                    tool: name.clone(),
+                    program: definition.program.clone(),
+                    folder: root.as_path().to_path_buf(),
+                };
+                if !interaction.confirm_tool_before_connecting(&request).await {
+                    return Err(Box::new(Stopped {
+                        kind: FailureKind::Cancelled,
+                        ran: None,
+                    }));
+                }
+                if let Err(error) = spelaionssh_config::allow_before_connect(personal, root, &name)
+                {
+                    return Err(stopped(BeforeConnectProblem::AnswerNotKept {
+                        detail: error.to_string(),
+                    }));
+                }
+            }
+            Err(problem) => {
+                return Err(stopped(BeforeConnectProblem::AnswersUnreadable {
+                    detail: problem.to_string(),
+                }));
+            }
+        }
+    }
+    let mut ran = run(definition, &values_of(connection)).await;
+    match std::mem::replace(&mut ran.result, Ok(())) {
+        Ok(()) => Ok(Some(ran)),
+        Err(problem) => {
+            let mut stopped = stopped(problem.clone());
+            ran.result = Err(problem);
+            stopped.ran = Some(ran);
+            Err(stopped)
+        }
+    }
+}
 
 /// The most of its output that is kept to show: the rest is dropped, and the terminal says so.
 pub(crate) const OUTPUT_KEPT: usize = 64 * 1024;
@@ -28,6 +149,7 @@ pub(crate) const OUTPUT_KEPT: usize = 64 * 1024;
 const AFTER_EXIT: Duration = Duration::from_millis(500);
 
 /// How the tool ran: its output, and whether the connection may start.
+#[derive(Debug)]
 pub(crate) struct Ran {
     pub(crate) output: Vec<u8>,
     /// More than [`OUTPUT_KEPT`] came.

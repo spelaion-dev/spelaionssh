@@ -82,6 +82,12 @@ server's tool asks `Interaction::confirm_tool_before_connecting` unless
 `before_connect_allowed`, and keeps a yes with `allow_before_connect`. `before_connect::run`
 reads both pipes into 64 KiB, kills the child at `time_limit`, and its output goes through
 `emit_utf8`, past the log. `agent_check` refuses such a server (`tests/before_connect.rs`).
+SSH-180: the ask and the run are `before_connect::prepare`, shared. The session skips it when
+`Routes::is_up`, and tells the route `BeforeRun::Ran` when it ran it. `RouteActor::connect` runs
+`before_connecting` first, so the explorer, transfers, forwards and container channels run it
+once per connection of the route (`BeforeRun` travels in `Wanted`; `Files` keeps it in its
+`Opener`); `tools::run` runs it before a started tool's route or program. Each shows
+`Stopped::described()` where it shows its error (`tests/before_connect_routes.rs`).
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not

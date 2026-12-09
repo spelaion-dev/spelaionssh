@@ -971,9 +971,9 @@ impl Core {
             connection,
             route,
             interaction,
-            None,
             crate::routes::Asker::Person,
-            Some(inside),
+            self.person_before(),
+            inside,
         )
         .await
     }
@@ -985,6 +985,7 @@ impl Core {
         as_user: Option<&str>,
     ) -> Result<crate::files::Files, crate::files::FilesError> {
         let (connection, route) = self.connection_and_route(key).await?;
+        let before = self.person_before();
         crate::files::Files::open(
             self.shared.routes.clone(),
             connection,
@@ -992,6 +993,7 @@ impl Core {
             interaction,
             as_user,
             crate::routes::Asker::Person,
+            before,
         )
         .await
     }
@@ -1177,14 +1179,17 @@ impl Core {
                 connection,
                 route,
                 crate::routes::Asker::Person,
+                self.person_before(),
                 interaction,
-                None,
-                None,
+                crate::routes::Watch::default(),
             )
             .await
             .map_err(|unavailable| match unavailable {
                 crate::routes::Unavailable::Failed(error) => {
                     FilesError::Unavailable(error.to_string())
+                }
+                crate::routes::Unavailable::BeforeConnect(stopped) => {
+                    FilesError::Unavailable(stopped.described())
                 }
                 crate::routes::Unavailable::Refused(refused) => {
                     FilesError::NoFreeSession(refused.message)
@@ -1227,13 +1232,14 @@ impl Core {
                 connection,
                 route,
                 self.agent_asker(),
+                crate::routes::BeforeRun::Never,
                 Arc::new(spelaion_transport::NonInteractive),
-                None,
-                None,
+                crate::routes::Watch::default(),
             )
             .await
             .map_err(|unavailable| match unavailable {
                 crate::routes::Unavailable::Failed(error) => agent_says(&error),
+                crate::routes::Unavailable::BeforeConnect(stopped) => stopped.described(),
                 crate::routes::Unavailable::Refused(refused) => format!(
                     "{}; the server takes no more sessions now, held by other calls or \
                      sessions: call again when one ends",
@@ -1325,7 +1331,6 @@ impl Core {
                     self.shared.routes.known_hosts(),
                     &connection,
                 ),
-                interaction,
             }
         };
         Ok(crate::tools::start(
@@ -1338,6 +1343,8 @@ impl Core {
                 definition,
                 program,
                 way,
+                interaction,
+                personal: self.shared.personal_folder(),
             },
         ))
     }
@@ -1402,6 +1409,7 @@ impl Core {
                 &connection,
                 route,
                 crate::routes::Asker::Person,
+                self.person_before(),
                 interaction,
             )
             .await
@@ -1421,6 +1429,13 @@ impl Core {
                     },
                 );
             }
+            // With the tool's output: the forward's row shows it.
+            Err(crate::routes::Unavailable::BeforeConnect(stopped)) => forwards.set(
+                id,
+                crate::forwards::ForwardState::Failed {
+                    message: stopped.described(),
+                },
+            ),
         }
         Ok(id)
     }
@@ -1458,9 +1473,19 @@ impl Core {
             Arc::new(spelaion_transport::NonInteractive),
             None,
             self.agent_asker(),
+            crate::routes::BeforeRun::Never,
         )
         .await
         .map_err(crate::agents::files_say)
+    }
+
+    /// For something the person started: the server's tool that runs before connecting runs
+    /// when its route must connect (ADR-018, SSH-180), their answers to team folders kept in
+    /// their own folder.
+    pub(crate) fn person_before(&self) -> crate::routes::BeforeRun {
+        crate::routes::BeforeRun::Runs {
+            personal: self.shared.personal_folder(),
+        }
     }
 
     /// An agent's call as the route actor sees it: never asks for a second connection, and

@@ -131,6 +131,7 @@ impl Files {
                 &opener.connection,
                 route,
                 opener.asker,
+                opener.before.clone(),
                 opener.interaction.clone(),
             )
             .await
@@ -143,6 +144,7 @@ impl Files {
                     None => FilesError::Unavailable(error.to_string()),
                 },
                 Unavailable::Refused(refused) => FilesError::NoFreeSession(refused.message),
+                Unavailable::BeforeConnect(stopped) => FilesError::Unavailable(stopped.described()),
             })?;
         let (status, out, _, _) = run_on(&opener, SHELL_PROBE).await?;
         if !reads_quotes_as_posix(status, &out) {

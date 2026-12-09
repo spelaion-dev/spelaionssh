@@ -13,6 +13,11 @@
 //! connections the person opens, while a connection it logged in is up (ADR-025): the actor
 //! wraps the person's interaction with [`ServingTyped`] for a saved entry, never for a quick
 //! connection, the app's own work or an agent, and ties each login to its connection's end.
+//!
+//! A server that names a tool of the person's to run before connecting (ADR-018, SSH-180) has
+//! it run here, before each connection of its route opens, for something the person started
+//! ([`BeforeRun`]): the explorer, a transfer, a forward. A route already up does not run it
+//! again. The app's own work and an agent's call never open such a route.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -42,6 +47,19 @@ pub(crate) enum Asker {
     Agent { keep: std::time::Duration },
 }
 
+/// Whether a server's tool that runs before connecting (ADR-018) runs when a connection of its
+/// route must open for a request. A connection already up never runs it again.
+#[derive(Debug, Clone)]
+pub(crate) enum BeforeRun {
+    /// Something the person started: it runs, and a team folder's first ask goes to the person
+    /// through the request's interaction, a yes kept in `personal`.
+    Runs { personal: std::path::PathBuf },
+    /// The person's terminal ran it just now, and showed it: not again for this request.
+    Ran,
+    /// The app's own work, or an agent's call: such a route is not opened for it.
+    Never,
+}
+
 /// A session channel, on connection `number` of its route.
 pub(crate) struct Opened {
     pub(crate) channel: SessionChannel,
@@ -61,6 +79,8 @@ pub(crate) enum Unavailable {
     /// Every connection of the route is full, and no second one was opened: the person said
     /// no, or it was the app's own work, which never asks.
     Refused(Refusal),
+    /// The server's tool that runs before connecting stopped the connection (ADR-018).
+    BeforeConnect(Box<crate::before_connect::Stopped>),
 }
 
 /// What a server said when it refused one more session: its hop (0-based) and host, how many
@@ -143,15 +163,17 @@ impl Routes {
         connection: &ResolvedConnection,
         route: RouteSpec,
         asker: Asker,
+        before: BeforeRun,
         interaction: Arc<dyn Interaction>,
-        stages: Option<mpsc::UnboundedSender<RouteStage>>,
-        log: Option<TransportLog>,
+        watch: Watch,
     ) -> Result<Opened, Unavailable> {
+        let Watch { stages, log } = watch;
         let (reply, answer) = oneshot::channel();
         let wanted = Wanted {
             connection: connection.clone(),
             route,
             asker,
+            before,
             interaction,
             stages,
             log,
@@ -177,6 +199,7 @@ impl Routes {
         connection: &ResolvedConnection,
         route: RouteSpec,
         asker: Asker,
+        before: BeforeRun,
         interaction: Arc<dyn Interaction>,
     ) -> Result<Held, Unavailable> {
         let (reply, answer) = oneshot::channel();
@@ -184,6 +207,7 @@ impl Routes {
             connection: connection.clone(),
             route,
             asker,
+            before,
             interaction,
             stages: None,
             log: None,
@@ -200,6 +224,20 @@ impl Routes {
                 "the core is closing".into(),
             )))
         })
+    }
+
+    /// Whether `connection`'s route has a connection up that serves it: a terminal then does
+    /// not run the server's tool that runs before connecting (SSH-180).
+    pub(crate) async fn is_up(&self, connection: &ResolvedConnection) -> bool {
+        let (reply, answer) = oneshot::channel();
+        let request = Request::Up {
+            connection: Box::new(connection.clone()),
+            reply,
+        };
+        if self.actor(&connection.key).send(request).is_err() {
+            return false;
+        }
+        answer.await.unwrap_or(false)
     }
 
     fn actor(&self, key: &ConnectionKey) -> mpsc::UnboundedSender<Request> {
@@ -240,6 +278,10 @@ enum Request {
         connection: u64,
         hold: bool,
     },
+    Up {
+        connection: Box<ResolvedConnection>,
+        reply: oneshot::Sender<bool>,
+    },
     /// A connection kept for agents has been idle for its time: closed unless a channel was
     /// opened on it since (`generation` moved on).
     Idle {
@@ -253,10 +295,20 @@ struct Wanted {
     /// The route to connect with, its secrets read.
     route: RouteSpec,
     asker: Asker,
+    /// Whether the server's tool that runs before connecting runs if a connection must open.
+    before: BeforeRun,
     interaction: Arc<dyn Interaction>,
     stages: Option<mpsc::UnboundedSender<RouteStage>>,
     /// Told what each hop does when a connection is opened for it (the connection log).
     log: Option<TransportLog>,
+}
+
+/// Who follows a connection opened for a request: each part of the route as it starts, and
+/// what each hop does (a session's stages and its connection log). Nobody, by default.
+#[derive(Default)]
+pub(crate) struct Watch {
+    pub(crate) stages: Option<mpsc::UnboundedSender<RouteStage>>,
+    pub(crate) log: Option<TransportLog>,
 }
 
 /// Where the transport tells what a connection does (TERM-12).
@@ -303,6 +355,31 @@ impl Pooled {
     }
 }
 
+/// The server's tool that runs before connecting (ADR-018), as `wanted.before` says, before a
+/// connection of its route opens. The actor waits for it, as for a question to the person:
+/// two requests made together share one run. Abandoning the request kills it.
+async fn before_connecting(wanted: &Wanted) -> Result<(), Unavailable> {
+    let Some(before) = &wanted.connection.before_connect else {
+        return Ok(());
+    };
+    match &wanted.before {
+        BeforeRun::Ran => Ok(()),
+        BeforeRun::Never => Err(Unavailable::Failed(TransportError::Other(format!(
+            "{} runs your tool `{}` before connecting, which only something you start does: \
+             open it yourself first",
+            wanted.connection.name, before.name
+        )))),
+        BeforeRun::Runs { personal } => crate::before_connect::prepare(
+            &wanted.connection,
+            personal,
+            wanted.interaction.as_ref(),
+        )
+        .await
+        .map(drop)
+        .map_err(Unavailable::BeforeConnect),
+    }
+}
+
 /// Whether two resolutions of a connection reach the server the same way.
 fn same_route(one: &ResolvedConnection, other: &ResolvedConnection) -> bool {
     one.endpoint == other.endpoint
@@ -345,6 +422,13 @@ impl RouteActor {
                     let _ = reply.send(held);
                 }
                 Request::Released { connection, hold } => self.released(connection, hold).await,
+                Request::Up { connection, reply } => {
+                    let up = self
+                        .connections
+                        .iter()
+                        .any(|pooled| pooled.serves(&connection));
+                    let _ = reply.send(up);
+                }
                 Request::Idle {
                     connection,
                     generation,
@@ -449,6 +533,7 @@ impl RouteActor {
     /// person's request on a saved entry, a password typed for another connection of the same
     /// hop answers its prompt, and one typed now is kept while this connection is up.
     async fn connect(&self, wanted: &Wanted) -> Result<Connection, Unavailable> {
+        before_connecting(wanted).await?;
         let (interaction, login) = match serves_typed(wanted) {
             true => {
                 let login = self.typed.login();
@@ -828,9 +913,14 @@ mod tests {
             let Plan::Connection { route } = route::plan(&self.connection, no_secrets) else {
                 panic!("an SSH server");
             };
-            let request =
-                self.routes
-                    .session(&self.connection, route, asker, interaction, None, None);
+            let request = self.routes.session(
+                &self.connection,
+                route,
+                asker,
+                BeforeRun::Ran,
+                interaction,
+                crate::routes::Watch::default(),
+            );
             tokio::time::timeout(LIMIT, request)
                 .await
                 .expect("an answer in time")
@@ -1060,9 +1150,14 @@ mod tests {
             let Plan::Connection { route } = route::plan(connection, no_secrets) else {
                 panic!("an SSH server");
             };
-            let request = self
-                .routes
-                .session(connection, route, asker, interaction, None, None);
+            let request = self.routes.session(
+                connection,
+                route,
+                asker,
+                BeforeRun::Ran,
+                interaction,
+                crate::routes::Watch::default(),
+            );
             tokio::time::timeout(LIMIT, request)
                 .await
                 .expect("an answer in time")
