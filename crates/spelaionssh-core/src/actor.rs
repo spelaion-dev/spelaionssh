@@ -763,7 +763,7 @@ impl Actor {
         })
         .await
         .map_err(|_| failure("reading the route's passwords stopped".into()))?
-        .map_err(|error| failure(error.to_string()))?;
+        .map_err(|error| failure(error.for_person()))?;
         Ok((route::plan(connection, read.secrets), read.remember_in))
     }
 

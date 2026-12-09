@@ -854,7 +854,7 @@ impl Core {
             message: "reading the route's passwords stopped".into(),
         })?
         .map_err(|error| CheckError::Secrets {
-            message: error.to_string(),
+            message: error.for_person(),
         })?;
         let subject = check::of_connection(&connection, read.secrets);
         Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
@@ -1197,7 +1197,7 @@ impl Core {
         })
         .await
         .map_err(|_| FilesError::Unavailable("reading the route's passwords stopped".into()))?
-        .map_err(|error| FilesError::Unavailable(error.to_string()))?;
+        .map_err(|error| FilesError::Unavailable(error.for_person()))?;
         let crate::route::Plan::Connection { route } =
             crate::route::plan(&connection, read.secrets)
         else {
@@ -1343,6 +1343,8 @@ impl Core {
         })
         .await
         .map_err(|_| "reading the route's passwords stopped".to_owned())?
+        // `to_string`, never `for_person`: an agent's refusal, and the audit that records it,
+        // never carry what a password program wrote to its error output.
         .map_err(|error| error.to_string())?;
         let crate::route::Plan::Connection { route } = crate::route::plan(connection, read.secrets)
         else {
@@ -1432,7 +1434,7 @@ impl Core {
             })
             .await
             .map_err(|_| "reading the route's passwords stopped".to_string())?
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.for_person())?;
             // The route's jump servers, and the server's port as the stream's target: the
             // server itself needs no SSH (ADR-018).
             let (spec, host) = match crate::route::plan(&connection, read.secrets) {
@@ -1514,7 +1516,7 @@ impl Core {
         })
         .await
         .map_err(|_| "reading the route's passwords stopped".to_string())?
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.for_person())?;
         let crate::route::Plan::Connection { route } =
             crate::route::plan(&connection, read.secrets)
         else {
@@ -1621,6 +1623,8 @@ impl Core {
         })
         .await
         .map_err(|_| "reading the route's passwords stopped".to_owned())?
+        // `to_string`, never `for_person`: an agent's refusal, and the audit that records it,
+        // never carry what a password program wrote to its error output.
         .map_err(|error| error.to_string())?;
         let crate::route::Plan::Connection { route } = crate::route::plan(connection, read.secrets)
         else {

@@ -274,8 +274,11 @@ lists (personal files and trusted, unchanged team folders): never a value read o
 
 `op://` and `cmd:` (SSH-83) run through the `Programs` trait (`SystemPrograms`: `op read
 <reference>`, `sh -c` or `cmd /C`), on a blocking thread with the rest of the reading
-(`Actor::plan`). A failure says how the program ended and what it wrote on its error output,
-never its standard output (the password) nor the command line (`tests/references.rs`).
+(`Actor::plan`). A failure (`ProgramFailure`) says how the program ended, never its standard
+output (the password) nor the command line (`tests/references.rs`). What it wrote on its error
+output is kept apart: `SecretError::for_person` adds it, only where the message goes to the
+person's own app; `to_string`, which an agent's refusal and the audit use, never has it, and
+neither has `{:?}` (SSH-222).
 
 `src/unlocked.rs` (SSH-134, AUTH-8): `UnlockedKeys`, the keys unlocked until the app closes,
 owned by `Prompts` (`Prompts::unlocked_keys`) and shared by every session's interaction. A key

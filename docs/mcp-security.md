@@ -79,6 +79,9 @@ with `SPELAION_TEST_REQUIRE=1`.
   a refusal or an audit entry (MCP-5).
   - `crates/spelaionssh-core/tests/agents.rs: no_entry_holds_a_secret`
   - `apps/cli/tests/mcp.rs: no_password_reaches_the_agent_and_nothing_is_asked_through_its_client`
+- A password program (`op://`, `cmd:`) that fails says how it ended to the agent and the audit,
+  never what it wrote on its error output, which a script may have written a secret to.
+  - `crates/spelaionssh-core/tests/references.rs: an_agent_never_gets_what_a_failing_password_program_wrote`
 - What a server prints is the server's data: a command that prints a secret the account can
   read gives it to the agent. That is the boundary above, not something SpelaionSSH can stop.
 
