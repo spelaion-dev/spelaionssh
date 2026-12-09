@@ -611,8 +611,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   always by path: an empty path on the owner's machine would read their real files.
 - `src-tauri/src/edits.rs` (SSH-56): "Edit" in the explorer (F4): `edit_open` opens the core's
   local copy in the editor of Settings → Files (`[files] editor`, SSH-170, through the core's
-  `edits::open_in_program`), else with the system's editor for its kind of file (the `open`
-  crate); the path is one argument either way. `edit_resolve` answers a conflict, `edit_close` stops; `EditChanged` goes to every
+  `edits::open_in_editor`). With empty settings the core chooses a known text editor. The path
+  is one argument. `edit_resolve` answers a conflict, `edit_close` stops; `EditChanged` goes to every
   window. Closing an explorer closes its edits (`files_close`), and the app's exit all of them.
   The explorer lists its edits over its columns, says each upload, and asks about a conflict.
 - `src-tauri/src/forwards.rs` (SSH-68, FWD-2): "Start forwards" in a server's menu in the tree

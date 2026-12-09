@@ -391,7 +391,7 @@ says so and the rest works.
 
 `[files]` is only ever yours too (FILE-5): `editor` is the program "Edit" opens a server's file
 in, run with the local copy's path as its one argument, never a shell line; with none, the
-system's editor for the file's kind. A server's own `[files]` (below) has no such field, and a
+local text editor. A server's own `[files]` (below) has no such field, and a
 team folder cannot choose one.
 
 `[shortcuts]` names a command by its id, as Settings' Shortcuts and the command palette list

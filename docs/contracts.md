@@ -694,9 +694,9 @@ impl Files {
   folder and watches it, returning its id and local path; each save is uploaded, never over a
   server copy that changed meanwhile (`EditState::Conflict` until `resolve`); `close`,
   `close_owner`, `close_all` delete the local copies; `list`, `state`, `subscribe`.
-  `edits::open_in_program(program, file)` (SSH-170) runs the editor of the person's settings
+  `edits::open_in_editor(program, file)` (SSH-170) runs the editor of the person's settings
   (`spelaionssh_config::FileSettings::editor_program`) with the local path as its one argument,
-  never through a shell; an adapter calls it with nothing but those settings' value.
+  and chooses a local text editor when the setting is empty. The remote filename cannot select the program.
 - **The transfer queue** (SSH-52): `Core::transfers()` gives the core's `Transfers`, shared by
   every window (`spelaionssh_core::transfers::{Transfers, Job, WhenExists, TransferState,
   Waiting, TransferEvent, TransferSummary, TransferId}`). `add(connection, files, job,

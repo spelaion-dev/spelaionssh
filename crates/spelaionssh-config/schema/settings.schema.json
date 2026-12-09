@@ -270,7 +270,7 @@
       "type": "object",
       "properties": {
         "editor": {
-          "description": "The program a server's file is edited in: a path, or a name found on the `PATH` (on\nWindows, with an extension of `PATHEXT`), run with the local copy's path as its one\nargument, never through a shell. Empty: the system's editor for the file's kind.",
+          "description": "The program a server's file is edited in: a path, or a name found on the `PATH` (on\nWindows, with an extension of `PATHEXT`), run with the local copy's path as its one\nargument, never through a shell. Empty: a local text editor.",
           "type": "string",
           "default": ""
         }

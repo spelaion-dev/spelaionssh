@@ -165,8 +165,7 @@ export const commands = {
 	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
 	/**
 	 *  "Edit": downloads `remote`, a regular file of explorer `handle`'s server, to a private
-	 *  folder, watches it, and opens it in the settings' editor, else the system's editor for its
-	 *  kind of file. Closing the explorer closes the edit and deletes the copy.
+	 *  folder, watches it, and opens it in the settings' editor, else a local text editor. Closing the explorer closes the edit and deletes the copy.
 	 */
 	editOpen: (handle: number, remote: string) => typedError<EditItem, CommandError_Serialize>(__TAURI_INVOKE("edit_open", { handle, remote })),
 	/**  The answer to a conflict: upload the local copy over the server's, or take the server's. */
@@ -4035,7 +4034,7 @@ export type SettingsItem_Deserialize = {
 	kubeconfig: string,
 	/**
 	 *  The program a server's file is edited in (SSH-170): a path or a name on the `PATH`;
-	 *  empty for the system's editor for the file's kind.
+	 *  empty for a local text editor.
 	 */
 	editor: string,
 	/**
@@ -4119,7 +4118,7 @@ export type SettingsItem_Serialize = {
 	kubeconfig: string,
 	/**
 	 *  The program a server's file is edited in (SSH-170): a path or a name on the `PATH`;
-	 *  empty for the system's editor for the file's kind.
+	 *  empty for a local text editor.
 	 */
 	editor: string,
 	/**

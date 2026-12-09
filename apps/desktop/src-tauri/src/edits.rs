@@ -1,7 +1,6 @@
 //! Editing a server's file in the person's own editor (SSH-56, FILE-5): the core downloads it to
 //! a private folder, watches it and uploads each save (`Core::edits`); this module opens the
-//! local copy in the editor the person's settings name, else the system's editor for that kind
-//! of file (SSH-170), tells every window of each
+//! local copy in the editor the person's settings name, else a local text editor (SSH-170), tells every window of each
 //! change, and closes an explorer's edits with it. The file's contents never pass through the
 //! page.
 
@@ -87,8 +86,7 @@ fn sessions<'a>(state: &'a State<'_, Option<Sessions>>) -> CmdResult<&'a Session
 }
 
 /// "Edit": downloads `remote`, a regular file of explorer `handle`'s server, to a private
-/// folder, watches it, and opens it in the settings' editor, else the system's editor for its
-/// kind of file. Closing the explorer closes the edit and deletes the copy.
+/// folder, watches it, and opens it in the settings' editor, else a local text editor. Closing the explorer closes the edit and deletes the copy.
 #[command]
 pub async fn edit_open(
     handle: u32,
@@ -106,14 +104,9 @@ pub async fn edit_open(
         )
         .await
         .map_err(crate::files::failed)?;
-    // The editor the person's own settings name, else the system's for the file's kind: the
-    // path as one argument either way, never a shell line (SSH-170).
     let settings = crate::settings::current();
-    let opened = match settings.files.editor_program() {
-        Some(program) => spelaionssh_core::edits::open_in_program(program, &local)
-            .map_err(crate::reasons::editor),
-        None => open::that_detached(&local).map_err(|error| crate::reasons::io(&local, &error)),
-    };
+    let opened = spelaionssh_core::edits::open_in_editor(settings.files.editor_program(), &local)
+        .map_err(crate::reasons::editor);
     if let Err(reason) = opened {
         edits.close(id);
         return Err(CommandError::NotOpened { reason });

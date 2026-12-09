@@ -98,6 +98,7 @@ struct Entry {
     files: Arc<Files>,
     remote: RemotePath,
     local: PathBuf,
+    directory: Arc<tempfile::TempDir>,
     state: EditState,
     seen: Option<Seen>,
     /// The local copy as last downloaded or uploaded: a change from it is a save.
@@ -123,7 +124,7 @@ pub struct Edits {
 
 impl Default for Edits {
     fn default() -> Self {
-        Self::new(std::env::temp_dir().join(format!("spelaionssh-edits-{}", std::process::id())))
+        Self::new(std::env::temp_dir())
     }
 }
 
@@ -134,18 +135,19 @@ fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
     }
 }
 
-/// Makes `folder`, readable by its owner alone on Unix.
-fn private_folder(folder: &Path) -> Result<(), FilesError> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
+/// Reserves a fresh directory, even when several application processes share a temp root.
+fn private_folder(root: &Path) -> Result<tempfile::TempDir, FilesError> {
+    std::fs::create_dir_all(root).map_err(|error| local_error(root, &error))?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("spelaionssh-edit-");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
     builder
-        .create(folder)
-        .map_err(|error| local_error(folder, &error))
+        .tempdir_in(root)
+        .map_err(|error| local_error(root, &error))
 }
 
 /// The last part of `remote`, if it can be a file's name on this computer.
@@ -264,12 +266,22 @@ impl Edits {
                 message: "only a regular file can be edited".into(),
             });
         }
-        let (id, local, stop) = {
+        let directory = Arc::new(private_folder(&self.root)?);
+        let local = directory.path().join(&name);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(&local)
+            .map_err(|error| local_error(&local, &error))?;
+        let (id, stop) = {
             let mut inner = self.lock();
             inner.next += 1;
             let id = EditId(inner.next);
-            let folder = self.root.join(id.0.to_string());
-            let local = folder.join(&name);
             let stop = Arc::new(AtomicBool::new(false));
             inner.entries.insert(
                 id,
@@ -279,22 +291,26 @@ impl Edits {
                     files: files.clone(),
                     remote: remote.clone(),
                     local: local.clone(),
+                    directory: directory.clone(),
                     state: EditState::Downloading,
                     seen: None,
                     local_seen: None,
                     stop: stop.clone(),
                 },
             );
-            (id, local, stop)
+            (id, stop)
         };
         self.set(id, EditState::Downloading);
         let downloaded = async {
-            private_folder(local.parent().unwrap_or(&self.root))?;
             files.download(&remote, &local).await?;
             files.stat(&remote).await
         }
         .await;
         match downloaded {
+            Ok(_) if stop.load(Ordering::SeqCst) => Err(FilesError::Failed {
+                path: remote.display(),
+                message: "the edit was closed during download".into(),
+            }),
             Ok(meta) => {
                 self.downloaded(id, &meta, &local);
                 self.set(id, EditState::Watching { uploads: 0 });
@@ -367,14 +383,17 @@ impl Edits {
     /// Uploads the local copy, unless the server's changed since it was last seen (and
     /// `overwrite` is not set).
     async fn upload(&self, id: EditId, overwrite: bool) {
-        let Some((files, remote, local, seen)) = self.lock().entries.get(&id).map(|entry| {
-            (
-                entry.files.clone(),
-                entry.remote.clone(),
-                entry.local.clone(),
-                entry.seen,
-            )
-        }) else {
+        let Some((files, remote, local, seen, _directory)) =
+            self.lock().entries.get(&id).map(|entry| {
+                (
+                    entry.files.clone(),
+                    entry.remote.clone(),
+                    entry.local.clone(),
+                    entry.seen,
+                    entry.directory.clone(),
+                )
+            })
+        else {
             return;
         };
         let uploads = self.uploads(id);
@@ -436,13 +455,16 @@ impl Edits {
         match resolution {
             Resolution::Overwrite => self.upload(id, true).await,
             Resolution::TakeServers => {
-                let Some((files, remote, local)) = self.lock().entries.get(&id).map(|entry| {
-                    (
-                        entry.files.clone(),
-                        entry.remote.clone(),
-                        entry.local.clone(),
-                    )
-                }) else {
+                let Some((files, remote, local, _directory)) =
+                    self.lock().entries.get(&id).map(|entry| {
+                        (
+                            entry.files.clone(),
+                            entry.remote.clone(),
+                            entry.local.clone(),
+                            entry.directory.clone(),
+                        )
+                    })
+                else {
                     return;
                 };
                 let uploads = self.uploads(id);
@@ -486,11 +508,6 @@ impl Edits {
         };
         if let Some(entry) = removed {
             entry.stop.store(true, Ordering::SeqCst);
-            if let Some(folder) = entry.local.parent()
-                && folder.starts_with(&self.root)
-            {
-                let _ = std::fs::remove_dir_all(folder);
-            }
         }
     }
 
@@ -508,14 +525,60 @@ impl Edits {
         }
     }
 
-    /// Closes every edit, and deletes the app's folder of local copies: the app is closing.
+    /// Closes every edit and removes its private directory.
     pub fn close_all(&self) {
         let ids: Vec<EditId> = self.lock().entries.keys().copied().collect();
         for id in ids {
             self.close(id);
         }
-        let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// Chooses a text editor independently of the remote filename and its associations.
+fn system_editor() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let windows = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        windows.join("System32").join("notepad.exe")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        PathBuf::from("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let candidates = [
+            "/usr/bin/gnome-text-editor",
+            "/usr/bin/kate",
+            "/usr/bin/gedit",
+            "/usr/bin/mousepad",
+            "/usr/bin/xed",
+        ];
+        candidates
+            .iter()
+            .map(PathBuf::from)
+            .find(|program| program.is_file())
+            .unwrap_or_else(|| PathBuf::from(candidates[0]))
+    }
+}
+
+/// Opens every local copy with a named editor, including executable and launcher files.
+pub fn open_in_editor(program: Option<&str>, file: &Path) -> Result<(), EditorError> {
+    open_in_editor_with(program, file, launch_editor)
+}
+
+fn open_in_editor_with(
+    program: Option<&str>,
+    file: &Path,
+    launch: impl FnOnce(&Path, &Path) -> Result<(), EditorError>,
+) -> Result<(), EditorError> {
+    let editor = match program {
+        Some(program) => crate::tools::find_program(program).map_err(EditorError::Missing)?,
+        None => system_editor(),
+    };
+    launch(&editor, file)
 }
 
 /// Opens `file`, an edit's local copy, in `program`: the editor the person's own settings name
@@ -524,8 +587,11 @@ impl Edits {
 /// with an extension of `PATHEXT`) and runs with the file's path as its one argument, never
 /// through a shell. It runs on its own: the edit watches the file, not the program.
 pub fn open_in_program(program: &str, file: &Path) -> Result<(), EditorError> {
-    let found = crate::tools::find_program(program).map_err(EditorError::Missing)?;
-    let mut child = std::process::Command::new(&found)
+    open_in_editor(Some(program), file)
+}
+
+fn launch_editor(found: &Path, file: &Path) -> Result<(), EditorError> {
+    let mut child = std::process::Command::new(found)
         .arg(file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -556,6 +622,55 @@ pub enum EditorError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scratch_directories_are_exclusive_and_clean_up_only_their_own_files() {
+        let parent = tempfile::tempdir().unwrap();
+        let other = parent.path().join("1");
+        std::fs::create_dir(&other).unwrap();
+        let first = private_folder(parent.path()).unwrap();
+        let second = private_folder(parent.path()).unwrap();
+        let path = first.path().to_owned();
+        assert_ne!(path, second.path());
+        assert_ne!(path, other);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        drop(first);
+        assert!(!path.exists());
+        Edits::new(parent.path().to_owned()).close_all();
+        assert!(other.is_dir());
+        assert!(second.path().is_dir());
+    }
+
+    #[test]
+    fn default_editor_is_a_known_text_editor() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["notes.txt", "setup.exe", "launch.desktop", "script.command"] {
+            let downloaded = directory.path().join(name);
+            open_in_editor_with(None, &downloaded, |editor, argument| {
+                assert!(editor.is_absolute());
+                assert!(matches!(
+                    editor.file_name().unwrap().to_str().unwrap(),
+                    "notepad.exe"
+                        | "TextEdit"
+                        | "gnome-text-editor"
+                        | "kate"
+                        | "gedit"
+                        | "mousepad"
+                        | "xed"
+                ));
+                assert_eq!(argument, downloaded);
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
 
     /// A stand-in editor that writes the arguments it was given, one per line, to `marker`.
     fn stand_in_editor(dir: &Path, marker: &Path) -> PathBuf {
