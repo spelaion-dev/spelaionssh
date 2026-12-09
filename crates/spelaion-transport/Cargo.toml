@@ -38,6 +38,7 @@ russh = { version = "0.66", default-features = false, features = [
     "key-encryption",
 ] }
 thiserror.workspace = true
+zeroize = "1"
 tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sync", "rt", "macros"] }
 
 # A hop's command and everything it starts end with the route (SSH-30): on Unix the command

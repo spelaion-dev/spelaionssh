@@ -1,11 +1,23 @@
 use std::fmt;
 
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
 /// A secret (password, passphrase…). Never printed: `Debug` and `Display` show `***`.
 /// Using it requires asking explicitly with [`Secret::expose`].
 ///
 /// It is not serializable, on purpose: a secret never crosses to a file, a log or the page.
+/// Its memory is overwritten with zeros when it is dropped, each clone's too, so what a memory
+/// dump or a swap file can hold is narrowed to the secrets in use.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(String);
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Secret {}
 
 impl Secret {
     pub fn new(value: impl Into<String>) -> Self {
@@ -32,6 +44,17 @@ impl fmt::Display for Secret {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Wiped when dropped: `Drop` overwrites the text (`String::zeroize` writes zeros over its
+    /// whole capacity), and `ZeroizeOnDrop` says so to the type system.
+    #[test]
+    fn is_wiped_when_dropped() {
+        fn wiped_on_drop<T: ZeroizeOnDrop>() {}
+        wiped_on_drop::<Secret>();
+        let mut secret = Secret::new("hunter2");
+        secret.0.zeroize();
+        assert_eq!(secret.expose(), "");
+    }
 
     #[test]
     fn never_prints_the_value() {

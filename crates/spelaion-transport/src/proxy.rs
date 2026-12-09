@@ -253,7 +253,11 @@ async fn socks5_greeting(
                     "SOCKS5 usernames and passwords are at most 255 bytes".into(),
                 ));
             }
-            let mut auth = vec![0x01, user.len() as u8];
+            // Holds the password: wiped once sent, and sized first, so growing it leaves no
+            // copy behind.
+            let mut auth =
+                zeroize::Zeroizing::new(Vec::with_capacity(3 + user.len() + password.len()));
+            auth.extend_from_slice(&[0x01, user.len() as u8]);
             auth.extend_from_slice(user.as_bytes());
             auth.push(password.len() as u8);
             auth.extend_from_slice(password.as_bytes());
@@ -316,12 +320,31 @@ async fn http_connect(
     } else {
         format!("{host}:{port}")
     };
-    let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
-    if let Some(user) = user {
-        let password = password.map(Secret::expose).unwrap_or_default();
-        let credentials = base64(format!("{user}:{password}").as_bytes());
-        request.push_str(&format!("Proxy-Authorization: Basic {credentials}\r\n"));
-    }
+    // Holds the password, in base64, when the proxy wants one: wiped once sent, as is each
+    // string it was built from. Each is made at its final size, and the request is sized
+    // before anything is added, so growing it leaves no copy behind.
+    let header = zeroize::Zeroizing::new(match user {
+        Some(user) => {
+            let password = password.map(Secret::expose).unwrap_or_default();
+            let mut pair =
+                zeroize::Zeroizing::new(String::with_capacity(user.len() + 1 + password.len()));
+            pair.push_str(user);
+            pair.push(':');
+            pair.push_str(password);
+            let credentials = zeroize::Zeroizing::new(base64(pair.as_bytes()));
+            let mut header = String::with_capacity(32 + credentials.len());
+            header.push_str("Proxy-Authorization: Basic ");
+            header.push_str(&credentials);
+            header.push_str("\r\n");
+            header
+        }
+        None => String::new(),
+    });
+    let start = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    let mut request =
+        zeroize::Zeroizing::new(String::with_capacity(start.len() + header.len() + 2));
+    request.push_str(&start);
+    request.push_str(&header);
     request.push_str("\r\n");
     stream.write_all(request.as_bytes()).await.map_err(io)?;
     // Read the answer's headers byte by byte: nothing after them may be consumed, it belongs
