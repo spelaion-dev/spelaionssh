@@ -122,7 +122,8 @@ outside the team.
 - `cargo test --workspace`. Tests against real servers run in Docker (`testing/docker`, with
   its README). Without their variables they are skipped, and that does **not** count as
   tested.
-- `cargo deny check` if dependencies change (`deny.toml`).
+- `cargo deny check` if dependencies change (`deny.toml`), and `npm audit --omit=dev` in
+  `apps/desktop` if its packages change.
 - If the desktop app changes: its build with no type errors and, if the UI changes, the
   smoke test (`npm run smoke:build` and `npm run smoke` in `apps/desktop`; CI runs it on Windows
   and Linux).
