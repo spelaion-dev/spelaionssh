@@ -1,10 +1,10 @@
 import { type FormEvent, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ImportPreviewItem_Serialize, ImportWrittenItem } from "../bindings";
+import type { ImportPreviewItem_Serialize, ImportSourceItem, ImportWrittenItem } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
 import { sayText } from "../sessionState";
-import { noteText, previewSummary, serverText, type Text, writtenTexts } from "../importOpenssh";
+import { noteText, previewSummary, serverText, sourceKey, type Text, writtenTexts } from "../importFrom";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -15,12 +15,13 @@ type Step =
   | { readonly kind: "writing"; readonly preview: ImportPreviewItem_Serialize }
   | { readonly kind: "written"; readonly done: ImportWrittenItem };
 
-/** "Import from OpenSSH…" (SSH-167, CONN-7): an OpenSSH client configuration, `~/.ssh/config`
- *  by default, read by the configuration; before anything is written, the servers and network
- *  profiles it gives and the report of everything not imported, line by line; "Import" writes
- *  them under the personal folder's `openssh/` folders and says which files were kept because
- *  they were already there. */
-export function ImportOpenSsh({ onCancel, onImported }: { onCancel: () => void; onImported: () => void }) {
+/** "Import from OpenSSH…", "…PuTTY…" and "…WinSSHTerm…" (CONN-7, SSH-167, SSH-70): another
+ *  program's connections (an OpenSSH client configuration, a registry export or folder of
+ *  PuTTY's sessions, WinSSHTerm's `connections.xml`), read by the configuration; before
+ *  anything is written, the servers and network profiles they give and the report of
+ *  everything not imported; "Import" writes them under the personal folder's folders of that
+ *  program and says which files were kept because they were already there. */
+export function ImportFrom({ source, onCancel, onImported }: { source: ImportSourceItem; onCancel: () => void; onImported: () => void }) {
   const { t } = useTranslation("shell");
   const tr = (part: Text) => t(part.key, { ...part.values });
   const id = useId();
@@ -34,7 +35,7 @@ export function ImportOpenSsh({ onCancel, onImported }: { onCancel: () => void; 
     event.preventDefault();
     setFailure(null);
     setStep({ kind: "reading" });
-    const result = await commands.opensshImportPreview(path);
+    const result = await commands.importPreview(source, path);
     if (result.status === "ok") setStep({ kind: "preview", preview: result.data });
     else {
       setFailure(t("import.couldNotRead", { detail: detail(result.error) }));
@@ -43,7 +44,7 @@ export function ImportOpenSsh({ onCancel, onImported }: { onCancel: () => void; 
   };
   const write = async (preview: ImportPreviewItem_Serialize) => {
     setStep({ kind: "writing", preview });
-    const result = await commands.opensshImportWrite(path);
+    const result = await commands.importWrite(source, path);
     if (result.status === "ok") {
       setStep({ kind: "written", done: result.data });
       onImported();
@@ -54,17 +55,17 @@ export function ImportOpenSsh({ onCancel, onImported }: { onCancel: () => void; 
   };
   const preview = step.kind === "preview" || step.kind === "writing" ? step.preview : null;
   return (
-    <Dialog title={t("import.title")} size="lg" onCancel={onCancel}>
+    <Dialog title={t(sourceKey(source, "title"))} size="lg" onCancel={onCancel}>
       <form className="form" noValidate onSubmit={(event) => void read(event)}>
         <div className="field">
-          <label htmlFor={`${id}-file`}>{t("import.file")}</label>
+          <label htmlFor={`${id}-file`}>{t(sourceKey(source, "file"))}</label>
           <div className="field-row">
             <input
               id={`${id}-file`}
               className="input input-code field-grow"
               data-autofocus
               spellCheck={false}
-              placeholder={t("import.filePlaceholder")}
+              placeholder={t(sourceKey(source, "filePlaceholder"))}
               value={path}
               onChange={(event) => {
                 setPath(event.target.value);
@@ -75,7 +76,7 @@ export function ImportOpenSsh({ onCancel, onImported }: { onCancel: () => void; 
               {t("import.read")}
             </button>
           </div>
-          <p className="field-help">{t("import.fileHelp")}</p>
+          <p className="field-help">{t(sourceKey(source, "fileHelp"))}</p>
         </div>
       </form>
       {step.kind === "reading" && <p className="dialog-text">{t("import.reading")}</p>}

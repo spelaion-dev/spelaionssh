@@ -34,6 +34,7 @@ use spelaionssh_core::{
 use crate::connections::EnvironmentNameItem;
 use crate::error::CommandError;
 use crate::failures::{KeyFailureItem, ProgramMissingItem, SecretFailureItem};
+use crate::import_from::ImportProblemItem;
 use crate::invalid::{
     InvalidConnectionItem, InvalidProfileItem, ProfileProblemItem, SchemeProblemItem,
     SnippetProblemItem, ToolsProblemItem,
@@ -432,6 +433,15 @@ pub enum ReasonItem {
     },
 
     // The person's snippets.
+    /// The file is not what the import reads (a registry export, WinSSHTerm's connections
+    /// file): which, and why.
+    NotImportable {
+        file: String,
+        problem: ImportProblemItem,
+    },
+    /// On Windows PuTTY keeps its sessions in the registry, which is imported only through an
+    /// export of it (`.reg`).
+    PuttyNeedsExport,
     /// A snippet, or a file of snippets, is not one the app takes.
     InvalidSnippet {
         problem: SnippetProblemItem,

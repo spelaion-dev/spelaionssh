@@ -2812,6 +2812,47 @@ function steps() {
       },
     },
     {
+      name: "PuTTY's sessions and WinSSHTerm's connections are imported, with no stored password (SSH-70)",
+      run: async (page) => {
+        // The fixtures are made up: no test reads this computer's registry or a real WinSSHTerm file.
+        const fixtures = join(root, "crates", "spelaionssh-config", "tests", "fixtures");
+        const imports = [
+          { menu: "Import from PuTTY…", field: "PuTTY's saved sessions", file: join(fixtures, "putty", "sessions.reg"), count: 5, folder: "putty", said: "the proxy's stored password is not imported", secret: "made-up-proxy-password" },
+          { menu: "Import from WinSSHTerm…", field: "WinSSHTerm's connections file", file: join(fixtures, "winsshterm", "connections.xml"), count: 7, folder: "winsshterm", said: "its stored password is not imported", secret: "bWFkZS11cC1lbmNyeXB0ZWQ=" },
+        ];
+        for (const [index, source] of imports.entries()) {
+          await page.clickButton("More ways to add a connection", { label: true });
+          const item = await page.mark(`the menu's ${source.menu}`, `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(source.menu)})`);
+          await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+          await page.waitForDialog(source.field);
+          const field = await page.field(source.field);
+          await driver.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(field)});
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(source.file)});
+            el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+          await page.clickButton("Read");
+          // Before anything is written: the servers it gives and the report of what it does not import.
+          await page.waitForDialog("Not imported");
+          await page.waitForDialog(source.said);
+          await page.noSecretInPage(source.secret);
+          await page.shot(`54-import-${source.folder}`);
+          await page.clickButton(`Import ${source.count} servers`);
+          await page.waitForDialog(`files written under ${source.folder}/`);
+          await page.noSecretInPage(source.secret);
+          await page.clickButton("Close");
+          await page.waitFor(`the ${source.folder} import closed`, `!document.querySelector('dialog[open]')`);
+          if (index === 0 && !existsSync(join(dirs.personal, "servers", "putty", "web-1.toml"))) throw new Error("PuTTY's session web 1 was not written");
+        }
+        const written = join(dirs.personal, "servers", "winsshterm", "Production", "EU", "web-eu-1.toml");
+        if (!existsSync(written)) throw new Error("WinSSHTerm's web-eu-1 was not written in its folders");
+        for (const file of [written, join(dirs.personal, "tunnels", "putty", "via-http-proxy.example.test.toml")]) {
+          const text = readFileSync(file, "utf8");
+          if (imports.some((source) => text.includes(source.secret))) throw new Error(`${file} holds a stored password`);
+        }
+        // The tree shows their folders once the files are read.
+        await page.waitFor("the imports' folders in the tree", `["putty", "winsshterm"].every((name) => [...document.querySelectorAll('[role=tree] .tree-folder .connection-name')].some((e) => e.textContent === name))`, 6000);
+      },
+    },
+    {
       name: "the app is still running",
       run: async (page) => {
         if (!driver.alive()) throw new Error("the app ended on its own");

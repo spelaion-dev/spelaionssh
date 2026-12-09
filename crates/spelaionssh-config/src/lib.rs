@@ -47,7 +47,10 @@ mod check;
 mod clusters;
 mod config;
 mod folder;
+mod import;
 mod import_openssh;
+mod import_putty;
+mod import_winsshterm;
 mod inherit;
 mod invalid;
 mod log;
@@ -93,10 +96,15 @@ pub use folder::{
     IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id,
     invalid_id_reason, personal_folder,
 };
-pub use import_openssh::{
-    ImportNote, ImportWritten, ImportedProfile, ImportedServer, OpenSshImport, import_openssh,
-    save_openssh_import,
+pub use import::{
+    ConnectionImport, ImportNote, ImportWritten, ImportedProfile, ImportedServer, save_import,
 };
+pub use import_openssh::import_openssh;
+pub use import_putty::{
+    PUTTY_REGISTRY_KEY, PuttySession, PuttySessionsError, PuttyValue, RegistryExportProblem,
+    import_putty, putty_sessions_from_dir, putty_sessions_from_reg,
+};
+pub use import_winsshterm::{WinSshTermError, import_winsshterm};
 pub use inherit::{Field, InheritedServer};
 pub use invalid::{
     ArgumentProblem, ConnectionProblem, InvalidConnection, InvalidProfile, ProfileProblem,

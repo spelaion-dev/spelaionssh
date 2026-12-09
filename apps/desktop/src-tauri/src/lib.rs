@@ -16,6 +16,7 @@ mod error;
 mod failures;
 mod files;
 mod forwards;
+mod import_from;
 mod invalid;
 mod keys;
 mod known_hosts;
@@ -25,7 +26,6 @@ mod local_files;
 #[cfg(feature = "measure")]
 mod measure;
 mod onboarding;
-mod openssh;
 mod panics;
 mod problems;
 mod profiles;
@@ -176,8 +176,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             keys::change_key_passphrase,
             keys::save_key_as_openssh,
             keys::install_key_on_server,
-            openssh::openssh_import_preview,
-            openssh::openssh_import_write,
+            import_from::import_preview,
+            import_from::import_write,
             keys::add_key,
             keys::remove_key,
             keys::forget_key_passphrase,

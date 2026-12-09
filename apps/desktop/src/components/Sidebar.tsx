@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type AtHand, isPinned } from "../atHand";
+import { IMPORT_SOURCES, sourceKey } from "../importFrom";
 import { problemText } from "../problems";
-import type { ConnectionKeyItem_Serialize, EnvironmentItem } from "../bindings";
+import type { ConnectionKeyItem_Serialize, EnvironmentItem, ImportSourceItem } from "../bindings";
 import { commands, events } from "../bindings";
 import {
   type Connection,
@@ -48,7 +49,7 @@ import { ConnectionDialog } from "./ConnectionDialog";
 import { DeleteConnection } from "./DeleteConnection";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
-import { ImportOpenSsh } from "./ImportOpenSsh";
+import { ImportFrom } from "./ImportFrom";
 import { Menu, type MenuItem } from "./Menu";
 import { MoveConnection } from "./MoveConnection";
 import { ProfilesDialog } from "./ProfilesDialog";
@@ -69,7 +70,7 @@ type DialogState =
   | { readonly kind: "delete"; readonly connection: Connection }
   | { readonly kind: "move"; readonly connection: Connection }
   | { readonly kind: "openFolder" }
-  | { readonly kind: "import" }
+  | { readonly kind: "import"; readonly source: ImportSourceItem }
   | { readonly kind: "review"; readonly team: Team };
 
 type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
@@ -77,7 +78,9 @@ type MenuState = { readonly row: Row; readonly x: number; readonly y: number };
 /** A dialog of this panel a command of the palette asked for (SSH-47); `n` makes each ask a new
  *  one. */
 export type SidebarRequest =
-  | { readonly kind: "add" | "openFolder" | "profiles" | "import" | "quick" | "filter"; readonly n: number }
+  | { readonly kind: "add" | "openFolder" | "profiles" | "quick" | "filter"; readonly n: number }
+  /** One of the imports from another program (CONN-7). */
+  | { readonly kind: "import"; readonly source: ImportSourceItem; readonly n: number }
   /** The palette opens a server in one of its tools (SSH-128): here, so a refusal is said. */
   | { readonly kind: "tool"; readonly key: ConnectionKeyItem_Serialize; readonly tool: string; readonly n: number };
 
@@ -198,7 +201,7 @@ export function Sidebar({
         setDialog({ kind: "profiles" });
         return;
       case "import":
-        setDialog({ kind: "import" });
+        setDialog({ kind: "import", source: request.source });
         return;
       case "quick":
         setQuickShown(true);
@@ -905,7 +908,11 @@ export function Sidebar({
           y={addMenu.y}
           label={moreWays}
           items={[
-            { id: "import", label: t("import.menu"), onSelect: () => setDialog({ kind: "import" }) },
+            ...IMPORT_SOURCES.map((source) => ({
+              id: `import-${source}`,
+              label: t(sourceKey(source, "menu")),
+              onSelect: () => setDialog({ kind: "import", source }),
+            })),
             {
               id: "quick",
               label: t("quick.label"),
@@ -986,7 +993,7 @@ export function Sidebar({
           onMoved={afterSaved}
         />
       )}
-      {dialog.kind === "import" && <ImportOpenSsh onCancel={closeDialog} onImported={() => void reload()} />}
+      {dialog.kind === "import" && <ImportFrom key={dialog.source} source={dialog.source} onCancel={closeDialog} onImported={() => void reload()} />}
       {dialog.kind === "openFolder" && (
         <OpenTeamFolder
           onCancel={closeDialog}

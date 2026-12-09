@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- A WinSSHTerm connections file written for the tests (SSH-70), with the attributes its
+     author's migration tool writes: every host, user, key path and password in it is made up. -->
+<WinSSHTerm Version='1'>
+<Node Name='Production' Type='Container' Expanded='True'>
+<Node Name='EU' Type='Container' Expanded='False'>
+<Node Name="web-eu-1" Type="Connection" Descr="Front web" Username="deploy" Password="" PrivateKey="C:\Keys\deploy.ppk" Hostname="web-eu-1.example.test" Port="22" Certificate="C:\Keys\deploy-cert.pub" LaunchToolInt="" sX11="don't forward" cfProt="sftp" pSshProxy="enabled" pType="Jump Server" pHost="jump.example.test" pPort="22" pUser="ops" pTelnetCmd="" />
+<Node Name="web-eu-2" Type="Connection" Descr="" Username="deploy" Password="bWFkZS11cC1lbmNyeXB0ZWQ=" PrivateKey="" Hostname="web-eu-2.example.test" Port="2222" Certificate="" LaunchToolInt="" sX11="" cfProt="scp" pSshProxy="enabled" pType="Jump Server" pHost="jump.example.test" pPort="22" pUser="ops" pTelnetCmd="" />
+</Node>
+<Node Name="db" Type="Connection" Descr="" Username="" Password="" PrivateKey="" Hostname="db.example.test" Port="22" Certificate="" LaunchToolInt="" sX11="" cfProt="" pSshProxy="enabled" pType="SOCKS5" pHost="socks.example.test" pPort="1080" pUser="" pTelnetCmd="" />
+<Node Name="legacy" Type="Connection" Descr="" Username="root" Password="" PrivateKey="" Hostname="legacy.example.test" Port="22" Certificate="" LaunchToolInt="" sX11="" cfProt="" pSshProxy="enabled" pType="SOCKS4" pHost="socks4.example.test" pPort="1080" pUser="" pTelnetCmd="" />
+</Node>
+<Node Name='Desktops' Type='Container' Expanded='True'>
+<Node Name="win desk" Type="Connection" Descr="" Username="ana" Password="" PrivateKey="" Hostname="desk.example.test" Port="3389" Certificate="" LaunchToolInt="RDP client" sX11="" cfProt="" pSshProxy="disabled" pType="" pHost="" pPort="" pUser="" pTelnetCmd="" />
+<Node Name="vnc-box" Type="Connection" Descr="" Username="" Password="" PrivateKey="" Hostname="vnc.example.test" Port="5901" Certificate="" LaunchToolInt="VNC client" sX11="" cfProt="" pSshProxy="disabled" pType="" pHost="" pPort="" pUser="" pTelnetCmd="" />
+<Node Name="scripted" Type="Connection" Descr="" Username="" Password="" PrivateKey="" Hostname="tool.example.test" Port="22" Certificate="" LaunchToolInt="My PowerShell tool" sX11="forward" cfProt="" pSshProxy="disabled" pType="" pHost="" pPort="" pUser="" pTelnetCmd="" />
+</Node>
+<Node Name="gw" Type="Connection" Descr="" Username="" Password="" PrivateKey="" Hostname="inner.example.test" Port="22" Certificate="" LaunchToolInt="" sX11="" cfProt="" pSshProxy="enabled" pType="Local" pHost="" pPort="" pUser="" pTelnetCmd="plink.exe -nc %host:%port gw.example.test" />
+<Node Name="nowhere" Type="Connection" Descr="" Username="" Password="" PrivateKey="" Hostname="" Port="" Certificate="" LaunchToolInt="" sX11="" cfProt="" pSshProxy="disabled" pType="" pHost="" pPort="" pUser="" pTelnetCmd="" />
+<Node Name="newer" Type="Connection" Hostname="newer.example.test" Username="ana" SomeNewerField="made-up-value" AnotherOne="1" />
+</WinSSHTerm>

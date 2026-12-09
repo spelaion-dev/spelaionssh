@@ -17,70 +17,15 @@
 //! - anything else the app has no field for, named with its line.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fmt;
-use std::path::{Path, PathBuf};
 
-use crate::folder::{invalid_id_reason, server_path};
+use crate::folder::invalid_id_reason;
+use crate::import::{
+    ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, file_name, note,
+    profile_name,
+};
 use crate::model::{SCHEMA_VERSION, ServerFile, SessionSection};
-use crate::profiles::{ProfileFile, ProfileHop, profile_path, save_personal_profile};
-use crate::save::save_personal_server;
-use crate::{AuthMethod, ConnectionId, SERVERS_DIR};
-
-/// The user an imported server logs in as when the file names none: the person's own name in
-/// `user.toml`, asked for once if it is not there (OpenSSH would take the local account's).
-pub const DEFAULT_USER: &str = "${user.name}";
-
-/// What an OpenSSH `config` gives: the servers and network profiles to write, and the report.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenSshImport {
-    pub servers: Vec<ImportedServer>,
-    pub profiles: Vec<ImportedProfile>,
-    /// Everything not imported, or imported differently from what the file says, in the
-    /// file's order.
-    pub notes: Vec<ImportNote>,
-}
-
-/// One host of the file, as a personal server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportedServer {
-    /// Under the folder the import was asked for (`openssh/web-1`).
-    pub id: ConnectionId,
-    /// The name the file gives it (`Host web-1`).
-    pub alias: String,
-    /// The line of its `Host`.
-    pub line: usize,
-    pub server: ServerFile,
-}
-
-/// A `ProxyJump` chain, as a network profile of `tunnels/` (SpelaionDB's format, no field
-/// added).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportedProfile {
-    /// Its path under `tunnels/` without `.toml` (`openssh/via-bastion`).
-    pub name: String,
-    pub profile: ProfileFile,
-}
-
-/// A line of the report.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportNote {
-    /// The line of the file it is about; `None` for the file as a whole.
-    pub line: Option<usize>,
-    /// The host it is about, when it is one host's.
-    pub host: Option<String>,
-    pub message: String,
-}
-
-impl fmt::Display for ImportNote {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (self.line, &self.host) {
-            (Some(line), Some(host)) => write!(f, "line {line} ({host}): {}", self.message),
-            (Some(line), None) => write!(f, "line {line}: {}", self.message),
-            (None, Some(host)) => write!(f, "{host}: {}", self.message),
-            (None, None) => f.write_str(&self.message),
-        }
-    }
-}
+use crate::profiles::{ProfileFile, ProfileHop};
+use crate::{AuthMethod, ConnectionId};
 
 /// The keywords imported. Every other one is reported.
 const IMPORTED: [&str; 12] = [
@@ -327,14 +272,6 @@ fn parse(text: &str, notes: &mut Vec<ImportNote>) -> Vec<Block> {
         }
     }
     blocks
-}
-
-fn note(line: Option<usize>, host: Option<&str>, message: &str) -> ImportNote {
-    ImportNote {
-        line,
-        host: host.map(str::to_owned),
-        message: message.to_owned(),
-    }
 }
 
 /// What the file says for one host name: per keyword, the directives that count (the first
@@ -597,30 +534,10 @@ fn hops_of(
     Ok(hops)
 }
 
-/// A name for a file from free text: what a file name cannot have becomes `-`.
-fn file_name(text: &str) -> String {
-    let cleaned: String = text
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"\/:*?"<>|@,[]= "#.contains(c) {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_matches(|c| c == '-' || c == '.' || c == '_');
-    if trimmed.is_empty() {
-        "host".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
 /// Reads an OpenSSH `config` and says what it gives: a server under `folder` (an id folder of
 /// `servers/`, such as `openssh`) for each host it names, a network profile under `folder` of
 /// `tunnels/` for each different `ProxyJump`, and the report. Nothing is written.
-pub fn import_openssh(text: &str, folder: &str) -> OpenSshImport {
+pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
     let mut notes = Vec::new();
     let blocks = parse(text, &mut notes);
 
@@ -840,7 +757,11 @@ pub fn import_openssh(text: &str, folder: &str) -> OpenSshImport {
                             kubernetes: None,
                             hops,
                         };
-                        server.tunnel = Some(profile_name(&mut profiles, folder, value, profile));
+                        server.tunnel = Some(profile_name(
+                            &mut profiles,
+                            &format!("{folder}/via-{}", file_name(value)),
+                            profile,
+                        ));
                     }
                     Err(why) => {
                         notes.push(note(
@@ -857,7 +778,7 @@ pub fn import_openssh(text: &str, folder: &str) -> OpenSshImport {
         servers.push(ImportedServer {
             id: ConnectionId::new(id),
             alias: alias.clone(),
-            line: *line,
+            line: Some(*line),
             server,
         });
     }
@@ -865,95 +786,9 @@ pub fn import_openssh(text: &str, folder: &str) -> OpenSshImport {
     let mut said = HashSet::new();
     notes.retain(|note| said.insert(note.to_string()));
     notes.sort_by_key(|note| note.line.unwrap_or(0));
-    OpenSshImport {
+    ConnectionImport {
         servers,
         profiles,
         notes,
     }
-}
-
-/// The name of the profile for `profile`: the one already made for the same hops, or a new one
-/// named after the jumps (`openssh/via-bastion`).
-fn profile_name(
-    profiles: &mut Vec<ImportedProfile>,
-    folder: &str,
-    value: &str,
-    profile: ProfileFile,
-) -> String {
-    if let Some(same) = profiles.iter().find(|known| known.profile == profile) {
-        return same.name.clone();
-    }
-    let base = format!("{folder}/via-{}", file_name(value));
-    let mut name = base.clone();
-    let mut number = 2;
-    while profiles.iter().any(|known| known.name == name) {
-        name = format!("{base}-{number}");
-        number += 1;
-    }
-    profiles.push(ImportedProfile {
-        name: name.clone(),
-        profile,
-    });
-    name
-}
-
-/// What writing an import did, file by file.
-#[derive(Debug, Default)]
-pub struct ImportWritten {
-    pub written: Vec<PathBuf>,
-    /// Already there: kept as they are, never replaced.
-    pub kept: Vec<PathBuf>,
-    /// Not written, with why.
-    pub failed: Vec<(PathBuf, String)>,
-}
-
-/// Writes `import` into the personal folder `personal`: its profiles in `tunnels/`, its servers
-/// in `servers/`. A file that is already there is kept and listed, never replaced; a server
-/// whose profile could not be written is not written either.
-pub fn save_openssh_import(personal: &Path, import: &OpenSshImport) -> ImportWritten {
-    let mut done = ImportWritten::default();
-    let mut missing_profiles: HashSet<&str> = HashSet::new();
-    for imported in &import.profiles {
-        let file = match profile_path(personal, &imported.name) {
-            Ok(file) => file,
-            Err(error) => {
-                missing_profiles.insert(imported.name.as_str());
-                done.failed
-                    .push((personal.join(&imported.name), error.to_string()));
-                continue;
-            }
-        };
-        if file.exists() {
-            done.kept.push(file);
-            continue;
-        }
-        match save_personal_profile(personal, &imported.name, &imported.profile) {
-            Ok(file) => done.written.push(file),
-            Err(error) => {
-                missing_profiles.insert(imported.name.as_str());
-                done.failed.push((file, error.to_string()));
-            }
-        }
-    }
-    for imported in &import.servers {
-        let file = server_path(&personal.join(SERVERS_DIR), &imported.id);
-        if file.exists() {
-            done.kept.push(file);
-            continue;
-        }
-        if let Some(tunnel) = imported.server.tunnel.as_deref()
-            && missing_profiles.contains(tunnel)
-        {
-            done.failed.push((
-                file,
-                format!("its network profile `{tunnel}` was not written"),
-            ));
-            continue;
-        }
-        match save_personal_server(personal, &imported.id, &imported.server) {
-            Ok(file) => done.written.push(file),
-            Err(error) => done.failed.push((file, error.to_string())),
-        }
-    }
-    done
 }

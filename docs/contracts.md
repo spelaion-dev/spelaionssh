@@ -110,10 +110,15 @@ Rules:
 - **Shared files keep SpelaionDB's format.** The configuration never writes a field of its
   own to a network profile, `user.toml`, `known_hosts` or the environment types, and keeps
   what it does not read when it edits one.
-- **Imports write only new personal files** (SSH-69): `import_openssh(text, folder)` returns
-  `OpenSshImport { servers, profiles, notes }` and writes nothing; `save_openssh_import`
-  writes into the personal folder and never replaces a file already there. Every line of the
-  source it does not import is an `ImportNote`.
+- **Imports write only new personal files** (SSH-69, SSH-70): `import_openssh(text, folder)`,
+  `import_putty(sessions, folder)` (the sessions read by `putty_sessions_from_reg` or
+  `putty_sessions_from_dir`) and `import_winsshterm(text, folder)` return a
+  `ConnectionImport { servers, profiles, notes }` and write nothing; `save_import` writes into
+  the personal folder and never replaces a file already there. Everything of the source it
+  does not import is an `ImportNote`, and no note, error or file holds a stored password. The
+  registry is never read: on Windows PuTTY's sessions come from a `.reg` export. A file that is
+  not the source's is a `PuttySessionsError` (a line's `RegistryExportProblem`) or a
+  `WinSshTermError`, whose `Display` is the command line's English.
 - **A local shell is not a server** (SSH-108, WORK-8): a file whose protocol is `local` (its
   own, or a folder's) is refused by `resolve` with `ResolveError::LocalShell`, so nothing that
   goes through `resolve` (a session over SSH or Telnet, files, forwards, an agent's call)
@@ -546,7 +551,8 @@ Rules:
     anything: the line has no control character but a tab (no line break), every session
     exists, and every one whose connection asks first was agreed to with
     `Sending::PersonAgreed` (else `LineError::MustAsk`, naming them in the order chosen). It
-    then writes the line and `` to each chosen session (each once) as
+    then writes the line and `
+` to each chosen session (each once) as
     `InputOrigin::CommandBar`, which never reaches a group: a chosen member of a group gets it,
     the others do not. A chosen session that is not connected is skipped (`not_connected`) and
     never gets it later. `command_history` gives the last 100 lines sent, the newest last,

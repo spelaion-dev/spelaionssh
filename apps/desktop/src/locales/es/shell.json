@@ -270,6 +270,8 @@
       "schemeColors": "un esquema tiene 16 colores, no {{found}}.",
       "invalidTools": "las herramientas no son una lista que su archivo pueda guardar: {{problem}}",
       "invalidSnippet": "el fragmento no es uno que la app acepte: {{problem}}",
+      "notImportable": "{{file}} no es lo que lee esta importación: {{problem}}",
+      "puttyNeedsExport": "en Windows PuTTY guarda sus sesiones en el registro: exporta la clave HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions con el Editor del Registro (Archivo, Exportar) y nombra el archivo .reg.",
       "noSnippet": "no hay ningún fragmento {{id}}.",
       "noTool": "{{server}} no tiene ninguna herramienta {{name}}.",
       "toolNotSetUp": "la herramienta {{name}} no está configurada en este equipo. Defínela en tu ssh/tools.toml.",
@@ -1624,6 +1626,8 @@
       "keys_page": "Claves y agentes",
       "known_hosts": "Hosts conocidos",
       "import_openssh": "Importar de OpenSSH…",
+      "import_putty": "Importar de PuTTY…",
+      "import_winsshterm": "Importar de WinSSHTerm…",
       "local_containers": "Mostrar u ocultar los contenedores de este equipo",
       "new_local_shell": "Nueva shell local",
       "local_shell_beside": "Shell local junto al panel",
@@ -1657,10 +1661,43 @@
     "savedNone": "{{command}} ya no tiene atajo."
   },
   "import": {
-    "menu": "Importar de OpenSSH…",
-    "title": "Importar de OpenSSH",
-    "file": "Configuración de OpenSSH",
-    "fileHelp": "Si está vacío, se lee tu ~/.ssh/config. No se escribe nada hasta que elijas Importar.",
+    "problem": {
+      "notARegistryExport": "no es una exportación del registro: no empieza por \"Windows Registry Editor Version 5.00\" ni por \"REGEDIT4\"",
+      "registryLine": "línea {{line}}: {{problem}}",
+      "unreadable": "no se pudo leer un archivo de las sesiones: {{detail}}",
+      "notXml": "no es un archivo XML: {{detail}}",
+      "notWinSshTerm": "no es el archivo de conexiones de WinSSHTerm: su raíz es <{{root}}>, no <WinSSHTerm>",
+      "line": {
+        "notUtf16": "no es texto UTF-16 válido",
+        "keyNotClosed": "{{text}} no es una clave: no termina en ]",
+        "notAValue": "no es un valor: \"nombre\"=valor",
+        "stringNotEnded": "el valor de {{name}} es una cadena sin final",
+        "notADword": "el valor de {{name}} no es un dword"
+      }
+    },
+    "sources": {
+      "openssh": {
+        "menu": "Importar de OpenSSH…",
+        "title": "Importar de OpenSSH",
+        "file": "Configuración de OpenSSH",
+        "fileHelp": "Si está vacío, se lee tu ~/.ssh/config. No se escribe nada hasta que elijas Importar.",
+        "filePlaceholder": "~/.ssh/config"
+      },
+      "putty": {
+        "menu": "Importar de PuTTY…",
+        "title": "Importar de PuTTY",
+        "file": "Sesiones guardadas de PuTTY",
+        "fileHelp": "Una exportación del registro (.reg) con las sesiones de PuTTY, o su carpeta. En Windows, exporta la clave HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions con el Editor del Registro (Archivo, Exportar); en otros sistemas, si está vacío, se lee tu ~/.putty/sessions. Una contraseña de proxy guardada nunca se importa. No se escribe nada hasta que elijas Importar.",
+        "filePlaceholder": "sesiones.reg"
+      },
+      "winsshterm": {
+        "menu": "Importar de WinSSHTerm…",
+        "title": "Importar de WinSSHTerm",
+        "file": "Archivo de conexiones de WinSSHTerm",
+        "fileHelp": "Su connections.xml; si está vacío, se lee el de Documentos\\WinSSHTerm\\config. Las contraseñas guardadas nunca se importan: cada una se pide la primera vez. No se escribe nada hasta que elijas Importar.",
+        "filePlaceholder": "~/Documents/WinSSHTerm/config/connections.xml"
+      }
+    },
     "read": "Leer",
     "reading": "Leyendo el archivo…",
     "couldNotRead": "No se pudo leer el archivo: {{detail}}",
@@ -1671,19 +1708,20 @@
     "profiles": "Perfiles de red",
     "report": "No importado",
     "reportNone": "Se importa todo lo que dice el archivo.",
-    "server": "{{id}} (línea {{line}}): {{target}}",
-    "serverVia": "{{id}} (línea {{line}}): {{target}} a través de {{profile}}",
+    "server": "{{id}}: {{target}}",
+    "serverVia": "{{id}}: {{target}} a través de {{profile}}",
+    "serverLine": "{{id}} (línea {{line}}): {{target}}",
+    "serverLineVia": "{{id}} (línea {{line}}): {{target}} a través de {{profile}}",
     "profileHops": "{{name}}: {{hops}}",
     "noteLineHost": "Línea {{line}} ({{host}}): {{message}}",
     "noteLine": "Línea {{line}}: {{message}}",
     "noteHost": "{{host}}: {{message}}",
     "note": "{{message}}",
     "confirm": "Importar {{count}} servidores",
-    "written": "Se escribieron {{count}} archivos en openssh/.",
+    "written": "Se escribieron {{count}} archivos en {{folder}}/.",
     "kept": "Se conservó, ya estaba ahí: {{path}}",
     "failed": "No se escribió: {{path}}: {{message}}",
-    "close": "Cerrar",
-    "filePlaceholder": "~/.ssh/config"
+    "close": "Cerrar"
   },
   "log": {
     "title": "Registro de la conexión",

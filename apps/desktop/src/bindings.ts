@@ -433,15 +433,16 @@ export const commands = {
 	 */
 	installKeyOnServer: (path: string, server: ConnectionKeyItem_Deserialize) => typedError<boolean, CommandError_Serialize>(__TAURI_INVOKE("install_key_on_server", { path, server })),
 	/**
-	 *  What importing `path` (`~/.ssh/config` when empty) would write, and the report of what it
-	 *  would not import. Nothing is written.
+	 *  What importing `path` of `source` (its default when empty) would write, and the report of
+	 *  what it would not import. Nothing is written.
 	 */
-	opensshImportPreview: (path: string) => typedError<ImportPreviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("openssh_import_preview", { path })),
+	importPreview: (source: ImportSourceItem, path: string) => typedError<ImportPreviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("import_preview", { source, path })),
 	/**
-	 *  Imports `path` (read again, as it is now) into the personal folder: the servers under
-	 *  `servers/openssh/`, the profiles under `tunnels/openssh/`. A file already there is kept.
+	 *  Imports `path` of `source` (read again, as it is now) into the personal folder: the servers
+	 *  under `servers/<source>/`, the profiles under `tunnels/<source>/`. A file already there is
+	 *  kept.
 	 */
-	opensshImportWrite: (path: string) => typedError<ImportWrittenItem, CommandError_Serialize>(__TAURI_INVOKE("openssh_import_write", { path })),
+	importWrite: (source: ImportSourceItem, path: string) => typedError<ImportWrittenItem, CommandError_Serialize>(__TAURI_INVOKE("import_write", { source, path })),
 	/**  Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder). */
 	addKey: (path: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("add_key", { path })),
 	/**  Removes a key file the person added from the page's list; the file itself is not touched. */
@@ -2139,8 +2140,10 @@ export type ImportPreviewItem = ImportPreviewItem_Serialize | ImportPreviewItem_
 
 /**  What an import would write, before anything is. */
 export type ImportPreviewItem_Deserialize = {
-	/**  The file read, as a path of this computer. */
+	/**  The file or folder read, as a path of this computer. */
 	file: string,
+	/**  The folder they are written under, in `servers/` and `tunnels/`. */
+	folder: string,
 	servers: ImportServerItem_Deserialize[],
 	profiles: ImportProfileItem[],
 	notes: ImportNoteItem_Deserialize[],
@@ -2148,31 +2151,49 @@ export type ImportPreviewItem_Deserialize = {
 
 /**  What an import would write, before anything is. */
 export type ImportPreviewItem_Serialize = {
-	/**  The file read, as a path of this computer. */
+	/**  The file or folder read, as a path of this computer. */
 	file: string,
+	/**  The folder they are written under, in `servers/` and `tunnels/`. */
+	folder: string,
 	servers: ImportServerItem_Serialize[],
 	profiles: ImportProfileItem[],
 	notes: ImportNoteItem_Serialize[],
 };
 
-/**  A network profile the file's `ProxyJump`s give. */
+/**
+ *  Why a file is not what an import reads, for the window to say in its language. What the
+ *  system or the XML reader said stays in its own words.
+ */
+export type ImportProblemItem = 
+/**  It does not start as a registry export does. */
+{ kind: "notARegistryExport" } | 
+/**  A line of the registry export, counted from 1, and what is wrong with it. */
+{ kind: "registryLine"; line: number; problem: RegistryLineItem } | 
+/**  A file of PuTTY's folder of sessions could not be read. */
+{ kind: "unreadable"; detail: string } | 
+/**  It is not XML: what the XML reader said. */
+{ kind: "notXml"; detail: string } | 
+/**  It is XML, but its root is not WinSSHTerm's. */
+{ kind: "notWinSshTerm"; root: string };
+
+/**  A network profile the source's jump servers or proxies give. */
 export type ImportProfileItem = {
 	name: string,
-	/**  Its hops' hosts, in order. */
+	/**  Its hops' hosts, in order, after its proxy's when it has one. */
 	hops: string[],
 };
 
-/**  A server the file gives. */
+/**  A server the source gives. */
 export type ImportServerItem = ImportServerItem_Serialize | ImportServerItem_Deserialize;
 
-/**  A server the file gives. */
+/**  A server the source gives. */
 export type ImportServerItem_Deserialize = {
 	/**  Its id: the file it is written to, under `servers/`. */
 	id: string,
-	/**  Its `Host` name in the file. */
+	/**  Its name in the source. */
 	alias: string,
-	/**  The file's line of its `Host`. */
-	line: number,
+	/**  The source's line it starts on, when the source has lines. */
+	line?: number | null,
 	host: string,
 	user?: string | null,
 	port?: number | null,
@@ -2180,14 +2201,14 @@ export type ImportServerItem_Deserialize = {
 	profile?: string | null,
 };
 
-/**  A server the file gives. */
+/**  A server the source gives. */
 export type ImportServerItem_Serialize = {
 	/**  Its id: the file it is written to, under `servers/`. */
 	id: string,
-	/**  Its `Host` name in the file. */
+	/**  Its name in the source. */
 	alias: string,
-	/**  The file's line of its `Host`. */
-	line: number,
+	/**  The source's line it starts on, when the source has lines. */
+	line: number | null,
 	host: string,
 	user: string | null,
 	port: number | null,
@@ -2195,8 +2216,22 @@ export type ImportServerItem_Serialize = {
 	profile: string | null,
 };
 
+/**  The program whose connections are imported. */
+export type ImportSourceItem = 
+/**  An OpenSSH client configuration, `~/.ssh/config` by default. */
+"openssh" | 
+/**
+ *  PuTTY's saved sessions: a registry export (`.reg`) of them, or their folder
+ *  (`~/.putty/sessions` by default, away from Windows).
+ */
+"putty" | 
+/**  WinSSHTerm's `connections.xml`. */
+"winsshterm";
+
 /**  What an import wrote. */
 export type ImportWrittenItem = {
+	/**  The folder they were written under, in `servers/` and `tunnels/`. */
+	folder: string,
 	written: string[],
 	/**  Already there: kept, never replaced. */
 	kept: string[],
@@ -3046,6 +3081,16 @@ export type ReasonItem_Deserialize =
 { kind: "schemeColors"; found: number } | 
 /**  The tools are not a list the file can hold. */
 { kind: "invalidTools"; problem: ToolsProblemItem } | 
+/**
+ *  The file is not what the import reads (a registry export, WinSSHTerm's connections
+ *  file): which, and why.
+ */
+{ kind: "notImportable"; file: string; problem: ImportProblemItem } | 
+/**
+ *  On Windows PuTTY keeps its sessions in the registry, which is imported only through an
+ *  export of it (`.reg`).
+ */
+{ kind: "puttyNeedsExport" } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */
@@ -3191,6 +3236,16 @@ export type ReasonItem_Serialize =
 { kind: "schemeColors"; found: number } | 
 /**  The tools are not a list the file can hold. */
 { kind: "invalidTools"; problem: ToolsProblemItem } | 
+/**
+ *  The file is not what the import reads (a registry export, WinSSHTerm's connections
+ *  file): which, and why.
+ */
+{ kind: "notImportable"; file: string; problem: ImportProblemItem } | 
+/**
+ *  On Windows PuTTY keeps its sessions in the registry, which is imported only through an
+ *  export of it (`.reg`).
+ */
+{ kind: "puttyNeedsExport" } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */
@@ -3325,6 +3380,9 @@ export type RefusedValueItem = {
 	field: ServerFieldItem,
 	reason: ValueRefusalItem,
 };
+
+/**  What is wrong with a line of a registry export. */
+export type RegistryLineItem = { kind: "notUtf16" } | { kind: "keyNotClosed"; text: string } | { kind: "notAValue" } | { kind: "stringNotEnded"; name: string } | { kind: "notADword"; name: string };
 
 export type RendererItem = "webgl" | "dom";
 
