@@ -2296,7 +2296,7 @@ impl Files {
                         return Err(FilesError::Failed {
                             path: remote.display(),
                             message: format!(
-                                "the server's scp ended after {sent} bytes, before the whole                                  file was sent"
+                                "the server's scp ended after {sent} bytes, before the whole file was sent"
                             ),
                         });
                     }

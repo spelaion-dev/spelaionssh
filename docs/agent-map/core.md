@@ -629,7 +629,12 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   container's `sha256sum` compared; the pod's other container does not see them; the reader is
   refused; ADR-022's hostile names as context, namespace, pod and container open nothing.
   An upload into `/proc` (the pod cannot create the file) fails in time with the reason, as a
-  container's does (SSH-228).
+  container's does (SSH-228). `WRITE` reads the rest of its input into `/dev/null` when the
+  file cannot be written (SSH-243): `kubectl exec -i` 1.31 (WebSocket) can wait for ever for
+  the exit status of a command that ended with its input unread, which made this upload hang
+  under CI's load (8 MiB from a file into `/proc` in a pod hung every time, killed at 90 s).
+  `in_container::tests` checks with this machine's `sh` that the script takes all its input
+  when it cannot write.
 - A container saved as a connection (SSH-96): `actor::live_ssh`, once the channel is open and
   before the shell starts, calls `containers::find_saved` when the connection has a
   `SavedContainer`: the engine's fixed `list_command` on its own channel (`exec_to_end`, 20 s at

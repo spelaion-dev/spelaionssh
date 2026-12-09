@@ -132,7 +132,13 @@ const READ: &str = "cat -- \"$1\"";
 /// `cat` ends, holding the output open: containerd (a pod's, SSH-105) stops passing the input
 /// to a command once its output is closed, and a `cat` the shell became, whose output is the
 /// file, would read an early end and leave the file cut short, with a status of 0.
-const WRITE: &str = "cat > \"$1\"; exit $?";
+///
+/// When the file cannot be written (the shell cannot create it, `cat` fails part way), the
+/// rest of the input is still read, into `/dev/null`, before the shell exits with the failure.
+/// `kubectl exec -i` (1.31, its WebSocket protocol) waits for ever when a command ends with
+/// its input unread: the API server never sends the exit status, and the upload would never
+/// end. Reading it all costs sending the rest of a file that fails; it never hangs.
+const WRITE: &str = "cat > \"$1\"; s=$?; [ $s -eq 0 ] || cat > /dev/null; exit $s";
 
 /// What the explorer does to a container's files that needs a program of its image, beyond
 /// listing them (which needs `stat`, without which the files do not open).
@@ -438,7 +444,7 @@ impl Files {
                 (Some(0), true) => Err(FilesError::Failed {
                     path: remote.display(),
                     message: format!(
-                        "the container's command ended after {sent} bytes, before the whole                          file was sent"
+                        "the container's command ended after {sent} bytes, before the whole file was sent"
                     ),
                 }),
                 (Some(_) | None, _) => Err(shell_failure(&partial, &String::from_utf8_lossy(&err))),
@@ -492,6 +498,39 @@ mod tests {
                 "{script:?} can stand between single quotes"
             );
         }
+    }
+
+    /// The upload's script reads its whole input even when it cannot write the file, so a
+    /// `kubectl exec` that waits for unread input still ends (see `WRITE`). Run with this
+    /// machine's `sh`, where there is one.
+    #[test]
+    fn the_upload_script_reads_all_its_input_even_when_it_cannot_write() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = match Command::new("sh")
+            .args(["-c", WRITE, "sh", "/no-such-folder-spelaion/file"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                eprintln!("SKIPPED: no sh on this machine ({error})");
+                return;
+            }
+        };
+        let mut input = child.stdin.take().unwrap();
+        let chunk = vec![7u8; 64 * 1024];
+        for _ in 0..128 {
+            input
+                .write_all(&chunk)
+                .expect("the script took all 8 MiB of its input");
+        }
+        drop(input);
+        let ended = child.wait_with_output().unwrap();
+        assert!(!ended.status.success(), "it said it wrote the file");
+        assert!(!ended.stderr.is_empty(), "the shell said why");
     }
 
     #[test]
