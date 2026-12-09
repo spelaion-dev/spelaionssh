@@ -146,8 +146,8 @@ in a server's menu, keep one there. Enter or a double click opens one, and its m
 server's own. A team folder's server with changes to review shows the review first.
 
 The same servers come first in the palette before anything is typed, and in the **Servers**
-menu of the window's menu bar (after the system's menus on macOS), which also has the whole
-tree. **Servers menu**, in the palette, opens it from the keyboard.
+menu at the left of the window's title bar, which also has the whole tree. **Servers menu**, in
+the palette, opens it from the keyboard.
 
 ## Quick connect
 

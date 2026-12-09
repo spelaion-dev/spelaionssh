@@ -2,7 +2,7 @@
 // name a server, what the Servers menu holds, and what opening one from it asks first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atHandOf, isEmpty, isPinned, menuText, NOTHING_AT_HAND, openingOf, serversMenu } from "../src/atHand.ts";
+import { atHandOf, isEmpty, isPinned, menuItemsOf, NOTHING_AT_HAND, openingOf, serversMenu } from "../src/atHand.ts";
 import { buildTree } from "../src/tree.ts";
 import { typeNameIn } from "./texts.mjs";
 
@@ -67,13 +67,13 @@ test("the Servers menu holds the pinned, the recent and then the whole tree, eac
       }
     });
   assert.deepEqual(shape(menu), [
-    "Team && DB",
+    "Team & DB",
     "---",
     "web-1",
     "---",
     { prod: ["db-1"] },
     "web-1",
-    { ops: ["Team && DB"] },
+    { ops: ["Team & DB"] },
   ]);
   // Opening an entry is opening that server.
   assert.equal(menu[0].connection, teamDb);
@@ -90,7 +90,20 @@ test("an empty group is left out, and a menu with nothing says so", () => {
   assert.deepEqual(emptyTeam, [{ kind: "folder", label: "ops", children: [{ kind: "empty", label: "No servers" }] }]);
 });
 
-test("a name's own ampersand is not taken for the letter a native menu underlines", () => {
-  assert.equal(menuText("R&D"), "R&&D");
-  assert.equal(menuText("plain"), "plain");
+test("the page's menu has a folder as a submenu and each line on the item after it", () => {
+  const tree = buildTree(listing(0), "en", typeNameIn("en"));
+  const atHand = atHandOf({ pinned: [teamDb.key], recent: [web.key] }, connections);
+  const opened = [];
+  const items = menuItemsOf(serversMenu(atHand, tree, "No servers"), (connection) => opened.push(connection));
+  const shape = (list) => list.map((item) => `${item.separatorBefore ? "--- " : ""}${item.label}${item.items ? ` [${shape(item.items).join(", ")}]` : ""}`);
+  assert.deepEqual(shape(items), ["Team & DB", "--- web-1", "--- prod [db-1]", "web-1", "ops [Team & DB]"]);
+  // Picking a server opens it; a submenu's server too.
+  items[0].onSelect();
+  items[4].items[0].onSelect();
+  assert.deepEqual(opened, [teamDb, teamDb]);
+  // A menu with nothing says so, and nothing can be picked.
+  assert.deepEqual(
+    menuItemsOf([{ kind: "empty", label: "No servers" }], () => undefined).map(({ label, disabled }) => ({ label, disabled })),
+    [{ label: "No servers", disabled: true }],
+  );
 });

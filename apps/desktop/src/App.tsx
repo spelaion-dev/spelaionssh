@@ -29,6 +29,7 @@ import {
   type WindowItem,
 } from "./bindings";
 import { ActivityBar } from "./components/ActivityBar";
+import { TitleBar } from "./components/TitleBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Dialog } from "./components/Dialog";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -111,7 +112,6 @@ import { CommandBar } from "./components/CommandBar";
 import { useAtHand } from "./components/AtHand";
 import { ReviewChanges } from "./components/ReviewChanges";
 import { openingOf, serversMenu } from "./atHand";
-import { useServersMenu } from "./serversMenu";
 import type { Team } from "./tree";
 import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
@@ -237,7 +237,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   useEffect(reloadSnippets, []);
   /** The command bar (SSH-44, WORK-5), under the workspace while it is open. */
   const [commandBarOpen, setCommandBarOpen] = useState(false);
-  /** A dialog of the connections' panel a command asked for; `n` makes each ask a new one. */
+  /** A dialog of the connections' panel a command asked for, until the panel takes it; `n` makes
+   *  each ask a new one. */
   const [sidebarRequest, setSidebarRequest] = useState<SidebarRequest | null>(null);
   const askSidebar = (kind: Exclude<SidebarRequest["kind"], "tool">) => {
     setPanel(CONNECTIONS);
@@ -563,7 +564,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const openAtHandRef = useRef(openAtHand);
   openAtHandRef.current = openAtHand;
   const menuNodes = useMemo(() => serversMenu(atHand, serversTree, t("atHand.menuEmpty")), [atHand, serversTree, t]);
-  const popUpServers = useServersMenu(menuNodes, t("atHand.menu"), (connection) => openAtHandRef.current(connection));
+  /** The title bar's Servers menu opens each time the palette's "Servers menu" raises this. */
+  const [serversRequest, setServersRequest] = useState(0);
   /** Opens a server's files on their own (SSH-53): a tab with no terminal, its explorer on a
    *  connection of its own; its values asked first, as a session's are. */
   const openFiles = (connection: Connection) => askValuesThen(connection, "files");
@@ -1175,7 +1177,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         setPaletteOpen(true);
         return;
       case "servers_menu":
-        popUpServers();
+        setServersRequest((n) => n + 1);
         return;
       case "toggle_side_panel":
         setPanel(toggled);
@@ -1386,6 +1388,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   }, [title]);
   return (
     <div className="app" data-side-panel={panel.kind} data-sidebar-side={settings?.sidebar ?? "left"}>
+      <TitleBar
+        servers={menuNodes}
+        serversRequest={serversRequest}
+        onOpenServer={(connection) => openAtHandRef.current(connection)}
+        onSearch={() => setPaletteOpen(true)}
+        onNewConnection={() => askSidebar("add")}
+        onImport={() => askSidebar("import")}
+        onQuickConnect={() => askSidebar("quick")}
+        onClose={() => closeWindowRef.current()}
+      />
       <ActivityBar
         panel={panel}
         settingsOpen={settingsOpen !== null}
@@ -1405,6 +1417,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onQuick={openQuick}
           reloadTo={treeReload}
           request={sidebarRequest}
+          onRequestTaken={() => setSidebarRequest(null)}
           connected={connected}
           openSessions={openSessions}
           onGroupFolder={groupFolder}

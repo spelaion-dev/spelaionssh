@@ -17,7 +17,7 @@
 // variable is asked, and the connection says it needs a keychain, naming its hop). And saving
 // where the person chooses (SSH-88): a personal connection moved into the team folder is one new
 // file there and needs no review; a team folder opened read-only is not offered as a place to
-// save. A pinned server (SSH-137) is at the top of the side panel and first in the palette,
+// save. The window draws its own title bar, with no menu bar (SSH-235). A pinned server (SSH-137) is at the top of the side panel and first in the palette,
 // which opens it with the keyboard alone, its team folder's change reviewed first. A server's
 // forward with `with_session` (SSH-174) listens once its session connects, and stops when the
 // tab closes. And agents (SSH-64, SSH-232): a server's capability, its containers' and a
@@ -1629,7 +1629,7 @@ async function oneTabStop(page) {
  *  as a person presses them, so the terminal has to let them through. */
 async function regionKeys(page) {
   const region = `(() => { const e = document.activeElement;
-    return e.closest('.activity-bar') ? 'activity bar' : e.closest('aside.sidebar') ? 'side panel'
+    return e.closest('.title-bar') ? 'title bar' : e.closest('.activity-bar') ? 'activity bar' : e.closest('aside.sidebar') ? 'side panel'
       : e.closest('.tab-strip') ? 'tab strip' : e.closest('.xterm') ? 'terminal' : e.closest('.files') ? 'files'
       : e.closest('.containers-panel') ? 'containers' : 'elsewhere: ' + e.tagName + '.' + e.className; })()`;
   const terminal = await page.mark("the session's terminal", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
@@ -1641,13 +1641,13 @@ async function regionKeys(page) {
     return driver.evaluate(region);
   };
   const forward = [];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     const now = await press(false);
     forward.push(now);
     if (now === "terminal") break;
   }
   if (forward.at(-1) !== "terminal") throw new Error(`Ctrl+F6 from the terminal did not come back to it: ${forward.join(" → ")}`);
-  for (const expected of ["activity bar", "side panel", "tab strip"]) {
+  for (const expected of ["title bar", "activity bar", "side panel", "tab strip"]) {
     if (!forward.includes(expected)) throw new Error(`Ctrl+F6 did not reach the ${expected}: ${forward.join(" → ")}`);
   }
   const same = await driver.evaluate(`document.activeElement === window.smokeTerminal`);
@@ -1688,6 +1688,50 @@ function reachedOne(page) {
      (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText.includes('no system keychain') && 'no-keychain') ||
      undefined`,
   );
+}
+
+/** SSH-235: the window draws its own title bar. It has no system decorations and no menu bar:
+ *  on Windows a menu bar is the window's own (GetMenu answers 0 without one); on Linux it would
+ *  sit above the page, inside the window, so the window's inside is as tall as the page. Its
+ *  buttons are there, and on Windows maximise and restore work (under Linux's xvfb there is no
+ *  window manager to maximise a window). The search opens the palette. macOS is not run here. */
+async function titleBar(page) {
+  const LABEL = `window.__TAURI_INTERNALS__.metadata.currentWindow.label`;
+  const decorated = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:window|is_decorated', { label: ${LABEL} })`);
+  if (decorated !== false) throw new Error(`the window has the system's decorations: ${decorated}`);
+  if (windows) {
+    const app = realpathSync(config.app).replaceAll("'", "''");
+    const script = `Add-Type -Namespace Smoke -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetMenu(System.IntPtr hWnd);';
+      $p = Get-Process | Where-Object { $_.Path -ieq '${app}' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1;
+      if ($p) { [Smoke.User]::GetMenu($p.MainWindowHandle).ToInt64() } else { 'no window' }`;
+    const menu = execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8", timeout: 60_000 }).trim();
+    if (menu !== "0") throw new Error(`the window has a menu bar (GetMenu answered ${menu})`);
+  } else {
+    const sizes = await driver.evaluate(
+      `window.__TAURI_INTERNALS__.invoke('plugin:window|inner_size', { label: ${LABEL} })
+        .then((inside) => ({ inside: inside.height, page: Math.round(window.innerHeight * window.devicePixelRatio) }))`,
+    );
+    if (Math.abs(sizes.inside - sizes.page) > 2) throw new Error(`the window is ${sizes.inside} pixels tall inside but its page ${sizes.page}: a menu bar above it?`);
+  }
+  log("the window has no system decorations and no menu bar");
+  const BAR = `document.querySelector('.title-bar')`;
+  const named = (label) => `[...${BAR}.querySelectorAll('button')].some((b) => b.getAttribute('aria-label') === ${JSON.stringify(label)})`;
+  await page.waitFor("the title bar with its buttons", `${BAR} && ${named("Minimize")} && ${named("Maximize")} && ${named("Close window")} && ${named("New connection…")}`);
+  await page.shot("01b-title-bar");
+  if (windows) {
+    const MAXIMIZED = `window.__TAURI_INTERNALS__.invoke('plugin:window|is_maximized', { label: ${LABEL} })`;
+    await page.clickButton("Maximize", { label: true });
+    await page.waitFor("the window maximised, its button saying Restore", `${MAXIMIZED}.then((m) => m && ${named("Restore")})`);
+    await page.clickButton("Restore", { label: true });
+    await page.waitFor("the window restored", `${MAXIMIZED}.then((m) => !m && ${named("Maximize")})`);
+    log("the title bar's button maximised the window and restored it");
+  }
+  const search = await page.mark("the title bar's search", `${BAR}.querySelector('.title-bar-search')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(search)}).click()`);
+  await page.waitForDialog("Show all commands");
+  await driver.evaluate(`document.querySelector('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+  await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
+  log("the title bar's search opened the palette");
 }
 
 /** What every run does first, whichever steps it runs. */
@@ -1795,6 +1839,12 @@ function steps() {
         await page.accessible("the connection editor");
         await page.clickButton("Add connection");
         await page.waitFor("the new connection in the tree", `document.querySelectorAll('[role=treeitem]').length === 3`);
+      },
+    },
+    {
+      name: "the window's own title bar: no menu bar, its buttons, and the search (SSH-235)",
+      run: async (page) => {
+        await titleBar(page);
       },
     },
     {
@@ -2200,6 +2250,11 @@ function steps() {
         // The dialog reads the review after it opens: wait for its item.
         const reviewed = await page.waitForDialog("legacy_algorithms");
         if (!reviewed.startsWith("Changes in smoke-team")) throw new Error(`the review is not the team folder's: ${reviewed}`);
+        // The window reads the tree again, the folder trusted, when the core says its files changed:
+        // the Servers menu below opens the server once it has (SSH-235).
+        await driver.evaluate(`(() => { const tauri = window.__TAURI_INTERNALS__; window.__smokeTreeChanged = false;
+          const handler = tauri.transformCallback(() => { window.__smokeTreeChanged = true; });
+          return tauri.invoke('plugin:event|listen', { event: 'connections-changed', target: { kind: 'Any' }, handler }).then(() => true); })()`);
         await page.clickButton("Accept all (1)");
         await page.waitForDialog("Nothing changed since you trusted this folder.");
         await page.clickButton("Close");
@@ -2207,6 +2262,21 @@ function steps() {
         await page.waitForDialog("Password");
         await page.answerSecret(config.password, "Log in");
         await page.waitForStatus("Connected");
+        await page.closeTab("Team web", { asks: true });
+        // The title bar's Servers menu has it first too (SSH-235), and opens it the same way, once
+        // the window has read the accepted folder: one more read of the tree after the core's
+        // event, and a frame, put the window's own read before it.
+        await page.waitFor("the tree read again after the accept", `window.__smokeTreeChanged`);
+        await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('list_connections').then(() => new Promise((drawn) => requestAnimationFrame(() => drawn(true))))`);
+        await page.clickButton("Servers");
+        const atTop = await page.waitFor("the Servers menu", `document.querySelector('.title-bar .menu [role=menuitem]')?.textContent.trim()`);
+        if (atTop !== "Team web") throw new Error(`the Servers menu does not start with the pinned server: ${atTop}`);
+        await page.shot("11d-servers-menu");
+        await driver.evaluate(`document.querySelector('.title-bar .menu [role=menuitem]').click()`);
+        await page.waitForDialog("Password");
+        await page.answerSecret(config.password, "Log in");
+        await page.waitForStatus("Connected");
+        log("the title bar's Servers menu opened the pinned server");
         await page.closeTab("Team web", { asks: true });
       },
     },

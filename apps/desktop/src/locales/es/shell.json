@@ -1821,6 +1821,14 @@
     "noValue": "{{session}} no tiene {{variable}}: el fragmento no va a ninguna sesión.",
     "gone": "Una de las sesiones elegidas ya no está."
   },
+  "titleBar": {
+    "label": "Barra de título",
+    "search": "Buscar",
+    "minimize": "Minimizar",
+    "maximize": "Maximizar",
+    "restore": "Restaurar",
+    "close": "Cerrar la ventana"
+  },
   "atHand": {
     "list": "Servidores fijados y recientes",
     "pinned": "Fijados",

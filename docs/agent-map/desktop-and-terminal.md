@@ -277,15 +277,31 @@ The servers at hand (SSH-137, CONN-9): `src-tauri/src/at_hand.rs` carries the co
 the person opened (`open_session`), a move and a deletion. In the page, `useAtHand`
 (`components/AtHand.tsx`) reads the listing and the list again on `ConnectionsChanged` and
 `AtHandChanged`; `src/atHand.ts` (`scripts/atHand.test.mjs`) leaves out a key that names no
-server that loads, lays out the Servers menu and says what opening one asks first. The side
-panel shows them above the tree (`AtHandList`, hidden while the filter has words), the palette
-before anything is typed, and `src/serversMenu.ts` puts a native "Servers" menu in the window's
-menu bar (Windows, Linux) or after the system's menus (macOS, set by the window in front); the
-"Servers menu" command pops it up from the keyboard. All three open through App's `openAtHand`:
+server that loads, lays out the Servers menu (`serversMenu`, and `menuItemsOf` for the page's
+`Menu`) and says what opening one asks first. The side panel shows them above the tree
+(`AtHandList`, hidden while the filter has words), the palette before anything is typed, and the
+title bar's Servers menu; the "Servers menu" command opens it from the keyboard. All three open
+through App's `openAtHand`:
 a team folder's server with changes to review shows `ReviewChanges` first and opens once
 something was accepted; any other opens as from the tree. Not built: the taskbar's jump list and
 the dock's menu, which need `unsafe` code or a dependency nobody has reviewed (SSH-205 decides
 how), and with them the setting that keeps recent servers out of those places.
+
+The window's own title bar (SSH-235, `components/TitleBar.tsx`): `build_window`
+(`src-tauri/src/windows.rs`) builds every window with no system decorations on Windows and
+Linux, and on macOS with the overlay title bar style and its title hidden, so the traffic lights
+stay native over the bar's left end. There is no native menu anywhere. The bar is the first row
+of `.app`'s grid; it holds Servers (a page `Menu`: `Menu` has separators and submenus for it),
+the search (opens the palette) and New connection with its arrow (`askSidebar`, as the palette's
+commands), then minimise, maximise or restore (read from `isMaximized` on every resize) and close
+(App's `closeWindow`, which asks first as the system's close does, then `close_window`). Its
+empty parts carry `data-tauri-drag-region`: Tauri moves the window from them and maximises on a
+double click. The capability grants only `core:window:allow-minimize`,
+`allow-toggle-maximize` and `allow-start-dragging` over `core:default`. It is a toolbar with one
+tab stop and the first region of `regions.ts`. The smoke test checks no decorations and no menu
+bar (Windows: `GetMenu`; Linux: the window's inside as tall as the page), maximise and restore
+(Windows only: xvfb has no window manager), the search and the Servers menu. Windows 11's snap
+layouts flyout on the maximise button is not there (SSH-237).
 
 Input groups chosen in the window (SSH-43, WORK-4, ADR-009): the core holds the groups and
 repeats what is typed; the page never fans out keys. `join_group(session, group, agreed)` and

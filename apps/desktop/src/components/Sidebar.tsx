@@ -111,6 +111,7 @@ export function Sidebar({
   onQuick,
   reloadTo,
   request,
+  onRequestTaken,
   connected,
   openSessions,
   onGroupFolder,
@@ -133,6 +134,9 @@ export function Sidebar({
   /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
    *  quick connect field. */
   request?: SidebarRequest | null;
+  /** The panel took `request`: the app forgets it, so the panel mounting again (another panel
+   *  shown, then this one) does not run it a second time. */
+  onRequestTaken: () => void;
   /** The connections with a connected session (`keyText` of each), as the core says them: each
    *  shows a dot on its icon (SSH-196). */
   connected: ReadonlySet<string>;
@@ -174,6 +178,7 @@ export function Sidebar({
   // A command of the palette opens one of this panel's dialogs, or the quick connect field.
   useEffect(() => {
     if (!request) return;
+    onRequestTaken();
     switch (request.kind) {
       case "add":
         setDialog({ kind: "add" });
