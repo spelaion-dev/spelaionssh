@@ -607,7 +607,7 @@ impl Config {
         }
     }
 
-    fn cluster_entry(&self, key: &ClusterKey) -> Option<&ClusterEntry> {
+    pub(crate) fn cluster_entry(&self, key: &ClusterKey) -> Option<&ClusterEntry> {
         let entries = self.cluster_entries();
         entries
             .binary_search_by(|entry| entry.key.cmp(key))

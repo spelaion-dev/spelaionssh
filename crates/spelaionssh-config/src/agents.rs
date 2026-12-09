@@ -1,8 +1,14 @@
-//! Agent access (ADR-011, ADR-017, MCP-2): the person's own `ssh/agents.toml`, the only place
-//! it is written. A server's file has no field for it, so a team folder has nowhere to turn it
-//! on; an `agents.toml` inside a repository is never read here (`spelaionssh check` refuses
-//! it). Everything is off for a server that is not in the person's file, and for every server
-//! while that file does not load.
+//! Agent access (ADR-011, ADR-015, ADR-017, MCP-2, CONT-12): the person's own
+//! `ssh/agents.toml`, the only place it is written. A server's file and a cluster's file have
+//! no field for it, so a team folder has nowhere to turn it on; an `agents.toml` inside a
+//! repository is never read here (`spelaionssh check` refuses it). Everything is off for a
+//! server, a server's containers or a cluster that is not in the person's file, and for every
+//! one while that file does not load.
+//!
+//! Each entry names one thing, turned on alone ([`AgentTarget`]): a server itself
+//! (`server = "web"`), the containers of a server's Docker or Podman (`server = "web"` with
+//! `containers = true`), or the pods of a cluster entry (`cluster = "shop"`). Access to a
+//! server never reaches its containers, nor theirs the server.
 
 use std::io;
 use std::path::Path;
@@ -11,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
-use crate::{AgentAccess, ConnectionId, ConnectionKey, FolderRoot};
+use crate::{AgentAccess, ClusterKey, ConnectionId, ConnectionKey, FolderRoot};
 
 /// The file of agent access, under the personal folder.
 pub const AGENTS_FILE: &str = "ssh/agents.toml";
@@ -24,15 +30,22 @@ struct AgentsFile {
     access: Vec<AccessEntry>,
 }
 
-/// One server and what agents may do on it.
+/// One server, one server's containers or one cluster, and what agents may do there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AccessEntry {
-    /// Its team folder's root; none for a personal server.
+    /// Its team folder's root; none for a personal server or cluster.
     #[serde(default)]
     folder: Option<String>,
-    /// Its id.
-    server: String,
+    /// A server's id. Exactly one of `server` and `cluster`.
+    #[serde(default)]
+    server: Option<String>,
+    /// The entry is about the server's containers, not the server itself.
+    #[serde(default)]
+    containers: bool,
+    /// A cluster entry's id (its path under `clusters/`): the entry is about its pods.
+    #[serde(default)]
+    cluster: Option<String>,
     #[serde(default)]
     run_commands: bool,
     #[serde(default)]
@@ -41,27 +54,38 @@ struct AccessEntry {
     write_files: bool,
 }
 
+/// What one entry of agent access is about, each turned on alone (CONT-12).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AgentTarget {
+    /// A server itself: commands on it, its files.
+    Server(ConnectionKey),
+    /// The containers of a server's Docker or Podman: commands and files in them.
+    Containers(ConnectionKey),
+    /// The pods of a cluster entry: commands and files in them.
+    Cluster(ClusterKey),
+}
+
 /// `ssh/agents.toml` as loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AgentsState {
     /// Read, or no file (no access anywhere).
-    Loaded(Vec<(ConnectionKey, AgentAccess)>),
+    Loaded(Vec<(AgentTarget, AgentAccess)>),
     /// It does not load: no agent gets anything until it does.
     Broken(FileProblem),
 }
 
 impl AgentsState {
-    /// What agents may do on `key`: off unless the person's file turns it on.
-    pub(crate) fn access(&self, key: &ConnectionKey) -> AgentAccess {
+    /// What agents may do on `target`: off unless the person's file turns it on.
+    pub(crate) fn access(&self, target: &AgentTarget) -> AgentAccess {
         match self {
-            AgentsState::Loaded(entries) => entries.iter().filter(|(entry, _)| entry == key).fold(
-                AgentAccess::default(),
-                |all, (_, access)| AgentAccess {
+            AgentsState::Loaded(entries) => entries
+                .iter()
+                .filter(|(entry, _)| entry == target)
+                .fold(AgentAccess::default(), |all, (_, access)| AgentAccess {
                     run_commands: all.run_commands || access.run_commands,
                     read_files: all.read_files || access.read_files,
                     write_files: all.write_files || access.write_files,
-                },
-            ),
+                }),
             AgentsState::Broken(_) => AgentAccess::default(),
         }
     }
@@ -86,24 +110,53 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
         Err(error) => return AgentsState::Broken(FileProblem::from_toml(&file, &text, &error)),
     };
     debug_assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-    AgentsState::Loaded(
-        parsed
-            .access
-            .into_iter()
-            .map(|entry| {
-                let key = ConnectionKey {
-                    folder: entry.folder.as_deref().map(folder_root),
-                    id: ConnectionId::new(entry.server.trim()),
-                };
-                let access = AgentAccess {
-                    run_commands: entry.run_commands,
-                    read_files: entry.read_files,
-                    write_files: entry.write_files,
-                };
-                (key, access)
+    let mut entries = Vec::with_capacity(parsed.access.len());
+    for (number, entry) in parsed.access.into_iter().enumerate() {
+        let target = match target_of(&entry) {
+            Ok(target) => target,
+            Err(why) => {
+                return AgentsState::Broken(FileProblem::new(
+                    &file,
+                    ProblemKind::Invalid,
+                    format!("access entry {} {why}", number + 1),
+                ));
+            }
+        };
+        let access = AgentAccess {
+            run_commands: entry.run_commands,
+            read_files: entry.read_files,
+            write_files: entry.write_files,
+        };
+        entries.push((target, access));
+    }
+    AgentsState::Loaded(entries)
+}
+
+/// What an entry is about, or why it names nothing it may: exactly one of `server` and
+/// `cluster`, and `containers` only beside a server. A file that breaks this does not load, so
+/// no agent gets anything from it.
+fn target_of(entry: &AccessEntry) -> Result<AgentTarget, &'static str> {
+    let folder = entry.folder.as_deref().map(folder_root);
+    match (&entry.server, &entry.cluster) {
+        (Some(server), None) => {
+            let key = ConnectionKey {
+                folder,
+                id: ConnectionId::new(server.trim()),
+            };
+            Ok(if entry.containers {
+                AgentTarget::Containers(key)
+            } else {
+                AgentTarget::Server(key)
             })
-            .collect(),
-    )
+        }
+        (None, Some(cluster)) if !entry.containers => Ok(AgentTarget::Cluster(ClusterKey {
+            folder,
+            id: cluster.trim().to_owned(),
+        })),
+        (None, Some(_)) => Err("has `containers` beside `cluster`: it goes beside `server` only"),
+        (Some(_), Some(_)) => Err("names both a `server` and a `cluster`: name one"),
+        (None, None) => Err("names neither a `server` nor a `cluster`"),
+    }
 }
 
 /// A folder as the person wrote it, made the canonical root the app names it by when it can
@@ -127,14 +180,24 @@ pub enum AgentsWriteError {
     },
 }
 
-/// Sets what agents may do on `key` in the person's `ssh/agents.toml`, created if missing: its
-/// entries for `key` are replaced by one with `access`, or removed when it turns nothing on.
-/// Every other entry, and every comment, is kept as written. A file that does not load is
-/// refused, never overwritten. This writes and decides nothing else: whether a guarded server
-/// may be turned on here is the core's to ask (MCP-8).
+/// Sets what agents may do on the server `key` itself: [`set_agent_target_access`] for
+/// [`AgentTarget::Server`].
 pub fn set_agent_access(
     personal: &Path,
     key: &ConnectionKey,
+    access: AgentAccess,
+) -> Result<(), AgentsWriteError> {
+    set_agent_target_access(personal, &AgentTarget::Server(key.clone()), access)
+}
+
+/// Sets what agents may do on `target` in the person's `ssh/agents.toml`, created if missing:
+/// its entries for `target` are replaced by one with `access`, or removed when it turns nothing
+/// on. Every other entry, and every comment, is kept as written. A file that does not load is
+/// refused, never overwritten. This writes and decides nothing else: whether a guarded server
+/// or cluster may be turned on here is the core's to ask (MCP-8).
+pub fn set_agent_target_access(
+    personal: &Path,
+    target: &AgentTarget,
     access: AgentAccess,
 ) -> Result<(), AgentsWriteError> {
     let file = personal.join(AGENTS_FILE);
@@ -162,10 +225,23 @@ pub fn set_agent_access(
         document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
     }
     let same = |table: &toml_edit::Table| {
-        let server = table.get("server").and_then(|item| item.as_str());
-        let folder = table.get("folder").and_then(|item| item.as_str());
-        server.is_some_and(|server| ConnectionId::new(server.trim()) == key.id)
-            && folder.map(folder_root) == key.folder
+        let text = |name: &str| {
+            table
+                .get(name)
+                .and_then(|item| item.as_str())
+                .map(str::to_owned)
+        };
+        let entry = AccessEntry {
+            folder: text("folder"),
+            server: text("server"),
+            containers: table
+                .get("containers")
+                .and_then(|item| item.as_bool())
+                .unwrap_or(false),
+            cluster: text("cluster"),
+            ..AccessEntry::default()
+        };
+        target_of(&entry).is_ok_and(|entry| &entry == target)
     };
     if let Some(entries) = document
         .get_mut("access")
@@ -175,10 +251,21 @@ pub fn set_agent_access(
     }
     if access.any() {
         let mut table = toml_edit::Table::new();
-        if let Some(folder) = &key.folder {
+        let folder = match target {
+            AgentTarget::Server(key) | AgentTarget::Containers(key) => key.folder.as_ref(),
+            AgentTarget::Cluster(key) => key.folder.as_ref(),
+        };
+        if let Some(folder) = folder {
             table["folder"] = toml_edit::value(folder.as_path().display().to_string());
         }
-        table["server"] = toml_edit::value(key.id.to_string());
+        match target {
+            AgentTarget::Server(key) => table["server"] = toml_edit::value(key.id.to_string()),
+            AgentTarget::Containers(key) => {
+                table["server"] = toml_edit::value(key.id.to_string());
+                table["containers"] = toml_edit::value(true);
+            }
+            AgentTarget::Cluster(key) => table["cluster"] = toml_edit::value(key.id.clone()),
+        }
         for (name, on) in [
             ("run_commands", access.run_commands),
             ("read_files", access.read_files),

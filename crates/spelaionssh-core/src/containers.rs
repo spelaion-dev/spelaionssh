@@ -39,7 +39,7 @@ impl ContainerEngine {
 
     /// The listing command: every container, running or not, one JSON value for Docker per
     /// line, one JSON array for Podman.
-    fn list_command(self) -> &'static str {
+    pub(crate) fn list_command(self) -> &'static str {
         match self {
             ContainerEngine::Docker => "docker ps --all --no-trunc --format '{{json .}}'",
             ContainerEngine::Podman => "podman ps --all --format json",
@@ -786,7 +786,10 @@ struct PodmanEntry {
 }
 
 /// The containers in an engine's listing, sorted by name.
-fn parse_list(engine: ContainerEngine, output: &[u8]) -> Result<Vec<Container>, ContainerError> {
+pub(crate) fn parse_list(
+    engine: ContainerEngine,
+    output: &[u8],
+) -> Result<Vec<Container>, ContainerError> {
     let text = String::from_utf8_lossy(output);
     let unreadable = |error: serde_json::Error| ContainerError::Failed {
         engine,

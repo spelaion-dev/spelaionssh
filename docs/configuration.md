@@ -421,8 +421,13 @@ the session's tab says so.
 
 ### `ssh/agents.toml`
 
-The only place agent access is written: never in a server's file, so a team folder cannot
-turn it on. Everything is off for a server that is not here.
+The only place agent access is written: never in a server's or a cluster's file, so a team
+folder cannot turn it on. Everything is off for a server that is not here. Each entry names one
+thing: a server itself (`server`), the containers of a server's Docker or Podman (`server` with
+`containers = true`, CONT-12), or the pods of a cluster entry (`cluster`, its id under
+`clusters/`). Each is turned on alone: a server's access never reaches its containers, nor
+theirs the server. An entry that names both a server and a cluster, or neither, or puts
+`containers` beside a cluster, makes the whole file not load, and then no agent gets anything.
 
 ```toml
 schema_version = 1
@@ -437,6 +442,16 @@ server = "lab/sandbox"          # no folder: a personal server
 run_commands = true
 read_files = true
 write_files = true
+
+[[access]]
+server = "lab/sandbox"
+containers = true               # its containers, apart from the server itself
+run_commands = true
+
+[[access]]
+folder = "/home/ana/work/infra"
+cluster = "shop"                # the pods clusters/shop.toml means
+read_files = true
 ```
 
 ### `ssh/team-folders.toml`

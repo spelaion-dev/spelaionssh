@@ -23,6 +23,7 @@
 
 mod actor;
 pub mod agents;
+mod agents_inside;
 mod answers;
 pub mod at_hand;
 mod before_connect;

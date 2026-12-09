@@ -41,6 +41,25 @@ on:
 | List a folder | each entry's name, kind, size and time |
 | Read a file | a whole file, up to a size limit |
 | Write a file | a whole file, up to a size limit, written under a temporary name and renamed over the file once complete |
+| List containers, run a command, read or write a file in a container | the same, in a container of a server's Docker or Podman, when you turned it on for that server's containers |
+| List clusters and pods, run a command, read or write a file in a pod | the same, in one of the pods a cluster entry means, when you turned it on for that cluster |
+
+A server's containers and a cluster's pods are turned on apart from the server itself, for
+now in your own `ssh/agents.toml` (the agents page does not show them yet):
+
+```toml
+[[access]]
+server = "web-1"
+containers = true      # web-1's containers, not web-1 itself
+run_commands = true
+
+[[access]]
+cluster = "shop"       # the pods clusters/shop.toml means, and no others
+read_files = true
+```
+
+A production cluster or server asks twice before agents get its containers or pods. Inside a
+container or a pod, commands run in its own `sh`, so an image without one cannot be used.
 
 It works with the app closed and never asks anything. A connection that needs you (a host key
 it does not know, a password that is not kept, a team folder change to review, a tool that runs

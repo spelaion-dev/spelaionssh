@@ -962,8 +962,27 @@ app records a session the person opened (`open_session`), and a server's move an
 - `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63) do the same for
   files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
   or `Binary`, never guessed further.
+- **Containers and pods for agents** (SSH-106, CONT-12, `agents_inside.rs`):
+  `Core::agent_containers`, `agent_run_in_container`, `agent_read_container_file` and
+  `agent_write_container_file` take a host's `ConnectionKey`; `agent_pods`, `agent_run_in_pod`,
+  `agent_read_pod_file` and `agent_write_pod_file` take a `ClusterKey` and the person's
+  `KubernetesSettings`. Each is gated by `ssh/agents.toml`'s `AgentTarget::Containers` or
+  `AgentTarget::Cluster` (never the server's own access), resolves the host (or the cluster
+  entry and its server) through the configuration's gate, refuses a host with a tool before
+  connecting, and audits through `Core::agent_audited` with `AuditEntry::inside` (the container
+  or pod) and, for a cluster, `AuditEntry::cluster` instead of `connection`. A pod call first
+  checks that the pod is one of those the entry means now. Inside, everything runs the
+  container's `sh`: a command is written to its input (the host's line is ADR-022's fixed
+  program, options and bare names: `docker exec -i <name> sh`, `kubectl exec -i --context=…
+  --namespace=… <pod> [--container=…] -- sh`); a file is read or written by a fixed script with
+  its path quoted after the probe of the host's shell; the person's own `kubectl` gets the same
+  words as a list of arguments. A failure is audited in the core's words only
+  (`agents::Failure`): what an engine, `kubectl` or the container printed goes to the agent,
+  never to the audit.
 - **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
-  access, GuardedConfirmation)` refuses to turn a capability on for a guarded server unless
+  access, GuardedConfirmation)`, and `Core::set_agent_target_access(AgentTarget, …)` for a
+  server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded
+  server or cluster unless
   the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
   turning one off never asks. The app's page asks the two questions and says so; it decides
   nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;

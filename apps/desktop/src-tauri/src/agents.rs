@@ -58,6 +58,8 @@ pub struct AgentServerItem {
     pub folder: Option<String>,
     pub id: String,
     pub access: AgentAccessItem,
+    /// What agents may do in its containers (CONT-12), turned on in `ssh/agents.toml`.
+    pub containers: AgentAccessItem,
     /// Turning a capability on is asked twice (MCP-8).
     pub guarded: bool,
     /// Its environment type's name, when it resolves to one.
@@ -73,6 +75,7 @@ impl From<AgentServer> for AgentServerItem {
                 .map(|folder| folder.as_path().display().to_string()),
             id: server.key.id.to_string(),
             access: server.access.into(),
+            containers: server.containers.into(),
             guarded: server.guarded,
             environment: server.environment.map(Into::into),
         }
@@ -95,6 +98,8 @@ pub enum AuditToolItem {
     ListDirectory,
     ReadFile,
     WriteFile,
+    ListContainers,
+    ListPods,
 }
 
 impl From<AuditAction> for AuditToolItem {
@@ -105,6 +110,8 @@ impl From<AuditAction> for AuditToolItem {
             AuditAction::ListDirectory => Self::ListDirectory,
             AuditAction::ReadFile => Self::ReadFile,
             AuditAction::WriteFile => Self::WriteFile,
+            AuditAction::ListContainers => Self::ListContainers,
+            AuditAction::ListPods => Self::ListPods,
         }
     }
 }
@@ -117,6 +124,8 @@ impl From<AuditToolItem> for AuditAction {
             AuditToolItem::ListDirectory => Self::ListDirectory,
             AuditToolItem::ReadFile => Self::ReadFile,
             AuditToolItem::WriteFile => Self::WriteFile,
+            AuditToolItem::ListContainers => Self::ListContainers,
+            AuditToolItem::ListPods => Self::ListPods,
         }
     }
 }
@@ -167,6 +176,10 @@ pub struct AuditEntryItem {
     pub at_ms: f64,
     pub client: String,
     pub connection: Option<AuditConnectionItem>,
+    /// The cluster entry it was about (its id under `clusters/`), for a call in a pod.
+    pub cluster: Option<AuditConnectionItem>,
+    /// The container or pod it ran in, in the core's words.
+    pub inside: Option<String>,
     pub tool: AuditToolItem,
     /// The command or path, as the agent sent it.
     pub request: String,
@@ -190,6 +203,11 @@ impl From<AuditRecord> for AuditEntryItem {
                 folder: connection.folder.map(|folder| folder.display().to_string()),
                 id: connection.id,
             }),
+            cluster: entry.cluster.map(|cluster| AuditConnectionItem {
+                folder: cluster.folder.map(|folder| folder.display().to_string()),
+                id: cluster.id,
+            }),
+            inside: entry.inside,
             tool: entry.action.into(),
             request: entry.request,
             outcome: entry.outcome.into(),
@@ -264,6 +282,7 @@ pub async fn set_agent_access(
     sessions.reloaded_core()?;
     result.map_err(|error| match error {
         AgentAccessError::UnknownServer(_)
+        | AgentAccessError::UnknownCluster(_)
         | AgentAccessError::NeedsSecondConfirmation { .. }
         | AgentAccessError::Write(_) => CommandError::NotSaved {
             detail: error.to_string(),
@@ -282,6 +301,7 @@ pub async fn agent_audit(
             folder: connection.folder.map(PathBuf::from),
             id: connection.id,
         }),
+        cluster: None,
         action: filter.tool.map(Into::into),
         outcome: filter.outcome.map(Into::into),
         limit: usize::try_from(filter.limit).unwrap_or(usize::MAX),

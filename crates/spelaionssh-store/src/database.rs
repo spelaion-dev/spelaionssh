@@ -262,11 +262,19 @@ impl Database {
             ),
             None => (None, None),
         };
+        let (cluster_folder, cluster_id) = match &entry.cluster {
+            Some(cluster) => (
+                Some(folder_text(cluster)?.to_owned()),
+                Some(cluster.id.clone()),
+            ),
+            None => (None, None),
+        };
         let at = to_millis(entry.at);
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
+                     message, cluster_folder, cluster_id, inside)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     at,
                     entry.client,
@@ -275,7 +283,10 @@ impl Database {
                     entry.action.as_text(),
                     entry.request,
                     entry.outcome.as_text(),
-                    entry.message
+                    entry.message,
+                    cluster_folder,
+                    cluster_id,
+                    entry.inside
                 ],
             )?;
             Ok(u64::try_from(tx.last_insert_rowid()).unwrap_or(0))
@@ -292,52 +303,81 @@ impl Database {
             ),
             None => (None, None),
         };
+        let (cluster_folder, cluster_id) = match &query.cluster {
+            Some(cluster) => (
+                Some(folder_text(cluster)?.to_owned()),
+                Some(cluster.id.clone()),
+            ),
+            None => (None, None),
+        };
         let action = query.action.map(AuditAction::as_text);
         let outcome = query.outcome.map(AuditOutcome::as_text);
         let rows = self
             .conn
             .prepare(
-                "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message
+                "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message,
+                     cluster_folder, cluster_id, inside
                  FROM audit_entry
                  WHERE (?1 IS NULL OR (folder = ?1 AND id = ?2))
                    AND (?3 IS NULL OR action = ?3)
                    AND (?4 IS NULL OR outcome = ?4)
+                   AND (?6 IS NULL OR (cluster_folder = ?6 AND cluster_id = ?7))
                  ORDER BY sequence DESC LIMIT ?5",
             )
             .and_then(|mut statement| {
                 statement
-                    .query_map(params![folder, id, action, outcome, limit], |row| {
-                        let folder: Option<String> = row.get(3)?;
-                        let id: Option<String> = row.get(4)?;
-                        let action: String = row.get(5)?;
-                        let outcome: String = row.get(7)?;
-                        let unknown = |column: usize, text: String| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                column,
-                                rusqlite::types::Type::Text,
-                                format!("unknown value `{text}`").into(),
-                            )
-                        };
-                        Ok(AuditRecord {
-                            sequence: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
-                            entry: AuditEntry {
-                                at: from_millis(row.get(1)?),
-                                client: row.get(2)?,
-                                connection: id.map(|id| ConnectionRef {
-                                    folder: folder
-                                        .filter(|folder| !folder.is_empty())
-                                        .map(PathBuf::from),
-                                    id,
-                                }),
-                                action: AuditAction::from_text(&action)
-                                    .ok_or_else(|| unknown(5, action.clone()))?,
-                                request: row.get(6)?,
-                                outcome: AuditOutcome::from_text(&outcome)
-                                    .ok_or_else(|| unknown(7, outcome.clone()))?,
-                                message: row.get(8)?,
-                            },
-                        })
-                    })?
+                    .query_map(
+                        params![
+                            folder,
+                            id,
+                            action,
+                            outcome,
+                            limit,
+                            cluster_folder,
+                            cluster_id
+                        ],
+                        |row| {
+                            let folder: Option<String> = row.get(3)?;
+                            let id: Option<String> = row.get(4)?;
+                            let cluster_folder: Option<String> = row.get(9)?;
+                            let cluster_id: Option<String> = row.get(10)?;
+                            let action: String = row.get(5)?;
+                            let outcome: String = row.get(7)?;
+                            let unknown = |column: usize, text: String| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    column,
+                                    rusqlite::types::Type::Text,
+                                    format!("unknown value `{text}`").into(),
+                                )
+                            };
+                            Ok(AuditRecord {
+                                sequence: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+                                entry: AuditEntry {
+                                    at: from_millis(row.get(1)?),
+                                    client: row.get(2)?,
+                                    connection: id.map(|id| ConnectionRef {
+                                        folder: folder
+                                            .filter(|folder| !folder.is_empty())
+                                            .map(PathBuf::from),
+                                        id,
+                                    }),
+                                    action: AuditAction::from_text(&action)
+                                        .ok_or_else(|| unknown(5, action.clone()))?,
+                                    request: row.get(6)?,
+                                    outcome: AuditOutcome::from_text(&outcome)
+                                        .ok_or_else(|| unknown(7, outcome.clone()))?,
+                                    message: row.get(8)?,
+                                    cluster: cluster_id.map(|id| ConnectionRef {
+                                        folder: cluster_folder
+                                            .filter(|folder| !folder.is_empty())
+                                            .map(PathBuf::from),
+                                        id,
+                                    }),
+                                    inside: row.get(11)?,
+                                },
+                            })
+                        },
+                    )?
                     .collect::<rusqlite::Result<Vec<_>>>()
             });
         rows.map_err(|source| self.database_error(source))

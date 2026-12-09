@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::agents::{AgentsState, load_agents};
+use crate::agents::{AgentTarget, AgentsState, load_agents};
 use crate::atomic;
 use crate::clusters::{
     CLUSTERS_DIR, ClusterEntry, ClusterKey, ClusterState, cluster_label, find_clusters,
@@ -28,8 +28,8 @@ use crate::trust::{
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
-    AgentAccess, AgentServer, AuthMethod, ConnectionId, ConnectionKey, FieldChange, FileOptions,
-    FolderRoot, Knock, KnockProtocol, LocalShellSettings, NetworkOptions, PortKnock,
+    AgentAccess, AgentCluster, AgentServer, AuthMethod, ConnectionId, ConnectionKey, FieldChange,
+    FileOptions, FolderRoot, Knock, KnockProtocol, LocalShellSettings, NetworkOptions, PortKnock,
     RemoteProtocol, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedLocal,
     ResolvedRoute, SecretOwner, SecretRef, SessionLog, SessionLogSettings, SessionOptions,
     TeamKnownHosts, TerminalOptions, secret_reference,
@@ -935,7 +935,7 @@ impl Config {
             Some(folder) => self.trusted_known_hosts(folder).into_iter().collect(),
             None => self.every_trusted_known_hosts(),
         };
-        resolved.agent_access = self.agents.access(key);
+        resolved.agent_access = self.agents.access(&AgentTarget::Server(key.clone()));
         // The settings' terminal type, for a server whose files name none.
         let names_type = inherited
             .server()
@@ -1606,7 +1606,70 @@ impl Config {
         if self.entry(key).is_none() || self.is_local_shell(key) {
             return AgentAccess::default();
         }
-        self.agents.access(key)
+        self.agents.access(&AgentTarget::Server(key.clone()))
+    }
+
+    /// What agents may do in the containers of `key`'s host (CONT-12): from the person's
+    /// `ssh/agents.toml` only, apart from what they may do on the server itself. Off for a
+    /// server that is not there, a local shell, and while that file does not load.
+    pub fn agent_container_access(&self, key: &ConnectionKey) -> AgentAccess {
+        if self.entry(key).is_none() || self.is_local_shell(key) {
+            return AgentAccess::default();
+        }
+        self.agents.access(&AgentTarget::Containers(key.clone()))
+    }
+
+    /// What agents may do in the pods of the cluster entry `key` (CONT-12): from the person's
+    /// `ssh/agents.toml` only. Off for an entry that is not there, and while that file does not
+    /// load.
+    pub fn agent_cluster_access(&self, key: &ClusterKey) -> AgentAccess {
+        if self.cluster_entry(key).is_none() {
+            return AgentAccess::default();
+        }
+        self.agents.access(&AgentTarget::Cluster(key.clone()))
+    }
+
+    /// The hosts whose containers agents can see, sorted by key: every server the person's
+    /// file turns at least one capability on for, for its containers.
+    pub fn agent_container_hosts(&self) -> Vec<(ConnectionKey, AgentAccess)> {
+        self.servers
+            .iter()
+            .map(|entry| (entry.key.clone(), self.agent_container_access(&entry.key)))
+            .filter(|(_, access)| access.any())
+            .collect()
+    }
+
+    /// The cluster entries whose pods agents can see, sorted by key.
+    pub fn agent_cluster_list(&self) -> Vec<(ClusterKey, AgentAccess)> {
+        self.cluster_entries()
+            .iter()
+            .map(|entry| (entry.key.clone(), self.agent_cluster_access(&entry.key)))
+            .filter(|(_, access)| access.any())
+            .collect()
+    }
+
+    /// Every cluster entry, with what agents may do in its pods and whether turning it on must
+    /// be asked twice (MCP-8). An entry whose environment type cannot be told now (it does not
+    /// resolve) counts as guarded.
+    pub fn agent_clusters(&self) -> Vec<AgentCluster> {
+        self.cluster_entries()
+            .iter()
+            .map(|entry| {
+                let (guarded, environment) = match self.resolve_cluster(&entry.key) {
+                    Ok(resolved) => match resolved.environment {
+                        Some(environment) => (environment.guarded, Some(environment.name)),
+                        None => (false, None),
+                    },
+                    Err(_) => (true, None),
+                };
+                AgentCluster {
+                    key: entry.key.clone(),
+                    access: self.agents.access(&AgentTarget::Cluster(entry.key.clone())),
+                    guarded,
+                    environment,
+                }
+            })
+            .collect()
     }
 
     /// The connections agents can see: every server there is that the person's file turns at
@@ -1616,7 +1679,10 @@ impl Config {
             .iter()
             // A local shell is never an agent's (SSH-108), whatever `agents.toml` says of it.
             .filter(|entry| !self.is_local_shell(&entry.key))
-            .map(|entry| (entry.key.clone(), self.agents.access(&entry.key)))
+            .map(|entry| {
+                let access = self.agents.access(&AgentTarget::Server(entry.key.clone()));
+                (entry.key.clone(), access)
+            })
             .filter(|(_, access)| access.any())
             .collect()
     }
@@ -1638,7 +1704,10 @@ impl Config {
                 };
                 AgentServer {
                     key: entry.key.clone(),
-                    access: self.agents.access(&entry.key),
+                    access: self.agents.access(&AgentTarget::Server(entry.key.clone())),
+                    containers: self
+                        .agents
+                        .access(&AgentTarget::Containers(entry.key.clone())),
                     guarded,
                     environment,
                 }

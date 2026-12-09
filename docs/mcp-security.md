@@ -54,6 +54,34 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-core/tests/agents_access.rs: a_guarded_server_is_refused_without_the_second_confirmation`
   - `crates/spelaionssh-core/tests/agents_access.rs: a_server_whose_type_cannot_be_told_asks_twice_too`
 
+## Containers and pods are turned on apart (CONT-12)
+
+- A server's containers and a cluster entry's pods are each turned on alone, capability by
+  capability, in the person's own file: access to a server never reaches its containers, nor
+  theirs the server, and a cluster id is not a server id. A cluster's file cannot turn it on,
+  and an entry that names nothing it may (both a server and a cluster, `containers` beside a
+  cluster) makes the file give nothing to anyone.
+  - `crates/spelaionssh-config/tests/agents.rs: a_servers_containers_and_a_clusters_pods_are_turned_on_apart_from_the_server`
+  - `crates/spelaionssh-config/tests/agents.rs: an_entry_that_names_nothing_it_may_gives_nothing_to_anyone`
+  - `crates/spelaionssh-config/tests/agents.rs: a_cluster_file_cannot_turn_agent_access_on`
+- A guarded server's containers, or a guarded cluster entry, are turned on only after a second
+  confirmation.
+  - `crates/spelaionssh-core/tests/agents_access.rs: a_guarded_servers_containers_and_a_guarded_cluster_ask_twice`
+- A real client is refused each capability not turned on for a host's containers, cannot reach
+  the server itself from its containers' access, and a container's name that tries to become a
+  command is refused before the host is asked. Every call is audited with the container it ran
+  in.
+  - `crates/spelaionssh-mcp/tests/inside.rs: a_client_uses_a_container_under_its_capabilities_and_each_call_is_audited`
+- A cluster entry gives only the pods it means: a pod of another namespace or workload is not
+  reached, through the person's `kubectl` or a host's. Every call is audited with the cluster
+  entry and the pod.
+  - `crates/spelaionssh-mcp/tests/inside.rs: a_client_uses_the_pods_of_a_cluster_entry_and_only_those`
+- The agent's command goes to the container's `sh` on its input, never into the host's command
+  line (ADR-022), and a failure inside is audited in the core's words, never in what the engine
+  printed.
+  - `crates/spelaionssh-core/src/agents_inside.rs: the_scripts_read_alike_in_every_shell`
+  - `crates/spelaionssh-core/src/agents_inside.rs: a_failure_inside_keeps_what_the_engine_said_out_of_the_audit`
+
 ## A team's server is used only as the person would use it
 
 - A team folder's server is used only once its folder is trusted, and not after it changed
@@ -126,6 +154,8 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-core/tests/agents.rs: no_result_is_returned_without_its_audit_entry`
 - No program can change or delete an entry, not even SQL from outside the app.
   - `crates/spelaionssh-store/tests/audit.rs: no_program_can_change_or_delete_an_entry`
+- The audit says which cluster entry, and which container or pod, a call ran in.
+  - `crates/spelaionssh-store/tests/audit.rs: a_call_in_a_container_or_a_pod_says_where_it_ran`
 - The person reads the audit in the app, filtered by server, tool and outcome.
   - `crates/spelaionssh-store/tests/audit.rs: entries_are_filtered_by_connection_tool_and_outcome`
   - `crates/spelaionssh-core/tests/agents_access.rs: the_audit_is_read_by_connection_tool_and_outcome`

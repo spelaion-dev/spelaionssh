@@ -593,6 +593,8 @@ export type AgentServerItem_Deserialize = {
 	folder?: string | null,
 	id: string,
 	access: AgentAccessItem,
+	/**  What agents may do in its containers (CONT-12), turned on in `ssh/agents.toml`. */
+	containers: AgentAccessItem,
 	/**  Turning a capability on is asked twice (MCP-8). */
 	guarded: boolean,
 	/**  Its environment type's name, when it resolves to one. */
@@ -605,6 +607,8 @@ export type AgentServerItem_Serialize = {
 	folder: string | null,
 	id: string,
 	access: AgentAccessItem,
+	/**  What agents may do in its containers (CONT-12), turned on in `ssh/agents.toml`. */
+	containers: AgentAccessItem,
 	/**  Turning a capability on is asked twice (MCP-8). */
 	guarded: boolean,
 	/**  Its environment type's name, when it resolves to one. */
@@ -700,6 +704,10 @@ export type AuditEntryItem_Deserialize = {
 	atMs: number | null,
 	client: string,
 	connection?: AuditConnectionItem_Deserialize | null,
+	/**  The cluster entry it was about (its id under `clusters/`), for a call in a pod. */
+	cluster?: AuditConnectionItem_Deserialize | null,
+	/**  The container or pod it ran in, in the core's words. */
+	inside?: string | null,
 	tool: AuditToolItem,
 	/**  The command or path, as the agent sent it. */
 	request: string,
@@ -716,6 +724,10 @@ export type AuditEntryItem_Serialize = {
 	atMs: number | null,
 	client: string,
 	connection: AuditConnectionItem_Serialize | null,
+	/**  The cluster entry it was about (its id under `clusters/`), for a call in a pod. */
+	cluster: AuditConnectionItem_Serialize | null,
+	/**  The container or pod it ran in, in the core's words. */
+	inside: string | null,
 	tool: AuditToolItem,
 	/**  The command or path, as the agent sent it. */
 	request: string,
@@ -745,7 +757,7 @@ export type AuditFilterItem_Serialize = {
 
 export type AuditOutcomeItem = "done" | "failed" | "refused";
 
-export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile";
+export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";

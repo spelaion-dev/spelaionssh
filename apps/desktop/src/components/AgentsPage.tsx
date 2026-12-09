@@ -39,7 +39,15 @@ type State =
 type Confirming = { readonly server: AgentServerItem; readonly next: AgentAccessItem; readonly step: "first" | "second" };
 
 const AUDIT_LIMIT = 200;
-const TOOLS: readonly AuditToolItem[] = ["listConnections", "runCommand", "listDirectory", "readFile", "writeFile"];
+const TOOLS: readonly AuditToolItem[] = [
+  "listConnections",
+  "runCommand",
+  "listDirectory",
+  "readFile",
+  "writeFile",
+  "listContainers",
+  "listPods",
+];
 const OUTCOMES: readonly AuditOutcomeItem[] = ["done", "failed", "refused"];
 
 /** The agents page (SSH-64, MCP-2, MCP-5, MCP-6, MCP-8), a category of Settings: what agents
@@ -354,6 +362,10 @@ function AuditView({
         return t("agents.toolReadFile");
       case "writeFile":
         return t("agents.toolWriteFile");
+      case "listContainers":
+        return t("agents.toolListContainers");
+      case "listPods":
+        return t("agents.toolListPods");
       default: {
         const unknown: never = which;
         return unknown;
@@ -445,6 +457,8 @@ function AuditView({
                 <span className="host-hosts">
                   {toolName(entry.tool)}
                   {entry.connection != null && ` · ${serverName(entry.connection)}`}
+                  {entry.cluster != null && ` · ${t("agents.clusterNamed", { id: entry.cluster.id })}`}
+                  {entry.inside != null && ` · ${entry.inside}`}
                 </span>
                 {entry.request !== "" && <span className="host-key">{entry.request}</span>}
                 <span className="host-where">

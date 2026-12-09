@@ -186,6 +186,12 @@ enum Way {
         key: ConnectionKey,
         interaction: Arc<dyn Interaction>,
     },
+    /// On a host, for an agent (SSH-106): the host resolved and checked by the agents' gate,
+    /// on an agent's channel, which asks nothing and runs no tool before connecting.
+    AgentHost {
+        core: crate::Core,
+        connection: Box<spelaionssh_config::ResolvedConnection>,
+    },
 }
 
 impl std::fmt::Debug for Kubectl {
@@ -200,6 +206,10 @@ impl std::fmt::Debug for Kubectl {
                 .field("kubeconfig", kubeconfig)
                 .finish(),
             Way::Host { key, .. } => f.debug_struct("Kubectl").field("host", key).finish(),
+            Way::AgentHost { connection, .. } => f
+                .debug_struct("Kubectl")
+                .field("agent_host", &connection.key)
+                .finish(),
         }
     }
 }
@@ -289,7 +299,7 @@ impl Kubectl {
     pub fn program(&self) -> &Path {
         match &self.way {
             Way::Local { program, .. } => program,
-            Way::Host { .. } => Path::new(HOST_KUBECTL),
+            Way::Host { .. } | Way::AgentHost { .. } => Path::new(HOST_KUBECTL),
         }
     }
 
@@ -476,8 +486,148 @@ impl Kubectl {
                 key,
                 interaction,
             } => run_on_host(core, key, interaction.clone(), &args).await,
+            Way::AgentHost { core, connection } => run_for_agent(core, connection, &args).await,
         }
     }
+
+    /// The `kubectl` of the host `connection` names, for an agent (SSH-106): run on an agent's
+    /// channel of its connection, resolved and checked by the agents' gate first.
+    pub(crate) fn for_agent_on_host(
+        core: &crate::Core,
+        connection: spelaionssh_config::ResolvedConnection,
+    ) -> Self {
+        Self {
+            way: Way::AgentHost {
+                core: core.clone(),
+                connection: Box::new(connection),
+            },
+        }
+    }
+
+    /// The program and kubeconfig of a `kubectl` on this machine; `None` for a host's.
+    pub(crate) fn local(&self) -> Option<(&Path, Option<&Path>)> {
+        match &self.way {
+            Way::Local {
+                program,
+                kubeconfig,
+            } => Some((program, kubeconfig.as_deref())),
+            Way::Host { .. } | Way::AgentHost { .. } => None,
+        }
+    }
+}
+
+/// Runs the host's `kubectl` once with `args` for an agent, as [`run_on_host`] does on a
+/// person's channel: the fixed program, then each argument written bare.
+async fn run_for_agent(
+    core: &crate::Core,
+    connection: &spelaionssh_config::ResolvedConnection,
+    args: &[String],
+) -> Result<Vec<u8>, KubeError> {
+    if let Some(unsafe_arg) = args.iter().find(|arg| !bare(arg)) {
+        return Err(KubeError::BadName {
+            what: "name to send to a host",
+            name: unsafe_arg.clone(),
+        });
+    }
+    let command = format!("{HOST_KUBECTL} {}", args.join(" "));
+    let limits = crate::agents::CommandLimits {
+        output_bytes: 16 * 1024 * 1024,
+        timeout: LIMIT,
+    };
+    let ran = core
+        .agent_ran(connection, &command, Vec::new(), limits)
+        .await
+        .map_err(|message| KubeError::HostUnavailable { message })?;
+    if ran.timed_out {
+        return Err(KubeError::TimedOut);
+    }
+    match ran.exit {
+        crate::agents::CommandExit::Status(0) => Ok(ran.stdout),
+        crate::agents::CommandExit::Status(NOT_FOUND) => Err(KubeError::NotInstalled {
+            why: "the host has no kubectl on its PATH".into(),
+        }),
+        crate::agents::CommandExit::Status(_)
+        | crate::agents::CommandExit::Signal(_)
+        | crate::agents::CommandExit::Unknown => {
+            Err(classify(&String::from_utf8_lossy(&ran.stderr)))
+        }
+    }
+}
+
+/// Runs this machine's `program` once with `args`, after the kubeconfig named, writing `input`
+/// to it and then closing its input (SSH-106): what it said, kept within `limits`. It is
+/// stopped when the time runs out.
+pub(crate) async fn exec_here(
+    program: &Path,
+    kubeconfig: Option<&Path>,
+    args: &[String],
+    input: Vec<u8>,
+    limits: crate::agents::CommandLimits,
+) -> Result<crate::agents::CommandOutput, String> {
+    use tokio::io::AsyncWriteExt;
+    let mut command = local_command(program, kubeconfig, args);
+    command.stdin(std::process::Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("{} could not start: {error}", program.display()))?;
+    let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err(format!("{} started without its pipes", program.display()));
+    };
+    let writing = tokio::spawn(async move {
+        let _ = stdin.write_all(&input).await;
+        let _ = stdin.shutdown().await;
+    });
+    let mut output = crate::agents::CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit: crate::agents::CommandExit::Unknown,
+        truncated: false,
+        timed_out: false,
+    };
+    let reading = async {
+        let (mut out_done, mut err_done) = (false, false);
+        let (mut out_buffer, mut err_buffer) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+        while !(out_done && err_done) {
+            tokio::select! {
+                read = stdout.read(&mut out_buffer), if !out_done => match read {
+                    Ok(0) | Err(_) => out_done = true,
+                    Ok(n) => crate::agents::keep_bounded(
+                        &mut output.stdout, &out_buffer[..n], limits.output_bytes,
+                        &mut output.truncated,
+                    ),
+                },
+                read = stderr.read(&mut err_buffer), if !err_done => match read {
+                    Ok(0) | Err(_) => err_done = true,
+                    Ok(n) => crate::agents::keep_bounded(
+                        &mut output.stderr, &err_buffer[..n], limits.output_bytes,
+                        &mut output.truncated,
+                    ),
+                },
+            }
+        }
+        child.wait().await
+    };
+    match tokio::time::timeout(limits.timeout, reading).await {
+        Err(_) => {
+            output.timed_out = true;
+            let _ = child.kill().await;
+        }
+        Ok(Ok(status)) => {
+            if let Some(code) = status.code() {
+                output.exit = crate::agents::CommandExit::Status(code.cast_unsigned());
+            }
+        }
+        Ok(Err(error)) => {
+            return Err(format!(
+                "{} could not be waited for: {error}",
+                program.display()
+            ));
+        }
+    }
+    writing.abort();
+    Ok(output)
 }
 
 /// This machine's `program` with `args`, after the kubeconfig named.
@@ -606,7 +756,7 @@ pub(crate) const POD_RUNS: &str = "Running";
 impl PodTarget {
     /// The context, the namespace, the pod and its container, checked as every Kubernetes name
     /// is and then as everything written bare to a host is (ADR-022).
-    fn args(&self) -> Result<Vec<String>, KubeError> {
+    pub(crate) fn args(&self) -> Result<Vec<String>, KubeError> {
         let mut args = vec![context_arg(&self.context)?, namespace_arg(&self.namespace)?];
         if !dns_subdomain(&self.pod) {
             return Err(KubeError::BadName {
