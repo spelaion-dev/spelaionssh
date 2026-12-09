@@ -485,6 +485,18 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   ways and compared byte for byte, a cancelled upload leaving nothing, and key echo in a shell
   of the same connection during the upload (checked against 20 ms with
   `SPELAION_TEST_TIMING=1`; 5 GB with `SPELAION_TEST_BIG_MB=5120`, by hand).
+- **Download destinations** (`src/transfers/download.rs`): validate names before adding
+  their local path components. The directory capability rejects links in the destination
+  tree. A new local file is staged exclusively and renamed over its destination, including
+  when preserving a prefix for resume. SCP and container downloads write to the same
+  prepared handle as SFTP.
+- **Upload staging** (`src/files/upload.rs`): SFTP opens an exclusive file inside a private
+  directory whose ancestors protect its names. Where the destination's ancestors do not
+  protect names, look for a usable stage under the account's starting directory and let
+  the server enforce filesystem boundaries on rename. The queue retains only its own
+  stage across pause or retry and verifies the partial against the source before appending.
+  SCP and containers hold their private stage as a working directory while receiving
+  bytes and restart the file on retry.
 - **A stopped SFTP session says what ended (SSH-198)**: when a channel ends under it,
   `russh-sftp` answers the waiting requests "sender dropped" and later ones "session closed"
   (`UnexpectedBehavior`, also inside the `io::Error` of a file's read or write). Every SFTP

@@ -709,8 +709,12 @@ impl Files {
     SFTP channel asked as the app's work: a full connection makes it wait at the head of the
     queue (`Waiting::NoFreeSession`), never fail and never log in again (ADR-021).
   - `WhenExists` is the window's answer for the batch: replace, skip or resume. Resuming
-    appends to a download's local file, or to an upload's partial file on the server, which
-    is renamed over its name once whole; a cancelled upload removes its partial file.
+    keeps a download's local prefix and continues from an upload's own partial file when its
+    prefix still matches the source. Uploads stage files exclusively inside private server
+    directories and rename them over the destination once whole. A cancelled upload removes
+    its partial file when the server is reachable.
+  - Every downloaded child must be one local name. The core works relative to a held
+    directory handle, refuses links in the destination tree and stages output before renaming.
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
 - **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
   the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of

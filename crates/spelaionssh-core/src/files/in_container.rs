@@ -22,6 +22,7 @@ use tokio::io::AsyncWriteExt;
 use super::{
     Files, FilesError, Names, Opener, RemotePath, SHELL_PROBE, Script, local_error,
     reads_quotes_as_posix, run_on, shell_failure,
+    upload::{CAT_IN_PRIVATE, ShellUpload},
 };
 use crate::containers::{ContainerEngine, container_name};
 use crate::routes::{Asker, Unavailable};
@@ -128,17 +129,6 @@ const LACKING: &str = "for p in cat chmod ln mkdir mv readlink rm rmdir stat; \
 
 /// Writes the regular file `$1` to the output.
 const READ: &str = "cat -- \"$1\"";
-/// Writes what comes on the input to the file `$1`, created or emptied. The shell stays until
-/// `cat` ends, holding the output open: containerd (a pod's, SSH-105) stops passing the input
-/// to a command once its output is closed, and a `cat` the shell became, whose output is the
-/// file, would read an early end and leave the file cut short, with a status of 0.
-///
-/// When the file cannot be written (the shell cannot create it, `cat` fails part way), the
-/// rest of the input is still read, into `/dev/null`, before the shell exits with the failure.
-/// `kubectl exec -i` (1.31, its WebSocket protocol) waits for ever when a command ends with
-/// its input unread: the API server never sends the exit status, and the upload would never
-/// end. Reading it all costs sending the rest of a file that fails; it never hangs.
-const WRITE: &str = "cat > \"$1\"; s=$?; [ $s -eq 0 ] || cat > /dev/null; exit $s";
 
 /// What the explorer does to a container's files that needs a program of its image, beyond
 /// listing them (which needs `stat`, without which the files do not open).
@@ -166,7 +156,7 @@ impl FileAction {
     fn programs(self) -> &'static [&'static str] {
         match self {
             FileAction::Download => &["cat"],
-            FileAction::Upload => &["cat", "mv"],
+            FileAction::Upload => &["cat", "mv", "mkdir", "rm", "rmdir", "stat"],
             FileAction::MakeFolder => &["mkdir"],
             FileAction::Rename => &["mv"],
             FileAction::Delete => &["rm"],
@@ -310,7 +300,7 @@ impl Files {
         &self,
         asker: Asker,
         remote: &RemotePath,
-        local: &Path,
+        output: (&Path, &mut tokio::fs::File),
         progress: &(dyn Fn(u64) + Sync),
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<(u64, bool), FilesError> {
@@ -329,9 +319,7 @@ impl Files {
             .exec(&command)
             .await
             .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
-        let mut out = tokio::fs::File::create(local)
-            .await
-            .map_err(|error| local_error(local, &error))?;
+        let (local, out) = output;
         let (mut written, mut err, mut status) = (0u64, Vec::new(), None);
         while let Some(event) = channel.next().await {
             if stopped() {
@@ -377,16 +365,16 @@ impl Files {
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<(u64, bool), FilesError> {
         self.needs("cat")?;
-        self.needs("mv")?;
         let mut input = tokio::fs::File::open(local)
             .await
             .map_err(|error| local_error(local, &error))?;
-        let mut partial = remote.as_bytes().to_vec();
-        partial.extend_from_slice(b".spelaion-part");
-        let partial = RemotePath::new(partial);
-        let command = self
-            .opener
-            .command(&Script::new(WRITE).path(&partial)?, true);
+        let stage = ShellUpload::create(self, remote).await?;
+        let command = self.opener.command(
+            &stage
+                .command(CAT_IN_PRIVATE)?
+                .path(&RemotePath::from(stage.name.as_str()))?,
+            true,
+        );
         let result = async {
             let opened = self.opener.session(self.opener.route()?, asker).await?;
             let mut channel = opened.channel;
@@ -450,27 +438,11 @@ impl Files {
                         "the container's command ended after {sent} bytes, before the whole file was sent"
                     ),
                 }),
-                (Some(_) | None, _) => Err(shell_failure(&partial, &String::from_utf8_lossy(&err))),
+                (Some(_) | None, _) => Err(shell_failure(remote, &String::from_utf8_lossy(&err))),
             }
         }
         .await;
-        match result {
-            Ok((sent, false)) => {
-                if let Err(error) = self.rename(&partial, remote, true).await {
-                    let _ = self.remove_file(&partial).await;
-                    return Err(error);
-                }
-                Ok((sent, false))
-            }
-            Ok((sent, true)) => {
-                let _ = self.remove_file(&partial).await;
-                Ok((sent, true))
-            }
-            Err(error) => {
-                let _ = self.remove_file(&partial).await;
-                Err(error)
-            }
-        }
+        stage.finish(self, result).await
     }
 }
 
@@ -495,7 +467,7 @@ mod tests {
 
     #[test]
     fn a_container_s_scripts_hold_nothing_a_shell_reads_inside_single_quotes() {
-        for script in [LACKING, READ, WRITE] {
+        for script in [LACKING, READ, CAT_IN_PRIVATE] {
             assert!(
                 !script.contains(['\'', '\\', '!']),
                 "{script:?} can stand between single quotes"
@@ -504,14 +476,21 @@ mod tests {
     }
 
     /// The upload's script reads its whole input even when it cannot write the file, so a
-    /// `kubectl exec` that waits for unread input still ends (see `WRITE`). Run with this
+    /// `kubectl exec` that waits for unread input still ends. Run with this
     /// machine's `sh`, where there is one.
     #[test]
     fn the_upload_script_reads_all_its_input_even_when_it_cannot_write() {
         use std::io::Write;
         use std::process::{Command, Stdio};
         let mut child = match Command::new("sh")
-            .args(["-c", WRITE, "sh", "/no-such-folder-spelaion/file"])
+            .args([
+                "-c",
+                CAT_IN_PRIVATE,
+                "sh",
+                "/no-such-folder-spelaion",
+                "700:0:0",
+                "file",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
