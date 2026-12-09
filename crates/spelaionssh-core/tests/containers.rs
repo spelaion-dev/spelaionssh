@@ -1,6 +1,6 @@
 //! A host's containers (SSH-93, ADR-015, ADR-022) against testing/docker's `dockerhost`: a
-//! real Docker daemon of its own (Docker in Docker) with the containers `app` (running) and
-//! `idle` (created), an account the engine refuses, one with no engine, one whose `podman` is a
+//! real Docker daemon of its own (Docker in Docker) with the containers `app` (running), `idle`
+//! (created) and `cycler` (running, stopped and started by this file alone), an account the engine refuses, one with no engine, one whose `podman` is a
 //! stand-in that answers with Podman's JSON and records every call's arguments in
 //! `/tmp/podman-calls`, and one with the real Podman, rootless, and no `docker`, whose
 //! containers are `web` (running) and `batch` (created) (SSH-177). Without
@@ -8,7 +8,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spelaionssh_config::ConnectionId;
 use spelaionssh_core::containers::{
@@ -96,11 +96,6 @@ async fn listed(core: &Core, id: &str) -> HostContainers {
         .unwrap_or_else(|error| panic!("{id}: {error}"))
 }
 
-/// The state of container `name` on the Docker host.
-async fn state_of(core: &Core, name: &str) -> ContainerState {
-    state_on(core, "docker", name).await
-}
-
 /// The state of container `name`, as account `id`'s engine lists it.
 async fn state_on(core: &Core, id: &str, name: &str) -> ContainerState {
     match listed(core, id).await {
@@ -110,6 +105,54 @@ async fn state_on(core: &Core, id: &str, name: &str) -> ContainerState {
             .map(|container| container.state)
             .unwrap_or_else(|| panic!("no container {name}")),
         other => panic!("not listed: {other:?}"),
+    }
+}
+
+/// How long an engine may take to show an action's end in its listing.
+const SETTLE: Duration = Duration::from_secs(20);
+
+/// The state of container `name` on the Docker host once it lists it as `want` (`settled_on`).
+async fn settled(core: &Core, name: &str, want: ContainerState) -> ContainerState {
+    settled_on(core, "docker", name, want).await
+}
+
+/// The state of container `name` once account `id`'s engine lists it as `want`, or the last
+/// state it listed when `SETTLE` has passed: a listing read once, right after an action, may
+/// not show it yet.
+async fn settled_on(core: &Core, id: &str, name: &str, want: ContainerState) -> ContainerState {
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let state = state_on(core, id, name).await;
+        if state == want || Instant::now() >= deadline {
+            return state;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// The container the start, stop and restart test acts on: no other test uses it (SSH-251).
+const CYCLED: &str = "cycler";
+
+/// Starts `CYCLED` again when dropped, so a check that fails never leaves it stopped for the
+/// next run, and never a container another test needs.
+struct RunningAgain<'a>(&'a Core);
+
+impl Drop for RunningAgain<'_> {
+    fn drop(&mut self) {
+        let core = self.0;
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                let _ = core
+                    .container_action(
+                        &key("docker"),
+                        ContainerEngine::Docker,
+                        CYCLED,
+                        ContainerAction::Start,
+                        Arc::new(NonInteractive),
+                    )
+                    .await;
+            });
+        });
     }
 }
 
@@ -138,18 +181,6 @@ async fn a_real_docker_lists_its_containers_and_starts_stops_and_restarts_them()
     assert_eq!(app.labels.get("tier").map(String::as_str), Some("web"));
     assert_eq!(app.labels.get("team").map(String::as_str), Some("ops"));
     assert!(app.id.len() >= 12, "{}", app.id);
-    // `docker start` and `stop` may race with this test run again: bring it to running first.
-    if app.state != ContainerState::Running {
-        core.container_action(
-            &key("docker"),
-            engine,
-            "app",
-            ContainerAction::Start,
-            Arc::new(NonInteractive),
-        )
-        .await
-        .expect("started");
-    }
     let idle = containers
         .iter()
         .find(|container| container.name == "idle")
@@ -160,22 +191,40 @@ async fn a_real_docker_lists_its_containers_and_starts_stops_and_restarts_them()
         idle.state
     );
 
+    // The actions act on a container of this test's own, running again whatever happens below.
     let docker = key("docker");
     let act = |action| {
         core.container_action(
             &docker,
             ContainerEngine::Docker,
-            "app",
+            CYCLED,
             action,
             Arc::new(NonInteractive),
         )
     };
+    let _running_again = RunningAgain(core);
+    act(ContainerAction::Start)
+        .await
+        .expect("running to begin with");
+    assert_eq!(
+        settled(core, CYCLED, ContainerState::Running).await,
+        ContainerState::Running
+    );
     act(ContainerAction::Stop).await.expect("stopped");
-    assert_eq!(state_of(core, "app").await, ContainerState::Exited);
+    assert_eq!(
+        settled(core, CYCLED, ContainerState::Exited).await,
+        ContainerState::Exited
+    );
     act(ContainerAction::Start).await.expect("started");
-    assert_eq!(state_of(core, "app").await, ContainerState::Running);
+    assert_eq!(
+        settled(core, CYCLED, ContainerState::Running).await,
+        ContainerState::Running
+    );
     act(ContainerAction::Restart).await.expect("restarted");
-    assert_eq!(state_of(core, "app").await, ContainerState::Running);
+    assert_eq!(
+        settled(core, CYCLED, ContainerState::Running).await,
+        ContainerState::Running
+    );
 
     // A container that is not there: Docker's own words, not a panic.
     let missing = core
@@ -388,28 +437,28 @@ async fn a_real_rootless_podman_lists_starts_stops_and_restarts_its_containers()
         .await
         .expect("started");
     assert_eq!(
-        state_on(core, "rootless", "web").await,
+        settled_on(core, "rootless", "web", ContainerState::Running).await,
         ContainerState::Running
     );
     rootless_web(core, ContainerAction::Stop)
         .await
         .expect("stopped");
     assert_eq!(
-        state_on(core, "rootless", "web").await,
+        settled_on(core, "rootless", "web", ContainerState::Exited).await,
         ContainerState::Exited
     );
     rootless_web(core, ContainerAction::Start)
         .await
         .expect("started again");
     assert_eq!(
-        state_on(core, "rootless", "web").await,
+        settled_on(core, "rootless", "web", ContainerState::Running).await,
         ContainerState::Running
     );
     rootless_web(core, ContainerAction::Restart)
         .await
         .expect("restarted");
     assert_eq!(
-        state_on(core, "rootless", "web").await,
+        settled_on(core, "rootless", "web", ContainerState::Running).await,
         ContainerState::Running
     );
 
