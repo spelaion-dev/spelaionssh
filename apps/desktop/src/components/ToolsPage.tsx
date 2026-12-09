@@ -236,6 +236,14 @@ export function ToolsPage() {
           })}
         </ul>
       </section>
+      <section className="host-group" aria-labelledby={`${id}-windows`}>
+        <h4 id={`${id}-windows`} className="host-group-title">
+          {t("tools.windowsTitle")}
+        </h4>
+        <p className="field-help">{t("tools.windowsSsh")}</p>
+        <p className="field-help">{t("tools.windowsTool")}</p>
+        <code className="host-key">{t("tools.windowsExample")}</code>
+      </section>
     </div>
   );
 }

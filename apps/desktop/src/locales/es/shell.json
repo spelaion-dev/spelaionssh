@@ -1479,7 +1479,11 @@
     "all": "Todas las herramientas",
     "whoseApp": "{{tool}}, de la app",
     "whoseOwn": "{{tool}}, tuya",
-    "ready": "En este equipo"
+    "ready": "En este equipo",
+    "windowsTitle": "Servidores Windows",
+    "windowsSsh": "Aquí los servidores Windows son servidores SSH: activa OpenSSH Server en cada uno. En Windows Server 2025, en el Administrador del servidor, Servidor local, activa el acceso SSH remoto (Remote SSH Access). En 2019 y 2022, añade la característica opcional OpenSSH Server (Configuración, Aplicaciones, Características opcionales) y arranca el servicio sshd.",
+    "windowsTool": "Donde no se pueda activar, abre el servidor en Escritorio remoto, o en una herramienta tuya que ejecute tu propio script de PowerShell con Enter-PSSession, pasándole el host y el puerto como argumentos. A través de una ruta, WinRM ve 127.0.0.1. La app no tiene sesiones WinRM y nunca activa WinRM. La documentación de configuración de SpelaionSSH (External tools, Windows servers) tiene el ejemplo completo.",
+    "windowsExample": "conhost.exe powershell.exe -NoExit -ExecutionPolicy RemoteSigned -File C:/Tools/enter-pssession.ps1 {host} {port}"
   },
   "atHand": {
     "list": "Servidores fijados y recientes",
