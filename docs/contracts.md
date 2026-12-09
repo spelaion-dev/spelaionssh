@@ -859,11 +859,21 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   tool runs. Only a yes is kept, in the personal folder, by the folder's root and the tool's
   name; an interaction that does not override the method (the command line, the MCP server)
   says no.
-- **The session's actor runs it** as the first stage of connecting, to its end, within the
-  tool's `time_limit`, from its list of arguments with no shell. A failure, a time out or a
-  program that does not start is `Failed { stage: BeforeConnect, kind: BeforeConnect }` and no
-  route is opened. Its output goes to the views and the copy of the screen, and never to the
-  session's log. Closing the session kills it.
+- **The session's actor runs it** as the first stage of connecting, when its route has no
+  connection up (`Routes::is_up`), to its end, within the tool's `time_limit`, from its list of
+  arguments with no shell. A failure, a time out or a program that does not start is
+  `Failed { stage: BeforeConnect, kind: BeforeConnect }` and no route is opened. Its output goes
+  to the views and the copy of the screen, and never to the session's log. Closing the session
+  kills it.
+- **Every other route runs it in the route's actor** (SSH-180), before each connection opens,
+  as the request's `BeforeRun` says: `Runs { personal }` for what the person started (the
+  explorer and its transfers, a forward, a container's channel, a command), `Ran` when the
+  session ran it just now, `Never` for an agent's call (such a route is not opened). A
+  connection already up never runs it. A failure is `Unavailable::BeforeConnect`, shown as
+  `before_connect::Stopped::described()` (the English message and the last 2 KiB of the
+  output) in `FilesError::Unavailable`, `ForwardState::Failed` or `ContainerError`. A tool
+  started on the server (`tools::run`) runs it first with `before_connect::prepare`, and a
+  failure is `ToolState::Failed` with the same text.
 - **Agents:** `agent_call` refuses a server with `before_connect` (`AgentError::
   RunsBeforeConnecting`), audited like any refusal.
 

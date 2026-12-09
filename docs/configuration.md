@@ -893,8 +893,8 @@ path = "/ui/login"   # for a tool whose arguments say {path}; "/" when absent
 
 ### A tool that runs before connecting
 
-A server can run one of your own tools to its end before its session connects (ADR-018,
-SSH-129): bring a VPN up, fetch something. WinSSHTerm's custom launch tools do this.
+A server can run one of your own tools to its end before its route connects (ADR-018,
+SSH-129, SSH-180): bring a VPN up, fetch something. WinSSHTerm's custom launch tools do this.
 
 ```toml
 # in a server's file, or a _folder.toml
@@ -923,9 +923,14 @@ time_limit = 60            # seconds it may run before connecting; 60 when absen
   the tool, and that folder is not asked about that tool again; a no is not kept, so the next
   connection asks again. With nobody to ask (the command line), it is a no. The field itself is
   in the review of the folder's changes like any other.
-- **Only for a session you open.** An agent's call to such a server is refused, saying why.
-  The file explorer, transfers, forwards and tools that open the server's route without a
-  session do not run it yet.
+- **Once per connection of the route,** for whatever you start that opens it: a session, the
+  file explorer, a transfer, a forward, or a tool started on the server (before its forward's
+  route, or before its program when the server has no hops). A route already up, because a
+  session or the explorer holds it, does not run it again; a session then never shows the
+  stage. When it stops the explorer, a transfer, a forward or a tool, its error says so, with
+  the last of the tool's output.
+- **Only for what you start.** An agent's call to such a server is refused, saying why, and the
+  app's own work never opens such a route.
 
 ## Clusters
 

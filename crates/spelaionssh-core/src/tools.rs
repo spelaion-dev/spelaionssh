@@ -375,7 +375,6 @@ pub(crate) enum Way {
         spec: Box<RouteSpec>,
         target: Target,
         known_hosts: spelaion_transport::KnownHosts,
-        interaction: Arc<dyn spelaion_transport::Interaction>,
     },
 }
 
@@ -388,6 +387,11 @@ pub(crate) struct Launch {
     pub(crate) definition: ToolDefinition,
     pub(crate) program: PathBuf,
     pub(crate) way: Way,
+    /// The window that started it: the route's questions, and a team folder's first ask for
+    /// the server's tool that runs before connecting.
+    pub(crate) interaction: Arc<dyn spelaion_transport::Interaction>,
+    /// The person's own folder, where a yes to that ask is kept.
+    pub(crate) personal: PathBuf,
 }
 
 /// Starts a tool: its forward first when it goes through the route, then its program.
@@ -412,7 +416,14 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         definition,
         program,
         way,
+        interaction,
+        personal,
     } = launch;
+    // The server's tool that runs before connecting (ADR-018, SSH-180): before the route
+    // opens, or before the program reaches the server straight. Stopping the tool kills it.
+    crate::before_connect::prepare(&connection, &personal, interaction.as_ref())
+        .await
+        .map_err(|stopped| stopped.described())?;
     let server_host = match &connection.endpoint {
         spelaionssh_config::ResolvedEndpoint::Ssh { server } => server.host.clone(),
         spelaionssh_config::ResolvedEndpoint::Telnet { host, .. } => host.clone(),
@@ -436,7 +447,6 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         spec,
         target,
         known_hosts,
-        interaction,
     } = way
     {
         let route = Route::connect_observed(&spec, &known_hosts, interaction, &|_| {})
