@@ -505,6 +505,83 @@ async fn a_changed_key_cannot_be_got_around() {
     assert!(person.asked().is_empty(), "asked {:?}", person.asked());
 }
 
+/// A post-quantum hybrid host key that an OpenSSH 10.6 client wrote beside the server's
+/// classical one, a type this build does not read: the classical key still trusts the host,
+/// with nothing asked or learned. Alone, or beside another key, the hybrid line blocks the
+/// host as a changed key, in the user's file and in a team's, and the person (who would
+/// accept anything) is never asked.
+#[tokio::test]
+async fn a_hybrid_key_line_neither_blocks_the_pinned_key_nor_lets_another_through() {
+    let Some(server) = direct_nosftp() else {
+        return;
+    };
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/openssh/mldsa44_ed25519_1.pub"
+    );
+    let hybrid = std::fs::read_to_string(fixture).expect("the hybrid key's fixture");
+    let hybrid = format!("{} {}\n", server.name(), hybrid.trim_end());
+    let person = Person::accepting();
+    let blocked_in =
+        |result: Result<Connection, TransportError>, path: &Path, at: usize| match result {
+            Err(TransportError::HostKeyChanged { file, line, .. }) => {
+                assert_eq!((file.as_path(), line), (path, at));
+            }
+            other => panic!(
+                "expected a changed key in {}:{at}, got {other:?}",
+                path.display()
+            ),
+        };
+
+    for (name, user) in [
+        ("hybrid-before", format!("{hybrid}{}", server.right())),
+        ("hybrid-after", format!("{}{hybrid}", server.right())),
+    ] {
+        let files = Files::new(name);
+        files.write(&files.user(), &user);
+        open(&server, &files.known(), person.clone())
+            .await
+            .expect("the classical key pins the host")
+            .close()
+            .await;
+        assert_eq!(Files::read(&files.user()).as_deref(), Some(user.as_str()));
+        assert_eq!(Files::read(&files.app()), None, "nothing to learn");
+    }
+
+    // The hybrid key alone: the host is pinned, to a key it cannot present here.
+    let files = Files::new("hybrid-alone");
+    files.write(&files.user(), &hybrid);
+    blocked_in(
+        open(&server, &files.known(), person.clone()).await,
+        &files.user(),
+        1,
+    );
+    assert_eq!(Files::read(&files.app()), None, "nothing learned");
+
+    // Beside another classical key: still the changed key it was.
+    let files = Files::new("hybrid-and-wrong");
+    files.write(&files.user(), &format!("{hybrid}{}", server.wrong()));
+    blocked_in(
+        open(&server, &files.known(), person.clone()).await,
+        &files.user(),
+        1,
+    );
+
+    // A team's file that names only the hybrid key: the user's and our files pinning the
+    // right one do not outvote it.
+    let files = Files::new("hybrid-team");
+    files.write(&files.team(), &hybrid);
+    files.write(&files.user(), &server.right());
+    files.write(&files.app(), &server.right());
+    blocked_in(
+        open(&server, &files.with_team(), person.clone()).await,
+        &files.team(),
+        1,
+    );
+
+    assert!(person.asked().is_empty(), "asked {:?}", person.asked());
+}
+
 /// Trust does not leak from another name or port, and a file that cannot be read, or a revoked
 /// key, never turns into "unknown, ask the person": a revoked key is its own blocking error,
 /// with the file and line that revoke it.

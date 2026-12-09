@@ -274,6 +274,50 @@ impl Entry<'_> {
             _ => Err(HostLineProblem::InvalidKey),
         }
     }
+
+    /// A well-written line of a key type this program does not read: the type it names is
+    /// none this program knows, and its key decodes to that same type's name followed by
+    /// the key's fields, SSH strings that end where the key ends. An OpenSSH 10.6 client
+    /// writes such a line, an `ssh-mldsa44-ed25519` host key, beside a server's classical
+    /// one on its own.
+    ///
+    /// Such a line names a key no server can present here, since every host key type a hop
+    /// offers is one this program reads: it pins a key, never the one presented, and
+    /// revokes or vouches for none it could check. A line that is not written well (its key
+    /// does not decode, its encoding names another type, it is cut) is not one, and still
+    /// refuses.
+    pub(crate) fn of_unread_type(&self) -> bool {
+        let (Some(kind), Some(encoded)) = (self.kind, self.encoded) else {
+            return false;
+        };
+        if kind.parse::<Algorithm>().is_ok() || self.key().is_ok() {
+            return false;
+        }
+        let Ok(blob) = BASE64.decode(encoded.as_bytes()) else {
+            return false;
+        };
+        let Some((name, mut rest)) = ssh_string(&blob) else {
+            return false;
+        };
+        if name != kind.as_bytes() || rest.is_empty() {
+            return false;
+        }
+        while !rest.is_empty() {
+            match ssh_string(rest) {
+                Some((_, after)) => rest = after,
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
+/// The SSH string at the start of `bytes` (a 32-bit length, then that many bytes), and what
+/// follows it; `None` when `bytes` is too short for it.
+fn ssh_string(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (length, rest) = bytes.split_first_chunk::<4>()?;
+    let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
+    (length <= rest.len()).then(|| rest.split_at(length))
 }
 
 /// Every line of `content` with host patterns, numbered from 1; blank lines, comments and a
@@ -398,6 +442,8 @@ fn revoked_in(content: &str, host: &str, port: u16, keys: &[&KeyData]) -> Option
                 return Some(Revocation::Revoked(entry.line));
             }
             Ok(_) => {}
+            // A key of a type this program does not read is none of `keys`.
+            Err(_) if entry.of_unread_type() => {}
             Err(problem) => return Some(Revocation::Unreadable(entry.line, problem)),
         }
     }
@@ -473,6 +519,14 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -
         };
         let recorded = match entry.key() {
             Ok(key) => key,
+            // It pins a key the server cannot have presented: the host is pinned, and this
+            // line never trusts it. As an authority or a revocation it checks nothing.
+            Err(_) if entry.of_unread_type() => {
+                if marker == Marker::Pin {
+                    first_pin.get_or_insert(entry.line);
+                }
+                continue;
+            }
             Err(problem) => return HostFile::Refused(entry.line, problem),
         };
         match marker {
@@ -964,6 +1018,143 @@ mod tests {
             check(&broken_revoked, "server", 22, ED),
             HostFile::Refused(2, _)
         ));
+    }
+
+    /// A post-quantum hybrid host key, as an OpenSSH 10.6 client writes it beside a server's
+    /// classical one: ssh-key 0.7.0-rc.13's fixture `mldsa44_ed25519_1.pub` (Apache-2.0 or
+    /// MIT), whose type this build of russh does not read.
+    const HYBRID: &str = include_str!("../tests/fixtures/openssh/mldsa44_ed25519_1.pub");
+
+    /// The hybrid key's line for `hosts`, as the file has it: type, key and comment.
+    fn hybrid(hosts: &str) -> String {
+        format!("{hosts} {}\n", HYBRID.trim_end())
+    }
+
+    /// The hybrid key's encoded key alone.
+    fn hybrid_key() -> &'static str {
+        HYBRID.split_whitespace().nth(1).unwrap()
+    }
+
+    #[test]
+    fn the_fixture_is_a_type_this_build_does_not_read() {
+        assert!(HYBRID.starts_with("ssh-mldsa44-ed25519 "));
+        assert!(parse_public_key_base64(hybrid_key()).is_err());
+        assert!("ssh-mldsa44-ed25519".parse::<Algorithm>().is_err());
+    }
+
+    /// A hybrid line beside the classical one the server presents: the classical one trusts
+    /// the host, as before the line was added, whichever comes first.
+    #[test]
+    fn a_hybrid_line_beside_the_pinned_key_leaves_it_trusted() {
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        for content in [
+            format!("{}{pin}", hybrid("server")),
+            format!("{pin}{}", hybrid("server")),
+            format!("{pin}{}", hybrid("[server]:22,other")),
+        ] {
+            assert_eq!(check(&content, "server", 22, ED), HostFile::Trusted);
+        }
+        // A hybrid line for another host does not name this one.
+        assert_eq!(check(&hybrid("other"), "server", 22, ED), HostFile::Unknown);
+    }
+
+    /// A hybrid line pins a key, never the one presented: alone, or beside another classical
+    /// key, the host's key has changed, and the line named is the file's first pin.
+    #[test]
+    fn a_hybrid_line_pins_the_host_and_never_trusts_what_it_presents() {
+        assert_eq!(
+            check(&hybrid("server"), "server", 22, ED),
+            HostFile::Changed(1)
+        );
+        let with_other = format!("{}server ssh-ed25519 {OTHER}\n", hybrid("server"));
+        assert_eq!(check(&with_other, "server", 22, ED), HostFile::Changed(1));
+        let other_first = format!("server ssh-ed25519 {OTHER}\n{}", hybrid("server"));
+        assert_eq!(check(&other_first, "server", 22, ED), HostFile::Changed(1));
+        // As types to ask for, it names the host and pins no type this build can ask for.
+        assert_eq!(
+            types_in(&hybrid("server"), "server", 22).pinned,
+            Some(vec![])
+        );
+        let both = format!("{}server ssh-ed25519 {ED}\n", hybrid("server"));
+        assert_eq!(
+            types_in(&both, "server", 22).pinned,
+            Some(vec![Algorithm::Ed25519])
+        );
+    }
+
+    /// Lines that only look like one of a type this build does not read still refuse: the
+    /// key presented, or a broken key, written under a type name no one knows; a known type
+    /// whose key does not decode; a hybrid key under a known type's name, or under another
+    /// unknown name; a type with no key.
+    #[test]
+    fn a_line_that_only_looks_like_an_unread_type_still_refuses() {
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        let hybrid_key = hybrid_key();
+        for line in [
+            format!("server ssh-mldsa44-ed25519 {ED}\n"),
+            "server ssh-mldsa44-ed25519 AAAA\n".to_owned(),
+            "server ssh-mldsa44-ed25519 not-base64!\n".to_owned(),
+            "server ssh-mldsa44-ed25519\n".to_owned(),
+            format!("server ssh-ed25519 {hybrid_key}\n"),
+            format!("server ssh-mldsa87-p384 {hybrid_key}\n"),
+            format!(
+                "server ssh-mldsa44-ed25519 {}\n",
+                &hybrid_key[..hybrid_key.len() - 8]
+            ),
+        ] {
+            for content in [format!("{pin}{line}"), format!("{line}{pin}")] {
+                assert!(
+                    matches!(check(&content, "server", 22, ED), HostFile::Refused(..)),
+                    "{content:?}"
+                );
+            }
+        }
+        // Its type's name whole, then a field whose length runs past the key's end: it is
+        // cut, and refused, as a known type's cut key is. And one with bytes left over that
+        // are not a field.
+        let short = format!("server ssh-mldsa44-ed25519 {}\n", &hybrid_key[..36]);
+        assert!(matches!(
+            check(&format!("{pin}{short}"), "server", 22, ED),
+            HostFile::Refused(2, _)
+        ));
+        let mut blob = data_encoding::BASE64.decode(hybrid_key.as_bytes()).unwrap();
+        blob.extend_from_slice(&[0, 0, 1]);
+        let trailing = format!(
+            "server ssh-mldsa44-ed25519 {}\n",
+            data_encoding::BASE64.encode(&blob)
+        );
+        assert!(matches!(
+            check(&format!("{pin}{trailing}"), "server", 22, ED),
+            HostFile::Refused(2, _)
+        ));
+    }
+
+    /// A hybrid line as an authority or a revocation checks nothing: it neither trusts a
+    /// certificate nor revokes a key this build reads, and does not stop a pin.
+    #[test]
+    fn a_hybrid_authority_or_revocation_checks_nothing() {
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        let revoked = format!("@revoked {}", hybrid("server"));
+        assert_eq!(
+            revoked_in(&revoked, "server", 22, &[key(ED).key_data()]),
+            None
+        );
+        assert_eq!(
+            check(&format!("{revoked}{pin}"), "server", 22, ED),
+            HostFile::Trusted
+        );
+        // A broken revoked line under the hybrid type's name still refuses.
+        let broken = "@revoked server ssh-mldsa44-ed25519 AAAA\n";
+        assert!(matches!(
+            revoked_in(broken, "server", 22, &[key(ED).key_data()]),
+            Some(Revocation::Unreadable(1, _))
+        ));
+        let authority = format!("@cert-authority {}", hybrid("server"));
+        assert_eq!(check(&authority, "server", 22, ED), HostFile::Unknown);
+        assert_eq!(
+            check(&format!("{authority}{pin}"), "server", 22, ED),
+            HostFile::Trusted
+        );
     }
 
     #[test]
