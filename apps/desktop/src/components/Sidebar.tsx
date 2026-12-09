@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import { type AtHand, isPinned } from "../atHand";
 import { IMPORT_SOURCES, sourceKey } from "../importFrom";
 import { problemText } from "../problems";
+import { invalidClusterText } from "../invalid";
+import { idProblemSaid } from "../reasons";
+import { sayText } from "../sessionState";
 import type { ConnectionKeyItem_Serialize, EnvironmentItem, ImportSourceItem } from "../bindings";
 import { commands, events } from "../bindings";
 import {
@@ -1364,6 +1367,8 @@ function ClusterRow({
             return t("clusters.state.missingValues", { count: String(listing.state.names.length) });
           case "invalid":
             return t("clusters.state.invalid");
+          case "gone":
+            return t("clusters.state.gone");
           case "unreachable":
             return t("clusters.state.unreachable");
           default: {
@@ -1377,7 +1382,12 @@ function ClusterRow({
       }
     }
   })();
-  const detail = listing.kind === "cluster" && listing.state.kind === "invalid" ? listing.state.message : listing.kind === "broken" ? problemText(t, listing.problem) : null;
+  const detail =
+    listing.kind === "cluster" && listing.state.kind === "invalid"
+      ? sayText(t, invalidClusterText(listing.state.problem, idProblemSaid))
+      : listing.kind === "broken"
+        ? problemText(t, listing.problem)
+        : null;
   return (
     <li
       id={rowId(row)}

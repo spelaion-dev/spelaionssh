@@ -1148,11 +1148,13 @@ app records a session the person opened (`open_session`), and a server's move an
     `ConnectionProblem`s are a `ServerProblem` with the field and the folder file it came
     from, `InvalidProfile` (`ProfileResolveError::Invalid`), `ProfileProblem`,
     `ToolsProblem`, `SchemeProblem`, `SnippetProblem`, `VariableProblem`, `TunnelProblem`,
-    `RouteProblem` and `SecretReferenceProblem`.
+    `RouteProblem` and `SecretReferenceProblem`. A cluster entry's is `InvalidCluster`
+    (`ClusterError::Invalid`, SSH-250), whose `ClusterProblem`s each name the field they are
+    about (`field()`, where `check` points).
   The command runner's and a snippet's line (SSH-246) are values too: `NotReached`,
   `SnippetError::Invalid(SnippetProblem)` and `ControlCharacter`, `PlanError::Unknown`'s
   `ResolveError`.
-  Still English on purpose: the snippet import messages (`SnippetImport::Refused`), `ClusterError::Invalid`, `ProblemReason::Other`, a forward's or an
+  Still English on purpose: the snippet import messages (`SnippetImport::Refused`), `ProblemReason::Other`, a forward's or an
   external tool's `Failed { message }`, `ConnectionState::Down`, `DisconnectReason::Lost`, and
   the agent-only `Unreached::for_agent`; none of them reaches a `ReasonItem`.
 

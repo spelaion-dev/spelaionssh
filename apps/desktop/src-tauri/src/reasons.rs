@@ -36,8 +36,8 @@ use crate::error::CommandError;
 use crate::failures::{KeyFailureItem, ProgramMissingItem, SecretFailureItem};
 use crate::import_from::ImportProblemItem;
 use crate::invalid::{
-    InvalidConnectionItem, InvalidProfileItem, ProfileProblemItem, SchemeProblemItem,
-    SnippetProblemItem, ToolsProblemItem,
+    InvalidClusterItem, InvalidConnectionItem, InvalidProfileItem, ProfileProblemItem,
+    SchemeProblemItem, SnippetProblemItem, ToolsProblemItem,
 };
 use crate::keys::AgentKindItem;
 use crate::problems::FileProblemItem;
@@ -227,11 +227,10 @@ pub enum ReasonItem {
         connection: String,
         problem: InvalidConnectionItem,
     },
-    /// The file does not make a usable cluster entry (SSH-199): the configuration's own
-    /// English, not typed yet.
+    /// The file does not make a usable cluster entry (SSH-199): why, with its values (SSH-250).
     InvalidCluster {
         cluster: String,
-        message: String,
+        problem: InvalidClusterItem,
     },
     /// It is a shell of this computer, not a server.
     LocalShellNotServer {
@@ -833,9 +832,9 @@ pub fn cluster(error: ClusterError) -> Reasoned {
             folder: key.folder.as_ref().map(root_text).unwrap_or_default(),
         }),
         ClusterError::MissingVariables { names } => ReasonItem::MissingVariables { names }.into(),
-        ClusterError::Invalid { key, message } => ReasonItem::InvalidCluster {
+        ClusterError::Invalid { key, problem } => ReasonItem::InvalidCluster {
             cluster: key.id,
-            message,
+            problem: problem.into(),
         }
         .into(),
     }
@@ -1738,6 +1737,68 @@ mod tests {
                 connection: "pwsh".into(),
                 problem: InvalidConnectionItem::ProgramNotOnPath {
                     program: "pwsh".into()
+                },
+            }
+        );
+    }
+
+    /// A cluster entry that is not valid (SSH-250): each problem typed, with its values, and
+    /// no sentence of the configuration's.
+    #[test]
+    fn an_invalid_cluster_entry_is_its_problems() {
+        use crate::invalid::{ClusterProblemItem, InvalidClusterItem};
+        use spelaionssh_config::{ClusterKey, ClusterProblem, IdProblem, InvalidCluster};
+        let error = ClusterError::Invalid {
+            key: ClusterKey::personal("panes"),
+            problem: InvalidCluster::Problems {
+                file: PathBuf::from("/p/clusters/panes.toml"),
+                problems: vec![
+                    ClusterProblem::Namespace {
+                        namespace: "--all-namespaces".into(),
+                    },
+                    ClusterProblem::ServerId {
+                        id: "../servers/kubehost".into(),
+                        reason: IdProblem::DotName,
+                    },
+                    ClusterProblem::NoSuchServer {
+                        id: "elsewhere".into(),
+                        team: true,
+                    },
+                    ClusterProblem::EnvUnknown {
+                        label: "staging-ish".into(),
+                        id: "staging-ish".into(),
+                        known: vec!["prod".into(), "test".into()],
+                    },
+                ],
+            },
+        };
+        let english = error.to_string();
+        let got = reason(cluster(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::InvalidCluster {
+                cluster: "panes".into(),
+                problem: InvalidClusterItem::Problems {
+                    file: "/p/clusters/panes.toml".into(),
+                    problems: vec![
+                        ClusterProblemItem::Namespace {
+                            namespace: "--all-namespaces".into()
+                        },
+                        ClusterProblemItem::ServerId {
+                            id: "../servers/kubehost".into(),
+                            reason: IdProblemItem::DotName,
+                        },
+                        ClusterProblemItem::NoSuchServer {
+                            id: "elsewhere".into(),
+                            team: true,
+                        },
+                        ClusterProblemItem::EnvUnknown {
+                            label: "staging-ish".into(),
+                            id: "staging-ish".into(),
+                            known: vec!["prod".into(), "test".into()],
+                        },
+                    ],
                 },
             }
         );

@@ -227,7 +227,7 @@
       "folderUnreachable": "{{path}} cannot be reached: {{detail}}",
       "missingVariables": "these values are not given yet: {{names}}. Give them when the connection asks for them.",
       "invalidConnection": "the files of {{connection}} do not make a connection that can be used: {{problem}}",
-      "invalidCluster": "the file of the cluster {{cluster}} does not make an entry that can be used: {{message}}",
+      "invalidCluster": "the file of the cluster {{cluster}} does not make an entry that can be used: {{problem}}",
       "localShellNotServer": "{{connection}} is a shell of this computer, not a server.",
       "notSsh": "this is reached over SSH only, and the server is a Telnet device.",
       "programNotFile": "{{program}} is not on this machine.",
@@ -528,6 +528,27 @@
         "problems": "{{file}}: {{problems}}",
         "programNotAFile": "{{program}} is not on this machine",
         "programNotOnPath": "{{program}} is not on this machine (it is in no folder of the PATH)"
+      },
+      "clusterEntry": {
+        "doesNotLoad": "{{problem}}",
+        "variables": "{{file}}: {{problems}}",
+        "problems": "{{file}}: {{problems}}"
+      },
+      "cluster": {
+        "context": "context = \"{{context}}\" cannot be a kubeconfig context: it is empty, starts with -, holds a control character or is longer than 253",
+        "namespace": "namespace = \"{{namespace}}\" is not a namespace: lowercase letters, digits and -, starting and ending with a letter or a digit, at most 63",
+        "selectorAndWorkload": "both selector and workload: give at most one",
+        "selectorEmpty": "[selector] is empty: give a label, or leave it out for every pod",
+        "selectorKey": "the selector's label {{label}} is not a label's key: an optional DNS prefix and /, then letters, digits, -, _ and ., at most 63",
+        "selectorValue": "the selector's label {{label}} = {{value}} is not a label's value: letters, digits, -, _ and ., at most 63",
+        "workloadName": "workload.name = \"{{name}}\" is not a workload's name: lowercase letters, digits, - and ., at most 253",
+        "serverId": "server = \"{{id}}\" is not a server's id: {{problem}}",
+        "noSuchServer": {
+          "team": "server = \"{{id}}\": there is no server of that id in its team folder; a cluster names a server of its own folder",
+          "personal": "server = \"{{id}}\": there is no server of that id in the personal folder; a cluster names a server of its own folder"
+        },
+        "envUnknown": "env = \"{{label}}\" names no environment type: {{id}} is not one of {{known}}",
+        "envTypesDoNotLoad": "env = \"{{label}}\" needs the environment types, and {{problem}}; a cluster with a type waits until the file loads"
       },
       "profile": {
         "doesNotLoad": "{{problem}}",
@@ -2379,7 +2400,8 @@
       "toReview": "To review",
       "missingValues": "{{count}} values missing",
       "invalid": "Not valid",
-      "unreachable": "Unreachable"
+      "unreachable": "Unreachable",
+      "gone": "Not found"
     }
   }
 }

@@ -1060,7 +1060,7 @@ export type ClusterListingItem_Deserialize =
 /**  Its name (its file's when it has none), as written. */
 { kind: "cluster"; name: string; description?: string | null; 
 /**  As written: it may name a variable. */
-namespace: string; environment?: EnvironmentItem_Deserialize | null; state: ClusterStateItem } | 
+namespace: string; environment?: EnvironmentItem_Deserialize | null; state: ClusterStateItem_Deserialize } | 
 /**  Its file does not load: why, with its file and line. */
 { kind: "broken"; problem: FileProblemItem_Deserialize } | 
 /**  Its team folder cannot be reached: listed from its last snapshot. */
@@ -1070,7 +1070,7 @@ export type ClusterListingItem_Serialize =
 /**  Its name (its file's when it has none), as written. */
 { kind: "cluster"; name: string; description: string | null; 
 /**  As written: it may name a variable. */
-namespace: string; environment: EnvironmentItem_Serialize | null; state: ClusterStateItem } | 
+namespace: string; environment: EnvironmentItem_Serialize | null; state: ClusterStateItem_Serialize } | 
 /**  Its file does not load: why, with its file and line. */
 { kind: "broken"; problem: FileProblemItem_Serialize } | 
 /**  Its team folder cannot be reached: listed from its last snapshot. */
@@ -1085,8 +1085,24 @@ export type ClusterPodsItem =
 /**  The pods of one workload. */
 { kind: "workload"; workloadKind: WorkloadKindItem; name: string };
 
+/**  What of a cluster entry's file cannot be used, with its values as the file wrote them. */
+export type ClusterProblemItem = ClusterProblemItem_Serialize | ClusterProblemItem_Deserialize;
+
+/**  What of a cluster entry's file cannot be used, with its values as the file wrote them. */
+export type ClusterProblemItem_Deserialize = { kind: "context"; context: string } | { kind: "namespace"; namespace: string } | { kind: "selectorAndWorkload" } | { kind: "selectorEmpty" } | { kind: "selectorKey"; label: string } | { kind: "selectorValue"; label: string; value: string } | { kind: "workloadName"; name: string } | { kind: "serverId"; id: string; reason: IdProblemItem } | 
+/**  No server of that id in the entry's own folder: a team folder's when `team`. */
+{ kind: "noSuchServer"; id: string; team: boolean } | { kind: "envUnknown"; label: string; id: string; known: string[] } | { kind: "envTypesDoNotLoad"; label: string; problem: FileProblemItem_Deserialize };
+
+/**  What of a cluster entry's file cannot be used, with its values as the file wrote them. */
+export type ClusterProblemItem_Serialize = { kind: "context"; context: string } | { kind: "namespace"; namespace: string } | { kind: "selectorAndWorkload" } | { kind: "selectorEmpty" } | { kind: "selectorKey"; label: string } | { kind: "selectorValue"; label: string; value: string } | { kind: "workloadName"; name: string } | { kind: "serverId"; id: string; reason: IdProblemItem } | 
+/**  No server of that id in the entry's own folder: a team folder's when `team`. */
+{ kind: "noSuchServer"; id: string; team: boolean } | { kind: "envUnknown"; label: string; id: string; known: string[] } | { kind: "envTypesDoNotLoad"; label: string; problem: FileProblemItem_Serialize };
+
 /**  Where an entry stands now, as resolving it answers. */
-export type ClusterStateItem = 
+export type ClusterStateItem = ClusterStateItem_Serialize | ClusterStateItem_Deserialize;
+
+/**  Where an entry stands now, as resolving it answers. */
+export type ClusterStateItem_Deserialize = 
 /**  It opens. */
 { kind: "ready" } | 
 /**  Its team folder is not trusted yet: nothing of it is used. */
@@ -1098,8 +1114,30 @@ export type ClusterStateItem =
 { kind: "toReview" } | 
 /**  This person has not given these `${user.*}` values yet, by name. */
 { kind: "missingValues"; names: string[] } | 
-/**  Its file does not make a usable entry: the configuration's own English. */
-{ kind: "invalid"; message: string } | 
+/**  Its file does not make a usable entry: why, with its values (SSH-250). */
+{ kind: "invalid"; problem: InvalidClusterItem_Deserialize } | 
+/**  Its file was there when the tree was listed, and is not now. */
+{ kind: "gone" } | 
+/**  Its team folder cannot be reached now. */
+{ kind: "unreachable" };
+
+/**  Where an entry stands now, as resolving it answers. */
+export type ClusterStateItem_Serialize = 
+/**  It opens. */
+{ kind: "ready" } | 
+/**  Its team folder is not trusted yet: nothing of it is used. */
+{ kind: "untrusted" } | 
+/**
+ *  It changed in its team folder since it was trusted: it opens once the change is
+ *  reviewed.
+ */
+{ kind: "toReview" } | 
+/**  This person has not given these `${user.*}` values yet, by name. */
+{ kind: "missingValues"; names: string[] } | 
+/**  Its file does not make a usable entry: why, with its values (SSH-250). */
+{ kind: "invalid"; problem: InvalidClusterItem_Serialize } | 
+/**  Its file was there when the tree was listed, and is not now. */
+{ kind: "gone" } | 
 /**  Its team folder cannot be reached now. */
 { kind: "unreachable" };
 
@@ -2405,6 +2443,27 @@ export type InputGroupItem = {
 	notConnected: SessionIdItem[],
 };
 
+/**  Why a cluster entry's file does not make a usable entry (SSH-250). */
+export type InvalidClusterItem = InvalidClusterItem_Serialize | InvalidClusterItem_Deserialize;
+
+/**  Why a cluster entry's file does not make a usable entry (SSH-250). */
+export type InvalidClusterItem_Deserialize = 
+/**  The entry's file does not load. */
+{ kind: "doesNotLoad"; problem: FileProblemItem_Deserialize } | 
+/**  Variables of the file that cannot be replaced. */
+{ kind: "variables"; file: string; problems: VariableProblemItem_Deserialize[] } | 
+/**  What of the file cannot be used. */
+{ kind: "problems"; file: string; problems: ClusterProblemItem_Deserialize[] };
+
+/**  Why a cluster entry's file does not make a usable entry (SSH-250). */
+export type InvalidClusterItem_Serialize = 
+/**  The entry's file does not load. */
+{ kind: "doesNotLoad"; problem: FileProblemItem_Serialize } | 
+/**  Variables of the file that cannot be replaced. */
+{ kind: "variables"; file: string; problems: VariableProblemItem_Serialize[] } | 
+/**  What of the file cannot be used. */
+{ kind: "problems"; file: string; problems: ClusterProblemItem_Serialize[] };
+
 /**  Why the files do not make a usable connection. */
 export type InvalidConnectionItem = InvalidConnectionItem_Serialize | InvalidConnectionItem_Deserialize;
 
@@ -3244,11 +3303,8 @@ export type ReasonItem_Deserialize =
 { kind: "missingVariables"; names: string[] } | 
 /**  The files do not make a usable connection: why, with its values. */
 { kind: "invalidConnection"; connection: string; problem: InvalidConnectionItem_Deserialize } | 
-/**
- *  The file does not make a usable cluster entry (SSH-199): the configuration's own
- *  English, not typed yet.
- */
-{ kind: "invalidCluster"; cluster: string; message: string } | 
+/**  The file does not make a usable cluster entry (SSH-199): why, with its values (SSH-250). */
+{ kind: "invalidCluster"; cluster: string; problem: InvalidClusterItem_Deserialize } | 
 /**  It is a shell of this computer, not a server. */
 { kind: "localShellNotServer"; connection: string } | 
 /**  A Telnet device: what this needs is reached over SSH only. */
@@ -3404,11 +3460,8 @@ export type ReasonItem_Serialize =
 { kind: "missingVariables"; names: string[] } | 
 /**  The files do not make a usable connection: why, with its values. */
 { kind: "invalidConnection"; connection: string; problem: InvalidConnectionItem_Serialize } | 
-/**
- *  The file does not make a usable cluster entry (SSH-199): the configuration's own
- *  English, not typed yet.
- */
-{ kind: "invalidCluster"; cluster: string; message: string } | 
+/**  The file does not make a usable cluster entry (SSH-199): why, with its values (SSH-250). */
+{ kind: "invalidCluster"; cluster: string; problem: InvalidClusterItem_Serialize } | 
 /**  It is a shell of this computer, not a server. */
 { kind: "localShellNotServer"; connection: string } | 
 /**  A Telnet device: what this needs is reached over SSH only. */

@@ -227,7 +227,7 @@
       "folderUnreachable": "no se puede acceder a {{path}}: {{detail}}",
       "missingVariables": "aún faltan estos valores: {{names}}. Indícalos cuando la conexión los pida.",
       "invalidConnection": "los archivos de {{connection}} no forman una conexión que se pueda usar: {{problem}}",
-      "invalidCluster": "el archivo del clúster {{cluster}} no forma una entrada que se pueda usar: {{message}}",
+      "invalidCluster": "el archivo del clúster {{cluster}} no forma una entrada que se pueda usar: {{problem}}",
       "localShellNotServer": "{{connection}} es una shell de este ordenador, no un servidor.",
       "notSsh": "a esto solo se llega por SSH, y el servidor es un dispositivo Telnet.",
       "programNotFile": "{{program}} no está en este equipo.",
@@ -528,6 +528,27 @@
         "problems": "{{file}}: {{problems}}",
         "programNotAFile": "{{program}} no está en este equipo",
         "programNotOnPath": "{{program}} no está en este equipo (no está en ninguna carpeta del PATH)"
+      },
+      "clusterEntry": {
+        "doesNotLoad": "{{problem}}",
+        "variables": "{{file}}: {{problems}}",
+        "problems": "{{file}}: {{problems}}"
+      },
+      "cluster": {
+        "context": "context = \"{{context}}\" no puede ser un contexto de kubeconfig: está vacío, empieza por -, tiene un carácter de control o pasa de 253",
+        "namespace": "namespace = \"{{namespace}}\" no es un espacio de nombres: letras minúsculas, cifras y -, empezando y acabando en letra o cifra, como mucho 63",
+        "selectorAndWorkload": "hay selector y workload a la vez: pon como mucho uno",
+        "selectorEmpty": "[selector] está vacío: pon una etiqueta, o quítalo para todos los pods",
+        "selectorKey": "la etiqueta {{label}} del selector no es una clave de etiqueta: un prefijo DNS opcional y /, y luego letras, cifras, -, _ y ., como mucho 63",
+        "selectorValue": "la etiqueta {{label}} = {{value}} del selector no es un valor de etiqueta: letras, cifras, -, _ y ., como mucho 63",
+        "workloadName": "workload.name = \"{{name}}\" no es un nombre de carga de trabajo: letras minúsculas, cifras, - y ., como mucho 253",
+        "serverId": "server = \"{{id}}\" no es el id de un servidor: {{problem}}",
+        "noSuchServer": {
+          "team": "server = \"{{id}}\": no hay ningún servidor con ese id en su carpeta de equipo; un clúster nombra un servidor de su propia carpeta",
+          "personal": "server = \"{{id}}\": no hay ningún servidor con ese id en la carpeta personal; un clúster nombra un servidor de su propia carpeta"
+        },
+        "envUnknown": "env = \"{{label}}\" no nombra ningún tipo de entorno: {{id}} no es ninguno de {{known}}",
+        "envTypesDoNotLoad": "env = \"{{label}}\" necesita los tipos de entorno, y {{problem}}; un clúster con tipo espera hasta que el archivo cargue"
       },
       "profile": {
         "doesNotLoad": "{{problem}}",
@@ -2379,7 +2400,8 @@
       "toReview": "Por revisar",
       "missingValues": "Faltan {{count}} valores",
       "invalid": "No válido",
-      "unreachable": "Inaccesible"
+      "unreachable": "Inaccesible",
+      "gone": "No encontrado"
     }
   }
 }

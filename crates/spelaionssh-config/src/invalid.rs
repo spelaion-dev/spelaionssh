@@ -1,5 +1,6 @@
-//! Why a connection, a network profile, a tool, a scheme or a snippet is not valid, with only
-//! the values the interface words it with (SSH-236), as `SettingProblem` is for the settings.
+//! Why a connection, a network profile, a cluster entry, a tool, a scheme or a snippet is not
+//! valid, with only the values the interface words it with (SSH-236, SSH-250), as
+//! `SettingProblem` is for the settings.
 //! Each `Display` is the English sentence the command line, the MCP server and `check` show;
 //! the window words the variant in its own language instead. What the system, a parser or
 //! another program said stays in its words (`detail`); what SpelaionSSH says is a variant.
@@ -660,6 +661,105 @@ pub enum SnippetProblem {
     /// It could not be written as TOML: the writer's words.
     #[error("{detail}")]
     WouldNotWrite { detail: String },
+}
+
+/// Why a cluster entry's file does not make a usable entry: [`crate::ClusterError::Invalid`]
+/// (SSH-250).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidCluster {
+    /// The entry's own file does not load.
+    #[error("{0}")]
+    DoesNotLoad(Box<FileProblem>),
+    /// Variables that cannot be replaced, all of them, in the entry's file `file`.
+    #[error("{}: {}", file.display(), Joined(problems, "; "))]
+    Variables {
+        file: PathBuf,
+        problems: Vec<VariableProblem>,
+    },
+    /// Every reason the entry's file `file` is not valid.
+    #[error("{}: {}", file.display(), Joined(problems, "; "))]
+    Problems {
+        file: PathBuf,
+        problems: Vec<ClusterProblem>,
+    },
+}
+
+/// One reason a cluster entry is not valid. A value is as the file wrote it, its control
+/// characters shown escaped so a sentence cannot break a line or draw on a terminal.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ClusterProblem {
+    #[error(
+        "`context = \"{context}\"` cannot be a kubeconfig context: it is empty, starts with `-`,          holds a control character or is longer than 253"
+    )]
+    Context { context: String },
+    #[error(
+        "`namespace = \"{namespace}\"` is not a namespace: lowercase letters, digits and `-`,          starting and ending with a letter or a digit, at most 63"
+    )]
+    Namespace { namespace: String },
+    #[error("both `selector` and `workload`: give at most one")]
+    SelectorAndWorkload,
+    #[error("`[selector]` is empty: give a label, or leave it out for every pod")]
+    SelectorEmpty,
+    /// A selector's label is not a label's key.
+    #[error(
+        "`selector` label `{label}` is not a label's key: an optional DNS prefix and `/`, then          letters, digits, `-`, `_` and `.`, at most 63"
+    )]
+    SelectorKey { label: String },
+    /// A selector's label has a value that is not a label's value.
+    #[error(
+        "`selector` label `{label}` = `{value}` is not a label's value: letters, digits, `-`,          `_` and `.`, at most 63"
+    )]
+    SelectorValue { label: String, value: String },
+    #[error(
+        "`workload.name = \"{name}\"` is not a workload's name: lowercase letters, digits, `-`          and `.`, at most 253"
+    )]
+    WorkloadName { name: String },
+    #[error("`server = \"{id}\"` is not a server's id: {reason}")]
+    ServerId { id: String, reason: IdProblem },
+    /// `server` names no server of the entry's own folder: a team folder's when `team`, else
+    /// the personal folder's.
+    #[error(
+        "`server = \"{id}\"`: there is no server of that id in {}; a cluster names a server of          its own folder",
+        if *team { "its team folder" } else { "the personal folder" }
+    )]
+    NoSuchServer { id: String, team: bool },
+    /// `env` names no environment type: `id` is none of `known`.
+    #[error(
+        "`env = \"{label}\"` names no environment type: `{id}` is not one of {}",
+        known.join(", ")
+    )]
+    EnvUnknown {
+        label: String,
+        id: String,
+        known: Vec<String>,
+    },
+    /// `env` needs the environment types, and their file does not load.
+    #[error(
+        "`env = \"{label}\"` needs the environment types, and {problem}; a cluster with a type          waits until the file loads"
+    )]
+    EnvTypesDoNotLoad {
+        label: String,
+        problem: Box<FileProblem>,
+    },
+}
+
+impl ClusterProblem {
+    /// The field of the entry's file it is about, as the file writes it (`check` points at its
+    /// line): `context`, `selector.<label>`, `workload.name`.
+    pub fn field(&self) -> String {
+        match self {
+            Self::Context { .. } => "context".into(),
+            Self::Namespace { .. } => "namespace".into(),
+            Self::SelectorAndWorkload => "workload".into(),
+            Self::SelectorEmpty => "selector".into(),
+            Self::SelectorKey { label } | Self::SelectorValue { label, .. } => {
+                format!("selector.{label}")
+            }
+            Self::WorkloadName { .. } => "workload.name".into(),
+            Self::ServerId { .. } | Self::NoSuchServer { .. } => "server".into(),
+            Self::EnvUnknown { .. } | Self::EnvTypesDoNotLoad { .. } => "env".into(),
+        }
+    }
 }
 
 #[cfg(test)]

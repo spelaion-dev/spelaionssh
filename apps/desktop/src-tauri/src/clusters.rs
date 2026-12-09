@@ -23,6 +23,7 @@ use crate::connections::{
     ConnectionKeyItem, EnvironmentItem, EnvironmentNameItem, load, root_text, said,
 };
 use crate::error::{CmdResult, CommandError};
+use crate::invalid::InvalidClusterItem;
 use crate::kube::WorkloadKindItem;
 use crate::onboarding::reloaded;
 use crate::refusals::layer_error;
@@ -97,8 +98,10 @@ pub enum ClusterStateItem {
     ToReview,
     /// This person has not given these `${user.*}` values yet, by name.
     MissingValues { names: Vec<String> },
-    /// Its file does not make a usable entry: the configuration's own English.
-    Invalid { message: String },
+    /// Its file does not make a usable entry: why, with its values (SSH-250).
+    Invalid { problem: InvalidClusterItem },
+    /// Its file was there when the tree was listed, and is not now.
+    Gone,
     /// Its team folder cannot be reached now.
     Unreachable,
 }
@@ -110,12 +113,12 @@ impl ClusterStateItem {
             Err(ClusterError::Untrusted { .. }) => Self::Untrusted,
             Err(ClusterError::NeedsReview { .. }) => Self::ToReview,
             Err(ClusterError::MissingVariables { names }) => Self::MissingValues { names },
-            Err(ClusterError::Invalid { message, .. }) => Self::Invalid { message },
+            Err(ClusterError::Invalid { problem, .. }) => Self::Invalid {
+                problem: problem.into(),
+            },
             Err(ClusterError::Unreachable { .. }) => Self::Unreachable,
             // Listed and resolved from the same configuration: not there is not reached here.
-            Err(error @ ClusterError::NotFound { .. }) => Self::Invalid {
-                message: error.to_string(),
-            },
+            Err(ClusterError::NotFound { .. }) => Self::Gone,
         }
     }
 }

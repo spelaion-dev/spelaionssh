@@ -1,15 +1,15 @@
-//! Why a connection, a network profile, the tools, a scheme or a snippet is not one the files
-//! can hold, as the page reads it (SSH-236): the configuration's typed problems with their
+//! Why a connection, a network profile, a cluster entry, the tools, a scheme or a snippet is not
+//! one the files can hold, as the page reads it (SSH-236, SSH-250): the configuration's typed problems with their
 //! values. A field is named as its file writes it (`host`, `session.start_directory`); `detail`
 //! is what the TOML reader or writer said.
 
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    ArgumentProblem, ConnectionProblem, InvalidConnection, InvalidProfile, ProfileProblem,
-    ProfileText, ProfileValue, RouteProblem, SchemeProblem, SecretReferenceProblem, Section,
-    ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem, VariableError, VariableLabel,
-    VariableProblem, WebPathProblem,
+    ArgumentProblem, ClusterProblem, ConnectionProblem, InvalidCluster, InvalidConnection,
+    InvalidProfile, ProfileProblem, ProfileText, ProfileValue, RouteProblem, SchemeProblem,
+    SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem,
+    VariableError, VariableLabel, VariableProblem, WebPathProblem,
 };
 
 use crate::problems::FileProblemItem;
@@ -67,6 +67,110 @@ impl From<InvalidConnection> for InvalidConnectionItem {
             },
             InvalidConnection::ProgramNotAFile { program } => Self::ProgramNotAFile { program },
             InvalidConnection::ProgramNotOnPath { program } => Self::ProgramNotOnPath { program },
+        }
+    }
+}
+
+/// Why a cluster entry's file does not make a usable entry (SSH-250).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum InvalidClusterItem {
+    /// The entry's file does not load.
+    DoesNotLoad { problem: FileProblemItem },
+    /// Variables of the file that cannot be replaced.
+    Variables {
+        file: String,
+        problems: Vec<VariableProblemItem>,
+    },
+    /// What of the file cannot be used.
+    Problems {
+        file: String,
+        problems: Vec<ClusterProblemItem>,
+    },
+}
+
+impl From<InvalidCluster> for InvalidClusterItem {
+    fn from(invalid: InvalidCluster) -> Self {
+        match invalid {
+            InvalidCluster::DoesNotLoad(problem) => Self::DoesNotLoad {
+                problem: FileProblemItem::from(&*problem),
+            },
+            InvalidCluster::Variables { file, problems } => Self::Variables {
+                file: path(&file),
+                problems: problems.into_iter().map(Into::into).collect(),
+            },
+            InvalidCluster::Problems { file, problems } => Self::Problems {
+                file: path(&file),
+                problems: problems.into_iter().map(Into::into).collect(),
+            },
+        }
+    }
+}
+
+/// What of a cluster entry's file cannot be used, with its values as the file wrote them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ClusterProblemItem {
+    Context {
+        context: String,
+    },
+    Namespace {
+        namespace: String,
+    },
+    SelectorAndWorkload,
+    SelectorEmpty,
+    SelectorKey {
+        label: String,
+    },
+    SelectorValue {
+        label: String,
+        value: String,
+    },
+    WorkloadName {
+        name: String,
+    },
+    ServerId {
+        id: String,
+        reason: IdProblemItem,
+    },
+    /// No server of that id in the entry's own folder: a team folder's when `team`.
+    NoSuchServer {
+        id: String,
+        team: bool,
+    },
+    EnvUnknown {
+        label: String,
+        id: String,
+        known: Vec<String>,
+    },
+    EnvTypesDoNotLoad {
+        label: String,
+        problem: FileProblemItem,
+    },
+}
+
+impl From<ClusterProblem> for ClusterProblemItem {
+    fn from(problem: ClusterProblem) -> Self {
+        match problem {
+            ClusterProblem::Context { context } => Self::Context { context },
+            ClusterProblem::Namespace { namespace } => Self::Namespace { namespace },
+            ClusterProblem::SelectorAndWorkload => Self::SelectorAndWorkload,
+            ClusterProblem::SelectorEmpty => Self::SelectorEmpty,
+            ClusterProblem::SelectorKey { label } => Self::SelectorKey { label },
+            ClusterProblem::SelectorValue { label, value } => Self::SelectorValue { label, value },
+            ClusterProblem::WorkloadName { name } => Self::WorkloadName { name },
+            ClusterProblem::ServerId { id, reason } => Self::ServerId {
+                id,
+                reason: reason.into(),
+            },
+            ClusterProblem::NoSuchServer { id, team } => Self::NoSuchServer { id, team },
+            ClusterProblem::EnvUnknown { label, id, known } => {
+                Self::EnvUnknown { label, id, known }
+            }
+            ClusterProblem::EnvTypesDoNotLoad { label, problem } => Self::EnvTypesDoNotLoad {
+                label,
+                problem: FileProblemItem::from(&*problem),
+            },
         }
     }
 }

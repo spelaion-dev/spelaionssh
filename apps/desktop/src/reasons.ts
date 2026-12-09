@@ -19,6 +19,7 @@ import type {
 } from "./bindings";
 import { keyFailureText, programMissingText, secretFailureText } from "./failureParts.ts";
 import {
+  invalidClusterText,
   invalidConnectionText,
   invalidProfileText,
   profileProblemText,
@@ -301,7 +302,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "notImportable":
       return { key, values: { file: reason.file }, lists: { problem: [importProblemText(reason.problem)] } };
     case "invalidCluster":
-      return { key, values: { cluster: reason.cluster, message: reason.message } };
+      return { key, values: { cluster: reason.cluster }, lists: { problem: [invalidClusterText(reason.problem, idProblemSaid)] } };
     case "localShellNotServer":
       return { key, values: { connection: reason.connection } };
     case "programNotFile":
