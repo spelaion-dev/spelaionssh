@@ -8,6 +8,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# A download's destination held as a directory handle (cap-std), every name below it opened from
+# that handle without following links, and its files' link count (cap-fs-ext).
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
 # A local program's pseudo-terminal (SSH-92): ConPTY on Windows, a pty on Unix. The crate SSH-91
 # chose (ADR-015); the workspace forbids `unsafe`, and it wraps the system's API.
 portable-pty = "0.9"
@@ -65,6 +69,9 @@ spelaionssh-config.workspace = true
 log = { version = "0.4", features = ["std"] }
 # Only to check that the secrets read cannot be serialized.
 serde.workspace = true
+# tests/download_names.rs: an SSH server of the test's own, whose SFTP server lists names
+# that are paths. The version spelaion-transport uses, so it stays one copy.
+russh = { version = "0.66", default-features = false }
 # The addresses of testing/docker, or a loud skip.
 spelaionssh-testing.workspace = true
 # tests/container_files.rs: a file's checksum here, compared with the one the container's own

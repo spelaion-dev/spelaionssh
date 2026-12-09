@@ -712,6 +712,12 @@ impl Files {
   - At most `RUNNING_PER_CONNECTION` (2) run at once per server's connection, each on its own
     SFTP channel asked as the app's work: a full connection makes it wait at the head of the
     queue (`Waiting::NoFreeSession`), never fail and never log in again (ADR-021).
+  - Every downloaded child must be one local name (`FilesError::UnsafeName` otherwise, and
+    nothing of the folder is written). The core works relative to a held directory handle,
+    refuses links in the destination tree and writes each file to a new file renamed over its
+    name, with the mode any new file gets there. A resumed download appends to the file it
+    left while that is a regular file with one link and no longer than the source; any other
+    existing file gets its prefix copied into a new file renamed over it.
   - `WhenExists` is the window's answer for the batch: replace, skip or resume. Resuming
     appends to a download's local file, or to an upload's partial file on the server, which
     is renamed over its name once whole; a cancelled upload removes its partial file.

@@ -460,6 +460,8 @@ export function reasonSaid(reason: ReasonItem): StateText {
       return { key, values: { encoding: reason.encoding } };
     case "notInNameEncoding":
       return { key, values: { name: reason.name, encoding: reason.encoding } };
+    case "unsafeName":
+      return { key, values: { folder: reason.folder, name: reason.name } };
     case "passphraseTooShort":
       return { key, values: { min: String(reason.min) } };
     case "notALink":

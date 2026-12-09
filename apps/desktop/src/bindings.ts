@@ -3425,7 +3425,9 @@ export type ReasonItem_Deserialize =
 /**  The server has no SFTP subsystem: its words. */
 { kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
-{ kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
+{ kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
+/**  A folder being downloaded lists a name that cannot be a file's name here. */
+{ kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
 { kind: "homeUnknown"; detail: string } | 
 /**  The Downloads folder is not known: the system's words. */
@@ -3587,7 +3589,9 @@ export type ReasonItem_Serialize =
 /**  The server has no SFTP subsystem: its words. */
 { kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
-{ kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
+{ kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
+/**  A folder being downloaded lists a name that cannot be a file's name here. */
+{ kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
 { kind: "homeUnknown"; detail: string } | 
 /**  The Downloads folder is not known: the system's words. */
