@@ -18,8 +18,8 @@
 // save. A pinned server (SSH-137) is at the top of the side panel and first in the palette,
 // which opens it with the keyboard alone, its team folder's change reviewed first. A server's
 // forward with `with_session` (SSH-174) listens once its session connects, and stops when the
-// tab closes. And agents (SSH-64): a server's capability turned on in the settings is written
-// to the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
+// tab closes. And agents (SSH-64, SSH-232): a server's capability, its containers' and a
+// cluster's, each turned on in the settings, are written apart to the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
 // system's own shell opens in a pane beside the remote session and in a tab, and answers. And a
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
 // snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
@@ -191,6 +191,9 @@ function folders() {
     `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\nenv = "test"\n`,
   );
   writeFileSync(join(personal, "known_hosts"), `${hostName(config.alias, config.port)} ${strangerKey()}\n`);
+  // SSH-232: a cluster entry, whose pods the agents page turns on apart from any server.
+  mkdirSync(join(personal, "clusters"), { recursive: true });
+  writeFileSync(join(personal, "clusters", "shop.toml"), 'schema_version = 1\ncontext = "smoke"\nnamespace = "shop"\nenv = "test"\n');
   const team = join(top, "smoke-team");
   mkdirSync(join(team, ".spelaion", "servers"), { recursive: true });
   const teamFile = join(team, ".spelaion", "servers", "web.toml");
@@ -1952,6 +1955,24 @@ async function scenario(page) {
   const written = () => existsSync(agentsFile) && /server = "changed"[\s\S]*run_commands = true/.test(readFileSync(agentsFile, "utf8"));
   for (let waited = 0; !written() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
   if (!written()) throw new Error("turning agents on did not write the person's ssh/agents.toml");
+  // SSH-232: the server's containers and a cluster's pods, each turned on apart from the server.
+  for (const label of ["Read files on the containers of changed", "Run commands on the pods of cluster shop"]) {
+    const box = await page.mark(
+      `the box ${label}`,
+      `[...document.querySelectorAll('dialog[open] input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`,
+    );
+    await driver.evaluate(`document.querySelector(${JSON.stringify(box)}).click()`);
+    await page.waitFor(`${label} ticked`, `document.querySelector(${JSON.stringify(box)})?.checked || undefined`);
+  }
+  const apart = () => {
+    const text = existsSync(agentsFile) ? readFileSync(agentsFile, "utf8") : "";
+    return (
+      /server = "changed"\s+containers = true\s+read_files = true/.test(text) &&
+      /cluster = "shop"\s+run_commands = true/.test(text)
+    );
+  };
+  for (let waited = 0; !apart() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+  if (!apart()) throw new Error(`the containers' and the cluster's access were not written apart: ${readFileSync(agentsFile, "utf8")}`);
   await page.waitForDialog("No calls match.");
   await page.shot("17-agents");
   await page.accessible("Settings' agents");

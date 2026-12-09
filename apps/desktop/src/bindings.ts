@@ -90,10 +90,11 @@ export const commands = {
 	/**  Every server and what agents may do on it, with the files read again first. */
 	agentServers: () => typedError<AgentServersItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("agent_servers")),
 	/**
-	 *  Sets what agents may do on a server. `confirmed_twice` says the person answered the page's
-	 *  two questions for a guarded server; without it the core refuses to turn one on.
+	 *  Sets what agents may do on a server, in its containers or in a cluster entry's pods.
+	 *  `confirmed_twice` says the person answered the page's two questions for a guarded one;
+	 *  without it the core refuses to turn one on.
 	 */
-	setAgentAccess: (folder: string | null, id: string, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { folder, id, access, confirmedTwice })),
+	setAgentAccess: (target: AgentTargetItem_Deserialize, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { target, access, confirmedTwice })),
 	/**  The latest audit entries the filter keeps, the latest first. */
 	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
 	/**
@@ -564,6 +565,33 @@ export type AgentAccessItem = {
 	writeFiles: boolean,
 };
 
+/**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
+export type AgentClusterItem = AgentClusterItem_Serialize | AgentClusterItem_Deserialize;
+
+/**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
+export type AgentClusterItem_Deserialize = {
+	/**  Its team folder's root; `null` for a personal entry. */
+	folder?: string | null,
+	id: string,
+	access: AgentAccessItem,
+	/**  Turning a capability on is asked twice (MCP-8). */
+	guarded: boolean,
+	/**  Its environment type's name, when it resolves to one. */
+	environment?: EnvironmentNameItem | null,
+};
+
+/**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
+export type AgentClusterItem_Serialize = {
+	/**  Its team folder's root; `null` for a personal entry. */
+	folder: string | null,
+	id: string,
+	access: AgentAccessItem,
+	/**  Turning a capability on is asked twice (MCP-8). */
+	guarded: boolean,
+	/**  Its environment type's name, when it resolves to one. */
+	environment: EnvironmentNameItem | null,
+};
+
 export type AgentItem = {
 	kind: AgentKindItem,
 	state: AgentStateItem,
@@ -615,23 +643,43 @@ export type AgentServerItem_Serialize = {
 	environment: EnvironmentNameItem | null,
 };
 
-/**  Every server, and why the person's file does not load, when it does not. */
+/**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem = AgentServersItem_Serialize | AgentServersItem_Deserialize;
 
-/**  Every server, and why the person's file does not load, when it does not. */
+/**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Deserialize = {
 	servers: AgentServerItem_Deserialize[],
+	clusters: AgentClusterItem_Deserialize[],
 	problem?: string | null,
 };
 
-/**  Every server, and why the person's file does not load, when it does not. */
+/**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Serialize = {
 	servers: AgentServerItem_Serialize[],
+	clusters: AgentClusterItem_Serialize[],
 	problem: string | null,
 };
 
 /**  What an agent said. */
 export type AgentStateItem = { state: "answering"; keys: AgentKeyItem[] } | { state: "notRunning"; why: string } | { state: "failed"; message: string };
+
+/**
+ *  What a change of the page is about: a server itself, its containers, or a cluster entry's
+ *  pods, each turned on apart.
+ */
+export type AgentTargetItem = AgentTargetItem_Serialize | AgentTargetItem_Deserialize;
+
+/**
+ *  What a change of the page is about: a server itself, its containers, or a cluster entry's
+ *  pods, each turned on apart.
+ */
+export type AgentTargetItem_Deserialize = { kind: "server"; folder?: string | null; id: string } | { kind: "containers"; folder?: string | null; id: string } | { kind: "cluster"; folder?: string | null; id: string };
+
+/**
+ *  What a change of the page is about: a server itself, its containers, or a cluster entry's
+ *  pods, each turned on apart.
+ */
+export type AgentTargetItem_Serialize = { kind: "server"; folder: string | null; id: string } | { kind: "containers"; folder: string | null; id: string } | { kind: "cluster"; folder: string | null; id: string };
 
 /**
  *  The person's answer. Which answer fits which question is the core's to check: one that does
@@ -742,6 +790,8 @@ export type AuditFilterItem = AuditFilterItem_Serialize | AuditFilterItem_Deseri
 /**  Which entries the audit view shows: the latest `limit` that match every filter given. */
 export type AuditFilterItem_Deserialize = {
 	connection?: AuditConnectionItem_Deserialize | null,
+	/**  Only calls in this cluster entry's pods. */
+	cluster?: AuditConnectionItem_Deserialize | null,
 	tool?: AuditToolItem | null,
 	outcome?: AuditOutcomeItem | null,
 	limit: number,
@@ -750,6 +800,8 @@ export type AuditFilterItem_Deserialize = {
 /**  Which entries the audit view shows: the latest `limit` that match every filter given. */
 export type AuditFilterItem_Serialize = {
 	connection: AuditConnectionItem_Serialize | null,
+	/**  Only calls in this cluster entry's pods. */
+	cluster: AuditConnectionItem_Serialize | null,
 	tool: AuditToolItem | null,
 	outcome: AuditOutcomeItem | null,
 	limit: number,

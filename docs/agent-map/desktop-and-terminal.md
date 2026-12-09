@@ -39,7 +39,8 @@ host certificate authorities, each removed after a question that shows the line,
 added; revoked keys; the person's own file and each team folder's, read-only. The commands take
 no path, only a line and its text, so the page cannot name another file. Settings' Agents
 (SSH-64, `agents.rs`, `components/AgentsPage.tsx`, `src/agents.ts`) turns each capability on
-per server through the core; a guarded server asks twice, and `confirmed_twice` only says the
+per server, apart in its containers, and per cluster entry (SSH-232: `AgentTargetItem`)
+through the core; a guarded server or cluster asks twice, and `confirmed_twice` only says the
 page asked: the core refuses a guarded server without it (`docs/agent-map/mcp-and-cli.md`). The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
 configuration in `ssh/settings.toml`; saving broadcasts `SettingsChanged` to every window, which
 applies the theme and the side panel's side, and sets every window's zoom to the interface
