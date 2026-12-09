@@ -686,8 +686,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   until `CONPTY_PROMPT_HOLD` (150 ms) has passed since the program's last output, when that
   output is more recent. The input is held in the actor, never dropped, repeated or added:
   what comes after it waits behind it, in order; typing (no Enter before it) is never held,
-  nor is a terminal's own cursor answer, nor anything of a server's session or on another
-  system. It narrows the moment rather than marking it: a slower engine could still be later
+  nor is a terminal's own cursor answer or focus report, nor anything of a server's session
+  or on another system. ConPTY asks for focus reports as it starts (`ESC[?1004h`), so a
+  terminal that takes the focus sends `ESC[I` before the prompt: counted as the first input,
+  it used the hold up and the line typed at the prompt lost its start again (SSH-227);
+  `tests/local_containers.rs`'s view reports its focus as xterm.js does. It narrows the moment rather than marking it: a slower engine could still be later
   than the hold. `tests/local.rs` types a line key by key the moment a prompt shows and gets
   it whole and in order; `tests/local_containers.rs` types once into a container's shell the
   moment its prompt shows (it failed 3 runs of 3 with the hold at zero).

@@ -50,6 +50,14 @@ pub(crate) fn is_cursor_answer(bytes: &[u8]) -> bool {
     number(parts.next()) && number(parts.next()) && parts.next().is_none()
 }
 
+/// Whether `bytes`, a view's input as one write, is a terminal's focus report: `ESC [ I` when
+/// it takes the focus, `ESC [ O` when it loses it, sent on their own once a program has asked
+/// for them (`ESC [ ? 1004 h`; ConPTY asks as it starts, SSH-227). Like a cursor answer, it is
+/// the terminal's, not the person's input.
+pub(crate) fn is_focus_report(bytes: &[u8]) -> bool {
+    matches!(bytes, b"\x1b[I" | b"\x1b[O")
+}
+
 /// A session's last cursor position answer, and what the input after it waits.
 #[derive(Debug, Default)]
 pub(crate) struct AfterAnswer {
@@ -59,9 +67,13 @@ pub(crate) struct AfterAnswer {
 impl AfterAnswer {
     /// How long a view's input `bytes`, written at `now`, waits before it goes: nothing, but
     /// for the first input after a cursor position answer, until [`SETTLE`] has passed since it.
+    /// A focus report goes at once and leaves the wait to the person's input after it.
     pub(crate) fn wait_for(&mut self, bytes: &[u8], now: Instant) -> Duration {
         if is_cursor_answer(bytes) {
             self.answered = Some(now);
+            return Duration::ZERO;
+        }
+        if is_focus_report(bytes) {
             return Duration::ZERO;
         }
         self.answered.take().map_or(Duration::ZERO, |at| {
@@ -103,10 +115,11 @@ impl AfterConPtyOutput {
 
     /// How long a view's input `bytes`, written at `now`, waits before it goes: nothing, but for
     /// the first input since the start or an Enter, until [`CONPTY_PROMPT_HOLD`] has passed
-    /// since the program last wrote. A terminal's own cursor answer is not the person's input:
-    /// it neither waits nor counts as the first.
+    /// since the program last wrote. A terminal's own cursor answer or focus report is not the
+    /// person's input: it neither waits nor counts as the first (SSH-227: a terminal taking the
+    /// focus before the prompt used the hold up).
     pub(crate) fn wait_for(&mut self, bytes: &[u8], now: Instant) -> Duration {
-        if !self.behind_conpty || is_cursor_answer(bytes) {
+        if !self.behind_conpty || is_cursor_answer(bytes) || is_focus_report(bytes) {
             return Duration::ZERO;
         }
         let wait = if std::mem::take(&mut self.first) {
@@ -218,6 +231,51 @@ mod tests {
         after.output(start);
         assert_eq!(after.wait_for(b"\x1b[1;1R", start), Duration::ZERO);
         assert_eq!(after.wait_for(b"e", start), CONPTY_PROMPT_HOLD);
+    }
+
+    #[test]
+    fn a_focus_report_is_only_a_focus_report_whole() {
+        assert!(is_focus_report(b"\x1b[I"));
+        assert!(is_focus_report(b"\x1b[O"));
+        for not_one in [
+            &b"I"[..],
+            b"\x1b[Ix",
+            b"\x1b[1I",
+            b"\x1bOI",
+            b"\x1b[i",
+            b"\x1b[I\x1b[O",
+        ] {
+            assert!(!is_focus_report(not_one), "{not_one:?}");
+        }
+    }
+
+    #[test]
+    fn a_focus_report_behind_conpty_neither_waits_nor_uses_up_the_hold() {
+        let start = Instant::now();
+        let mut after = AfterConPtyOutput::new(true);
+        // ConPTY starts, asking for focus reports; the terminal takes the focus at once.
+        after.output(start);
+        assert_eq!(after.wait_for(b"\x1b[I", start), Duration::ZERO);
+        // The prompt; the first key 16 ms after it still waits the rest of the hold.
+        let prompt = start + Duration::from_millis(160);
+        after.output(prompt);
+        let key = prompt + Duration::from_millis(16);
+        assert_eq!(
+            after.wait_for(b"e", key),
+            CONPTY_PROMPT_HOLD - Duration::from_millis(16)
+        );
+        // Losing the focus mid-line holds nothing, nor does the line's next key.
+        assert_eq!(after.wait_for(b"\x1b[O", key), Duration::ZERO);
+        assert_eq!(after.wait_for(b"c", key), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_focus_report_after_a_cursor_answer_leaves_the_wait_to_the_next_key() {
+        let start = Instant::now();
+        let mut after = AfterAnswer::default();
+        assert_eq!(after.wait_for(b"\x1b[1;1R", start), Duration::ZERO);
+        assert_eq!(after.wait_for(b"\x1b[I", start), Duration::ZERO);
+        assert_eq!(after.wait_for(b"e", start), SETTLE);
     }
 
     #[test]
