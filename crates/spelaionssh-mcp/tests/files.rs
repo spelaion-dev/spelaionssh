@@ -487,3 +487,65 @@ async fn malformed_tool_arguments_are_audited_once_without_the_payload() {
         assert!(!format!("{records:?}").contains(marker));
     }
 }
+
+/// A link is read as what it points at, over SFTP and over commands alike: a link to a file
+/// reads (as `/etc/os-release` is on most systems), and a link to a device or a folder is still
+/// refused as not a regular file, before anything is opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn read_file_follows_a_link_to_a_file_and_refuses_one_to_a_device_or_a_folder() {
+    for protocol in ["sftp", "scp"] {
+        let Some(dir) = personal() else { return };
+        if protocol == "scp" {
+            let path = dir.path().join("servers/both.toml");
+            let server = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, format!("{server}\n[files]\nprotocol = 'scp'\n")).unwrap();
+        }
+        let client = connect(dir.path()).await;
+        let folder = format!("/tmp/spelaion-links-{protocol}-{}", std::process::id());
+        let made = json(
+            &call(
+                &client,
+                "run_command",
+                serde_json::json!({
+                    "connection": "both",
+                    "command": format!(
+                        "rm -rf {folder} && mkdir {folder} && cd {folder} && printf linked > file \
+                         && ln -s file to-file && ln -s /dev/null to-device && ln -s /tmp to-folder"
+                    ),
+                }),
+            )
+            .await,
+        );
+        assert_eq!(made["exit_status"], 0, "{protocol}: {made}");
+        let read = json(
+            &call(
+                &client,
+                "read_file",
+                serde_json::json!({ "connection": "both", "path": format!("{folder}/to-file") }),
+            )
+            .await,
+        );
+        assert_eq!(read["content"], "linked", "{protocol}");
+        for link in ["to-device", "to-folder"] {
+            let refused = call(
+                &client,
+                "read_file",
+                serde_json::json!({ "connection": "both", "path": format!("{folder}/{link}") }),
+            )
+            .await;
+            assert_eq!(refused.is_error, Some(true), "{protocol}: {link}");
+            assert!(
+                text(&refused).contains("is not a regular file"),
+                "{protocol}: {link}: {}",
+                text(&refused)
+            );
+        }
+        call(
+            &client,
+            "run_command",
+            serde_json::json!({ "connection": "both", "command": format!("rm -rf {folder}") }),
+        )
+        .await;
+        client.cancel().await.unwrap();
+    }
+}

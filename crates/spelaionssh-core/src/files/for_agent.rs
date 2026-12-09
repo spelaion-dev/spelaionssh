@@ -156,11 +156,13 @@ impl Files {
         path: &RemotePath,
         limit: u64,
     ) -> Result<Vec<u8>, FilesError> {
+        // What the link points at, as the open below follows it too: a link to a file reads,
+        // and a link to a device, a FIFO or a folder is still refused as not a regular file.
         let metadata = if self.explorer.is_some() {
-            self.lstat(path).await?
+            self.stat(path).await?
         } else {
             let mut stat = Vec::new();
-            self.agent_shell(path, STAT, |bytes| {
+            self.agent_shell(path, STAT_FOLLOWED, |bytes| {
                 if bytes.len() > MAX_LINE - stat.len() {
                     return Err(problem(path, "the metadata response is too long"));
                 }
