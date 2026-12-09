@@ -34,8 +34,12 @@ struct Seen {
 struct Sink(Arc<Seen>);
 
 /// A cursor position query, and a terminal's answer to it.
-const CURSOR_QUERY: &[u8] = b"[6n";
-const CURSOR_ANSWER: &[u8] = b"[1;1R";
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+const CURSOR_ANSWER: &[u8] = b"\x1b[1;1R";
+
+/// A program asking for focus reports, and the report of a terminal that has the focus.
+const FOCUS_REPORTS_ON: &[u8] = b"\x1b[?1004h";
+const FOCUS_IN: &[u8] = b"\x1b[I";
 
 /// Whether the output so far ends asking where the cursor is.
 fn batch_asks_cursor(bytes: &[u8]) -> bool {
@@ -45,11 +49,20 @@ fn batch_asks_cursor(bytes: &[u8]) -> bool {
 impl ViewSink for Sink {
     fn output(&self, batch: OutputBatch) -> Result<(), ViewGone> {
         let end = batch.end();
+        let focus_reports_on = batch
+            .bytes
+            .windows(FOCUS_REPORTS_ON.len())
+            .any(|window| window == FOCUS_REPORTS_ON);
         self.0.bytes.lock().unwrap().extend(batch.bytes);
         if let Some((core, view, session)) = self.0.core.lock().unwrap().as_ref() {
             // As xterm.js does: a terminal answers where its cursor is (ConPTY asks first).
             if batch_asks_cursor(&self.0.bytes.lock().unwrap()) {
                 core.write(*session, CURSOR_ANSWER.to_vec(), InputOrigin::View(*view));
+            }
+            // And, focused, says so as soon as it is asked to (ConPTY asks as it starts):
+            // before the prompt, which once used up the hold of the first key (SSH-227).
+            if focus_reports_on {
+                core.write(*session, FOCUS_IN.to_vec(), InputOrigin::View(*view));
             }
             core.acknowledge(*view, end);
         }
