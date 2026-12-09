@@ -155,15 +155,26 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("/etc", dir.path().join("etc")).unwrap();
-        std::fs::write(
+        // APFS (macOS) refuses a name that is not UTF-8 ("Illegal byte sequence"), so there such
+        // a file cannot exist and only the link is checked.
+        let made = std::fs::write(
             dir.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9")),
             b"",
-        )
-        .unwrap();
+        );
         let mut entries = list_local(dir.path()).unwrap();
         entries.sort_by(|a, b| a.name.cmp(&b.name));
-        assert_eq!(entries[0].kind, LocalKind::File);
-        assert!(!entries[0].readable, "{:?}", entries[0]);
-        assert_eq!(entries[1].kind, LocalKind::Link);
+        match made {
+            Ok(()) => {
+                assert_eq!(entries.len(), 2, "{entries:?}");
+                assert_eq!(entries[0].kind, LocalKind::File);
+                assert!(!entries[0].readable, "{:?}", entries[0]);
+                assert_eq!(entries[1].kind, LocalKind::Link);
+            }
+            Err(_) if cfg!(target_os = "macos") => {
+                assert_eq!(entries.len(), 1, "{entries:?}");
+                assert_eq!(entries[0].kind, LocalKind::Link);
+            }
+            Err(error) => panic!("only APFS should refuse the name: {error}"),
+        }
     }
 }
