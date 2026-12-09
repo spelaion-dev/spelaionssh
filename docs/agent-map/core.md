@@ -424,7 +424,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `-n` first, and `-k` so `sudo` reads it whatever it remembers. `tests/files_as_user.rs` reads
   `/root/secret.txt` in testing/docker as `spelaion` (no password), `spelaion-sudo` (its
   password, asked once) and `spelaion-cached` (whose `sudo` remembers across channels),
-  and tries a wrong password and names that are not accounts.
+  and tries a wrong password and names that are not accounts. `settle` reads a channel on
+  after its exit status, until it closes or `SUDO_SETTLES` ends (SSH-244): OpenSSH can send
+  the exit status before the last of the error output, and `sudo` writes its message in pieces
+  (`sudo`, `: `, the text), so stopping there kept only "sudo" under CI's load and refused the
+  files. Its unit tests feed the events in that order.
 - **Done for `[files]` (SSH-123, FILE-9)**: `Core::files` moves the endpoint to `files.port`
   before planning the route, so the files get a connection of their own in the same route
   actor (`same_route` tells it apart; no "another connection?" question, since none of the
