@@ -355,12 +355,10 @@ export function PodsPanel({
         return (
           <>
             <Icon name="containers" />
-            <span className="connection-text">
+            <span className="pods-text">
               <span className="connection-name pods-name">{row.pod.name}</span>
               {row.pod.owner !== null && (
-                <span className="connection-host pods-owner">
-                  {t("pods.owner", { kind: t(workloadKindKey(row.pod.owner)), name: row.pod.owner.name })}
-                </span>
+                <span className="pods-owner">{t("pods.owner", { kind: t(workloadKindKey(row.pod.owner)), name: row.pod.owner.name })}</span>
               )}
             </span>
             <span className={row.pod.phase === "running" ? "badge tone-green" : "badge tone-neutral"}>{t(`pods.phase.${row.pod.phase}`)}</span>
@@ -483,7 +481,15 @@ export function PodsPanel({
               aria-level={row.depth + 1}
               aria-selected={at === index}
               aria-expanded={expandable(row) && "expanded" in row ? row.expanded : undefined}
-              className={row.kind === "note" && row.note.kind === "failed" ? "tree-row pods-row pods-trouble" : row.kind === "note" ? "tree-row pods-row pods-note" : "tree-row pods-row"}
+              className={
+                row.kind === "note" && row.note.kind === "failed"
+                  ? "tree-row pods-row pods-trouble"
+                  : row.kind === "note"
+                    ? "tree-row pods-row pods-note"
+                    : row.kind === "pod" && row.pod.owner !== null
+                      ? "tree-row pods-row pods-owned"
+                      : "tree-row pods-row"
+              }
               title={rowTitle(row)}
               onClick={() => {
                 select(at);

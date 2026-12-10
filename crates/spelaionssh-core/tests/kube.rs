@@ -4,8 +4,8 @@
 //! The person's kubeconfig is never read: every test writes its own, and one checks that a
 //! `KUBECONFIG` of the app's own environment is not read instead of the one named, and that no
 //! call changes the named one's current context. A port-forward (SSH-103) reaches a service,
-//! and is down when its pod goes. Without testing/docker's variables a test says
-//! it was skipped, and skipped is not tested.
+//! and is down when its pod goes. Every pod says its workload (SSH-262). Without
+//! testing/docker's variables a test says it was skipped, and skipped is not tested.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -123,6 +123,26 @@ async fn each_listing_and_each_state() {
     ));
     let every = kubectl.pods("admin", APPS, None).await.unwrap();
     assert_eq!(every.len(), 5, "web ×2, db, agent, once: {every:?}");
+    // Each pod's workload, from its controller reference (SSH-262): a deployment's through its
+    // replica set.
+    let mut owners: Vec<(WorkloadKind, &str)> = every
+        .iter()
+        .map(|pod| {
+            let owner = pod.owner.as_ref().expect("every pod here has a workload");
+            (owner.kind, owner.name.as_str())
+        })
+        .collect();
+    owners.sort();
+    assert_eq!(
+        owners,
+        [
+            (WorkloadKind::Deployment, "web"),
+            (WorkloadKind::Deployment, "web"),
+            (WorkloadKind::StatefulSet, "db"),
+            (WorkloadKind::DaemonSet, "agent"),
+            (WorkloadKind::Job, "once"),
+        ]
+    );
 
     // The reader: its namespace, and not another, nor the cluster's list of namespaces.
     let theirs = kubectl.workloads("reader", APPS).await.unwrap();

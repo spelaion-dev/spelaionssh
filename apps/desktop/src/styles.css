@@ -3657,6 +3657,12 @@ button {
 .pods-row > .badge {
   margin-right: var(--space-xs);
 }
+.pods-owned > .icon,
+.pods-owned > .pods-chevron,
+.pods-owned > .tree-spacer {
+  align-self: flex-start;
+  margin-top: calc((var(--row-h) - var(--icon-md)) / 2);
+}
 .pods-chevron {
   display: grid;
   flex: none;
@@ -3665,6 +3671,32 @@ button {
 }
 .pods-name {
   font-family: var(--font-code);
+}
+/* A pod of a workload says it on a second line, under its name (SSH-262). */
+.tree-row.pods-owned {
+  height: auto;
+  min-height: var(--row-h);
+  padding-block: var(--space-2xs);
+}
+.pods-owned {
+  contain-intrinsic-block-size: auto calc(var(--row-h) * 2);
+}
+.pods-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.pods-text > .connection-name {
+  line-height: var(--row-h);
+}
+.pods-owner {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A level being asked, or empty: quieter than its rows. */
 .pods-note {
