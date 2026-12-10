@@ -3,7 +3,6 @@
 // over them, and what a pod's or a container's menu holds.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { performance } from "node:perf_hooks";
 import {
   contextId,
   expandable,
@@ -22,6 +21,7 @@ import {
   treeToggled,
   workloadOf,
 } from "../src/podTree.ts";
+import { stringWork } from "./stringWork.mjs";
 
 const loaded = (items) => ({ kind: "loaded", items });
 const failure = { kind: "failed", error: { kind: "failed", message: "forbidden" } };
@@ -212,24 +212,41 @@ test("Open all pods of a workload finds the workload's selector and counts its r
   assert.equal(runningOf(tree, "admin", "elsewhere", owner), 0);
 });
 
-test("a namespace of 2,000 pods filters well within one frame", () => {
+test("a namespace of 2,000 pods filters in work that grows with the pods, not faster", () => {
+  // Counted, not timed: a runner's clock is not trustworthy (AGENTS.md), and a count is the same
+  // on every machine. What it costs in milliseconds is not measured here.
   const all = Array.from({ length: 2000 }, (_, index) =>
     pod(`web-${index.toString(36).padStart(4, "0")}-${index % 7 === 0 ? "canary" : "stable"}`, "web", index % 5 === 0 ? ["main", "sidecar"] : ["main"], index % 13 === 0 ? "pending" : "running"),
   );
-  const big = { contexts: loaded(["admin"]), admin: loaded(["big"]), "admin/big": loaded(all) };
-  const tree = answerAll(treeToggled(treeToggled(newTree(null), contextId("admin")), namespaceId("admin", "big")), big);
-  assert.equal(treeRows(tree, "canary").length, 2 + all.filter((one) => one.name.includes("canary")).length);
-  let slowest = 0;
-  for (const filter of ["", "c", "ca", "can", "canary", "canary s", "canary sidecar", "web-00", "pending"]) {
-    let best = Infinity;
-    // The best of a few runs leaves out a busy machine's pauses.
-    for (let run = 0; run < 5; run++) {
-      const start = performance.now();
-      treeRows(tree, filter);
-      best = Math.min(best, performance.now() - start);
+  // The larger tree is the same 2,000 pods twice, in a namespace of their own, so only the size
+  // changes between the two, not what the filter finds.
+  const bigTree = (namespaces) => {
+    const big = { contexts: loaded(["admin"]), admin: loaded(namespaces) };
+    let tree = treeToggled(newTree(null), contextId("admin"));
+    for (const namespace of namespaces) {
+      big[`admin/${namespace}`] = loaded(all.map((one) => ({ ...one })));
+      tree = treeToggled(tree, namespaceId("admin", namespace));
     }
-    slowest = Math.max(slowest, best);
+    // The rows the filter searches: the context, each namespace, each pod and each container of
+    // a pod of several.
+    const perNamespace = 1 + all.length + all.reduce((sum, one) => sum + (one.containers.length > 1 ? one.containers.length : 0), 0);
+    return { tree: answerAll(tree, big), pods: namespaces.length * all.length, searched: 1 + namespaces.length * perNamespace };
+  };
+  const small = bigTree(["big-a"]);
+  const large = bigTree(["big-a", "big-b"]);
+  assert.equal(treeRows(small.tree, "canary").length, 2 + all.filter((one) => one.name.includes("canary")).length);
+  // The first word typed lowers each pod's text, once.
+  for (const one of [small, large]) treeRows(one.tree, "w");
+  for (const filter of ["", "c", "ca", "can", "canary", "canary s", "canary sidecar", "web-00", "pending"]) {
+    const words = filter.split(" ").filter((word) => word !== "").length;
+    const [few, many] = [small, large].map((one) => {
+      const work = stringWork(() => treeRows(one.tree, filter));
+      assert.ok(work.includes <= words * one.searched, `"${filter}" over ${one.pods} pods searched ${work.includes} times: more than once a word for each of ${one.searched} rows`);
+      assert.ok(work.toLowerCase < one.pods, `"${filter}" over ${one.pods} pods lowered ${work.toLowerCase} texts: a pod's text is lowered once, not at each keystroke`);
+      return work.total;
+    });
+    // Twice the pods, at most twice the work (and a little): a filter that compared every pod
+    // with every other would do four times as much.
+    assert.ok(many <= 2.1 * few, `"${filter}": ${few} string calls over 2,000 pods, ${many} over 4,000`);
   }
-  // One frame at 60 Hz is 16.7 ms; the tree is left most of it.
-  assert.ok(slowest < 8, `the slowest filter took ${slowest.toFixed(2)} ms`);
 });
