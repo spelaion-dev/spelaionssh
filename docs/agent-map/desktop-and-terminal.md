@@ -37,7 +37,7 @@ hosts…" opens Settings' Known hosts searching for that host (SSH-132: `known_h
 `components/KnownHostsPage.tsx`, `src/knownHosts.ts`): the app's accepted keys and trusted
 host certificate authorities, each removed after a question that shows the line, an authority
 added; revoked keys; the person's own file and each team folder's, read-only. The commands take
-no path, only a line and its text, so the page cannot name another file. Settings' Agents
+no path, only a line and its text, so the page cannot name another file. Settings' MCP agents
 (SSH-64, `agents.rs`, `components/AgentsPage.tsx`, `src/agents.ts`) turns each capability on
 per server, apart in its containers, and per cluster entry (SSH-232: `AgentTargetItem`)
 through the core; a guarded server or cluster asks twice, and `confirmed_twice` only says the

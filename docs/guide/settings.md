@@ -104,7 +104,7 @@ the update and checks it against SpelaionSSH's signing key before anything is cl
 installed; an update that does not match is refused, and nothing is installed. A build from
 source does not update itself.
 
-## Agents
+## MCP agents
 
 What agents may do on each server, how to add the MCP server to a client, and the audit
-([Agents](agents.md)).
+([Agents (MCP)](agents.md)).

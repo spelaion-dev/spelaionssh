@@ -2842,7 +2842,7 @@ function steps() {
       name: "agent access is turned on in the settings, and the audit is shown",
       run: async (page) => {
         await page.clickButton("Settings", { label: true });
-        await page.clickButton("Agents");
+        await page.clickButton("MCP agents");
         await page.waitForDialog("own permissions are the boundary");
         const runOn = await page.mark(
           "the box Run commands on changed",

@@ -211,7 +211,7 @@ async function shots(theme) {
     await category("Keys and agents");
     await sleep(800);
     await shot("routes-keys-page");
-    await category("Agents");
+    await category("MCP agents");
     await sleep(500);
     await shot("agents-page");
   } catch (error) {
