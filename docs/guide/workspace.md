@@ -52,7 +52,8 @@ key exchange padlock ([Routes and authentication](routes.md#the-key-exchange-pad
 nothing you typed or ran is ever sent again. Keepalives (**Settings → Connections**, or per
 server in its editor) notice a dead connection.
 
-A server with an environment type shows its name above the terminal and in the tab, always.
+A server with an environment type shows its name in the tab and in the line under the terminal,
+before the server's name, always.
 **Settings → Terminal** can also draw a border of its color around the pane, or tint the
 terminal's background.
 

@@ -134,6 +134,9 @@
   --control-sm: 24px;
   --control-md: 28px;
   --control-lg: 32px;
+  /* The least of an environment's badge a pane's status line keeps when short: its first
+     letters, inside its padding (SSH-268). */
+  --status-badge-min: calc(3ch + 2 * var(--space-sm));
   --row-h: 26px;
   --bar-h: 36px;
   /* Lines and edges: a hairline divider, a 2px edge (an environment's border, a drop mark),
@@ -1519,8 +1522,9 @@ button {
   cursor: row-resize;
 }
 
-/* A session's environment type (SSH-131): its name above the terminal, and, with the
-   settings, a border of its tone around the pane drawn over its edge. */
+/* A pane's header (ADR-009, SSH-131): its input group's marker, and the environment type of a
+   pane with no status line to write it in (SSH-268). With the settings, a border of the
+   type's tone goes around the pane, drawn over its edge. */
 .pane-header {
   display: flex;
   flex: none;
@@ -1856,8 +1860,24 @@ button {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
-/* A pane's status line (SSH-264): its connection's name on the left, cut first with an
-   ellipsis; the state and its padlock on the right, keeping their room. */
+/* A pane's status line (SSH-264, SSH-268): its environment's badge and its connection's name
+   on the left; when short, the name is cut first with an ellipsis, then the badge down to its
+   first letters. The state and its padlock on the right keep their room. */
+.session-who {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.session-who[data-badge] {
+  min-width: var(--status-badge-min);
+}
+.session-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .session-name {
   flex: 0 1 auto;
   min-width: 0;

@@ -302,7 +302,9 @@ the tab strip over the sessions.
   the core names `prod` (`badgeClass`), never for a name a file writes.
 - **A session's environment type** (SSH-131, CONN-3): its name (a built-in type's in the
   interface's language, a file's own as written: ADR-027), as a badge of its tone, in its
-  tab and in its pane's header above the terminal, always as text: never told by color alone.
+  tab and in its pane's status line under the terminal, before the connection's name (SSH-268;
+  a pane with no status line, such as one still opening or a server's files alone, writes it
+  in its header), always as text: never told by color alone.
   With the settings (Terminal), a border of the tone around the pane (`--edge`, drawn over its
   edge; on by default) and a tint of it on the terminal's background (`TINT_SHARE` of the
   tone mixed into `--terminal-bg`, off by default). The tint keeps the text's contrast at 7:1
@@ -364,7 +366,8 @@ in. A new action is added to this table in the same change.
 | This machine's containers (SSH-183) | each container of this machine's engine | Shell, Logs (each in a tab of its own), Start, Stop, Restart (each asked once); Ask again and Hide side panel in its header |
 | A host's Kubernetes (SSH-100), beside a pane | a context and a namespace of the host's `kubectl`; each workload; each pod of the chosen workload | Open all (each running pod in a pane of one tab, one input group; asked first on a guarded server); Shell, Logs (in a pane beside or a tab); Ask again and Close in its header. Opened from the tab's menu ("Kubernetes") or the palette |
 | Kubernetes, the person's clusters (SSH-101), a view of the side panel | a context and a namespace of the settings' `kubectl`; each workload; each pod of the chosen workload, which a filter narrows | Open all (each running pod in a pane of one tab, one input group); Shell, Logs (each in a tab of its own); Forward a port… (listed in Forwards, stopped there); Ask again and Hide side panel in its header. The arrows move in a list, Enter opens (a pod's shell, a workload's pods), the arrow down goes from the filter to the pods, Escape hides the view. It shows and opens: nothing edits, deletes or deploys |
-| A pane's header | its environment type, and its input group's marker on every member (ADR-009) | the group's size, and how many are not connected; nothing to press |
+| A pane's header | its input group's marker on every member (ADR-009); the environment type only for a pane with no status line. A pane with neither has no header, and its terminal starts at its top | the group's size, and how many are not connected; nothing to press |
+| A pane's status line (SSH-264, SSH-268) | on the left its environment type's badge, then its connection's name; on the right the session's state and the key exchange padlock. When short, the name is cut first (an ellipsis, whole on hover), then the badge down to its first letters (`--status-badge-min`, whole on hover); the state keeps its room | nothing to press |
 | The forwards view (SSH-68) | each forward | Stop; Clear stopped and failed in its header |
 | The MCP agents view (SSH-261), a view of the side panel | what agents did: the audit's calls, newest first, and one status line | a call opens in place (its request, client and message); search, Tool, Outcome and server or cluster; Load more (200 at a time); Refresh, MCP agents settings and Hide side panel in its header. Nothing that changes what agents may do, and no export or clearing |
 | The transfers panel (SSH-55) | each job of the queue | Pause, Resume, Try again (a failed one), Cancel; Clear finished in its header |

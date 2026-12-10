@@ -1604,11 +1604,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                   data-environment-border={(pane.environment && settings?.environmentBorder) || undefined}
                   onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}
                 >
-                  {/* The server's environment type, always written (SSH-131, CONN-3), and its input
-                      group's marker on every member (ADR-009). */}
-                  {(pane.environment || mark) && (
+                  {/* The input group's marker on every member (ADR-009). The server's environment
+                      type is always written (SSH-131, CONN-3): in the status line of an open
+                      session (SSH-268), here for a pane that has none. */}
+                  {((pane.environment && pane.session.kind !== "open") || mark) && (
                     <div className="pane-header">
-                      {pane.environment && <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>}
+                      {pane.environment && pane.session.kind !== "open" && (
+                        <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>
+                      )}
                       {mark && (
                         <span className="badge tone-blue group-mark" role="status">
                           <Icon name="inputGroup" />
@@ -2259,9 +2262,17 @@ function TabContent({
           )}
           {state && text && (
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
-              {/* Which connection this pane is (SSH-264): on the left, cut first when short. */}
-              <span className="session-name" title={tab.name}>
-                {tab.name}
+              {/* Which connection this pane is (SSH-264), after its environment type (SSH-268,
+                  CONN-3): on the left, the name cut first when short, then the type. */}
+              <span className="session-who" data-badge={tab.environment ? true : undefined}>
+                {tab.environment && (
+                  <span className={`${badgeClass(tab.environment)} session-badge`} title={environmentName(t, tab.environment.name)}>
+                    {environmentName(t, tab.environment.name)}
+                  </span>
+                )}
+                <span className="session-name" title={tab.name}>
+                  {tab.name}
+                </span>
               </span>
               <span className="session-state">
                 {isTrouble(state) && <Icon name="error" />}
