@@ -172,7 +172,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             keys::lock_key,
             keys::load_key_into_agent,
             keys::suggested_key_path,
+            keys::key_generator_defaults,
+            keys::browse_key_file,
             keys::generate_key_file,
+            keys::load_key_file,
+            keys::change_key_comment,
+            keys::save_key_as_ppk,
+            keys::save_public_key_as,
             keys::key_public_line,
             keys::change_key_passphrase,
             keys::save_key_as_openssh,
@@ -292,6 +298,7 @@ pub fn run() {
         app = app.plugin(update::plugin());
     }
     let result = app
+        .plugin(tauri_plugin_dialog::init())
         .manage(updates)
         // A sync command that panics is answered with an error instead of ending the app.
         .invoke_handler(move |invoke| {

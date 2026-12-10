@@ -1,7 +1,20 @@
 // The keys and agents page's logic that needs no window (SSH-135, SSH-164): which texts each key
 // and agent shows, which agents a key may be loaded into, what each key offers, and the checks
-// and questions of making, changing, converting and installing a key.
-import type { AgentItem, AgentKindItem, ConnectionItem_Serialize, ConnectionTree_Serialize, EnvironmentNameItem, KeyItem } from "./bindings";
+// and questions of making, changing, converting and installing a key, and the key generator's
+// choices (SSH-265).
+import type {
+  AgentItem,
+  AgentKindItem,
+  ConnectionItem_Serialize,
+  ConnectionTree_Serialize,
+  EnvironmentNameItem,
+  KeyCurveItem,
+  KeyFileFormatItem,
+  KeyFormatsItem,
+  KeyItem,
+  KeyKindItem,
+  PublicFormatItem,
+} from "./bindings";
 
 /** A text and its values, translated by the page. */
 export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
@@ -58,6 +71,12 @@ export function keyFileText(key: KeyItem): Text {
       return unknown;
     }
   }
+}
+
+/** A key's type and size, shown beside its name ("Ed25519", "ECDSA P-384", "RSA 3072"), once its
+ *  file reads. */
+export function keyTypeOf(key: KeyItem): string | null {
+  return key.file.kind === "read" ? key.file.keyType : null;
 }
 
 /** Who uses a key: the servers that name it, the default keys, or nobody. */
@@ -148,4 +167,159 @@ export function installQuestions(
     return [first, text("installAskGuarded", { server: name, environment: typeName(environment.name) })];
   }
   return [first];
+}
+
+// ------------------------------------------------------------------- the key generator (SSH-265)
+
+/** The key types offered, in order: Ed25519 first, the default and the one recommended.
+ *  Post-quantum hybrid keys (ADR-029) are a type to come. */
+export const KEY_TYPES = ["ed25519", "ecdsa", "rsa"] as const;
+export type KeyTypeChoice = (typeof KEY_TYPES)[number];
+
+/** An ECDSA key's curves, in order. */
+export const CURVES: readonly KeyCurveItem[] = ["p256", "p384", "p521"];
+
+/** What the generator starts with: Ed25519; P-256 when ECDSA is chosen, 3072 bits for RSA. */
+export type KeyChoice = { readonly type: KeyTypeChoice; readonly curve: KeyCurveItem; readonly bits: number };
+export const DEFAULT_CHOICE: KeyChoice = { type: "ed25519", curve: "p256", bits: 3072 };
+
+/** The kind of key the core makes for a choice. */
+export function keyKindOf(choice: KeyChoice): KeyKindItem {
+  switch (choice.type) {
+    case "ed25519":
+      return { kind: "ed25519" };
+    case "ecdsa":
+      return { kind: "ecdsa", curve: choice.curve };
+    case "rsa":
+      return { kind: "rsa", bits: choice.bits };
+    default: {
+      const unknown: never = choice.type;
+      return unknown;
+    }
+  }
+}
+
+/** A type's name and its one-line explanation. */
+export function keyTypeTexts(type: KeyTypeChoice): { readonly name: Text; readonly help: Text } {
+  return { name: text(`type.${type}`), help: text(`type.${type}Help`) };
+}
+
+/** A curve as the person reads it. */
+export function curveName(curve: KeyCurveItem): string {
+  switch (curve) {
+    case "p256":
+      return "P-256";
+    case "p384":
+      return "P-384";
+    case "p521":
+      return "P-521";
+    default: {
+      const unknown: never = curve;
+      return unknown;
+    }
+  }
+}
+
+/** The name a new key's file is proposed under, by its type, as `ssh-keygen` names them. */
+export function keyFileStem(type: KeyTypeChoice): string {
+  switch (type) {
+    case "ed25519":
+      return "id_ed25519";
+    case "ecdsa":
+      return "id_ecdsa";
+    case "rsa":
+      return "id_rsa";
+    default: {
+      const unknown: never = type;
+      return unknown;
+    }
+  }
+}
+
+/** The formats saved by default: the private key and its public line, both OpenSSH. */
+export const DEFAULT_FORMATS: KeyFormatsItem = { openssh: true, ppk: false, publicOpenssh: true, publicRfc4716: false };
+
+/** The files a new key at `path` is written as, in order. */
+export function keyFilesFor(path: string, formats: KeyFormatsItem): string[] {
+  const at = path.trim();
+  const files: string[] = [];
+  if (formats.openssh) files.push(at);
+  if (formats.ppk) files.push(`${at}.ppk`);
+  if (formats.publicOpenssh) files.push(`${at}.pub`);
+  if (formats.publicRfc4716) files.push(`${at}.rfc4716.pub`);
+  return files;
+}
+
+/** Why the formats cannot be saved, or `null`: a key with no private file would be lost. */
+export function formatsProblem(formats: KeyFormatsItem): Text | null {
+  return formats.openssh || formats.ppk ? null : text("formatsNoPrivate");
+}
+
+/** Why a new key's passphrase cannot be used, or `null`. Two empty fields are no passphrase,
+ *  which the person must have confirmed, having been told what it means. */
+export function newPassphraseProblem(first: string, second: string, noneConfirmed: boolean): Text | null {
+  if (first === "" && second === "") return noneConfirmed ? null : text("noPassphraseConfirmNeeded");
+  if (first !== second) return text("passphraseMismatch");
+  return null;
+}
+
+/** An advanced setting typed as text: a whole number from `min` to `max`, or why not. An empty
+ *  field is `null` where it may be empty (the passes PuTTY chooses itself). */
+export type Setting = { readonly ok: true; readonly value: number | null } | { readonly ok: false; readonly problem: Text };
+
+export function settingOf(typed: string, min: number, max: number, mayBeEmpty: boolean): Setting {
+  const trimmed = typed.trim();
+  if (trimmed === "" && mayBeEmpty) return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) return { ok: false, problem: text("settingNumber", { min: String(min), max: String(max) }) };
+  const value = Number(trimmed);
+  if (value < min || value > max) return { ok: false, problem: text("settingNumber", { min: String(min), max: String(max) }) };
+  return { ok: true, value };
+}
+
+/** Where a new key's file is proposed again when its type changes: only when the path is still
+ *  the one proposed before, never over what the person typed. */
+export function pathAfterTypeChange(current: string, proposedBefore: string, proposedNow: string): string {
+  return current === proposedBefore || current.trim() === "" ? proposedNow : current;
+}
+
+/** Where "Save as PuTTY…" proposes to write a key: the same path with `.ppk`. */
+export function ppkPathFor(path: string): string {
+  const trimmed = path.trim();
+  return /\.ppk$/i.test(trimmed) ? `${trimmed.replace(/\.ppk$/i, "")}_converted.ppk` : `${trimmed}.ppk`;
+}
+
+/** Where "Save public key as…" proposes to write it, by its format. */
+export function publicPathFor(path: string, format: PublicFormatItem): string {
+  const stem = path.trim().replace(/\.ppk$/i, "");
+  switch (format) {
+    case "openSsh":
+      return `${stem}.pub`;
+    case "rfc4716":
+      return `${stem}.rfc4716.pub`;
+    default: {
+      const unknown: never = format;
+      return unknown;
+    }
+  }
+}
+
+/** What a loaded key offers, by its format: an OpenSSH or PuTTY key changes its comment and its
+ *  passphrase in its own format; a PEM or PKCS#8 key holds no comment, and a new passphrase
+ *  would rewrite it as OpenSSH, which "Save as OpenSSH…" does without touching it; each is
+ *  saved in the formats it is not in. */
+export type LoadedActions = { readonly changeComment: boolean; readonly changePassphrase: boolean; readonly saveAsOpenSsh: boolean; readonly saveAsPpk: boolean };
+
+export function loadedActions(format: KeyFileFormatItem): LoadedActions {
+  switch (format) {
+    case "openSsh":
+      return { changeComment: true, changePassphrase: true, saveAsOpenSsh: false, saveAsPpk: true };
+    case "ppk":
+      return { changeComment: true, changePassphrase: true, saveAsOpenSsh: true, saveAsPpk: false };
+    case "other":
+      return { changeComment: false, changePassphrase: false, saveAsOpenSsh: true, saveAsPpk: true };
+    default: {
+      const unknown: never = format;
+      return unknown;
+    }
+  }
 }

@@ -106,16 +106,38 @@ connection that needs one asks again.
 
 **Settings → Keys and agents** (also **Keys and agents** in the palette) lists your key files:
 the ones servers name, the default ones (`~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`) and those
-you added with **Add a key file**. For each, its public fingerprint, the servers that use it,
+you added with **Add a key file**. For each, its type and size (**Ed25519**, **ECDSA P-384**,
+**RSA 3072**), its public fingerprint, the servers that use it,
 whether it is unlocked (**Lock**), whether it is in an agent, and whether its passphrase is in
 the keychain (**Forget passphrase**). From there:
 
 - **Load into the agent…** hands the key to the running agent, after a question that says any
   program that can reach the agent can then log in with it.
-- **Generate a key…** writes a new Ed25519 key and its public half where you choose, with a
-  comment and a passphrase typed twice, or **No passphrase** (the dialog says what having none
-  means). Nothing existing is written over. Afterwards, its public line can be copied, and its
-  path kept as one of your variables, so a team folder's servers that name that variable use it.
+- **Generate a key…** makes a new key:
+  - **Type:** **Ed25519** (the default, and the one to choose unless a server needs another),
+    **ECDSA** on the P-256, P-384 or P-521 curve, or **RSA** of 2048, 3072 (the default) or
+    4096 bits. Nothing smaller, and no DSA.
+  - **Comment:** `user@computer` is proposed.
+  - **Passphrase**, typed twice; the eye shows what you typed. With both fields empty, the
+    dialog warns that anyone with a copy of the file can log in with it, and you must confirm.
+  - **Where to write it**, with **Browse…**: `~/.ssh/id_ed25519`, `id_ecdsa` or `id_rsa` by
+    type, or the first free `_2`, `_3`….
+  - **Files to write:** the private key as OpenSSH (on by default) and as PuTTY's `.ppk`
+    (version 3), the public key as OpenSSH's `.pub` (on by default) and as RFC 4716's
+    `.rfc4716.pub`.
+  - **Advanced settings**, folded: OpenSSH's bcrypt rounds (16), and the `.ppk`'s Argon2id
+    memory (8192 KiB), passes (as many as fit in a tenth of a second, as PuTTY chooses) and
+    parallelism (1).
+
+  Nothing existing is written over, and every file is read back before the key is shown. The
+  key is then shown with its type and size, its SHA-256 and MD5 fingerprints, its randomart and
+  its public line, with **Copy public key**, **Save public key as…** (OpenSSH or RFC 4716),
+  **Load into the agent…** and **Install on a server…**. Its path can be kept as one of your
+  variables, so a team folder's servers that name that variable use it.
+- **Load a key…** opens an OpenSSH or PuTTY key file (its passphrase is asked if it has one)
+  and shows it the same way, with **Change comment…**, **Change passphrase…**, **Save as
+  OpenSSH…** or **Save as PuTTY…**, and **Save public key as…**. A key keeps its format when its
+  comment or passphrase changes; a conversion writes a new file and keeps the old one.
 - **Copy public key**, **Change passphrase…**, and **Save as OpenSSH…** for a `.ppk` key.
 - **Install on a server…** picks an SSH server and, after a question that names the server and
   the account, adds the public key to that account's authorized keys. A guarded server asks a
