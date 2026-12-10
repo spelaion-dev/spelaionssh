@@ -264,6 +264,14 @@ the tab strip over the sessions.
   (SpelaionDB's ADR-106): their two parts touch, divided by a hairline (`.split-button`; on a
   primary one the line is `--split-primary-line`). The side panel's New connection is one (SSH-196):
   filled, `--control-sm` tall, its arrow's menu holding Import from OpenSSH…, Import from PuTTY…, Import from WinSSHTerm… and Quick connect.
+- **Splitters.** The app has one, `Splitter` (`components/Splitter.tsx`, `.splitter`): the 6px
+  gap (`--space-sm`) between two panes, between a terminal and its files panel, and between the
+  server's files and this computer's (SSH-266). Transparent, the accent under the pointer or the
+  keyboard's focus, dragged to resize, a `separator` with its orientation and name. Where it
+  takes the focus (the files panel's two) it says where it stands (`aria-valuenow`), the arrows
+  along its axis move it a step and a double click puts back the default; neither side gets
+  under its minimum (`--terminal-min-w`, `--files-list-min-w`). A list of files too narrow for
+  its columns hides them from the right, Name the last one left (`--files-name-min-w`).
 - **Segmented controls.** A choice among a few short, exclusive options is the app's one
   segmented control, `Segmented` (`.segment-control`), as SpelaionDB's: a radio group on a
   `--bg` track whose arrows, Home and End move the choice, the chosen option on `--panel` with
@@ -428,6 +436,7 @@ in. A new action is added to this table in the same change.
 | A focused terminal | every key is the terminal's, except the split panes' keys above, Ctrl+Shift+F (⌘F) search the scrollback, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag; Shift+↑ ↓ Home End choose every server from the anchor (SSH-230); Ctrl+↑ ↓ Home End (⌘ on macOS) move without changing what is chosen; Ctrl+Space adds or takes away the server in focus |
+| A splitter, focused (beside a terminal's files, and between the two lists of files: SSH-266) | ← → move it a step (a twentieth of the room); a double click puts back the default |
 | A server's files, focused (SSH-53) | ↑ ↓ Page Up Page Down Home End select; Enter opens a folder; Backspace the folder above; F2 rename; Delete delete, after its confirmation; F5 refresh; Ctrl+Shift+N new folder; Ctrl+. hidden files; the menu key or Shift+F10 the entry's menu |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
 

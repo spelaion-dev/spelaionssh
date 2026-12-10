@@ -13,7 +13,9 @@ is running, so the next start knows a crash from a close. A tab whose rows make 
 left out when read, never an error. Pinned servers, migration 4 (SSH-137): `pinned_connection`,
 keyed as `recent_connection` is, in the order they were pinned; a server's move carries its pin
 and its recent row to its new key (`moved`, one transaction) and its deletion drops both
-(`forget`). Each adds its tables as a new migration. Retention (ADR-013: a setting)
+(`forget`). The files panel's sizes, migration 6 (SSH-266): `workspace_window`'s
+`files_width` and `files_local_share`, NULL for the default, and anything that cannot be a size
+(`FilesPanel::checked`) written and read as NULL. Each adds its tables as a new migration. Retention (ADR-013: a setting)
 will need a migration that replaces the delete trigger with a rule of its own.
 
 ## How it is built

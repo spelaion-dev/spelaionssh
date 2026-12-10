@@ -13,12 +13,37 @@ pub struct Workspace {
     pub windows: Vec<SavedWindow>,
 }
 
-/// One window: its tabs in the strip's order, and which one was in front.
+/// One window: its tabs in the strip's order, which one was in front, and how its files panel
+/// was sized.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedWindow {
     pub tabs: Vec<SavedTab>,
     /// The tab in front, by its place in `tabs`.
     pub active: Option<usize>,
+    pub files: FilesPanel,
+}
+
+/// The sizes the person gave the files panel beside a terminal (SSH-266), for every tab of the
+/// window; `None` where they kept the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FilesPanel {
+    /// The panel's width, in the page's pixels, above 0.
+    pub width: Option<f64>,
+    /// This machine's list's share of the panel when both lists show, between 0 and 1.
+    pub local_share: Option<f64>,
+}
+
+impl FilesPanel {
+    /// Only what can be a size: a width that is finite and above 0, a share strictly between 0
+    /// and 1. Anything else is the default.
+    pub fn checked(self) -> Self {
+        Self {
+            width: self.width.filter(|width| width.is_finite() && *width > 0.0),
+            local_share: self
+                .local_share
+                .filter(|share| share.is_finite() && *share > 0.0 && *share < 1.0),
+        }
+    }
 }
 
 /// One tab of the strip: its layout of panes, the pane with the focus, and whether that pane

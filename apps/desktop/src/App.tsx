@@ -1,5 +1,5 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
 import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
@@ -120,6 +120,7 @@ import { checksOnStart, type Offer, offered, type UpdateState } from "./updates"
 import { asksValues } from "./values";
 import { movedOf, tabOfMoved } from "./windows";
 import { restoredTabs, savedOf, waitingPanes } from "./workspace";
+import { filesSizes, restoredSizes } from "./filesPanel";
 
 /** How long the layout stays still before it is saved: a divider being dragged saves once. */
 const LAYOUT_SAVE_DELAY_MS = 400;
@@ -1176,6 +1177,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const restore = async () => {
       const result = await commands.restoreWorkspace();
       const saved = result.status === "ok" ? result.data : null;
+      // The files panel's sizes the window had (SSH-266), for every tab it shows them in.
+      if (saved) filesSizes.set(restoredSizes(saved.window));
       if (saved && saved.window.tabs.length > 0) {
         const listing = await commands.listConnections();
         if (listing.status === "ok") {
@@ -1193,13 +1196,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     };
     void restore();
   }, []);
+  const files = useSyncExternalStore(filesSizes.subscribe, filesSizes.get);
   useEffect(() => {
     if (!restored || closingRef.current) return;
     const timer = setTimeout(() => {
-      if (!closingRef.current) void commands.saveWindowLayout(savedOf(tabs));
+      if (!closingRef.current) void commands.saveWindowLayout(savedOf(tabs, files));
     }, LAYOUT_SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [tabs, restored]);
+  }, [tabs, files, restored]);
   /** The window closes for good: the core keeps or drops its layout, before its tabs go. */
   const windowClosing = async () => {
     closingRef.current = true;

@@ -19,8 +19,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_core::workspace::{
-    Reopen, Restore, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout, SplitDirection,
-    Workspace, Workspaces, connection_key, connection_ref,
+    FilesPanel, Reopen, Restore, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout,
+    SplitDirection, Workspace, Workspaces, connection_key, connection_ref,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::{Manager, WebviewWindow};
@@ -65,11 +65,16 @@ pub struct SavedTabItem {
     pub zoomed: bool,
 }
 
-/// A window's tabs in the strip's order, and the one in front by its place.
+/// A window's tabs in the strip's order, the one in front by its place, and the sizes the
+/// person gave its files panel (SSH-266): its width in the page's pixels, and this machine's
+/// list's share of it when both lists show; `null` for the default.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct SavedWindowItem {
     pub tabs: Vec<SavedTabItem>,
     pub active: Option<u32>,
+    pub files_width: Option<f64>,
+    pub files_local_share: Option<f64>,
 }
 
 /// What a window's page finds at start: its tabs, and whether they connect by themselves.
@@ -157,12 +162,21 @@ fn item_of_window(window: &SavedWindow) -> SavedWindowItem {
             })
             .collect(),
         active: window.active.and_then(|active| u32::try_from(active).ok()),
+        files_width: window.files.width,
+        files_local_share: window.files.local_share,
     }
 }
 
 /// The page's window as the store keeps it; a tab whose layout is not one is left out.
 fn window_of_item(item: &SavedWindowItem) -> SavedWindow {
-    let mut window = SavedWindow::default();
+    let mut window = SavedWindow {
+        files: FilesPanel {
+            width: item.files_width,
+            local_share: item.files_local_share,
+        }
+        .checked(),
+        ..SavedWindow::default()
+    };
     for (index, tab) in item.tabs.iter().enumerate() {
         let Some(layout) = layout_of_item(&tab.layout) else {
             continue;
@@ -456,6 +470,8 @@ mod tests {
                 },
             ],
             active: Some(1),
+            files_width: Some(640.0),
+            files_local_share: Some(0.4),
         };
         assert_eq!(item_of_window(&window_of_item(&item)), item);
     }
@@ -480,10 +496,24 @@ mod tests {
                 },
             ],
             active: Some(1),
+            files_width: None,
+            files_local_share: None,
         };
         let window = window_of_item(&item);
         assert_eq!(window.tabs.len(), 1);
         assert_eq!(window.active, Some(0));
+    }
+
+    #[test]
+    fn a_files_panel_size_that_is_not_one_comes_back_as_the_default() {
+        let item = SavedWindowItem {
+            tabs: Vec::new(),
+            active: None,
+            files_width: Some(f64::NAN),
+            files_local_share: Some(1.5),
+        };
+        let back = item_of_window(&window_of_item(&item));
+        assert_eq!((back.files_width, back.files_local_share), (None, None));
     }
 
     #[test]
@@ -499,6 +529,8 @@ mod tests {
                         zoomed: false,
                     }],
                     active: Some(0),
+                    files_width: None,
+                    files_local_share: None,
                 }),
             );
         }

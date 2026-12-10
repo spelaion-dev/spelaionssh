@@ -2,8 +2,8 @@
 //! the old one whole, and the next start knows whether the last run ended or was cut short.
 
 use spelaionssh_store::{
-    ConnectionRef, PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout,
-    SplitDirection, Store, Workspace,
+    ConnectionRef, FilesPanel, PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow,
+    SharedLayout, SplitDirection, Store, Workspace,
 };
 
 fn pane(connection: ConnectionRef, custom_name: Option<&str>) -> SavedLayout {
@@ -63,6 +63,10 @@ fn two_windows() -> Workspace {
                     },
                 ],
                 active: Some(1),
+                files: FilesPanel {
+                    width: Some(612.5),
+                    local_share: Some(0.35),
+                },
             },
             SavedWindow {
                 tabs: vec![SavedTab {
@@ -71,6 +75,7 @@ fn two_windows() -> Workspace {
                     zoomed: false,
                 }],
                 active: Some(0),
+                files: FilesPanel::default(),
             },
         ],
     }
@@ -101,6 +106,7 @@ async fn a_new_save_replaces_the_old_one_whole() {
                 zoomed: false,
             }],
             active: Some(0),
+            files: FilesPanel::default(),
         }],
     };
     store.save_workspace(one.clone()).await.unwrap();
@@ -122,6 +128,7 @@ async fn a_focus_past_the_panes_and_an_active_tab_past_the_strip_are_brought_bac
                     zoomed: false,
                 }],
                 active: Some(5),
+                files: FilesPanel::default(),
             }],
         })
         .await
@@ -149,4 +156,36 @@ async fn the_next_start_knows_whether_the_last_run_ended_or_was_cut_short() {
     assert_eq!(store.begin_run().await.unwrap(), PreviousRun::CutShort);
     store.end_run().await.unwrap();
     assert_eq!(store.begin_run().await.unwrap(), PreviousRun::Ended);
+}
+
+#[tokio::test]
+async fn a_files_panel_size_that_is_not_one_is_saved_as_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("state.db")).await.unwrap();
+    for (width, local_share) in [
+        (f64::NAN, 1.0),
+        (-3.0, 0.0),
+        (0.0, f64::INFINITY),
+        (f64::INFINITY, -0.5),
+    ] {
+        store
+            .save_workspace(Workspace {
+                windows: vec![SavedWindow {
+                    tabs: Vec::new(),
+                    active: None,
+                    files: FilesPanel {
+                        width: Some(width),
+                        local_share: Some(local_share),
+                    },
+                }],
+            })
+            .await
+            .unwrap();
+        let back = store.workspace().await.unwrap();
+        assert_eq!(
+            back.windows[0].files,
+            FilesPanel::default(),
+            "{width} {local_share}"
+        );
+    }
 }
