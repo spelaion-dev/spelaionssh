@@ -156,6 +156,9 @@ jobs:
           if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
             packages+=(libdbus-1-dev)
           fi
+          # Not a library: PuTTY's puttygen, which the key generator's tests read every .ppk
+          # with (spelaion-transport's keygen.rs). They fail on a Linux runner without it.
+          packages+=(putty-tools)
           if [ "${#packages[@]}" -eq 0 ]; then
             echo "No crate in Cargo.lock needs a system library."
             exit 0
@@ -221,6 +224,9 @@ jobs:
           if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
             packages+=(libdbus-1-dev)
           fi
+          # Not a library: PuTTY's puttygen, which the key generator's tests read every .ppk
+          # with (spelaion-transport's keygen.rs). They fail on a Linux runner without it.
+          packages+=(putty-tools)
           if [ "${#packages[@]}" -eq 0 ]; then
             echo "No crate in Cargo.lock needs a system library."
             exit 0

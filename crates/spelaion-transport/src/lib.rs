@@ -40,8 +40,10 @@ mod keygen;
 mod knock;
 mod known_hosts_page;
 mod log;
+mod ppk;
 mod problems;
 mod proxy;
+mod rfc4716;
 mod route;
 mod secret;
 mod stream;
@@ -61,8 +63,10 @@ pub use connection::{
 };
 pub use hostkeys::{KnownHosts, TeamFile};
 pub use keygen::{
-    KeyFileError, canonical_public_line, change_passphrase, generate_key, public_line,
-    save_as_openssh,
+    KdfSetting, KeyCurve, KeyDescription, KeyFileError, KeyFileFormat, KeyFormats, KeyKind,
+    KeyType, LoadedKey, MadeKey, NewKey, OpensshKdf, PpkKdf, PublicFormat, RSA_SIZES,
+    canonical_public_line, change_comment, change_passphrase, default_comment, generate, load_key,
+    public_line, save_as_openssh, save_as_ppk, save_public_key,
 };
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use known_hosts_page::{

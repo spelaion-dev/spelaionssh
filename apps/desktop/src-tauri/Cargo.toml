@@ -67,6 +67,9 @@ specta = { version = "=2.0.0-rc.26", features = ["derive"] }
 specta-typescript = "0.0.13"
 tauri = { version = "2", features = [] }
 tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
+# "Browse…" beside a key's path (SSH-265): the system's own file dialogs, opened from the app's
+# commands (src/keys.rs). The page is given no permission on the plugin's own commands.
+tauri-plugin-dialog = "2"
 thiserror = { workspace = true }
 # Signed updates (SSH-76, src/update.rs): checks, downloads, verifies against the public key of
 # tauri.update.conf.json and installs. Only a release build has that file's configuration.

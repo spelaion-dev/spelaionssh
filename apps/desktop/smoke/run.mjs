@@ -2985,23 +2985,70 @@ function steps() {
       },
     },
     {
-      name: "the keys page opens, and offers to generate a key (SSH-164)",
+      name: "the keys page generates an ECDSA P-384 key with a passphrase, and loads it back (SSH-164, SSH-265)",
       run: async (page) => {
         await page.clickButton("Settings", { label: true });
         await page.clickButton("Keys and agents");
         await page.clickButton("Generate a key…");
-        // The generate dialog opens over Settings: the last open dialog.
-        await page.waitFor(
-          "the generate dialog",
-          `[...document.querySelectorAll('dialog[open]')].at(-1)?.innerText.includes('Where to write it')`,
-        );
+        // The generate dialog opens over Settings: the last open dialog, where its buttons are.
+        const top = `[...document.querySelectorAll('dialog[open]')].at(-1)`;
+        const inTop = async (what, finder) => {
+          const selector = await page.mark(what, `${top}?.querySelector(${JSON.stringify(finder)})`);
+          await driver.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+        };
+        const topButton = async (text) => {
+          const selector = await page.mark(
+            `the button "${text}" of the dialog in front`,
+            `[...${top}.querySelectorAll('button')].find((b) => !b.disabled && b.textContent.trim() === ${JSON.stringify(text)})`,
+          );
+          await driver.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+        };
+        await page.waitFor("the generate dialog", `${top}?.innerText.includes('Where to write it')`);
+        // Ed25519 is chosen first, and the file is proposed under its name.
+        await page.waitFor("Ed25519 chosen", `${top}.querySelector('input[type=radio][value=ed25519]')?.checked`);
+        await page.waitFor("the proposed file", `[...${top}.querySelectorAll('input')].some((i) => i.value.includes('id_ed25519'))`);
         await page.shot("14-generate-key");
-        const cancelGenerate = await page.mark(
-          "the generate dialog's Cancel",
-          `[...[...document.querySelectorAll('dialog[open]')].at(-1).querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel')`,
-        );
-        await driver.evaluate(`document.querySelector(${JSON.stringify(cancelGenerate)}).click()`);
-        await page.waitFor("the generate dialog closed", `![...document.querySelectorAll('dialog[open]')].some((d) => d.textContent.includes('Where to write it'))`);
+        await inTop("the type ECDSA", "input[type=radio][value=ecdsa]");
+        await page.waitFor("the file proposed for ECDSA", `[...${top}.querySelectorAll('input')].some((i) => i.value.includes('id_ecdsa'))`);
+        const p384 = await page.mark("the curve P-384", `[...${top}.querySelectorAll('[role=radio]')].find((b) => b.textContent.trim() === 'P-384')`);
+        await driver.evaluate(`document.querySelector(${JSON.stringify(p384)}).click()`);
+        await page.waitFor("P-384 chosen", `[...${top}.querySelectorAll('[role=radio]')].find((b) => b.textContent.trim() === 'P-384')?.getAttribute('aria-checked') === 'true'`);
+        const KEY = join(dirs.top, "id_smoke_ecdsa");
+        const PASSPHRASE = "smoke-key-passphrase-5d3a";
+        await page.fill("Where to write it", KEY);
+        // Two different passphrases are refused, and nothing is written.
+        await page.fill("Passphrase", PASSPHRASE);
+        await page.fill("Passphrase, again", `${PASSPHRASE}x`);
+        await topButton("Generate");
+        await page.waitFor("the passphrases refused", `${top}.innerText.includes('The two passphrases are not the same.')`);
+        if (existsSync(KEY)) throw new Error("a key was written with two different passphrases");
+        await page.fill("Passphrase", PASSPHRASE);
+        await page.fill("Passphrase, again", PASSPHRASE);
+        await topButton("Generate");
+        const made = await page.waitFor("the key made", `(() => { const t = ${top}?.innerText ?? ''; return t.includes('ECDSA P-384') && t.includes('SHA256:') && t; })()`, 60_000);
+        const sha256 = made.match(/SHA256:[A-Za-z0-9+/]{43}/)?.[0];
+        if (!sha256) throw new Error(`no SHA256 fingerprint in: ${made}`);
+        if (!existsSync(KEY) || !existsSync(`${KEY}.pub`)) throw new Error("the key's files were not written");
+        await page.noSecretInPage(PASSPHRASE);
+        await page.shot("14b-key-made");
+        await topButton("Done");
+        await page.waitFor("the generate dialog closed", `document.querySelectorAll('dialog[open]').length === 1`);
+        // Loaded back: its passphrase is asked, and it is the same key.
+        await page.clickButton("Load a key…");
+        await page.waitFor("the load dialog", `${top}?.innerText.includes('Key file (OpenSSH or PuTTY)')`);
+        await page.fill("Key file (OpenSSH or PuTTY)", KEY);
+        await topButton("Load");
+        await page.waitFor("its passphrase asked", `${top}.innerText.includes('The key has a passphrase')`);
+        await page.fill("Passphrase", PASSPHRASE);
+        await topButton("Load");
+        const loaded = await page.waitFor("the key loaded", `(() => { const t = ${top}?.innerText ?? ''; return t.includes('ECDSA P-384') && t.includes('SHA256:') && t; })()`);
+        if (!loaded.includes(sha256)) throw new Error(`the key loaded back is not the one made (${sha256}): ${loaded}`);
+        await page.noSecretInPage(PASSPHRASE);
+        await page.shot("14c-key-loaded");
+        await topButton("Done");
+        await page.waitFor("the load dialog closed", `document.querySelectorAll('dialog[open]').length === 1`);
+        // The keys list shows it with its type and size.
+        await page.waitFor("the key in the list with its type", `[...document.querySelectorAll('.key-item')].some((item) => item.innerText.includes('id_smoke_ecdsa') && item.innerText.includes('ECDSA P-384'))`);
         await page.clickButton("Close settings", { label: true });
         await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
       },

@@ -10,8 +10,10 @@ use specta::Type;
 use spelaionssh_config::expand_home;
 use spelaionssh_core::keys::{KeyEntry, canonical};
 use spelaionssh_core::{
-    AgentKey, AgentKind, AgentState, KeyFile, Secret, add_key_file, agent_state, change_passphrase,
-    generate_key, public_line, save_as_openssh,
+    AgentKey, AgentKind, AgentState, KeyCurve, KeyDescription, KeyFile, KeyFileFormat, KeyFormats,
+    KeyKind, NewKey, OpensshKdf, PpkKdf, PublicFormat, RSA_SIZES, Secret, add_key_file,
+    agent_state, change_comment, change_passphrase, default_comment, generate, load_key,
+    public_line, save_as_openssh, save_as_ppk, save_public_key,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
@@ -53,10 +55,16 @@ impl From<AgentKindItem> for AgentKind {
 
 /// A key file's public part, or why the page cannot show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum KeyFileItem {
     Read {
         algorithm: String,
+        /// "Ed25519", "ECDSA P-384", "RSA 3072".
+        key_type: String,
         fingerprint: String,
     },
     Missing,
@@ -151,9 +159,11 @@ fn page(keys: Vec<KeyEntry>, agents: Vec<(AgentKind, AgentState)>) -> KeysPage {
             let file = match entry.file {
                 KeyFile::Read {
                     algorithm,
+                    key_type,
                     fingerprint,
                 } => KeyFileItem::Read {
                     algorithm,
+                    key_type,
                     fingerprint,
                 },
                 KeyFile::Missing => KeyFileItem::Missing,
@@ -284,24 +294,226 @@ fn passphrase(text: Option<SecretText>) -> Option<Secret> {
         .filter(|secret| !secret.expose().is_empty())
 }
 
-/// Where "Generate a key…" proposes to write: the first of `~/.ssh/id_ed25519`,
-/// `~/.ssh/id_ed25519_2`… that does not exist, as the person reads it.
+/// The names "Generate a key…" proposes, by the key's type.
+const KEY_STEMS: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
+
+/// Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa` or
+/// `id_rsa`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
+/// exist, with its `.pub`, `.ppk` and `.rfc4716.pub`, as the person reads it. Another stem is
+/// taken as `id_ed25519`.
 #[command]
-pub async fn suggested_key_path() -> CmdResult<String> {
-    let taken = |shown: &str| {
+pub async fn suggested_key_path(stem: String) -> CmdResult<String> {
+    Ok(suggested_path(&stem, |shown| {
         let path = expand_home(shown);
-        let mut public = path.clone().into_os_string();
-        public.push(".pub");
-        path.exists() || PathBuf::from(public).exists()
-    };
-    let first = "~/.ssh/id_ed25519".to_owned();
+        [".pub", ".ppk", ".rfc4716.pub"].iter().any(|suffix| {
+            let mut other = path.clone().into_os_string();
+            other.push(suffix);
+            PathBuf::from(other).exists()
+        }) || path.exists()
+    }))
+}
+
+fn suggested_path(stem: &str, taken: impl Fn(&str) -> bool) -> String {
+    let stem = KEY_STEMS
+        .iter()
+        .find(|known| **known == stem)
+        .copied()
+        .unwrap_or(KEY_STEMS[0]);
+    let first = format!("~/.ssh/{stem}");
     if !taken(&first) {
-        return Ok(first);
+        return first;
     }
-    Ok((2..1000)
-        .map(|n| format!("~/.ssh/id_ed25519_{n}"))
+    (2..1000)
+        .map(|n| format!("~/.ssh/{stem}_{n}"))
         .find(|shown| !taken(shown))
-        .unwrap_or(first))
+        .unwrap_or(first)
+}
+
+/// What "Generate a key…" proposes, and the bounds of its advanced settings: the core's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyDefaultsItem {
+    /// `user@host` of this machine.
+    pub comment: String,
+    pub rsa_sizes: Vec<u32>,
+    pub bcrypt_rounds: u32,
+    pub max_bcrypt_rounds: u32,
+    pub argon2_memory_kib: u32,
+    pub max_argon2_memory_kib: u32,
+    pub max_argon2_passes: u32,
+    pub argon2_parallelism: u32,
+    pub max_argon2_parallelism: u32,
+}
+
+#[command]
+pub async fn key_generator_defaults() -> CmdResult<KeyDefaultsItem> {
+    Ok(KeyDefaultsItem {
+        comment: default_comment(),
+        rsa_sizes: RSA_SIZES.to_vec(),
+        bcrypt_rounds: OpensshKdf::DEFAULT_ROUNDS,
+        max_bcrypt_rounds: OpensshKdf::MAX_ROUNDS,
+        argon2_memory_kib: PpkKdf::DEFAULT_MEMORY_KIB,
+        max_argon2_memory_kib: PpkKdf::MAX_MEMORY_KIB,
+        max_argon2_passes: PpkKdf::MAX_PASSES,
+        argon2_parallelism: PpkKdf::DEFAULT_PARALLELISM,
+        max_argon2_parallelism: PpkKdf::MAX_PARALLELISM,
+    })
+}
+
+/// "Browse…": the system's dialog to choose a file to open (`save: false`) or to write
+/// (`save: true`), starting at `start` (`~/` is the home folder). `None` when the person closed
+/// it. The path chosen goes back to the field, where the person sees it before anything is done.
+#[command]
+pub async fn browse_key_file(
+    start: String,
+    save: bool,
+    window: WebviewWindow,
+) -> CmdResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let start = expand_home(start.trim());
+    let mut dialog = window.dialog().file().set_parent(&window);
+    let folder = if start.is_dir() {
+        Some(start.clone())
+    } else {
+        start.parent().map(Path::to_path_buf)
+    };
+    if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
+        dialog = dialog.set_directory(folder);
+    }
+    if save
+        && !start.is_dir()
+        && let Some(name) = start.file_name()
+    {
+        dialog = dialog.set_file_name(name.to_string_lossy());
+    }
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        if save {
+            dialog.blocking_save_file()
+        } else {
+            dialog.blocking_pick_file()
+        }
+    })
+    .await
+    .map_err(|error| {
+        crate::reasons::not_saved(crate::reasons::io(
+            &start,
+            &std::io::Error::other(error.to_string()),
+        ))
+    })?;
+    Ok(chosen
+        .and_then(|file| file.into_path().ok())
+        .map(|path| path.display().to_string()))
+}
+
+/// An ECDSA key's curve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyCurveItem {
+    P256,
+    P384,
+    P521,
+}
+
+impl From<KeyCurveItem> for KeyCurve {
+    fn from(curve: KeyCurveItem) -> Self {
+        match curve {
+            KeyCurveItem::P256 => Self::P256,
+            KeyCurveItem::P384 => Self::P384,
+            KeyCurveItem::P521 => Self::P521,
+        }
+    }
+}
+
+/// The kind of key to make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum KeyKindItem {
+    Ed25519,
+    Ecdsa { curve: KeyCurveItem },
+    Rsa { bits: u32 },
+}
+
+impl From<KeyKindItem> for KeyKind {
+    fn from(kind: KeyKindItem) -> Self {
+        match kind {
+            KeyKindItem::Ed25519 => Self::Ed25519,
+            KeyKindItem::Ecdsa { curve } => Self::Ecdsa(curve.into()),
+            KeyKindItem::Rsa { bits } => Self::Rsa { bits },
+        }
+    }
+}
+
+/// The files to save a new key as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyFormatsItem {
+    pub openssh: bool,
+    pub ppk: bool,
+    pub public_openssh: bool,
+    pub public_rfc4716: bool,
+}
+
+/// What "Generate a key…" asks for, past the path and the passphrase.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NewKeyItem {
+    pub kind: KeyKindItem,
+    pub comment: String,
+    pub formats: KeyFormatsItem,
+    pub bcrypt_rounds: u32,
+    pub argon2_memory_kib: u32,
+    /// `null`: the passes that take about 100 ms on this machine, as PuTTY chooses them.
+    pub argon2_passes: Option<u32>,
+    pub argon2_parallelism: u32,
+}
+
+impl From<NewKeyItem> for NewKey {
+    fn from(item: NewKeyItem) -> Self {
+        Self {
+            kind: item.kind.into(),
+            comment: item.comment,
+            formats: KeyFormats {
+                openssh: item.formats.openssh,
+                ppk: item.formats.ppk,
+                public_openssh: item.formats.public_openssh,
+                public_rfc4716: item.formats.public_rfc4716,
+            },
+            openssh_kdf: OpensshKdf {
+                rounds: item.bcrypt_rounds,
+            },
+            ppk_kdf: PpkKdf {
+                memory_kib: item.argon2_memory_kib,
+                passes: item.argon2_passes,
+                parallelism: item.argon2_parallelism,
+            },
+        }
+    }
+}
+
+/// What can be shown of a key: its public parts only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyDescriptionItem {
+    /// "Ed25519", "ECDSA P-384", "RSA 3072".
+    pub key_type: String,
+    pub sha256: String,
+    pub md5: String,
+    pub randomart: String,
+    pub public_line: String,
+    pub comment: String,
+}
+
+impl From<KeyDescription> for KeyDescriptionItem {
+    fn from(description: KeyDescription) -> Self {
+        Self {
+            key_type: description.key_type.to_string(),
+            sha256: description.sha256,
+            md5: description.md5,
+            randomart: description.randomart,
+            public_line: description.public_line,
+            comment: description.comment,
+        }
+    }
 }
 
 /// A key made and written: its private file's path as written, and its public line.
@@ -312,30 +524,180 @@ pub struct MadeKeyItem {
     pub public_line: String,
 }
 
-/// "Generate a key…" (AUTH-9): a new Ed25519 key at `path` (`~/` is the home folder), with
-/// `passphrase` or none, and its `.pub` beside it. Nothing existing is written over. The key is
-/// added to the page's list.
+/// A new key: the files written, in order, and what it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedKeyItem {
+    /// The private key's file the page lists: the OpenSSH one, or the PuTTY one alone.
+    pub path: String,
+    pub files: Vec<String>,
+    pub description: KeyDescriptionItem,
+}
+
+/// "Generate a key…" (AUTH-9, SSH-265): a new key of `request`'s kind at `path` (`~/` is the
+/// home folder), with `passphrase` or none, in the formats asked for. Nothing existing is
+/// written over. The private file is added to the page's list.
 #[command]
 pub async fn generate_key_file(
     path: String,
     passphrase: Option<SecretText>,
-    comment: String,
-) -> CmdResult<MadeKeyItem> {
+    request: NewKeyItem,
+) -> CmdResult<GeneratedKeyItem> {
     let file = expand_home(path.trim());
     let passphrase = self::passphrase(passphrase);
-    let comment: String = comment.chars().filter(|c| !c.is_control()).collect();
     if let Some(folder) = file
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
     {
         make_private_folder(folder)?;
     }
-    let line = generate_key(&file, passphrase.as_ref(), comment.trim()).map_err(key_file_failed)?;
+    let request = NewKey::from(request);
+    let made = tauri::async_runtime::spawn_blocking(move || {
+        generate(&file, passphrase.as_ref(), &request)
+    })
+    .await
+    .map_err(|error| panicked(&error))?
+    .map_err(key_file_failed)?;
+    let listed = made.files.first().cloned().unwrap_or_default();
+    remember_on_page(&listed)?;
+    Ok(GeneratedKeyItem {
+        path: listed.display().to_string(),
+        files: made
+            .files
+            .iter()
+            .map(|file| file.display().to_string())
+            .collect(),
+        description: made.description.into(),
+    })
+}
+
+/// A blocking task of a command that ended without an answer.
+fn panicked(error: &tauri::Error) -> CommandError {
+    crate::reasons::not_saved(crate::reasons::key_file(
+        spelaionssh_core::KeyFileError::Io {
+            path: String::new(),
+            message: error.to_string(),
+        },
+    ))
+}
+
+/// A key file's format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyFileFormatItem {
+    OpenSsh,
+    Ppk,
+    Other,
+}
+
+/// A key loaded to inspect or convert it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedKeyItem {
+    pub path: String,
+    pub format: KeyFileFormatItem,
+    pub encrypted: bool,
+    pub description: KeyDescriptionItem,
+}
+
+/// "Load a key…" (SSH-265): reads the key at `path` (`~/` is the home folder; OpenSSH, PuTTY,
+/// PEM or PKCS#8) with `passphrase`, and describes it. Nothing is written.
+#[command]
+pub async fn load_key_file(
+    path: String,
+    passphrase: Option<SecretText>,
+) -> CmdResult<LoadedKeyItem> {
+    let file = expand_home(path.trim());
+    let passphrase = self::passphrase(passphrase);
+    let shown = file.display().to_string();
+    let loaded = tauri::async_runtime::spawn_blocking(move || load_key(&file, passphrase.as_ref()))
+        .await
+        .map_err(|error| panicked(&error))?
+        .map_err(key_file_failed)?;
+    Ok(LoadedKeyItem {
+        path: shown,
+        format: match loaded.format {
+            KeyFileFormat::OpenSsh => KeyFileFormatItem::OpenSsh,
+            KeyFileFormat::Ppk => KeyFileFormatItem::Ppk,
+            KeyFileFormat::Other => KeyFileFormatItem::Other,
+        },
+        encrypted: loaded.encrypted,
+        description: loaded.description.into(),
+    })
+}
+
+/// "Change comment…": rewrites the key at `path` with `comment`, in its own format and with the
+/// same passphrase, once `passphrase` opens it; its `.pub` too. The file is replaced only once
+/// what was written reads back.
+#[command]
+pub async fn change_key_comment(
+    path: String,
+    passphrase: Option<SecretText>,
+    comment: String,
+) -> CmdResult<KeyDescriptionItem> {
+    let passphrase = self::passphrase(passphrase);
+    tauri::async_runtime::spawn_blocking(move || {
+        change_comment(Path::new(&path), passphrase.as_ref(), &comment)
+    })
+    .await
+    .map_err(|error| panicked(&error))?
+    .map(KeyDescriptionItem::from)
+    .map_err(key_file_failed)
+}
+
+/// "Save as PuTTY…": writes the key at `from` as a PuTTY key (version 3, PuTTY's Argon2
+/// defaults) at `to` (`~/` is the home folder), with the same passphrase; nothing existing is
+/// written over. The new file is added to the page's list.
+#[command]
+pub async fn save_key_as_ppk(
+    from: String,
+    passphrase: Option<SecretText>,
+    to: String,
+) -> CmdResult<MadeKeyItem> {
+    let file = expand_home(to.trim());
+    let passphrase = self::passphrase(passphrase);
+    let written = file.clone();
+    let description = tauri::async_runtime::spawn_blocking(move || {
+        save_as_ppk(
+            Path::new(&from),
+            passphrase.as_ref(),
+            &written,
+            PpkKdf::default(),
+        )
+    })
+    .await
+    .map_err(|error| panicked(&error))?
+    .map_err(key_file_failed)?;
     remember_on_page(&file)?;
     Ok(MadeKeyItem {
         path: file.display().to_string(),
-        public_line: line,
+        public_line: description.public_line,
     })
+}
+
+/// A public key's format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PublicFormatItem {
+    OpenSsh,
+    Rfc4716,
+}
+
+/// "Save public key as…": writes the public key `line` at `to` (`~/` is the home folder) in
+/// `format`; nothing existing is written over. Returns the path written.
+#[command]
+pub async fn save_public_key_as(
+    line: String,
+    to: String,
+    format: PublicFormatItem,
+) -> CmdResult<String> {
+    let file = expand_home(to.trim());
+    let format = match format {
+        PublicFormatItem::OpenSsh => PublicFormat::OpenSsh,
+        PublicFormatItem::Rfc4716 => PublicFormat::Rfc4716,
+    };
+    save_public_key(&line, &file, format).map_err(key_file_failed)?;
+    Ok(file.display().to_string())
 }
 
 /// Makes the folder a key goes in when it is missing: on Unix readable by its owner alone, as
@@ -488,6 +850,7 @@ ozonEr+q2q1FpxTK5kLfAAAAB2ZpeHR1cmUBAgMEBQY=
             item.file,
             KeyFileItem::Read {
                 algorithm: "ssh-ed25519".into(),
+                key_type: "Ed25519".into(),
                 fingerprint: FINGERPRINT.into()
             }
         );
@@ -497,5 +860,23 @@ ozonEr+q2q1FpxTK5kLfAAAAB2ZpeHR1cmUBAgMEBQY=
         for line in PRIVATE.lines().filter(|line| !line.starts_with("-----")) {
             assert!(!json.contains(line), "{line} in {json}");
         }
+    }
+
+    #[test]
+    fn a_new_key_is_proposed_by_its_type_and_never_over_a_file_that_exists() {
+        let none = |_: &str| false;
+        assert_eq!(suggested_path("id_ed25519", none), "~/.ssh/id_ed25519");
+        assert_eq!(suggested_path("id_ecdsa", none), "~/.ssh/id_ecdsa");
+        assert_eq!(suggested_path("id_rsa", none), "~/.ssh/id_rsa");
+        assert_eq!(
+            suggested_path("../../etc/passwd", none),
+            "~/.ssh/id_ed25519",
+            "a stem the page sends is one of the three, or Ed25519's"
+        );
+        let taken = ["~/.ssh/id_rsa", "~/.ssh/id_rsa_2"];
+        assert_eq!(
+            suggested_path("id_rsa", |shown| taken.contains(&shown)),
+            "~/.ssh/id_rsa_3"
+        );
     }
 }

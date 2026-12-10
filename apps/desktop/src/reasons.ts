@@ -347,8 +347,20 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "keychainNotKept":
     case "notNamedSecret":
       return { key, values: { entry: reason.entry } };
+    case "keyRsaSize":
+      return { key, values: { bits: String(reason.bits) } };
+    case "keyNoPrivateFormat":
+      return { key, values: {} };
+    case "keyKdfOutOfRange":
+      return {
+        key,
+        values: { value: String(reason.value), min: String(reason.min), max: String(reason.max) },
+        lists: { setting: [{ key: `${R}.kdfSetting.${reason.setting}`, values: {} }] },
+      };
     case "keyExists":
     case "keyWrongPassphrase":
+    case "keyPassphraseNeeded":
+    case "keyNoComment":
     case "keyNotReadBack":
     case "keyNotListed":
     case "noSuchFile":

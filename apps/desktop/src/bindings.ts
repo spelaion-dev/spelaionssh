@@ -398,16 +398,47 @@ export const commands = {
 	 */
 	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
 	/**
-	 *  Where "Generate a key…" proposes to write: the first of `~/.ssh/id_ed25519`,
-	 *  `~/.ssh/id_ed25519_2`… that does not exist, as the person reads it.
+	 *  Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa` or
+	 *  `id_rsa`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
+	 *  exist, with its `.pub`, `.ppk` and `.rfc4716.pub`, as the person reads it. Another stem is
+	 *  taken as `id_ed25519`.
 	 */
-	suggestedKeyPath: () => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("suggested_key_path")),
+	suggestedKeyPath: (stem: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("suggested_key_path", { stem })),
+	keyGeneratorDefaults: () => typedError<KeyDefaultsItem, CommandError_Serialize>(__TAURI_INVOKE("key_generator_defaults")),
 	/**
-	 *  "Generate a key…" (AUTH-9): a new Ed25519 key at `path` (`~/` is the home folder), with
-	 *  `passphrase` or none, and its `.pub` beside it. Nothing existing is written over. The key is
-	 *  added to the page's list.
+	 *  "Browse…": the system's dialog to choose a file to open (`save: false`) or to write
+	 *  (`save: true`), starting at `start` (`~/` is the home folder). `None` when the person closed
+	 *  it. The path chosen goes back to the field, where the person sees it before anything is done.
 	 */
-	generateKeyFile: (path: string, passphrase: SecretText | null, comment: string) => typedError<MadeKeyItem, CommandError_Serialize>(__TAURI_INVOKE("generate_key_file", { path, passphrase, comment })),
+	browseKeyFile: (start: string, save: boolean) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("browse_key_file", { start, save })),
+	/**
+	 *  "Generate a key…" (AUTH-9, SSH-265): a new key of `request`'s kind at `path` (`~/` is the
+	 *  home folder), with `passphrase` or none, in the formats asked for. Nothing existing is
+	 *  written over. The private file is added to the page's list.
+	 */
+	generateKeyFile: (path: string, passphrase: SecretText | null, request: NewKeyItem_Deserialize) => typedError<GeneratedKeyItem, CommandError_Serialize>(__TAURI_INVOKE("generate_key_file", { path, passphrase, request })),
+	/**
+	 *  "Load a key…" (SSH-265): reads the key at `path` (`~/` is the home folder; OpenSSH, PuTTY,
+	 *  PEM or PKCS#8) with `passphrase`, and describes it. Nothing is written.
+	 */
+	loadKeyFile: (path: string, passphrase: SecretText | null) => typedError<LoadedKeyItem, CommandError_Serialize>(__TAURI_INVOKE("load_key_file", { path, passphrase })),
+	/**
+	 *  "Change comment…": rewrites the key at `path` with `comment`, in its own format and with the
+	 *  same passphrase, once `passphrase` opens it; its `.pub` too. The file is replaced only once
+	 *  what was written reads back.
+	 */
+	changeKeyComment: (path: string, passphrase: SecretText | null, comment: string) => typedError<KeyDescriptionItem, CommandError_Serialize>(__TAURI_INVOKE("change_key_comment", { path, passphrase, comment })),
+	/**
+	 *  "Save as PuTTY…": writes the key at `from` as a PuTTY key (version 3, PuTTY's Argon2
+	 *  defaults) at `to` (`~/` is the home folder), with the same passphrase; nothing existing is
+	 *  written over. The new file is added to the page's list.
+	 */
+	saveKeyAsPpk: (from: string, passphrase: SecretText | null, to: string) => typedError<MadeKeyItem, CommandError_Serialize>(__TAURI_INVOKE("save_key_as_ppk", { from, passphrase, to })),
+	/**
+	 *  "Save public key as…": writes the public key `line` at `to` (`~/` is the home folder) in
+	 *  `format`; nothing existing is written over. Returns the path written.
+	 */
+	savePublicKeyAs: (line: string, to: string, format: PublicFormatItem) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("save_public_key_as", { line, to, format })),
 	/**
 	 *  "Copy public key": the key's public line (`ssh-ed25519 AAAA… comment`), read from its file
 	 *  or its `.pub`. A key whose public half needs its passphrase is refused, saying so.
@@ -2212,6 +2243,14 @@ export type FoundShellItem = {
 	path: string,
 };
 
+/**  A new key: the files written, in order, and what it is. */
+export type GeneratedKeyItem = {
+	/**  The private key's file the page lists: the OpenSSH one, or the PuTTY one alone. */
+	path: string,
+	files: string[],
+	description: KeyDescriptionItem,
+};
+
 /**  A value typed for a named secret. */
 export type GivenSecret = {
 	entry: string,
@@ -2543,6 +2582,9 @@ export type ItemRef = {
 	name: string,
 };
 
+/**  A setting of a key's derivation from its passphrase. */
+export type KdfSettingItem = "bcryptRounds" | "argon2Memory" | "argon2Passes" | "argon2Parallelism";
+
 /**  How many typed passwords are kept for one server (ADR-025): its name, never a password. */
 export type KeptPasswordsItem = KeptPasswordsItem_Serialize | KeptPasswordsItem_Deserialize;
 
@@ -2560,6 +2602,34 @@ export type KeptPasswordsItem_Serialize = {
 	passwords: number,
 };
 
+/**  An ECDSA key's curve. */
+export type KeyCurveItem = "p256" | "p384" | "p521";
+
+/**  What "Generate a key…" proposes, and the bounds of its advanced settings: the core's. */
+export type KeyDefaultsItem = {
+	/**  `user@host` of this machine. */
+	comment: string,
+	rsaSizes: number[],
+	bcryptRounds: number,
+	maxBcryptRounds: number,
+	argon2MemoryKib: number,
+	maxArgon2MemoryKib: number,
+	maxArgon2Passes: number,
+	argon2Parallelism: number,
+	maxArgon2Parallelism: number,
+};
+
+/**  What can be shown of a key: its public parts only. */
+export type KeyDescriptionItem = {
+	/**  "Ed25519", "ECDSA P-384", "RSA 3072". */
+	keyType: string,
+	sha256: string,
+	md5: string,
+	randomart: string,
+	publicLine: string,
+	comment: string,
+};
+
 /**  What one hop agreed for its key exchange, and whether that is post-quantum (AUTH-10). */
 export type KeyExchangeItem = {
 	/**  The hop, counted from 1; the last one is the server. */
@@ -2573,8 +2643,21 @@ export type KeyFailureItem =
 /**  It could not be read, or reads as no key: the system's or the key reader's words. */
 { kind: "unreadable"; path: string; detail: string } | { kind: "unsupportedCipher"; path: string; cipher: string } | { kind: "wrongPassphrase"; path: string; asked: number };
 
+/**  A key file's format. */
+export type KeyFileFormatItem = "openSsh" | "ppk" | "other";
+
 /**  A key file's public part, or why the page cannot show it. */
-export type KeyFileItem = { kind: "read"; algorithm: string; fingerprint: string } | { kind: "missing" } | { kind: "unreadable" };
+export type KeyFileItem = { kind: "read"; algorithm: string; 
+/**  "Ed25519", "ECDSA P-384", "RSA 3072". */
+keyType: string; fingerprint: string } | { kind: "missing" } | { kind: "unreadable" };
+
+/**  The files to save a new key as. */
+export type KeyFormatsItem = {
+	openssh: boolean,
+	ppk: boolean,
+	publicOpenssh: boolean,
+	publicRfc4716: boolean,
+};
 
 /**  A key file, as the page lists it. */
 export type KeyItem = {
@@ -2593,6 +2676,9 @@ export type KeyItem = {
 	/**  The agents that hold it now, by its fingerprint. */
 	inAgents: AgentKindItem[],
 };
+
+/**  The kind of key to make. */
+export type KeyKindItem = { kind: "ed25519" } | { kind: "ecdsa"; curve: KeyCurveItem } | { kind: "rsa"; bits: number };
 
 /**  Why the keychain did not give a password. */
 export type KeychainFailureItem = { kind: "unavailable" } | { kind: "failed"; entry: string; detail: string } | { kind: "notKept"; entry: string };
@@ -2665,6 +2751,14 @@ export type LineOutcome =
 { kind: "notOneLine" } | 
 /**  Sent to none: a chosen session is not there any more. */
 { kind: "noSession"; session: SessionIdItem };
+
+/**  A key loaded to inspect or convert it. */
+export type LoadedKeyItem = {
+	path: string,
+	format: KeyFileFormatItem,
+	encrypted: boolean,
+	description: KeyDescriptionItem,
+};
 
 /**  A local shell tab's session (SSH-108), and the name its program gives it. */
 export type LocalShellOpened = {
@@ -2817,6 +2911,33 @@ export type NamedSecretItem = {
 	name: string,
 	/**  Its keychain entry: what the page sends back with the value typed. */
 	entry: string,
+};
+
+/**  What "Generate a key…" asks for, past the path and the passphrase. */
+export type NewKeyItem = NewKeyItem_Serialize | NewKeyItem_Deserialize;
+
+/**  What "Generate a key…" asks for, past the path and the passphrase. */
+export type NewKeyItem_Deserialize = {
+	kind: KeyKindItem,
+	comment: string,
+	formats: KeyFormatsItem,
+	bcryptRounds: number,
+	argon2MemoryKib: number,
+	/**  `null`: the passes that take about 100 ms on this machine, as PuTTY chooses them. */
+	argon2Passes?: number | null,
+	argon2Parallelism: number,
+};
+
+/**  What "Generate a key…" asks for, past the path and the passphrase. */
+export type NewKeyItem_Serialize = {
+	kind: KeyKindItem,
+	comment: string,
+	formats: KeyFormatsItem,
+	bcryptRounds: number,
+	argon2MemoryKib: number,
+	/**  `null`: the passes that take about 100 ms on this machine, as PuTTY chooses them. */
+	argon2Passes: number | null,
+	argon2Parallelism: number,
 };
 
 /**
@@ -3218,6 +3339,9 @@ export type ProxyKindItem = "socks5" | "http";
 
 export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout" | "protocol";
 
+/**  A public key's format. */
+export type PublicFormatItem = "openSsh" | "rfc4716";
+
 /**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
 export type QuestionItem = 
 /**
@@ -3375,6 +3499,16 @@ export type ReasonItem_Deserialize =
 { kind: "notAPublicKey"; detail: string } | 
 /**  What was written does not read back, so nothing was replaced. */
 { kind: "keyNotReadBack"; path: string } | 
+/**  The key has a passphrase, and none was given. */
+{ kind: "keyPassphraseNeeded"; path: string } | 
+/**  RSA keys are made of 2048, 3072 or 4096 bits. */
+{ kind: "keyRsaSize"; bits: number } | 
+/**  Neither private format was chosen. */
+{ kind: "keyNoPrivateFormat" } | 
+/**  A setting of the key's derivation from its passphrase is out of its range. */
+{ kind: "keyKdfOutOfRange"; setting: KdfSettingItem; value: number; min: number; max: number } | 
+/**  A PEM or PKCS#8 key holds no comment. */
+{ kind: "keyNoComment"; path: string } | 
 /**  Only a key the page lists is loaded into an agent. */
 { kind: "keyNotListed"; path: string } | 
 /**  The key file gave no key: why, with its path. */
@@ -3544,6 +3678,16 @@ export type ReasonItem_Serialize =
 { kind: "notAPublicKey"; detail: string } | 
 /**  What was written does not read back, so nothing was replaced. */
 { kind: "keyNotReadBack"; path: string } | 
+/**  The key has a passphrase, and none was given. */
+{ kind: "keyPassphraseNeeded"; path: string } | 
+/**  RSA keys are made of 2048, 3072 or 4096 bits. */
+{ kind: "keyRsaSize"; bits: number } | 
+/**  Neither private format was chosen. */
+{ kind: "keyNoPrivateFormat" } | 
+/**  A setting of the key's derivation from its passphrase is out of its range. */
+{ kind: "keyKdfOutOfRange"; setting: KdfSettingItem; value: number; min: number; max: number } | 
+/**  A PEM or PKCS#8 key holds no comment. */
+{ kind: "keyNoComment"; path: string } | 
 /**  Only a key the page lists is loaded into an agent. */
 { kind: "keyNotListed"; path: string } | 
 /**  The key file gave no key: why, with its path. */

@@ -714,13 +714,21 @@ only for the personal folder and hides host, route, session, files and forwards 
   keys (a test serializes it and finds no private key material); `lock_key` locks one key;
   `load_key_into_agent` loads one of the listed keys, after the page asked, naming the agent.
   `src/keysPage.ts` is its logic that needs no window (`scripts/keys.test.mjs`).
-  Making and changing keys (SSH-164, AUTH-9), in `components/KeyActions.tsx`:
-  `generate_key_file` (an Ed25519 key where the person says, `~/.ssh/id_ed25519` or the first
-  free `_n` by default from `suggested_key_path`; its folder made owner-only on Unix),
-  `key_public_line` ("Copy public key"), `change_key_passphrase` (not offered for a `.ppk`),
-  `save_key_as_openssh` (a `.ppk` only), each refusing to write over a file; a key made is added
-  to the page's list, and its path can be kept as one of the person's variables
-  (`set_variable`). Passphrases cross as `SecretText` and an empty one is none. Their fields
+  Making and changing keys (SSH-164, SSH-265, AUTH-9), in `components/KeyActions.tsx`:
+  `key_generator_defaults` (the core's defaults and bounds), `generate_key_file` (a `NewKeyItem`:
+  type and size, comment, formats, KDF settings; where the person says, `~/.ssh/<stem>` or the
+  first free `_n` from `suggested_key_path`, whose stem follows the type; its folder made
+  owner-only on Unix), `load_key_file`, `change_key_comment`, `save_key_as_ppk`,
+  `save_public_key_as`, `key_public_line` ("Copy public key"), `change_key_passphrase` (not
+  offered in the list for a `.ppk`; a loaded `.ppk` stays one), `save_key_as_openssh`, each
+  refusing to write over a file. Only descriptions cross (`KeyDescriptionItem`: type and size,
+  fingerprints, randomart, public line, comment), never a private key. `browse_key_file` opens
+  the system's file dialog from Rust (`tauri-plugin-dialog`); the page has no permission of the
+  plugin. A key made or converted is added to the page's list, and its path can be kept as one
+  of the person's variables (`set_variable`). The list shows each key's type and size
+  (`keyFile.keyType`). The generator's choices, defaults, proposed names and checks are
+  `src/keysPage.ts`, tested in `scripts/keys.test.mjs`; the smoke test makes an ECDSA P-384 key
+  with a passphrase and loads it back. Passphrases cross as `SecretText` and an empty one is none. Their fields
   are not controlled: read when the dialog is submitted and emptied (`takeField`), never in
   React state, whether the dialog is confirmed or cancelled; `scripts/keys.test.mjs` fails if
   any password field of the page has a `value` (SSH-223).

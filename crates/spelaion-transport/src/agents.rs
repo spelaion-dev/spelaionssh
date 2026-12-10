@@ -184,6 +184,8 @@ pub enum KeyFile {
     /// public part, or the key itself when it has no passphrase.
     Read {
         algorithm: String,
+        /// Its type and size, as the person reads them: "Ed25519", "ECDSA P-384", "RSA 3072".
+        key_type: String,
         /// `SHA256:…`, as an agent's keys are listed: the same key has the same one.
         fingerprint: String,
     },
@@ -202,6 +204,7 @@ pub fn key_file(path: &Path) -> KeyFile {
     match public_key_of(path) {
         Some(key) => KeyFile::Read {
             algorithm: key.algorithm().to_string(),
+            key_type: crate::KeyType::of(&key).to_string(),
             fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
         },
         None => KeyFile::Unreadable,
@@ -268,6 +271,7 @@ mod tests {
             key_file(&path),
             KeyFile::Read {
                 algorithm: "ssh-ed25519".into(),
+                key_type: "Ed25519".into(),
                 fingerprint: expected
             }
         );

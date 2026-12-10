@@ -122,8 +122,9 @@ into several of them, and move files between their machines and the servers.
   app closes, or is kept in the keychain, as the person chooses. Unlocked keys can be locked
   at any time.
 - **AUTH-9** A page lists the person's keys and what the running agent holds. From it a key is
-  loaded into the agent, made, given a new passphrase, and its public half installed on a
-  server.
+  made (Ed25519, ECDSA or RSA, saved as OpenSSH or PuTTY), inspected (type, size,
+  fingerprint), loaded into the agent, given a new passphrase or comment, converted, and its
+  public half installed on a server.
 - **AUTH-10** A session says which key exchange each hop of its route agreed, and whether it
   is post-quantum: a padlock beside its status, closed and green when every hop's exchange
   is, closed and amber with an exclamation mark when one is not, open and red when the session

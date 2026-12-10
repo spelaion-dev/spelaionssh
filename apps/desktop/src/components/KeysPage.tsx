@@ -4,8 +4,8 @@ import type { AgentKindItem, CommandError, KeyItem, KeysPage as Page } from "../
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
 import { sayText } from "../sessionState";
-import { agentName, agentStatus, keyActions, keyFileText, keyUseText, loadableInto, noAgentHelp, type Text } from "../keysPage";
-import { ChangePassphrase, GenerateKey, InstallKey, SaveAsOpenSsh } from "./KeyActions";
+import { agentName, agentStatus, keyActions, keyFileText, keyTypeOf, keyUseText, loadableInto, noAgentHelp, type Text } from "../keysPage";
+import { ChangePassphrase, GenerateKey, InstallKey, LoadKeyFile, SaveAs } from "./KeyActions";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -23,7 +23,7 @@ export function KeysPage() {
   const [notice, setNotice] = useState<string | null>(null);
   /** The key action open in a dialog (SSH-164). */
   const [acting, setActing] = useState<
-    | { readonly kind: "generate" }
+    | { readonly kind: "generate" | "loadFile" }
     | { readonly kind: "change" | "saveAs" | "install"; readonly key: KeyItem }
     | null
   >(null);
@@ -100,15 +100,33 @@ export function KeysPage() {
   }
   if (page === null) return null;
   const help = noAgentHelp(page.agents);
+  /** The agents a key made or loaded may go into: only once the page lists it. */
+  const agentsFor = (path: string): AgentKindItem[] => {
+    const listed = page.keys.find((key) => key.path === path);
+    return listed ? loadableInto(listed, page.agents) : [];
+  };
+  const loadInto = (path: string, agent: AgentKindItem) => {
+    const listed = page.keys.find((key) => key.path === path);
+    if (listed) {
+      setActing(null);
+      setNotice(null);
+      setLoading({ key: listed, agent });
+    }
+  };
 
   return (
     <>
       <div className="field">
         <div className="key-heading">
           <span className="field-label">{t("keys.keysTitle")}</span>
-          <button type="button" className="button" onClick={() => setActing({ kind: "generate" })}>
-            {t("keys.generate")}
-          </button>
+          <div className="key-actions">
+            <button type="button" className="button" onClick={() => setActing({ kind: "loadFile" })}>
+              {t("keys.loadFile")}
+            </button>
+            <button type="button" className="button" onClick={() => setActing({ kind: "generate" })}>
+              {t("keys.generate")}
+            </button>
+          </div>
         </div>
         {page.keys.length === 0 ? (
           <p className="field-help">{t("keys.none")}</p>
@@ -116,7 +134,10 @@ export function KeysPage() {
           <ul className="key-list">
             {page.keys.map((key) => (
               <li key={key.path} className="key-item">
-                <span className="key-path">{key.path}</span>
+                <span className="key-title">
+                  <span className="key-path">{key.path}</span>
+                  {keyTypeOf(key) !== null && <span className="badge tone-neutral">{keyTypeOf(key)}</span>}
+                </span>
                 <span className="key-meta">{tr(keyFileText(key))}</span>
                 <span className="key-meta">{tr(keyUseText(key))}</span>
                 {key.inAgents.map((agent) => (
@@ -235,9 +256,12 @@ export function KeysPage() {
           {notice}
         </p>
       )}
-      {acting?.kind === "generate" && <GenerateKey onCancel={() => setActing(null)} onDone={acted} />}
+      {acting?.kind === "generate" && (
+        <GenerateKey agentsFor={agentsFor} onLoad={loadInto} onMade={() => void refresh()} onCancel={() => setActing(null)} onDone={acted} />
+      )}
+      {acting?.kind === "loadFile" && <LoadKeyFile agentsFor={agentsFor} onLoad={loadInto} onCancel={() => setActing(null)} onDone={acted} />}
       {acting?.kind === "change" && <ChangePassphrase path={acting.key.path} onCancel={() => setActing(null)} onDone={acted} />}
-      {acting?.kind === "saveAs" && <SaveAsOpenSsh path={acting.key.path} onCancel={() => setActing(null)} onDone={acted} />}
+      {acting?.kind === "saveAs" && <SaveAs path={acting.key.path} format="openSsh" onCancel={() => setActing(null)} onDone={acted} />}
       {acting?.kind === "install" && <InstallKey path={acting.key.path} onCancel={() => setActing(null)} onDone={acted} />}
       {loading !== null && (
         <LoadKey

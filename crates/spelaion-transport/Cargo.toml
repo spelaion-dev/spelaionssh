@@ -8,8 +8,16 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# PuTTY's key files, version 3 (SSH-265): Argon2id derives the key, the IV and the MAC key.
+# Already in the lockfile, through the core (ADR-023) and the key library's PPK reader.
+argon2 = "0.6"
 async-trait.workspace = true
 data-encoding = "2"
+# The comment proposed for a new key, `user@host` of this machine (SSH-265). Already in the
+# lockfile, through the desktop's window library.
+gethostname = "1"
+# A key's MD5 fingerprint, for servers that still show one (SSH-265); russh uses the same crate.
+md5 = "0.8"
 ring = "0.17"
 # ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows. Since 0.66
 # every algorithm past Ed25519, Curve25519 and ChaCha20-Poly1305 is a feature of its own, so
