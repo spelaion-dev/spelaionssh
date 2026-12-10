@@ -13,7 +13,7 @@ How to use SpelaionSSH, one page per part of the app. It describes the app as it
 | [Port forwards](forwards.md) | Local, remote and dynamic forwards, started from the tree with no terminal, and the Forwards view |
 | [Tools](tools.md) | Opening a server in Remote Desktop, a VNC viewer, the browser or a tool of yours, and a tool that runs before a session connects |
 | [Teams](teams.md) | Team folders: opening, trusting and reviewing them, variables and named secrets, read-only folders, `spelaionssh check` |
-| [Agents (MCP)](agents.md) | What AI agents may do through `spelaionssh mcp`, turning it on per server, the audit, adding it to an MCP client |
+| [Agents (MCP)](agents.md) | What AI agents may do through `spelaionssh mcp`, turning it on per server, their activity, adding it to an MCP client |
 | [Settings](settings.md) | Every page of Settings, and the app's updates |
 
 The files these pages mention are described field by field in

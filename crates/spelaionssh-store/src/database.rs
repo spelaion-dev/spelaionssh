@@ -312,6 +312,10 @@ impl Database {
         };
         let action = query.action.map(AuditAction::as_text);
         let outcome = query.outcome.map(AuditOutcome::as_text);
+        let search = query.search.as_deref().map(like_pattern);
+        let older_than = query
+            .older_than
+            .map(|sequence| i64::try_from(sequence).unwrap_or(i64::MAX));
         let rows = self
             .conn
             .prepare(
@@ -322,6 +326,9 @@ impl Database {
                    AND (?3 IS NULL OR action = ?3)
                    AND (?4 IS NULL OR outcome = ?4)
                    AND (?6 IS NULL OR (cluster_folder = ?6 AND cluster_id = ?7))
+                   AND (?8 IS NULL OR request LIKE ?8 ESCAPE '!' OR message LIKE ?8 ESCAPE '!'
+                        OR id LIKE ?8 ESCAPE '!' OR cluster_id LIKE ?8 ESCAPE '!')
+                   AND (?9 IS NULL OR sequence < ?9)
                  ORDER BY sequence DESC LIMIT ?5",
             )
             .and_then(|mut statement| {
@@ -334,7 +341,9 @@ impl Database {
                             outcome,
                             limit,
                             cluster_folder,
-                            cluster_id
+                            cluster_id,
+                            search,
+                            older_than
                         ],
                         |row| {
                             let folder: Option<String> = row.get(3)?;
@@ -653,9 +662,33 @@ fn from_millis(ms: i64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
 }
 
+/// The `LIKE` pattern (with `ESCAPE '!'`) of the entries that contain `text`: its own `%`, `_`
+/// and `!` escaped, so each means only itself.
+fn like_pattern(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 2);
+    pattern.push('%');
+    for character in text.chars() {
+        if matches!(character, '%' | '_' | '!') {
+            pattern.push('!');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    pattern
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_like_pattern_escapes_its_wildcards_and_its_escape() {
+        assert_eq!(like_pattern("uptime"), "%uptime%");
+        assert_eq!(like_pattern("100%"), "%100!%%");
+        assert_eq!(like_pattern("my_app"), "%my!_app%");
+        assert_eq!(like_pattern("done!"), "%done!!%");
+        assert_eq!(like_pattern(""), "%%");
+    }
 
     #[test]
     fn times_round_trip_to_the_millisecond() {

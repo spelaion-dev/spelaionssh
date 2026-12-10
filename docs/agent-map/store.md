@@ -6,7 +6,11 @@ folder. Audit entries, the windows to restore, recent and pinned servers.
 ## State
 The file, its migrations and recent connections are in (SSH-45); the audit, migration 2
 (SSH-60): `audit_entry`, one row per call of an agent, with triggers that refuse an update or a
-delete from any program, and `append_audit` / `audit` (latest first). The workspace to restore,
+delete from any program, and `append_audit` / `audit` (latest first). `audit_query` filters by
+connection, cluster, tool and outcome, searches with `search` (`LIKE ... ESCAPE '!'`, the text's
+own wildcards escaped by `like_pattern`) and pages with `older_than`, a sequence: a page never
+overlaps or skips the one before while another process appends (SSH-261,
+`tests/audit.rs`). The workspace to restore,
 migration 3 (SSH-46): `workspace_window`, `workspace_tab` and `workspace_node` (each tab's layout
 in preorder, a node naming its parent), saved whole every time; and `app_run`, whether the app
 is running, so the next start knows a crash from a close. A tab whose rows make no layout is

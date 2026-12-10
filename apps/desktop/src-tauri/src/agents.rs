@@ -247,7 +247,8 @@ impl From<AuditRecord> for AuditEntryItem {
     }
 }
 
-/// Which entries the audit view shows: the latest `limit` that match every filter given.
+/// Which entries the audit view shows: the latest `limit` that match every filter given, and
+/// that were recorded before `older_than`, when it is given.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditFilterItem {
@@ -256,6 +257,12 @@ pub struct AuditFilterItem {
     pub cluster: Option<AuditConnectionItem>,
     pub tool: Option<AuditToolItem>,
     pub outcome: Option<AuditOutcomeItem>,
+    /// Only calls whose request, message, server or cluster entry contains this text, ignoring
+    /// case; `%` and `_` are only themselves.
+    pub search: Option<String>,
+    /// Only calls recorded before the one with this sequence: the page after the one that
+    /// ended with it.
+    pub older_than: Option<u32>,
     pub limit: u32,
 }
 
@@ -344,7 +351,7 @@ pub async fn set_agent_access(
     result.map_err(|error| crate::reasons::not_saved(crate::reasons::agent_access(error)))
 }
 
-/// The latest audit entries the filter keeps, the latest first.
+/// The latest audit entries the filter keeps, the latest first, from before `older_than`.
 #[command]
 pub async fn agent_audit(
     filter: AuditFilterItem,
@@ -361,6 +368,8 @@ pub async fn agent_audit(
         }),
         action: filter.tool.map(Into::into),
         outcome: filter.outcome.map(Into::into),
+        search: filter.search,
+        older_than: filter.older_than.map(u64::from),
         limit: usize::try_from(filter.limit).unwrap_or(usize::MAX),
     };
     let records = sessions(&state)?

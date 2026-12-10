@@ -34,6 +34,7 @@ import {
   Pause,
   Pin,
   Play,
+  Plug,
   RadioTower,
   Boxes,
   Plus,
@@ -67,6 +68,7 @@ const LockAlert = createLucideIcon("lock-alert", [
 
 const ICONS = {
   add: Plus,
+  agents: Plug,
   download: Download,
   broken: FileWarning,
   chevronClosed: ChevronRight,
@@ -100,6 +102,7 @@ const ICONS = {
   forwards: Router,
   reached: CircleCheck,
   recent: History,
+  refresh: RotateCw,
   remove: Trash2,
   retry: RotateCw,
   failed: CircleX,

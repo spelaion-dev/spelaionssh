@@ -113,7 +113,8 @@ pub struct AuditRecord {
     pub entry: AuditEntry,
 }
 
-/// Which audit entries to read: the latest `limit` of those that match every filter given.
+/// Which audit entries to read: the latest `limit` of those that match every filter given,
+/// and that were appended before `older_than`, when it is given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditQuery {
     /// Only the calls about this connection, or in its containers.
@@ -124,6 +125,13 @@ pub struct AuditQuery {
     pub action: Option<AuditAction>,
     /// Only the calls that ended so.
     pub outcome: Option<AuditOutcome>,
+    /// Only the calls whose request, message, server or cluster entry contains this text,
+    /// ignoring ASCII case. `%` and `_` are only themselves.
+    pub search: Option<String>,
+    /// Only the calls appended before the one with this sequence: the next page after a page
+    /// that ended with it. Stable while another process keeps appending, since a sequence is
+    /// never given again.
+    pub older_than: Option<u64>,
     pub limit: usize,
 }
 
@@ -135,6 +143,8 @@ impl AuditQuery {
             cluster: None,
             action: None,
             outcome: None,
+            search: None,
+            older_than: None,
             limit,
         }
     }

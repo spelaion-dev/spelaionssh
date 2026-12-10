@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chosenLanguage, systemLanguage } from "../src/language.ts";
-import { CONNECTIONS, CONTAINERS, HIDDEN, KUBERNETES, pressed, toggled } from "../src/sidePanel.ts";
+import { AGENTS, CONNECTIONS, CONTAINERS, HIDDEN, KUBERNETES, pressed, toggled } from "../src/sidePanel.ts";
 
 test("the interface takes the first of the system's languages that it has", () => {
   assert.equal(systemLanguage(["es-ES", "en-US"]), "es");
@@ -24,6 +24,14 @@ test("Ctrl+B hides the side panel and brings it back", () => {
   assert.equal(toggled(HIDDEN), CONNECTIONS);
   assert.equal(toggled(CONTAINERS), HIDDEN);
   assert.equal(toggled(KUBERNETES), HIDDEN);
+  assert.equal(toggled(AGENTS), HIDDEN);
+});
+
+test("the MCP agents view is a view of the side panel, hidden when pressed again (SSH-261)", () => {
+  assert.equal(pressed(CONNECTIONS, "agents"), AGENTS);
+  assert.equal(pressed(HIDDEN, "agents"), AGENTS);
+  assert.equal(pressed(AGENTS, "agents"), HIDDEN);
+  assert.equal(pressed(AGENTS, "transfers").kind, "transfers");
 });
 
 test("this machine's containers are a view of the side panel, hidden when pressed again", () => {

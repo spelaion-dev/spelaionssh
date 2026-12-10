@@ -81,9 +81,27 @@ install it where the client can find it, or write its full path.
 A client may ask you to approve each tool call, and some cancel calls they cannot get approved.
 Whether to allow the tools without asking is your choice, in the client's own settings.
 
-## The audit
+## The activity
 
-**Audit**, on the same page, shows every call of an agent, allowed or refused, recorded before
-its result was returned: when, which client, its outcome (**Done**, **Failed** or **Refused**)
-and what it did. Filter by **Server**, **Tool** and **Outcome**; **Refresh** reads it again. The
-latest 200 calls that match are shown.
+**MCP agents**, in the activity bar (its plug, right above Settings, or **Ctrl+Shift+Y**),
+shows in the side panel every call of an agent, allowed or refused, recorded before its result
+was returned. **Settings → MCP agents** leads there with **Show the activity**.
+
+Under the header, one line says how many servers and clusters agents may use and when the last
+call was, or **No calls yet**. Below it, the calls, newest first: the tool, the server or cluster
+(and the container or pod), the outcome (**Done**, **Failed** or **Refused**) and how long ago;
+the exact time shows on hover. Click a call to see what it asked, which client made it and the
+outcome's message.
+
+**Search requests, servers and messages** finds calls by any of the three, and the three lists
+filter by **Tool**, **Outcome** and server or cluster. The latest 200 calls that match are
+shown; **Load more** adds the 200 before them. The view reads the audit when it opens and when
+you press **Refresh**; nothing is read in the background.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/agents-activity-dark.png">
+  <img src="images/agents-activity-light.png" alt="The MCP agents view of the side panel" width="1280">
+</picture>
+
+The header's **MCP agents settings** opens **Settings → MCP agents**, where what agents may do
+is turned on.

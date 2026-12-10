@@ -283,6 +283,21 @@ filter is tested in `scripts/pods.test.mjs` to take under 4 ms. The smoke step w
 kubeconfig for testing/docker's k3s (`SMOKE_K3S`) and names `SMOKE_KUBECTL` in the settings, and
 drives the view from the keyboard; without a `kubectl` or the cluster it says it was skipped.
 Not here: a pod's files (SSH-97).
+The MCP agents view (SSH-261, MCP-5): `components/AgentsPanel.tsx`, the side panel's view
+"MCP agents" (`SidePanel` `agents`), always in the activity bar right above Settings, and the
+palette's `agents_panel` (Ctrl+Shift+Y). It is the app's one audit list: Settings' MCP agents
+keeps the capabilities and the client setup and leads here ("Show the activity", which closes
+Settings). A status line from `agent_servers` (servers and cluster entries with anything turned
+on, `openToAgents`) and the latest entry; then `agent_audit`'s calls, newest first, as rows that
+open in place. Every filter and the text search go to the core in `AuditFilterItem`
+(`search` is a `LIKE` with its wildcards escaped in the store); "Load more" asks for what is
+`olderThan` the last row shown, the store's sequence, a cursor that stays right while
+`spelaionssh mcp` appends. The page asks for one more than a page (`AUDIT_PAGE` + 1) to know
+whether there is more (`src/agentActivity.ts`, `scripts/agentActivity.test.mjs`), and only the
+latest question's answer is shown. It reads when it opens and on Refresh: no polling, no file
+watcher, no event. The smoke step appends 450 calls to the person's `ssh/state.db` with
+`node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal),
+filters and opens one; `guide-shots.mjs` pictures the view.
 Cluster entries in the tree (SSH-199, CONT-11): `ConnectionTree::clusters` lists each layer's
 entries with a state the configuration answers (`ClusterStateItem`: ready, untrusted, to review,
 missing values, invalid with its typed `InvalidClusterItem` (SSH-250, worded by
