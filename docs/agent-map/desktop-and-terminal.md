@@ -85,6 +85,10 @@ so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the
 next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
 on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
 by a focused terminal's key handler instead of being sent, and the window acts on them.
+Each pane's status line (SSH-264) starts with its tab's `name` (the connection's, a container's
+or pod's, a local shell's program; never the person's name for the tab nor the server's title),
+cut first with an ellipsis and whole in its `title`; the state and the padlock are after it, at
+the line's end, in `.session-state`, which the smoke test reads.
 The connection log (SSH-156): the tab's menu's "Connection log" opens a panel over the status
 line (its text stays as it was: the smoke test reads it), with
 the core's lines (`session_log`, then `SessionEvent::LogLine` as they come) and "Save to a

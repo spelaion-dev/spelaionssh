@@ -41,6 +41,10 @@ amber one while it connects.
 the connection the first one has, asking nothing again; if the server will not open one more
 session on it, **Open another connection?** asks before logging in again on a new one.
 
+The line under each pane names its connection on the left (a container's or pod's name, or a
+local shell's program), so you can tell which server each pane of a split tab is. A long name
+is cut short, and shows whole when you point at it. The session's state is on the right of that line.
+
 A session's state is written as text: connecting (with the hop it is on), **Connected**, ended,
 **Connection lost:** with the reason, or failed with the reason. Beside **Connected** is the
 key exchange padlock ([Routes and authentication](routes.md#the-key-exchange-padlock)).
