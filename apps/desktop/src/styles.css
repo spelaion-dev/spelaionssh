@@ -1847,6 +1847,23 @@ button {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
+/* A pane's status line (SSH-264): its connection's name on the left, cut first with an
+   ellipsis; the state and its padlock on the right, keeping their room. */
+.session-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  max-width: 100%;
+  margin-left: auto;
+}
 /* What the session agreed (AUTH-10): a padlock beside the status. Closed and green with a
    post-quantum key exchange, closed and amber without one, open and red on a legacy
    algorithm; what it means is in its title. */

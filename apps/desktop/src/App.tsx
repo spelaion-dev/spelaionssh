@@ -2246,19 +2246,25 @@ function TabContent({
           )}
           {state && text && (
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
-              {isTrouble(state) && <Icon name="error" />}
-              <span>{sayText(t, text)}</span>
-              {exchange !== null && !isTrouble(state) && (
-                <span
-                  className="session-exchange"
-                  role="img"
-                  data-tone={exchange.tone}
-                  aria-label={exchange.label}
-                  title={exchange.detail}
-                >
-                  <Icon name={PADLOCKS[exchange.tone]} />
-                </span>
-              )}
+              {/* Which connection this pane is (SSH-264): on the left, cut first when short. */}
+              <span className="session-name" title={tab.name}>
+                {tab.name}
+              </span>
+              <span className="session-state">
+                {isTrouble(state) && <Icon name="error" />}
+                <span>{sayText(t, text)}</span>
+                {exchange !== null && !isTrouble(state) && (
+                  <span
+                    className="session-exchange"
+                    role="img"
+                    data-tone={exchange.tone}
+                    aria-label={exchange.label}
+                    title={exchange.detail}
+                  >
+                    <Icon name={PADLOCKS[exchange.tone]} />
+                  </span>
+                )}
+              </span>
             </p>
           )}
         </>

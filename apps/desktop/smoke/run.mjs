@@ -6,7 +6,8 @@
 // window that asked (SSH-41). An input group across two windows types into both its members,
 // each showing the marker, and one action leaves it (SSH-43). A folder of twelve servers and an
 // unreachable one opens as a grid in one input group, the production one asking first, and the
-// grid spreads into tabs and gathers back with its sessions (SSH-138).
+// grid spreads into tabs and gathers back with its sessions (SSH-138). Each pane's status line
+// names its connection on the left, cut first when short, with the state on the right (SSH-264).
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
 // connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
@@ -780,6 +781,80 @@ async function localAnswers(page, host) {
     }
   }
   throw new Error(`the local shell never answered "${LOCAL.command}"`);
+}
+
+/** SSH-264: the line under each pane names its connection on the left, and says its state with
+ *  its padlock on the right. With a local shell beside "Smoke password", each pane's line has its
+ *  own name; made short, the name is cut with an ellipsis (the whole name in its title) while
+ *  the state and the padlock keep their room. */
+async function paneNames(page) {
+  const LINES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')]`;
+  await fromPalette(page, "Local shell beside the pane");
+  await page.waitFor(
+    "two panes, each with its status line",
+    `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2 && ${LINES}.length === 2 && ${LINES}.every((l) => l.querySelector('.session-state')?.innerText.includes('Connected'))`,
+  );
+  const lines = await driver.evaluate(`${LINES}.map((line) => {
+    const name = line.querySelector('.session-name');
+    const state = line.querySelector('.session-state');
+    const box = (e) => e.getBoundingClientRect();
+    return {
+      name: name?.textContent,
+      title: name?.title,
+      state: state?.querySelector(':scope > span')?.textContent,
+      padlock: !!state?.querySelector('.session-exchange'),
+      nameLeft: box(name).left - box(line).left,
+      stateRight: box(line).right - box(state).right,
+      nameBeforeState: box(name).right <= box(state).left,
+    };
+  })`);
+  const [remote, local] = lines;
+  const shell = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true] .tab-name')?.textContent.trim()`);
+  if (!(remote?.name === "Smoke password" && remote.title === "Smoke password" && remote.state === "Connected" && remote.padlock)) {
+    throw new Error(`the remote pane's line says ${JSON.stringify(remote)}`);
+  }
+  // The local shell's pane has the focus, so the tab is named by its shell, as its line.
+  if (!(local?.name && local.name !== remote.name && local.name === shell && local.state === "Connected")) {
+    throw new Error(`the local shell's line says ${JSON.stringify(local)} (its tab: ${shell})`);
+  }
+  for (const line of lines) {
+    // The name at the line's start, the state at its end, nothing overlapping.
+    if (!(line.nameBeforeState && line.nameLeft < 40 && line.stateRight < 40)) {
+      throw new Error(`a line is not name left, state right: ${JSON.stringify(line)}`);
+    }
+  }
+  await page.shot("05ia-pane-names");
+  // Made short, the name is cut and the state and the padlock are whole.
+  const cut = await driver.evaluate(`(() => {
+    const line = ${LINES}[0];
+    const name = line.querySelector('.session-name');
+    const state = line.querySelector('.session-state');
+    const room = state.getBoundingClientRect().width;
+    const style = getComputedStyle(line);
+    // Its padding and gap, the state's room and half the name: the line can show no more.
+    const around = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.columnGap || '0');
+    line.style.boxSizing = 'border-box';
+    line.style.width = (around + room + name.scrollWidth / 2) + 'px';
+    const result = {
+      nameCut: name.scrollWidth > name.clientWidth,
+      nameShown: name.clientWidth > 0,
+      ellipsis: getComputedStyle(name).textOverflow,
+      stateWhole: state.scrollWidth <= state.clientWidth + 1 && Math.abs(state.getBoundingClientRect().width - room) < 1,
+      stateInside: state.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1,
+    };
+    return result;
+  })()`);
+  await page.shot("05ib-pane-name-cut");
+  await driver.evaluate(`(${LINES}[0].style.width = '', ${LINES}[0].style.boxSizing = '', true)`);
+  if (!(cut.nameCut && cut.nameShown && cut.ellipsis === "ellipsis" && cut.stateWhole && cut.stateInside)) {
+    throw new Error(`made short, the line did not cut the name only: ${JSON.stringify(cut)}`);
+  }
+  await pressCtrlShift("W");
+  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+  await page.waitFor("the remote pane alone again", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1`);
+  log(`each pane's line names its connection ("${remote.name}", "${local.name}"), and a short one cuts the name, not the state`);
 }
 
 /** SSH-108 (WORK-8): a shell of this computer, the system's own, opens in a pane beside the
@@ -1890,7 +1965,7 @@ function reachedOne(page) {
     "connected, or the keychain's absence",
     `(document.querySelector('dialog[open]')?.innerText.startsWith('Values for') && 'values') ||
      (document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
-     (document.querySelector('.tab-panel:not([hidden]) .session-status > span')?.innerText === 'Connected' && 'connected') ||
+     (document.querySelector('.tab-panel:not([hidden]) .session-status .session-state > span')?.innerText === 'Connected' && 'connected') ||
      (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText.includes('no system keychain') && 'no-keychain') ||
      undefined`,
   );
@@ -2368,6 +2443,13 @@ function steps() {
       },
     },
     {
+      name: "each pane's status line names its connection, with the state on the right (SSH-264)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await paneNames(page);
+      },
+    },
+    {
       name: "the command bar sends a line to exactly the sessions ticked (SSH-44)",
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
@@ -2461,7 +2543,7 @@ function steps() {
         const state = await page.waitFor(
           "connected, or the password",
           `(document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
-           (document.querySelector('.tab-panel:not([hidden]) .session-status > span')?.innerText === 'Connected' && 'connected') || undefined`,
+           (document.querySelector('.tab-panel:not([hidden]) .session-status .session-state > span')?.innerText === 'Connected' && 'connected') || undefined`,
         );
         if (state === "password") {
           await page.answerSecret(config.password, "Log in");
