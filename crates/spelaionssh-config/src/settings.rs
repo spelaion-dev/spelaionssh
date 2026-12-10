@@ -454,8 +454,9 @@ pub enum MiddleButton {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct TabSettings {
-    /// A session that ends on its own with a clean exit closes its tab; after a failure or a
-    /// lost connection the tab always stays, with the reason.
+    /// A session that ends on its own with a clean exit closes its pane, and the tab with its
+    /// last pane (SSH-263); after a failure, a lost connection or a non-zero exit status the
+    /// pane always stays, with the reason.
     pub close_on_clean_exit: bool,
     /// The title a server sets becomes the tab's label (shown as plain text, cut short); a
     /// name the person gave the tab always wins.
@@ -472,7 +473,7 @@ pub struct TabSettings {
 impl Default for TabSettings {
     fn default() -> Self {
         Self {
-            close_on_clean_exit: false,
+            close_on_clean_exit: true,
             remote_title: false,
             window_title: "{name}".into(),
             reopen_sessions: false,
@@ -1359,6 +1360,33 @@ mod tests {
             load_settings(dir.path()).unwrap_err().kind,
             ProblemKind::NewerVersion { found: 2 }
         ));
+    }
+
+    /// SSH-263: a clean exit closes its pane unless the file says otherwise, and a file that
+    /// already says `false` keeps it.
+    #[test]
+    fn a_clean_exit_closes_its_pane_by_default_and_a_file_keeps_its_choice() {
+        assert!(Settings::default().tabs.close_on_clean_exit);
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("ssh")).unwrap();
+        fs::write(
+            settings_path(dir.path()),
+            "schema_version = 1
+[tabs]
+close_on_clean_exit = false
+",
+        )
+        .unwrap();
+        assert!(!load_settings(dir.path()).unwrap().tabs.close_on_clean_exit);
+        fs::write(
+            settings_path(dir.path()),
+            "schema_version = 1
+[tabs]
+remote_title = true
+",
+        )
+        .unwrap();
+        assert!(load_settings(dir.path()).unwrap().tabs.close_on_clean_exit);
     }
 
     #[test]

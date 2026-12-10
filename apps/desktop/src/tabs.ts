@@ -106,6 +106,20 @@ export function endedCleanly(state: SessionStateItem): boolean {
   return state.state === "disconnected" && state.reason.kind === "ended" && state.reason.exit_status === 0;
 }
 
+/** The pane a session's new state closes, as the settings say (SSH-263): with the option on, a
+ *  clean end closes the pane of that session; the tab goes with its last pane (`closed`).
+ *  `null` when nothing closes: the option is off, the session is still live, or it failed, was
+ *  lost or exited with a status other than 0, so its pane stays with the reason. */
+export function paneClosedOnEnd(
+  tabs: Tabs,
+  session: number,
+  state: SessionStateItem,
+  closeOnCleanExit: boolean,
+): number | null {
+  if (!closeOnCleanExit || !endedCleanly(state)) return null;
+  return tabOfSession(tabs, session)?.id ?? null;
+}
+
 /** A copy of a tab, as tab `id`, for another session to the same connection: its name, host
  *  and user, not the person's name for it nor the server's title. */
 export function duplicated(tabs: Tabs, of: Tab, id: number): Tabs {
