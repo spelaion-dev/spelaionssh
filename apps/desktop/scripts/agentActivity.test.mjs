@@ -1,0 +1,128 @@
+// The MCP agents view's logic (src/agentActivity.ts, SSH-261).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  AUDIT_PAGE,
+  auditFilter,
+  NO_FILTER,
+  nextCursor,
+  openToAgents,
+  pageOf,
+  relativeTime,
+  whereOfCluster,
+  whereOfServer,
+  withPage,
+} from "../src/agentActivity.ts";
+
+const none = { runCommands: false, readFiles: false, writeFiles: false };
+const server = (id, folder = null, access = none, containers = none) => ({
+  folder,
+  id,
+  access,
+  containers,
+  guarded: false,
+  environment: null,
+});
+const cluster = (id, folder = null, access = none) => ({ folder, id, access, guarded: false, environment: null });
+const call = (sequence) => ({
+  sequence,
+  atMs: 1_700_000_000_000 + sequence,
+  client: "codex",
+  connection: { folder: null, id: "web" },
+  cluster: null,
+  inside: null,
+  tool: "runCommand",
+  request: `echo ${sequence}`,
+  outcome: "done",
+  message: "exit 0",
+});
+const listing = {
+  servers: [server("web"), server("web", "/teams/ops")],
+  clusters: [cluster("shop", "/teams/ops")],
+};
+
+test("with no filter, the core is asked for the latest page and one more", () => {
+  assert.deepEqual(auditFilter(NO_FILTER, listing, null), {
+    connection: null,
+    cluster: null,
+    tool: null,
+    outcome: null,
+    search: null,
+    olderThan: null,
+    limit: AUDIT_PAGE + 1,
+  });
+});
+
+test("each filter goes to the core, the search trimmed, a team's server by its folder", () => {
+  const filter = { search: "  100%_x ", tool: "readFile", outcome: "refused", where: whereOfServer(listing.servers[1]) };
+  assert.deepEqual(auditFilter(filter, listing, 42), {
+    connection: { folder: "/teams/ops", id: "web" },
+    cluster: null,
+    tool: "readFile",
+    outcome: "refused",
+    search: "100%_x",
+    olderThan: 42,
+    limit: AUDIT_PAGE + 1,
+  });
+  const personal = auditFilter({ ...NO_FILTER, where: whereOfServer(listing.servers[0]) }, listing, null);
+  assert.deepEqual(personal.connection, { folder: null, id: "web" });
+  const pods = auditFilter({ ...NO_FILTER, where: whereOfCluster(listing.clusters[0]) }, listing, null);
+  assert.deepEqual(pods.cluster, { folder: "/teams/ops", id: "shop" });
+  assert.equal(pods.connection, null);
+});
+
+test("a search of spaces is no search, and a server no longer listed filters by nothing", () => {
+  assert.equal(auditFilter({ ...NO_FILTER, search: "   " }, listing, null).search, null);
+  const gone = auditFilter({ ...NO_FILTER, where: "server:gone" }, listing, null);
+  assert.equal(gone.connection, null);
+  assert.equal(gone.cluster, null);
+});
+
+test("a page shows at most 200 calls and knows whether there are older ones", () => {
+  const full = Array.from({ length: AUDIT_PAGE + 1 }, (_, n) => call(1000 - n));
+  const page = pageOf(full);
+  assert.equal(page.entries.length, AUDIT_PAGE);
+  assert.equal(page.more, true);
+  assert.equal(page.entries[AUDIT_PAGE - 1].sequence, 1000 - AUDIT_PAGE + 1);
+  const last = pageOf(full.slice(0, AUDIT_PAGE));
+  assert.equal(last.entries.length, AUDIT_PAGE);
+  assert.equal(last.more, false);
+  assert.deepEqual(pageOf([]), { entries: [], more: false });
+});
+
+test("Load more asks for what is older than the last call shown, and adds each call once", () => {
+  assert.equal(nextCursor([]), null);
+  const first = [call(450), call(449), call(448)];
+  assert.equal(nextCursor(first), 448);
+  // A call shown already (the same sequence) is not shown twice.
+  const shown = withPage(first, [call(448), call(447), call(446)]);
+  assert.deepEqual(
+    shown.map((entry) => entry.sequence),
+    [450, 449, 448, 447, 446],
+  );
+  assert.equal(nextCursor(shown), 446);
+});
+
+test("the status line counts servers and clusters with anything turned on, containers too", () => {
+  const counted = openToAgents({
+    servers: [
+      server("a", null, { ...none, runCommands: true }),
+      server("b", null, none, { ...none, readFiles: true }),
+      server("c"),
+    ],
+    clusters: [cluster("x", null, { ...none, writeFiles: true }), cluster("y")],
+  });
+  assert.deepEqual(counted, { servers: 2, clusters: 1 });
+  assert.deepEqual(openToAgents({ servers: [], clusters: [] }), { servers: 0, clusters: 0 });
+});
+
+test("a call's time reads relative, in the interface's language", () => {
+  const now = Date.UTC(2026, 11, 10, 12, 0, 0);
+  assert.equal(relativeTime(now - 10_000, now, "en"), "now");
+  assert.equal(relativeTime(now + 60_000, now, "en"), "now");
+  assert.equal(relativeTime(now - 5 * 60_000, now, "en"), "5 minutes ago");
+  assert.equal(relativeTime(now - 3 * 3600_000, now, "en"), "3 hours ago");
+  assert.equal(relativeTime(now - 26 * 3600_000, now, "en"), "yesterday");
+  assert.equal(relativeTime(now - 9 * 24 * 3600_000, now, "en"), "last week");
+  assert.equal(relativeTime(now - 5 * 60_000, now, "es"), "hace 5 minutos");
+});

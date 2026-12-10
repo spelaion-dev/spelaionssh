@@ -46,15 +46,19 @@ person's `kubectl` and kubeconfig come from their `ssh/settings.toml` (`McpServe
 Their test is `tests/inside.rs`, against dockerhost and the k3s with `--profile kube`. The
 agents page turns them on (SSH-232): each server's switches on the server and in its
 containers, and a Clusters section, all through `Core::set_agent_target_access` (the Tauri
-command `set_agent_access` takes an `AgentTargetItem`); the audit view filters by server or
-cluster entry and shows where each call ran.
+command `set_agent_access` takes an `AgentTargetItem`); the audit, in the side panel's MCP
+agents view (SSH-261), filters by server or cluster entry and shows where each call ran.
 
 The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
 `src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
 written by `Core::set_agent_access`; a guarded server asks twice in the page and the core
 refuses it without `GuardedConfirmation::GivenTwice`; a snippet for Claude Code, Claude
 Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is there,
-`mcp_setup`); and the audit, filtered by server, tool and outcome (`Core::agent_audit`).
+`mcp_setup`). The audit is the side panel's MCP agents view (SSH-261, `AgentsPanel.tsx`,
+`docs/agent-map/desktop-and-terminal.md`), which Settings links to: `Core::agent_audit` with
+the store's `AuditQuery`, filtered by server or cluster, tool and outcome, searched by `search`
+(a `LIKE` over the request, the message and the server's or cluster's id, its `%`, `_` and `!`
+escaped) and paged by `older_than`, the sequence of the last entry shown.
 
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal

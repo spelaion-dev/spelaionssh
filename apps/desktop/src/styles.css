@@ -2639,14 +2639,112 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.agents-filters {
+/* Settings' one line that leads to the MCP agents view (SSH-261). */
+.agents-activity {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--space-md);
 }
-.agents-refresh {
-  margin-bottom: var(--space-xs);
+/* The MCP agents view of the side panel (SSH-261): a status line under the header, the
+   filters, and the calls as compact rows that open in place. */
+.agents-view-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-md);
+  margin: 0;
+  padding: var(--space-sm) var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+.agents-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-height: 0;
+  padding: var(--space-md);
+}
+.agents-view-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.agents-view-note {
+  margin: 0;
+  padding: var(--space-sm) var(--space-lg);
+  color: var(--muted);
+}
+.agents-view .agents-view-note {
+  padding: 0 var(--space-xs);
+}
+.agents-view-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.agents-view-call {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2xs) var(--space-sm);
+  width: 100%;
+  padding: var(--space-xs) var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.agents-view-call:hover {
+  background: var(--hover);
+}
+.agents-view-call[aria-expanded="true"] {
+  background: var(--accent-soft);
+}
+.agents-view-call:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.agents-view-tool,
+.agents-view-where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-view-time,
+.agents-view-where {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+.agents-view-call[aria-expanded="true"] .agents-view-time,
+.agents-view-call[aria-expanded="true"] .agents-view-where {
+  color: var(--fg);
+}
+.agents-view-time {
+  align-self: center;
+  white-space: nowrap;
+}
+.agents-view-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-sm) var(--space-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.agents-view-more {
+  align-self: center;
 }
 
 

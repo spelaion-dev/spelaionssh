@@ -7,7 +7,8 @@
     "transfersActive": "Transferencias ({{count}} en curso)",
     "forwardsRunning": "Reenvíos ({{count}} activos)",
     "localContainers": "Contenedores de este equipo",
-    "kubernetes": "Kubernetes"
+    "kubernetes": "Kubernetes",
+    "agents": "Agentes MCP"
   },
   "sidePanel": {
     "hide": "Ocultar el panel lateral"
@@ -1527,8 +1528,6 @@
     "copy": "Copiar",
     "copied": "Copiado",
     "approvalHelp": "Un cliente puede pedirte que apruebes cada llamada a una herramienta, y algunos cancelan las que no consiguen aprobar. Permitir las herramientas sin preguntar es decisión tuya, en los ajustes del propio cliente.",
-    "audit": "Auditoría",
-    "auditHelp": "Cada llamada de un agente, permitida o rechazada, registrada antes de devolver su resultado. Se muestran las {{count}} últimas que coinciden.",
     "filterServer": "Servidor",
     "allServers": "Todos los servidores",
     "filterTool": "Herramienta",
@@ -1548,7 +1547,22 @@
     "outcomeDone": "Hecho",
     "outcomeFailed": "Falló",
     "outcomeRefused": "Rechazado",
-    "callLine": "{{when}} · {{client}} · {{outcome}}: {{message}}"
+    "activityMoved": "Cada llamada de un agente, permitida o rechazada, está en la vista Agentes MCP de la barra de actividad.",
+    "showActivity": "Ver la actividad"
+  },
+  "agentsView": {
+    "loading": "Leyendo la actividad de los agentes…",
+    "open": "Servidores abiertos a los agentes: {{servers}} · Clústeres: {{clusters}}",
+    "lastCall": "Última llamada {{when}}",
+    "noCallsYet": "Aún no hay llamadas",
+    "settings": "Ajustes de agentes MCP",
+    "search": "Buscar peticiones, servidores y mensajes",
+    "reading": "Leyendo las llamadas…",
+    "calls": "Llamadas de los agentes",
+    "empty": "Ningún agente ha hecho aún una llamada.",
+    "client": "Cliente: {{client}}",
+    "message": "{{outcome}}: {{message}}",
+    "loadMore": "Cargar más"
   },
   "panes": {
     "splitRight": "Dividir a la derecha",
@@ -1669,6 +1683,7 @@
       "gather_tabs": "Reunir todas las pestañas en una cuadrícula",
       "spread_panes": "Repartir la cuadrícula en pestañas",
       "kubernetes_panel": "Mostrar u ocultar tus clústeres de Kubernetes",
+      "agents_panel": "Mostrar u ocultar la actividad de los agentes MCP",
       "run_commands": "Ejecutar un comando en varios servidores"
     },
     "servers": "Servidores fijados y recientes",

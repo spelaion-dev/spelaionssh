@@ -106,5 +106,5 @@ source does not update itself.
 
 ## MCP agents
 
-What agents may do on each server, how to add the MCP server to a client, and the audit
-([Agents (MCP)](agents.md)).
+What agents may do on each server, how to add the MCP server to a client, and the way to their
+activity in the side panel ([Agents (MCP)](agents.md)).

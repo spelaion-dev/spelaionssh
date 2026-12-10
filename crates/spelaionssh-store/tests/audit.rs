@@ -217,3 +217,186 @@ async fn a_call_in_a_container_or_a_pod_says_where_it_ran() {
         .collect();
     assert_eq!(found, [in_pod]);
 }
+
+/// The sequences of a page, as they were read.
+fn sequences(records: &[spelaionssh_store::AuditRecord]) -> Vec<u64> {
+    records.iter().map(|record| record.sequence).collect()
+}
+
+#[tokio::test]
+async fn pages_after_a_cursor_neither_overlap_nor_skip_while_entries_are_appended() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let store = Store::open(&path).await.unwrap();
+    // The MCP process is another process with the same file: it appends between the pages.
+    let other = Store::open(&path).await.unwrap();
+    let mut appended = Vec::new();
+    for n in 0..450 {
+        let outcome = if n % 3 == 0 {
+            AuditOutcome::Refused
+        } else {
+            AuditOutcome::Done
+        };
+        appended.push(
+            store
+                .append_audit(entry(&format!("echo {n}"), outcome))
+                .await
+                .unwrap(),
+        );
+    }
+
+    let mut seen: Vec<u64> = Vec::new();
+    let mut cursor = None;
+    let mut pages = 0;
+    loop {
+        let page = store
+            .audit_query(AuditQuery {
+                older_than: cursor,
+                ..AuditQuery::latest(200)
+            })
+            .await
+            .unwrap();
+        pages += 1;
+        // Newer calls appended after the first page never enter a later one.
+        for n in 0..5 {
+            other
+                .append_audit(entry(&format!("later {pages} {n}"), AuditOutcome::Done))
+                .await
+                .unwrap();
+        }
+        let Some(last) = page.last() else { break };
+        assert!(
+            page.windows(2).all(|two| two[0].sequence > two[1].sequence),
+            "a page is the latest first"
+        );
+        cursor = Some(last.sequence);
+        seen.extend(sequences(&page));
+    }
+    assert_eq!(pages, 4, "200, 200, 50, then an empty page");
+    let mut expected = appended.clone();
+    expected.reverse();
+    assert_eq!(seen, expected, "every entry once, in order");
+
+    // With a filter, the cursor pages through only what the filter keeps.
+    let refused: Vec<u64> = {
+        let mut cursor = None;
+        let mut found = Vec::new();
+        loop {
+            let page = store
+                .audit_query(AuditQuery {
+                    outcome: Some(AuditOutcome::Refused),
+                    older_than: cursor,
+                    ..AuditQuery::latest(70)
+                })
+                .await
+                .unwrap();
+            let Some(last) = page.last() else { break };
+            cursor = Some(last.sequence);
+            found.extend(sequences(&page));
+        }
+        found
+    };
+    let expected_refused: Vec<u64> = appended
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(n, _)| n % 3 == 0)
+        .map(|(_, sequence)| *sequence)
+        .collect();
+    assert_eq!(refused, expected_refused);
+
+    // A cursor at the first entry leaves nothing older.
+    let none = store
+        .audit_query(AuditQuery {
+            older_than: Some(appended[0]),
+            ..AuditQuery::latest(200)
+        })
+        .await
+        .unwrap();
+    assert!(none.is_empty());
+}
+
+#[tokio::test]
+async fn search_finds_the_request_the_message_and_the_server_and_its_wildcards_are_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
+    let percent = entry("df -h | grep 100%", AuditOutcome::Done);
+    let underscore = entry("cat /etc/my_app.conf", AuditOutcome::Done);
+    let bang = entry("echo done!", AuditOutcome::Done);
+    let plain = entry("uptime", AuditOutcome::Done);
+    let failed = AuditEntry {
+        message: "the server could not be reached".into(),
+        ..entry("ls", AuditOutcome::Failed)
+    };
+    let other_server = AuditEntry {
+        connection: Some(ConnectionRef::personal("lab/sandbox")),
+        ..entry("whoami", AuditOutcome::Done)
+    };
+    let in_cluster = AuditEntry {
+        connection: None,
+        cluster: Some(ConnectionRef::personal("shop")),
+        inside: Some("pod shop-7d9".into()),
+        ..entry("hostname", AuditOutcome::Done)
+    };
+    for each in [
+        &percent,
+        &underscore,
+        &bang,
+        &plain,
+        &failed,
+        &other_server,
+        &in_cluster,
+    ] {
+        store.append_audit(each.clone()).await.unwrap();
+    }
+    let find = |text: &str| {
+        let store = store.clone();
+        let query = AuditQuery {
+            search: Some(text.to_owned()),
+            ..AuditQuery::latest(100)
+        };
+        async move {
+            store
+                .audit_query(query)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|record| record.entry)
+                .collect::<Vec<_>>()
+        }
+    };
+
+    // `%` and `_` are only themselves: they match no other character.
+    assert_eq!(find("%").await, std::slice::from_ref(&percent));
+    assert_eq!(find("100%").await, std::slice::from_ref(&percent));
+    assert_eq!(find("_").await, std::slice::from_ref(&underscore));
+    assert_eq!(find("y_a").await, std::slice::from_ref(&underscore));
+    assert!(find("my%conf").await.is_empty());
+    assert!(find("u_time").await.is_empty());
+    // The escape character itself is literal too.
+    assert_eq!(find("done!").await, std::slice::from_ref(&bang));
+    assert!(find("!").await.iter().all(|found| found == &bang));
+
+    // The request, ignoring case; the message; the server; the cluster entry.
+    assert_eq!(find("UPTIME").await, std::slice::from_ref(&plain));
+    assert_eq!(find("could not be").await, std::slice::from_ref(&failed));
+    assert_eq!(find("sandbox").await, std::slice::from_ref(&other_server));
+    assert_eq!(find("shop").await, std::slice::from_ref(&in_cluster));
+    // Every entry has the server `prod/web-1`, but the cluster's.
+    assert_eq!(find("web-1").await.len(), 5);
+
+    // Searched with a filter, both apply.
+    let failed_ls = store
+        .audit_query(AuditQuery {
+            search: Some("ls".into()),
+            outcome: Some(AuditOutcome::Failed),
+            ..AuditQuery::latest(100)
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed_ls.len(), 1);
+    assert_eq!(failed_ls[0].entry, failed);
+
+    // Text written like SQL is only text.
+    assert!(find("' OR '1'='1").await.is_empty());
+}

@@ -47,6 +47,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { PodsPanel } from "./components/PodsPanel";
+import { AgentsPanel } from "./components/AgentsPanel";
 import { groupMark, hostOf, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
@@ -102,7 +103,7 @@ import {
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
+import { AGENTS, CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
@@ -1258,6 +1259,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "kubernetes_panel":
         if (localKubectl) setPanel((current) => pressed(current, "kubernetes"));
         return;
+      case "agents_panel":
+        setPanel((current) => pressed(current, "agents"));
+        return;
       case "full_screen":
         void commands.toggleFullScreen();
         return;
@@ -1520,6 +1524,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => setPanel(HIDDEN)}
         />
       )}
+      {panel.kind === "agents" && <AgentsPanel onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
       <main className="main" aria-label={t("sessions.label")}>
         {(() => {
           const offer = offered(update);
@@ -1820,6 +1825,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             }
             onSchemesChanged={reloadSchemes}
             onSnippetsChanged={reloadSnippets}
+            onShowAgentsActivity={() => {
+              setSettingsOpen(null);
+              setPanel(AGENTS);
+            }}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />

@@ -1055,7 +1055,9 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
 `AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`; `Store::audit_query(AuditQuery)`
-reads the latest entries of one connection, tool or outcome (SSH-64). The workspace to restore (SSH-46):
+reads the latest entries of one connection, tool or outcome (SSH-64), or whose text holds
+`search` (its wildcards literal), older than the entry `older_than` names (SSH-261: a page's
+cursor, stable while another process appends). The workspace to restore (SSH-46):
 `Store::save_workspace` (whole, every time), `Store::workspace`, `Store::begin_run` (how the
 previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`, with
 `Workspace`, `SavedWindow`, `SavedTab`, `SavedLayout`, `SharedLayout`, `SavedPane` and

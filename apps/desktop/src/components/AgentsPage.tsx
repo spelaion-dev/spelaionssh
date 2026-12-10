@@ -6,9 +6,6 @@ import type {
   AgentServerItem,
   AgentServersItem,
   AgentTargetItem,
-  AuditEntryItem,
-  AuditOutcomeItem,
-  AuditToolItem,
   EnvironmentNameItem,
   McpSetupItem,
 } from "../bindings";
@@ -58,24 +55,13 @@ type Confirming = {
   readonly step: "first" | "second";
 };
 
-const AUDIT_LIMIT = 200;
-const TOOLS: readonly AuditToolItem[] = [
-  "listConnections",
-  "runCommand",
-  "listDirectory",
-  "readFile",
-  "writeFile",
-  "listContainers",
-  "listPods",
-];
-const OUTCOMES: readonly AuditOutcomeItem[] = ["done", "failed", "refused"];
-
 /** The agents page (SSH-64, SSH-232, MCP-2, MCP-5, MCP-6, MCP-8, CONT-12), a category of
  *  Settings: what agents may do on each server, in its containers and in each cluster entry's
- *  pods, written to the person's `ssh/agents.toml` by the core; how to add SpelaionSSH's server
- *  to an MCP client; and the audit of every call. A guarded server or cluster is asked about
- *  twice before a capability is turned on, and the core refuses it otherwise. */
-export function AgentsPage() {
+ *  pods, written to the person's `ssh/agents.toml` by the core; and how to add SpelaionSSH's
+ *  server to an MCP client. The audit of every call is the MCP agents view of the side panel
+ *  (SSH-261), which `onShowActivity` opens. A guarded server or cluster is asked about twice
+ *  before a capability is turned on, and the core refuses it otherwise. */
+export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
   const { t } = useTranslation("shell");
   const [state, setState] = useState<State>({ kind: "loading" });
   const [query, setQuery] = useState("");
@@ -313,7 +299,12 @@ export function AgentsPage() {
       </section>
 
       <ClientSetup />
-      <AuditView servers={listing.servers} clusters={listing.clusters} serverName={serverName} clusterName={clusterName} />
+      <p className="field-help agents-activity">
+        <span>{t("agents.activityMoved")}</span>
+        <button type="button" className="button" onClick={onShowActivity}>
+          {t("agents.showActivity")}
+        </button>
+      </p>
 
       {confirming !== null && (
         <Dialog
@@ -438,179 +429,6 @@ function ClientSetup() {
         </button>
       </div>
       <p className="field-help">{t("agents.approvalHelp")}</p>
-    </section>
-  );
-}
-
-/** The audit: every call of an agent, the latest first, filtered by server or cluster entry,
- *  tool and outcome. */
-function AuditView({
-  servers,
-  clusters,
-  serverName,
-  clusterName,
-}: {
-  servers: readonly AgentServerItem[];
-  clusters: readonly AgentClusterItem[];
-  serverName: (server: ServerRef) => string;
-  clusterName: (cluster: ServerRef) => string;
-}) {
-  const { t, i18n } = useTranslation("shell");
-  const [server, setServer] = useState("");
-  const [tool, setTool] = useState<AuditToolItem | "">("");
-  const [outcome, setOutcome] = useState<AuditOutcomeItem | "">("");
-  const [entries, setEntries] = useState<readonly AuditEntryItem[] | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const id = useId();
-
-  const load = useCallback(async () => {
-    const chosen = servers.find((each) => `server:${serverKey(each)}` === server) ?? null;
-    const chosenCluster = clusters.find((each) => `cluster:${serverKey(each)}` === server) ?? null;
-    const result = await commands.agentAudit({
-      connection: chosen === null ? null : { folder: chosen.folder ?? null, id: chosen.id },
-      cluster: chosenCluster === null ? null : { folder: chosenCluster.folder ?? null, id: chosenCluster.id },
-      tool: tool === "" ? null : tool,
-      outcome: outcome === "" ? null : outcome,
-      limit: AUDIT_LIMIT,
-    });
-    if (result.status === "ok") {
-      setEntries(result.data);
-      setFailure(null);
-    } else setFailure(errorText(t, "readAudit", result.error));
-  }, [servers, clusters, server, tool, outcome, t]);
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const toolName = (which: AuditToolItem): string => {
-    switch (which) {
-      case "listConnections":
-        return t("agents.toolListConnections");
-      case "runCommand":
-        return t("agents.toolRunCommand");
-      case "listDirectory":
-        return t("agents.toolListDirectory");
-      case "readFile":
-        return t("agents.toolReadFile");
-      case "writeFile":
-        return t("agents.toolWriteFile");
-      case "listContainers":
-        return t("agents.toolListContainers");
-      case "listPods":
-        return t("agents.toolListPods");
-      default: {
-        const unknown: never = which;
-        return unknown;
-      }
-    }
-  };
-  const outcomeName = (which: AuditOutcomeItem): string => {
-    switch (which) {
-      case "done":
-        return t("agents.outcomeDone");
-      case "failed":
-        return t("agents.outcomeFailed");
-      case "refused":
-        return t("agents.outcomeRefused");
-      default: {
-        const unknown: never = which;
-        return unknown;
-      }
-    }
-  };
-  const when = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "medium" });
-
-  return (
-    <section className="host-group" aria-labelledby={`${id}-audit`}>
-      <h4 id={`${id}-audit`} className="host-group-title">
-        {t("agents.audit")}
-      </h4>
-      <p className="field-help">{t("agents.auditHelp", { count: AUDIT_LIMIT })}</p>
-      <div className="agents-filters">
-        <div className="field settings-field">
-          <label htmlFor={`${id}-server`}>{t("agents.filterServer")}</label>
-          <select id={`${id}-server`} className="input" value={server} onChange={(event) => setServer(event.target.value)}>
-            <option value="">{t("agents.allServers")}</option>
-            {servers.map((each) => (
-              <option key={serverKey(each)} value={`server:${serverKey(each)}`}>
-                {serverName(each)}
-              </option>
-            ))}
-            {clusters.map((each) => (
-              <option key={`cluster-${serverKey(each)}`} value={`cluster:${serverKey(each)}`}>
-                {clusterName(each)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field settings-field">
-          <label htmlFor={`${id}-tool`}>{t("agents.filterTool")}</label>
-          <select
-            id={`${id}-tool`}
-            className="input"
-            value={tool}
-            onChange={(event) => setTool(TOOLS.find((which) => which === event.target.value) ?? "")}
-          >
-            <option value="">{t("agents.allTools")}</option>
-            {TOOLS.map((which) => (
-              <option key={which} value={which}>
-                {toolName(which)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field settings-field">
-          <label htmlFor={`${id}-outcome`}>{t("agents.filterOutcome")}</label>
-          <select
-            id={`${id}-outcome`}
-            className="input"
-            value={outcome}
-            onChange={(event) => setOutcome(OUTCOMES.find((which) => which === event.target.value) ?? "")}
-          >
-            <option value="">{t("agents.allOutcomes")}</option>
-            {OUTCOMES.map((which) => (
-              <option key={which} value={which}>
-                {outcomeName(which)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button type="button" className="button agents-refresh" onClick={() => void load()}>
-          {t("agents.refresh")}
-        </button>
-      </div>
-      {failure !== null && (
-        <p className="settings-banner" role="alert">
-          <Icon name="error" />
-          <span>{failure}</span>
-        </p>
-      )}
-      {entries !== null && entries.length === 0 && <p className="field-help">{t("agents.noCalls")}</p>}
-      {entries !== null && entries.length > 0 && (
-        <ul className="host-list" aria-label={t("agents.audit")}>
-          {entries.map((entry) => (
-            <li key={entry.sequence} className="host-row agents-call">
-              <div className="host-text">
-                <span className="host-hosts">
-                  {toolName(entry.tool)}
-                  {entry.connection != null && ` · ${serverName(entry.connection)}`}
-                  {entry.cluster != null && ` · ${clusterName(entry.cluster)}`}
-                  {entry.inside != null && ` · ${entry.inside}`}
-                </span>
-                {entry.request !== "" && <span className="host-key">{entry.request}</span>}
-                <span className="host-where">
-                  {t("agents.callLine", {
-                    when: when.format(new Date(entry.atMs ?? 0)),
-                    client: entry.client,
-                    outcome: outcomeName(entry.outcome),
-                    message: entry.message,
-                  })}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   );
 }

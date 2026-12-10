@@ -81,6 +81,8 @@ function folders(theme) {
   writeFileSync(join(team, ".spelaion", "servers", "bastion.toml"), server("bastion", "prod"));
   const hostKey = readFileSync(join(keys, "hostkeys", "target", "ssh_host_ed25519_key.pub"), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
   writeFileSync(join(personal, "known_hosts"), `[127.0.0.1]:${port} ${hostKey}\n`);
+  // What agents may do on web-01, for the MCP agents view's status line (SSH-261).
+  writeFileSync(join(personal, "ssh", "agents.toml"), `schema_version = 1\n\n[[access]]\nserver = "web/web-01"\nrun_commands = true\nread_files = true\n`);
   return { personal, team, data, teamFile: join(team, ".spelaion", "servers", "bastion.toml"), server };
 }
 
@@ -199,7 +201,7 @@ async function shots(theme) {
     await shot("teams-review");
     await cancel();
 
-    // Settings: Appearance, Keys and agents, Agents.
+    // Settings: Appearance, Keys and agents, MCP agents; then the MCP agents view.
     await driver.evaluate(`(window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true })), true)`);
     await page.waitFor("Settings", `!!document.querySelector('.settings-nav-item')`);
     const category = async (name) => {
@@ -214,6 +216,33 @@ async function shots(theme) {
     await category("MCP agents");
     await sleep(500);
     await shot("agents-page");
+
+    // The MCP agents view (SSH-261): a few calls, appended as `spelaionssh mcp` appends them.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(dirs.personal, "ssh", "state.db"));
+    db.exec("PRAGMA busy_timeout = 10000");
+    const insert = db.prepare(
+      "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message) VALUES (?, 'claude-code 2.1', ?, ?, ?, ?, ?, ?)",
+    );
+    const now = Date.now();
+    for (const [ago, id, action, request, outcome, message] of [
+      [52, null, "list_connections", "", "done", "6 connections"],
+      [47, "web/web-01", "run_command", "uptime", "done", "exit 0"],
+      [41, "web/web-01", "read_file", "/etc/nginx/nginx.conf", "done", "2.4 KB"],
+      [30, "web/web-01", "run_command", "systemctl status nginx --no-pager", "done", "exit 0"],
+      [18, "databases/db-prod", "run_command", "df -h", "refused", "db-prod is not visible to agents"],
+      [9, "web/web-01", "write_file", "/etc/nginx/conf.d/cache.conf", "refused", "writing files is not turned on for web-01"],
+      [2, "web/web-01", "run_command", "nginx -t", "done", "exit 0"],
+    ]) {
+      insert.run(now - ago * 60_000, id === null ? null : "", id, action, request, outcome, message);
+    }
+    db.close();
+    await page.clickButton("Show the activity");
+    await page.waitFor("the MCP agents view", `document.querySelectorAll('#agents-panel .agents-view-row').length === 7`);
+    const first = await page.mark("the newest call", `document.querySelector('#agents-panel .agents-view-call')`);
+    await driver.evaluate(`(document.querySelector(${js(first)}).click(), true)`);
+    await page.waitFor("the call opened", `!!document.querySelector('#agents-panel .agents-view-detail')`);
+    await shot("agents-activity");
   } catch (error) {
     // What the window showed when a step failed, beside the images.
     await page.shot(`failed-${theme}`).catch(() => {});

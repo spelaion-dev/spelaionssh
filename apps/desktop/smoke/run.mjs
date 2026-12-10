@@ -1793,6 +1793,8 @@ async function oneTabStop(page) {
     ["ArrowDown", "transfers"],
     ["ArrowUp", "connections"],
     ["End", "settings"],
+    ["ArrowUp", "agents"],
+    ["ArrowDown", "settings"],
     ["ArrowDown", "connections"],
     ["Home", "connections"],
   ];
@@ -2182,6 +2184,98 @@ async function externalTool(page) {
 }
 
 /** The steps, in the order a full run takes them (smoke/steps.mjs reads `needs`). */
+/** SSH-261: the MCP agents view of the side panel, opened from Settings' MCP agents. The
+ *  audit gets 450 calls, appended to the person's `ssh/state.db` as `spelaionssh mcp` appends
+ *  them (another program, the app running); the view shows the status line and the calls 200 at
+ *  a time with Load more, searches with `%` taken literally, filters by outcome past a page, and
+ *  a row opens in place. Pressed again, the activity bar's button hides it. */
+async function agentsActivity(page) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const file = join(dirs.personal, "ssh", "state.db");
+  for (let waited = 0; !existsSync(file) && waited < 10_000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA busy_timeout = 10000");
+  const insert = db.prepare(
+    "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message) VALUES (?, 'smoke-client 1', '', 'changed', 'run_command', ?, ?, ?)",
+  );
+  const now = Date.now();
+  db.exec("BEGIN IMMEDIATE");
+  for (let n = 0; n < 450; n += 1) {
+    const refused = n % 2 === 0;
+    insert.run(now - (450 - n) * 60_000, n === 7 ? "df -h | grep 100%" : `echo call-${n}`, refused ? "refused" : "done", refused ? "running commands is not turned on" : "exit 0");
+  }
+  db.exec("COMMIT");
+  db.close();
+
+  await page.clickButton("Show the activity");
+  await page.waitFor("Settings closed, the MCP agents view open", `!document.querySelector('dialog[open]') && !!document.querySelector('#agents-panel')`);
+  const opener = await page.mark(
+    "the activity bar's MCP agents, pressed",
+    `(() => { const b = document.querySelector('.activity-button[aria-controls="agents-panel"]'); return b?.getAttribute('aria-pressed') === 'true' ? b : null; })()`,
+  );
+  await page.waitFor(
+    "the status line: the server and the cluster turned on, and the last call",
+    `(() => { const t = document.querySelector('#agents-panel .agents-view-status')?.innerText ?? ''; return t.includes('Servers open to agents: 1') && t.includes('Clusters: 1') && t.includes('Last call') && t; })()`,
+  );
+  const rows = `document.querySelectorAll('#agents-panel .agents-view-row').length`;
+  const more = `[...document.querySelectorAll('#agents-panel button')].find((b) => b.textContent.trim() === 'Load more' && !b.disabled)`;
+  const count = async (what, expected) => {
+    await page.waitFor(what, `${rows} === ${expected}`);
+  };
+  await count("the latest 200 calls", 200);
+  const newest = await driver.evaluate(`document.querySelector('#agents-panel .agents-view-row')?.innerText ?? ''`);
+  if (!newest.includes("Run a command") || !newest.includes("changed") || !newest.includes("Done")) throw new Error(`the newest call reads "${newest}"`);
+  await page.shot("17-agents-activity");
+  await page.accessible("the MCP agents view");
+  await driver.evaluate(`${more}.click()`);
+  await count("400 calls after Load more", 400);
+  await driver.evaluate(`${more}.click()`);
+  await count("all 450 calls", 450);
+  if (await driver.evaluate(`!!${more}`)) throw new Error("Load more is still offered with every call shown");
+
+  // The search goes to the core: `%` is only itself.
+  const search = await page.mark("the view's search", `document.querySelector('#agents-panel input[type=search]')`);
+  const setSearch = (text) =>
+    driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(search)});
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(text)});
+                e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`,
+    );
+  await setSearch("%");
+  await page.waitFor("only the call with a %", `${rows} === 1 && document.querySelector('#agents-panel .agents-view-row')?.innerText.includes('Done')`);
+  await setSearch("call-44");
+  // call-44 and call-440 to call-449.
+  await count("the calls whose request has call-44", 11);
+  await setSearch("");
+  await count("the latest 200 again", 200);
+
+  // A filter past a page: 225 calls were refused.
+  const outcome = await page.mark("the view's Outcome", `document.querySelector('#agents-panel select[aria-label="Outcome"]')`);
+  await driver.evaluate(
+    `(() => { const e = document.querySelector(${JSON.stringify(outcome)});
+              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'refused');
+              e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+  );
+  await page.waitFor("200 refused calls", `${rows} === 200 && [...document.querySelectorAll('#agents-panel .agents-view-row')].every((r) => r.innerText.includes('Refused'))`);
+  await driver.evaluate(`${more}.click()`);
+  await count("all 225 refused calls", 225);
+
+  // A row opens in place: the request, the client and the outcome's message.
+  const row = await page.mark("the first call's row", `document.querySelector('#agents-panel .agents-view-call')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(row)}).click()`);
+  await page.waitFor(
+    "the call opened in place",
+    `(() => { const t = document.querySelector('#agents-panel .agents-view-detail')?.innerText ?? ''; return document.querySelector(${JSON.stringify(row)}).getAttribute('aria-expanded') === 'true' && t.includes('echo call-448') && t.includes('Client: smoke-client 1') && t.includes('running commands is not turned on') && t; })()`,
+  );
+  log("the MCP agents view shows the status line and the audit, 200 calls at a time, searched and filtered by the core");
+
+  // Pressed again, the view hides; then the connections, as the steps after this one expect.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(opener)}).click()`);
+  await page.waitFor("the MCP agents view hidden", `!document.querySelector('#agents-panel')`);
+  await page.clickButton("Connections", { label: true });
+  await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+}
+
 function steps() {
   return [
     {
@@ -2924,11 +3018,11 @@ function steps() {
         };
         for (let waited = 0; !apart() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
         if (!apart()) throw new Error(`the containers' and the cluster's access were not written apart: ${readFileSync(agentsFile, "utf8")}`);
-        await page.waitForDialog("No calls match.");
+        // SSH-261: the audit is not in Settings any more, only the way to the side panel's view.
+        await page.waitForDialog("is in the MCP agents view of the activity bar");
         await page.shot("17-agents");
         await page.accessible("Settings' agents");
-        await page.clickButton("Close settings", { label: true });
-        await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+        await agentsActivity(page);
       },
     },
     {

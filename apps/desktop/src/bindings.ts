@@ -95,7 +95,7 @@ export const commands = {
 	 *  without it the core refuses to turn one on.
 	 */
 	setAgentAccess: (target: AgentTargetItem_Deserialize, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { target, access, confirmedTwice })),
-	/**  The latest audit entries the filter keeps, the latest first. */
+	/**  The latest audit entries the filter keeps, the latest first, from before `older_than`. */
 	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
 	/**
 	 *  How an MCP client starts SpelaionSSH's server: `spelaionssh mcp`, from beside the app when
@@ -886,26 +886,55 @@ export type AuditEntryItem_Serialize = {
 	message: string,
 };
 
-/**  Which entries the audit view shows: the latest `limit` that match every filter given. */
+/**
+ *  Which entries the audit view shows: the latest `limit` that match every filter given, and
+ *  that were recorded before `older_than`, when it is given.
+ */
 export type AuditFilterItem = AuditFilterItem_Serialize | AuditFilterItem_Deserialize;
 
-/**  Which entries the audit view shows: the latest `limit` that match every filter given. */
+/**
+ *  Which entries the audit view shows: the latest `limit` that match every filter given, and
+ *  that were recorded before `older_than`, when it is given.
+ */
 export type AuditFilterItem_Deserialize = {
 	connection?: AuditConnectionItem_Deserialize | null,
 	/**  Only calls in this cluster entry's pods. */
 	cluster?: AuditConnectionItem_Deserialize | null,
 	tool?: AuditToolItem | null,
 	outcome?: AuditOutcomeItem | null,
+	/**
+	 *  Only calls whose request, message, server or cluster entry contains this text, ignoring
+	 *  case; `%` and `_` are only themselves.
+	 */
+	search?: string | null,
+	/**
+	 *  Only calls recorded before the one with this sequence: the page after the one that
+	 *  ended with it.
+	 */
+	olderThan?: number | null,
 	limit: number,
 };
 
-/**  Which entries the audit view shows: the latest `limit` that match every filter given. */
+/**
+ *  Which entries the audit view shows: the latest `limit` that match every filter given, and
+ *  that were recorded before `older_than`, when it is given.
+ */
 export type AuditFilterItem_Serialize = {
 	connection: AuditConnectionItem_Serialize | null,
 	/**  Only calls in this cluster entry's pods. */
 	cluster: AuditConnectionItem_Serialize | null,
 	tool: AuditToolItem | null,
 	outcome: AuditOutcomeItem | null,
+	/**
+	 *  Only calls whose request, message, server or cluster entry contains this text, ignoring
+	 *  case; `%` and `_` are only themselves.
+	 */
+	search: string | null,
+	/**
+	 *  Only calls recorded before the one with this sequence: the page after the one that
+	 *  ended with it.
+	 */
+	olderThan: number | null,
 	limit: number,
 };
 

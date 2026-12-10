@@ -110,6 +110,7 @@ as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
 | New window | Ctrl+Shift+N |
 | Move to a new window | Ctrl+Shift+M |
 | Open the settings | Ctrl+, |
+| Show or hide the MCP agents' activity | Ctrl+Shift+Y |
 | Close the tab | Ctrl+W |
 | Next tab, Previous tab | Ctrl+PageDown, Ctrl+PageUp |
 | Split to the right, Split down | Shift+Alt+=, Shift+Alt+- (the panes' own) |
