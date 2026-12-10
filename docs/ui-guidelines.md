@@ -186,10 +186,11 @@ the tab strip over the sessions.
   line divides it from the workspace: the change of surface (`--sidebar` against `--bg`) does.
 - **Title bar.** The window draws its own (SSH-235), across the top, `--titlebar-h` tall on
   `--titlebar-bg`, with a hairline under it; there is no menu bar on any system. It carries
-  exactly three things: **Servers** at the left, a button that opens the page's menu of the
+  exactly two things: **Servers** at the left, a button that opens the page's menu of the
   pinned servers, the recent ones and the whole tree, each group apart (a folder is a submenu);
-  the search in the middle (`--titlebar-search-w`), a field-like button that opens the command
-  palette and shows its shortcut; and New connection with its arrow, as the side panel has it.
+  and the search in the middle (`--titlebar-search-w`), a field-like button that opens the
+  command palette and shows its shortcut. New connection is not there: it is the side panel's
+  (SSH-271).
   On Windows and Linux the window has no system decorations and the bar ends in minimise,
   maximise or restore, and close: on Windows wide and flat (`--window-control-w`), the bar's
   height, close in `--window-close-bg` under the pointer; on Linux round, as GNOME's. On macOS
@@ -390,7 +391,7 @@ in. A new action is added to this table in the same change.
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Pin or Unpin (SSH-137), Edit…, Duplicate, Move to…, Delete… |
 | The side panel, above the tree (SSH-137) | the pinned and recent servers | Enter or a double click opens one (a team folder's server with changes to review shows the review first); its menu is the connection's |
-| The title bar (SSH-235) | the window | Servers (the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does), the search (the command palette), New connection and its arrow (Import from OpenSSH…, Import from PuTTY…, Import from WinSSHTerm…, Quick connect); on Windows and Linux minimise, maximise or restore, and close |
+| The title bar (SSH-235) | the window | Servers (the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does), the search (the command palette); on Windows and Linux minimise, maximise or restore, and close |
 | A folder's menu in the tree | the folder | Expand or Collapse; Run a command on its servers… (SSH-139) |
 | The servers chosen in the tree (SSH-230) | several servers at once: Ctrl+click (⌘ on macOS) adds or takes away one, Shift+click every server from the anchor; a plain click chooses one again | the menu of any of them: Open all as tabs, as a grid, as a grid typing into all |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |

@@ -384,8 +384,8 @@ button {
   height: 100%;
 }
 /* The window's own title bar (SSH-235), across the top: Servers at the left, the search in the
-   middle, New connection and the window's buttons at the right. Its empty space moves the window
-   (`data-tauri-drag-region`). */
+   middle, the window's buttons at the right. Its empty space moves the window
+   (`data-tauri-drag-region`). New connection is the side panel's, not the bar's (SSH-271). */
 .title-bar {
   grid-column: 1 / -1;
   grid-row: 1;

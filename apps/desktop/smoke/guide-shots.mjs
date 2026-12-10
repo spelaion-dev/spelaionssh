@@ -123,7 +123,7 @@ async function shots(theme) {
     await page.clickButton("Trust");
     await page.waitFor("the team folder trusted", `!(${row("ops-team")}?.textContent.includes('Not trusted'))`);
 
-    // The connection editor.
+    // The connection editor, from the side panel's New connection (the title bar has none).
     await page.clickButton("New connection…", { label: true });
     await page.waitFor("the editor", `!!document.querySelector('dialog[open]')`);
     await page.fill("Name", "web-03");
