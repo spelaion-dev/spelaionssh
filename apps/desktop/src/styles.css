@@ -2741,7 +2741,11 @@ button {
 }
 .agents-view-time {
   align-self: center;
+  justify-self: end;
   white-space: nowrap;
+}
+.agents-view-call .badge {
+  justify-self: end;
 }
 .agents-view-detail {
   display: flex;
