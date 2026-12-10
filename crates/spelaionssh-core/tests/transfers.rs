@@ -391,8 +391,8 @@ async fn a_tree_of_ten_thousand_files_goes_up_and_comes_back() {
 }
 
 /// Resuming continues from what is there, both ways, byte for byte; a transfer is paused,
-/// resumed and cancelled; a cancelled upload leaves nothing. Deterministic: resuming starts from
-/// a partial file made first, and pausing or cancelling acts on a transfer that is queued (the
+/// resumed and cancelled; a cancelled upload leaves nothing. Deterministic: downloading resumes
+/// from a partial file made first, and pausing or cancelling acts on a transfer that is queued (the
 /// third of three added together, since two run at once), never on a race with the bytes.
 /// Key echo in a shell of the same connection during an upload is measured with
 /// `SPELAION_TEST_TIMING=1` (a big file, by hand).
@@ -413,17 +413,17 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         )
     };
 
-    // Resume an upload: half of it is on the server already, as a partial file.
+    // A previous app's predictable partial is unrelated to this upload and stays intact.
     let half = local.path().join("half.bin");
     let bytes = std::fs::read(&source).unwrap();
-    std::fs::write(&half, &bytes[..bytes.len() / 2]).unwrap();
+    std::fs::write(&half, b"unrelated file").unwrap();
     let remote = setup.remote("big.bin");
     let partial = RemotePath::from(format!("{}/big.bin.spelaion-part", setup.base).as_str());
     setup
         .files
         .upload(&half, &partial)
         .await
-        .expect("the first half");
+        .expect("the unrelated file");
     let up = setup.add(
         Job::Upload {
             local: source.clone(),
@@ -440,10 +440,9 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         }
     );
     assert_eq!(setup.files.stat(&remote).await.unwrap().size, Some(total));
-    assert!(
-        setup.files.lstat(&partial).await.is_err(),
-        "renamed over its name"
-    );
+    let unchanged = local.path().join("unrelated.txt");
+    setup.files.download(&partial, &unchanged).await.unwrap();
+    assert_eq!(std::fs::read(unchanged).unwrap(), b"unrelated file");
 
     // Resume a download: a quarter of it is here already.
     let back = local.path().join("back.bin");
@@ -530,12 +529,19 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         "never started"
     );
     if first == TransferState::Cancelled {
-        for name in ["copy-3.bin", "copy-3.bin.spelaion-part"] {
-            assert!(
-                setup.files.lstat(&setup.remote(name)).await.is_err(),
-                "{name} left"
-            );
-        }
+        assert!(
+            setup
+                .files
+                .lstat(&setup.remote("copy-3.bin"))
+                .await
+                .is_err()
+        );
+        let entries = setup.files.list_all(&setup.remote("")).await.unwrap();
+        assert!(
+            entries
+                .iter()
+                .all(|entry| !entry.name.starts_with(b".spelaion-upload-"))
+        );
     } else {
         assert!(matches!(first, TransferState::Done { .. }), "{first:?}");
     }

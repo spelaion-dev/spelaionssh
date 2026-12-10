@@ -718,9 +718,16 @@ impl Files {
     name, with the mode any new file gets there. A resumed download appends to the file it
     left while that is a regular file with one link and no longer than the source; any other
     existing file gets its prefix copied into a new file renamed over it.
-  - `WhenExists` is the window's answer for the batch: replace, skip or resume. Resuming
-    appends to a download's local file, or to an upload's partial file on the server, which
-    is renamed over its name once whole; a cancelled upload removes its partial file.
+  - `WhenExists` is the window's answer for the batch: replace, skip or resume. An upload is
+    staged in a private folder of its own beside its target (`.spelaion-upload-*`, mode 0700,
+    its file made with `O_EXCL` and no mode asked, so it gets the folder's group and the
+    server's umask) and renamed over the target once whole. A resumed upload continues from
+    the last offset the server confirmed (every 64 MiB, and at a pause), without reading
+    anything back, while the local file has the same size and modification time and the
+    staging is still its own; otherwise it starts over. A cancelled upload removes its
+    staging; a failed one cleared from the list does once its server's files are open again.
+    A staging that stops being the upload's own is never written, published or removed:
+    `FilesError::UploadNotProtected`.
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
 - **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
   the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of
@@ -1048,11 +1055,13 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
 `AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`; `Store::audit_query(AuditQuery)`
-reads the latest entries of one connection, tool or outcome (SSH-64). The workspace to restore (SSH-46):
+reads the latest entries of one connection, tool or outcome (SSH-64), or whose text holds
+`search` (its wildcards literal), older than the entry `older_than` names (SSH-261: a page's
+cursor, stable while another process appends). The workspace to restore (SSH-46):
 `Store::save_workspace` (whole, every time), `Store::workspace`, `Store::begin_run` (how the
 previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`, with
-`Workspace`, `SavedWindow`, `SavedTab`, `SavedLayout`, `SharedLayout`, `SavedPane` and
-`SplitDirection`. The app reaches them only through `spelaionssh_core::workspace`:
+`Workspace`, `SavedWindow` (with `FilesPanel`, the sizes of the window's files panel, SSH-266),
+`SavedTab`, `SavedLayout`, `SharedLayout`, `SavedPane` and `SplitDirection`. The app reaches them only through `spelaionssh_core::workspace`:
 `Workspaces::{open, start, save, end}`, and the rule `reopen(previous, asked)`, which says
 `Reopen::Connect` only when the person asked for it (`tabs.reopen_sessions`) and the last run
 ended; after a crash every restored tab waits for the person. The servers at hand (SSH-137,

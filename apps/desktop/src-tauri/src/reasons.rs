@@ -27,8 +27,8 @@ use spelaionssh_core::secrets::KeychainError;
 use spelaionssh_core::tools::{ProgramMissing, StartToolError};
 use spelaionssh_core::transfer::{SealError, TransferError};
 use spelaionssh_core::{
-    AgentError, AuthorityKeyProblem, CheckError, GroupError, HostsProblem, KeyFileError,
-    KnownHostsError, PersonAction, StoreError,
+    AgentError, AuthorityKeyProblem, CheckError, GroupError, HostsProblem, KdfSetting,
+    KeyFileError, KnownHostsError, PersonAction, StoreError,
 };
 
 use crate::connections::EnvironmentNameItem;
@@ -305,6 +305,27 @@ pub enum ReasonItem {
     },
     /// What was written does not read back, so nothing was replaced.
     KeyNotReadBack {
+        path: String,
+    },
+    /// The key has a passphrase, and none was given.
+    KeyPassphraseNeeded {
+        path: String,
+    },
+    /// RSA keys are made of 2048, 3072 or 4096 bits.
+    KeyRsaSize {
+        bits: u32,
+    },
+    /// Neither private format was chosen.
+    KeyNoPrivateFormat,
+    /// A setting of the key's derivation from its passphrase is out of its range.
+    KeyKdfOutOfRange {
+        setting: KdfSettingItem,
+        value: u32,
+        min: u32,
+        max: u32,
+    },
+    /// A PEM or PKCS#8 key holds no comment.
+    KeyNoComment {
         path: String,
     },
     /// Only a key the page lists is loaded into an agent.
@@ -606,6 +627,11 @@ pub enum ReasonItem {
         detail: String,
     },
     NotARegularFile {
+        path: String,
+    },
+    /// An upload's temporary file could not be kept to itself on the server; nothing was
+    /// replaced.
+    UploadNotProtected {
         path: String,
     },
     /// A folder being downloaded lists a name that cannot be a file's name here.
@@ -1061,7 +1087,37 @@ pub fn key_file(error: KeyFileError) -> ReasonItem {
         KeyFileError::NeedsPassphrase { path } => ReasonItem::KeyNeedsPassphrase { path },
         KeyFileError::NotAPublicKey { detail } => ReasonItem::NotAPublicKey { detail },
         KeyFileError::NotReadBack { path } => ReasonItem::KeyNotReadBack { path },
+        KeyFileError::PassphraseNeeded { path } => ReasonItem::KeyPassphraseNeeded { path },
+        KeyFileError::RsaSize { bits } => ReasonItem::KeyRsaSize { bits },
+        KeyFileError::NoPrivateFormat => ReasonItem::KeyNoPrivateFormat,
+        KeyFileError::OutOfRange {
+            setting,
+            value,
+            min,
+            max,
+        } => ReasonItem::KeyKdfOutOfRange {
+            setting: match setting {
+                KdfSetting::BcryptRounds => KdfSettingItem::BcryptRounds,
+                KdfSetting::Argon2Memory => KdfSettingItem::Argon2Memory,
+                KdfSetting::Argon2Passes => KdfSettingItem::Argon2Passes,
+                KdfSetting::Argon2Parallelism => KdfSettingItem::Argon2Parallelism,
+            },
+            value,
+            min,
+            max,
+        },
+        KeyFileError::NoComment { path } => ReasonItem::KeyNoComment { path },
     }
+}
+
+/// A setting of a key's derivation from its passphrase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KdfSettingItem {
+    BcryptRounds,
+    Argon2Memory,
+    Argon2Passes,
+    Argon2Parallelism,
 }
 
 /// A key not loaded into an agent. A passphrase not given is a variant of its own.
@@ -1413,6 +1469,7 @@ pub fn files(error: FilesError) -> Reasoned {
         }
         .into(),
         FilesError::NotARegularFile { path, .. } => ReasonItem::NotARegularFile { path }.into(),
+        FilesError::UploadNotProtected { path } => ReasonItem::UploadNotProtected { path }.into(),
         FilesError::UnsafeName { folder, name } => ReasonItem::UnsafeName { folder, name }.into(),
         FilesError::TimedOut { path } => ReasonItem::FileTimedOut { path }.into(),
         FilesError::Local { path, message } => ReasonItem::Io {
@@ -2624,6 +2681,14 @@ mod tests {
                 ReasonItem::NotInNameEncoding {
                     name: "año".into(),
                     encoding: "us-ascii".into(),
+                },
+            ),
+            (
+                FilesError::UploadNotProtected {
+                    path: "/srv/team/plan.txt".into(),
+                },
+                ReasonItem::UploadNotProtected {
+                    path: "/srv/team/plan.txt".into(),
                 },
             ),
             (

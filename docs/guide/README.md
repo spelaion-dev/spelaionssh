@@ -5,7 +5,7 @@ How to use SpelaionSSH, one page per part of the app. It describes the app as it
 
 | Page | What it covers |
 | --- | --- |
-| [Connections](connections.md) | The side panel's tree, folders and what they pass down, the server editor and its sections, environment types, the filter and its terms (`tag:`, `env:`), quick connect, importing from OpenSSH, moving your personal servers to another machine |
+| [Connections](connections.md) | The side panel's tree, folders and what they pass down, the server editor and its tabs, environment types, the filter and its terms (`tag:`, `env:`), quick connect, importing from OpenSSH, moving your personal servers to another machine |
 | [Routes and authentication](routes.md) | Network profiles: hops, proxies, a command that reaches a hop, port knocking; testing a route; passwords and where they are kept, keys, agents and passphrases; host keys and the known hosts page; legacy algorithms; the key exchange padlock; the connection log |
 | [Terminal and workspace](workspace.md) | Tabs, panes and windows, the command palette and the shortcut map, search, copy and paste, color schemes, the session log, X11 forwarding, a shell of this computer, what comes back at the next start, running a command on several servers |
 | [Files](files.md) | A server's file explorer, beside its terminal or in a tab of its own; downloads and the Transfers view; editing a server's file in your own editor |
@@ -13,7 +13,7 @@ How to use SpelaionSSH, one page per part of the app. It describes the app as it
 | [Port forwards](forwards.md) | Local, remote and dynamic forwards, started from the tree with no terminal, and the Forwards view |
 | [Tools](tools.md) | Opening a server in Remote Desktop, a VNC viewer, the browser or a tool of yours, and a tool that runs before a session connects |
 | [Teams](teams.md) | Team folders: opening, trusting and reviewing them, variables and named secrets, read-only folders, `spelaionssh check` |
-| [Agents (MCP)](agents.md) | What AI agents may do through `spelaionssh mcp`, turning it on per server, the audit, adding it to an MCP client |
+| [Agents (MCP)](agents.md) | What AI agents may do through `spelaionssh mcp`, turning it on per server, their activity, adding it to an MCP client |
 | [Settings](settings.md) | Every page of Settings, and the app's updates |
 
 The files these pages mention are described field by field in
@@ -36,9 +36,9 @@ part, so no page describes them:
 - **WORK-5**: the command bar.
 - **WORK-9**: snippets.
 - **WORK-10**: opening several servers with one action.
-- **FILE-3**, in part: dragging files out of the app to the system's file manager, and
-  uploading by menu. Downloading by menu, dragging between this computer's pane and the
-  server's, and dropping from the file manager are there.
+- **FILE-3**, in part: uploading by menu. Downloading by menu, dragging between this
+  computer's pane and the server's, and dropping from the file manager are there; dragging
+  out of the app goes through this computer's pane (ADR-030).
 - **FILE-4**, in part: "rename" and "newer only" when a file already exists. Transfers queue
   with progress, speed, pause, resume, retry and cancel, and an existing file can be replaced,
   continued or skipped.

@@ -11,8 +11,8 @@ use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
 use crate::recent::{ConnectionRef, RecentConnection};
 use crate::workspace::{
-    Node, NodeKind, PreviousRun, SavedPane, SavedTab, SavedWindow, SplitDirection, Workspace,
-    flatten, unflatten,
+    FilesPanel, Node, NodeKind, PreviousRun, SavedPane, SavedTab, SavedWindow, SplitDirection,
+    Workspace, flatten, unflatten,
 };
 
 /// How long a write waits for the other process's write to end before failing. Writes are a
@@ -312,6 +312,10 @@ impl Database {
         };
         let action = query.action.map(AuditAction::as_text);
         let outcome = query.outcome.map(AuditOutcome::as_text);
+        let search = query.search.as_deref().map(like_pattern);
+        let older_than = query
+            .older_than
+            .map(|sequence| i64::try_from(sequence).unwrap_or(i64::MAX));
         let rows = self
             .conn
             .prepare(
@@ -322,6 +326,9 @@ impl Database {
                    AND (?3 IS NULL OR action = ?3)
                    AND (?4 IS NULL OR outcome = ?4)
                    AND (?6 IS NULL OR (cluster_folder = ?6 AND cluster_id = ?7))
+                   AND (?8 IS NULL OR request LIKE ?8 ESCAPE '!' OR message LIKE ?8 ESCAPE '!'
+                        OR id LIKE ?8 ESCAPE '!' OR cluster_id LIKE ?8 ESCAPE '!')
+                   AND (?9 IS NULL OR sequence < ?9)
                  ORDER BY sequence DESC LIMIT ?5",
             )
             .and_then(|mut statement| {
@@ -334,7 +341,9 @@ impl Database {
                             outcome,
                             limit,
                             cluster_folder,
-                            cluster_id
+                            cluster_id,
+                            search,
+                            older_than
                         ],
                         |row| {
                             let folder: Option<String> = row.get(3)?;
@@ -421,9 +430,11 @@ impl Database {
                     .active
                     .filter(|active| *active < window.tabs.len())
                     .and_then(|active| i64::try_from(active).ok());
+                let files = window.files.checked();
                 tx.execute(
-                    "INSERT INTO workspace_window (position, active_tab) VALUES (?1, ?2)",
-                    params![w, active],
+                    "INSERT INTO workspace_window (position, active_tab, files_width, files_local_share)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![w, active, files.width, files.local_share],
                 )?;
                 for (t, tab) in window.tabs.iter().enumerate() {
                     let t = i64::try_from(t).unwrap_or(i64::MAX);
@@ -481,10 +492,19 @@ impl Database {
     /// damaged layout loses that tab, nothing else.
     pub(crate) fn workspace(&mut self) -> Result<Workspace, StoreError> {
         let read = || -> rusqlite::Result<Workspace> {
-            let windows: Vec<(i64, Option<i64>)> = self
+            let windows: Vec<(i64, Option<i64>, FilesPanel)> = self
                 .conn
-                .prepare("SELECT position, active_tab FROM workspace_window ORDER BY position")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .prepare(
+                    "SELECT position, active_tab, files_width, files_local_share
+                     FROM workspace_window ORDER BY position",
+                )?
+                .query_map([], |row| {
+                    let files = FilesPanel {
+                        width: row.get(2)?,
+                        local_share: row.get(3)?,
+                    };
+                    Ok((row.get(0)?, row.get(1)?, files.checked()))
+                })?
                 .collect::<rusqlite::Result<_>>()?;
             let mut tabs_of = self.conn.prepare(
                 "SELECT position, focused, zoomed FROM workspace_tab WHERE window = ?1 ORDER BY position",
@@ -494,13 +514,16 @@ impl Database {
                  WHERE window = ?1 AND tab = ?2 ORDER BY node",
             )?;
             let mut workspace = Workspace::default();
-            for (position, active) in windows {
+            for (position, active, files) in windows {
                 let tabs: Vec<(i64, i64, i64)> = tabs_of
                     .query_map([position], |row| {
                         Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                     })?
                     .collect::<rusqlite::Result<_>>()?;
-                let mut window = SavedWindow::default();
+                let mut window = SavedWindow {
+                    files,
+                    ..SavedWindow::default()
+                };
                 for (tab, focused, zoomed) in tabs {
                     let nodes: Vec<Option<Node>> = nodes_of
                         .query_map(params![position, tab], |row| {
@@ -639,9 +662,33 @@ fn from_millis(ms: i64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
 }
 
+/// The `LIKE` pattern (with `ESCAPE '!'`) of the entries that contain `text`: its own `%`, `_`
+/// and `!` escaped, so each means only itself.
+fn like_pattern(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 2);
+    pattern.push('%');
+    for character in text.chars() {
+        if matches!(character, '%' | '_' | '!') {
+            pattern.push('!');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    pattern
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_like_pattern_escapes_its_wildcards_and_its_escape() {
+        assert_eq!(like_pattern("uptime"), "%uptime%");
+        assert_eq!(like_pattern("100%"), "%100!%%");
+        assert_eq!(like_pattern("my_app"), "%my!_app%");
+        assert_eq!(like_pattern("done!"), "%done!!%");
+        assert_eq!(like_pattern(""), "%%");
+    }
 
     #[test]
     fn times_round_trip_to_the_millisecond() {

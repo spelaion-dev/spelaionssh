@@ -1,6 +1,7 @@
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { type Layout, MIN_SHARE } from "../panes";
+import { Splitter } from "./Splitter";
 
 /** A split tab's panes (SSH-40), laid out as its layout says, with a divider between each two
  *  that drags to resize them (the keyboard does it too: Alt+Shift+arrows). `pane` draws one
@@ -43,6 +44,8 @@ function Node({
 }) {
   const { t } = useTranslation("shell");
   const box = useRef<HTMLDivElement>(null);
+  /** What a drag started from: the split's length in pixels and its sizes then. */
+  const pressed = useRef<{ total: number; before: readonly number[] } | null>(null);
   if (layout.kind === "pane") {
     const shown = !zoomed || layout.id === focused;
     const zoomedHere = zoomed && layout.id === focused;
@@ -57,35 +60,23 @@ function Node({
     );
   }
 
-  const drag = (index: number, event: ReactPointerEvent<HTMLDivElement>) => {
+  const start = () => {
     const element = box.current;
     if (!element) return;
-    event.preventDefault();
-    const handle = event.currentTarget;
-    handle.setPointerCapture(event.pointerId);
     const bounds = element.getBoundingClientRect();
-    const total = layout.direction === "row" ? bounds.width : bounds.height;
-    const start = layout.direction === "row" ? event.clientX : event.clientY;
-    const before = layout.sizes.slice();
-    const move = (moving: PointerEvent) => {
-      const now = layout.direction === "row" ? moving.clientX : moving.clientY;
-      const delta = total > 0 ? (now - start) / total : 0;
-      const sizes = before.slice();
-      const a = (before[index] ?? 0) + delta;
-      const b = (before[index + 1] ?? 0) - delta;
-      if (a < MIN_SHARE || b < MIN_SHARE) return;
-      sizes[index] = a;
-      sizes[index + 1] = b;
-      onSizes(path, sizes);
-    };
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    pressed.current = { total: layout.direction === "row" ? bounds.width : bounds.height, before: layout.sizes.slice() };
+  };
+  const move = (index: number, moved: number) => {
+    const from = pressed.current;
+    if (!from) return;
+    const delta = from.total > 0 ? moved / from.total : 0;
+    const sizes = from.before.slice();
+    const a = (from.before[index] ?? 0) + delta;
+    const b = (from.before[index + 1] ?? 0) - delta;
+    if (a < MIN_SHARE || b < MIN_SHARE) return;
+    sizes[index] = a;
+    sizes[index + 1] = b;
+    onSizes(path, sizes);
   };
 
   return (
@@ -105,12 +96,15 @@ function Node({
             onSizes={onSizes}
           />
           {index < layout.children.length - 1 && !zoomed && (
-            <div
+            <Splitter
+              direction={layout.direction}
               className="pane-divider"
-              role="separator"
-              aria-orientation={layout.direction === "row" ? "vertical" : "horizontal"}
-              aria-label={t("panes.divider")}
-              onPointerDown={(event) => drag(index, event)}
+              label={t("panes.divider")}
+              onStart={start}
+              onMove={(moved) => move(index, moved)}
+              onEnd={() => {
+                pressed.current = null;
+              }}
             />
           )}
         </div>

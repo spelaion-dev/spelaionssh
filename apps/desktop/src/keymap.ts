@@ -11,6 +11,7 @@ export type CommandId =
   | "forwards_panel"
   | "local_containers"
   | "kubernetes_panel"
+  | "agents_panel"
   | "full_screen"
   | "new_window"
   | "move_to_new_window"
@@ -63,6 +64,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "forwards_panel", keys: "" },
   { id: "local_containers", keys: "" },
   { id: "kubernetes_panel", keys: "" },
+  { id: "agents_panel", keys: "Ctrl+Shift+Y" },
   { id: "full_screen", keys: "F11" },
   { id: "new_window", keys: "Ctrl+Shift+N" },
   { id: "move_to_new_window", keys: "Ctrl+Shift+M" },
@@ -321,6 +323,7 @@ export function needsTab(id: CommandId): boolean {
     case "forwards_panel":
     case "local_containers":
     case "kubernetes_panel":
+    case "agents_panel":
     case "full_screen":
     case "new_window":
     case "open_settings":

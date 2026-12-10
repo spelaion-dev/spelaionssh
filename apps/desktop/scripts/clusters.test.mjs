@@ -3,7 +3,7 @@
 // from, the workload the browser starts at, and where the entries show in the tree.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clusterHost, labelsText, parseLabels, startWorkload } from "../src/clusters.ts";
+import { clusterHost, labelsText, parseLabels, startPod } from "../src/clusters.ts";
 import { isLocalPodTab, podKey } from "../src/pods.ts";
 import { buildTree, folderKey, isSelected, parentIndex, parseFilter, selectionOf, visibleRows } from "../src/tree.ts";
 
@@ -40,19 +40,22 @@ test("a part that is not one key and one value, or no label at all, is refused",
   for (const text of ["", " , ", "app", "app=", "=web", "app=web=x", "app=web, tier"]) assert.equal(parseLabels(text), null, text);
 });
 
-test("the browser starts at the entry's workload, or the one with its selector, else the first", () => {
+test("the tree selects the first pod of the entry's workload, or of the one with its selector, else the namespace's first", () => {
   const workloads = [
     { kind: "deployment", name: "api", desired: 1, ready: 1, selector: { app: "api" } },
     { kind: "statefulSet", name: "db", desired: 1, ready: 1, selector: { app: "db", tier: "data" } },
     { kind: "deployment", name: "db", desired: 1, ready: 1, selector: { app: "db2" } },
   ];
-  assert.equal(startWorkload(workloads, { kind: "all" }), 0);
-  assert.equal(startWorkload(workloads, { kind: "workload", workloadKind: "deployment", name: "db" }), 2);
-  assert.equal(startWorkload(workloads, { kind: "workload", workloadKind: "statefulSet", name: "db" }), 1);
-  assert.equal(startWorkload(workloads, { kind: "selector", labels: { tier: "data", app: "db" } }), 1);
-  assert.equal(startWorkload(workloads, { kind: "workload", workloadKind: "job", name: "gone" }), 0);
-  assert.equal(startWorkload(workloads, { kind: "selector", labels: { app: "none" } }), 0);
-  assert.equal(startWorkload([], { kind: "workload", workloadKind: "job", name: "gone" }), 0);
+  const pod = (name, kind, owner) => ({ name, phase: "running", containers: ["main"], owner: kind === null ? null : { kind, name: owner } });
+  const pods = [pod("api-1", "deployment", "api"), pod("bare", null, null), pod("db-0", "statefulSet", "db"), pod("db-x1", "deployment", "db")];
+  const named = (entry) => startPod(pods, workloads, entry)?.name;
+  assert.equal(named({ kind: "all" }), "api-1");
+  assert.equal(named({ kind: "workload", workloadKind: "deployment", name: "db" }), "db-x1");
+  assert.equal(named({ kind: "workload", workloadKind: "statefulSet", name: "db" }), "db-0");
+  assert.equal(named({ kind: "selector", labels: { tier: "data", app: "db" } }), "db-0");
+  assert.equal(named({ kind: "workload", workloadKind: "job", name: "gone" }), "api-1");
+  assert.equal(named({ kind: "selector", labels: { app: "none" } }), "api-1");
+  assert.equal(startPod([], workloads, { kind: "workload", workloadKind: "job", name: "gone" }), undefined);
 });
 
 test("an entry without a server opens through the person's kubectl; with one, through that server's", () => {

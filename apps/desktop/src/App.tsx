@@ -1,5 +1,5 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
 import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
@@ -47,6 +47,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { PodsPanel } from "./components/PodsPanel";
+import { AgentsPanel } from "./components/AgentsPanel";
 import { groupMark, hostOf, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
@@ -92,18 +93,17 @@ import {
   asksBeforeClosing,
   cycled,
   duplicated,
-  endedCleanly,
   moved,
+  paneClosedOnEnd,
   renamed,
   tabLabel,
-  tabOfSession,
   windowTitle,
   withRemoteTitle,
 } from "./tabs";
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
+import { AGENTS, CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
@@ -121,6 +121,7 @@ import { checksOnStart, type Offer, offered, type UpdateState } from "./updates"
 import { asksValues } from "./values";
 import { movedOf, tabOfMoved } from "./windows";
 import { restoredTabs, savedOf, waitingPanes } from "./workspace";
+import { filesSizes, restoredSizes } from "./filesPanel";
 
 /** How long the layout stays still before it is saved: a divider being dragged saves once. */
 const LAYOUT_SAVE_DELAY_MS = 400;
@@ -456,6 +457,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           return next;
         });
       }
+      if (payload.event === "changed") {
+        // An option, on by default (SSH-263): a session that ends on its own with a clean exit
+        // closes its pane as closing it by hand does, without the question, and the tab with
+        // its last pane. After a failure, a lost connection or another status the pane stays.
+        const session = payload.session;
+        const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
+        if (pane !== null) {
+          void commands.closeSession(session);
+          setTabs((tabs) => closed(tabs, pane));
+        }
+      }
       setStates((current) => {
         const next = new Map(current);
         switch (payload.event) {
@@ -464,16 +476,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             break;
           case "changed":
             next.set(payload.session, payload.state);
-            // An option, off by default: a session that ends on its own with a clean exit
-            // closes its tab. After a failure or a lost connection the tab always stays.
-            if (endedCleanly(payload.state) && settingsRef.current?.closeOnCleanExit) {
-              const session = payload.session;
-              void commands.closeSession(session);
-              setTabs((tabs) => {
-                const tab = tabOfSession(tabs, session);
-                return tab ? closed(tabs, tab.id) : tabs;
-              });
-            }
             break;
           case "removed":
             next.delete(payload.session);
@@ -1176,6 +1178,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     const restore = async () => {
       const result = await commands.restoreWorkspace();
       const saved = result.status === "ok" ? result.data : null;
+      // The files panel's sizes the window had (SSH-266), for every tab it shows them in.
+      if (saved) filesSizes.set(restoredSizes(saved.window));
       if (saved && saved.window.tabs.length > 0) {
         const listing = await commands.listConnections();
         if (listing.status === "ok") {
@@ -1193,13 +1197,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     };
     void restore();
   }, []);
+  const files = useSyncExternalStore(filesSizes.subscribe, filesSizes.get);
   useEffect(() => {
     if (!restored || closingRef.current) return;
     const timer = setTimeout(() => {
-      if (!closingRef.current) void commands.saveWindowLayout(savedOf(tabs));
+      if (!closingRef.current) void commands.saveWindowLayout(savedOf(tabs, files));
     }, LAYOUT_SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [tabs, restored]);
+  }, [tabs, files, restored]);
   /** The window closes for good: the core keeps or drops its layout, before its tabs go. */
   const windowClosing = async () => {
     closingRef.current = true;
@@ -1257,6 +1262,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "kubernetes_panel":
         if (localKubectl) setPanel((current) => pressed(current, "kubernetes"));
+        return;
+      case "agents_panel":
+        setPanel((current) => pressed(current, "agents"));
         return;
       case "full_screen":
         void commands.toggleFullScreen();
@@ -1469,9 +1477,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         serversRequest={serversRequest}
         onOpenServer={(connection) => void openAtHandRef.current(connection)}
         onSearch={() => setPaletteOpen(true)}
-        onNewConnection={() => askSidebar("add")}
-        onImport={(source) => askImport(source)}
-        onQuickConnect={() => askSidebar("quick")}
         onClose={() => closeWindowRef.current()}
       />
       <ActivityBar
@@ -1520,6 +1525,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => setPanel(HIDDEN)}
         />
       )}
+      {panel.kind === "agents" && <AgentsPanel onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
       <main className="main" aria-label={t("sessions.label")}>
         {(() => {
           const offer = offered(update);
@@ -1595,11 +1601,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                   data-environment-border={(pane.environment && settings?.environmentBorder) || undefined}
                   onPointerDownCapture={() => paneId !== focused && setTabs((now) => focusedPane(now, paneId))}
                 >
-                  {/* The server's environment type, always written (SSH-131, CONN-3), and its input
-                      group's marker on every member (ADR-009). */}
-                  {(pane.environment || mark) && (
+                  {/* The input group's marker on every member (ADR-009). The server's environment
+                      type is always written (SSH-131, CONN-3): in the status line of an open
+                      session (SSH-268), here for a pane that has none. */}
+                  {((pane.environment && pane.session.kind !== "open") || mark) && (
                     <div className="pane-header">
-                      {pane.environment && <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>}
+                      {pane.environment && pane.session.kind !== "open" && (
+                        <span className={badgeClass(pane.environment)}>{environmentName(t, pane.environment.name)}</span>
+                      )}
                       {mark && (
                         <span className="badge tone-blue group-mark" role="status">
                           <Icon name="inputGroup" />
@@ -1820,6 +1829,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             }
             onSchemesChanged={reloadSchemes}
             onSnippetsChanged={reloadSnippets}
+            onShowAgentsActivity={() => {
+              setSettingsOpen(null);
+              setPanel(AGENTS);
+            }}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
@@ -2246,19 +2259,33 @@ function TabContent({
           )}
           {state && text && (
             <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
-              {isTrouble(state) && <Icon name="error" />}
-              <span>{sayText(t, text)}</span>
-              {exchange !== null && !isTrouble(state) && (
-                <span
-                  className="session-exchange"
-                  role="img"
-                  data-tone={exchange.tone}
-                  aria-label={exchange.label}
-                  title={exchange.detail}
-                >
-                  <Icon name={PADLOCKS[exchange.tone]} />
+              {/* Which connection this pane is (SSH-264), after its environment type (SSH-268,
+                  CONN-3): on the left, the name cut first when short, then the type. */}
+              <span className="session-who" data-badge={tab.environment ? true : undefined}>
+                {tab.environment && (
+                  <span className={`${badgeClass(tab.environment)} session-badge`} title={environmentName(t, tab.environment.name)}>
+                    {environmentName(t, tab.environment.name)}
+                  </span>
+                )}
+                <span className="session-name" title={tab.name}>
+                  {tab.name}
                 </span>
-              )}
+              </span>
+              <span className="session-state">
+                {isTrouble(state) && <Icon name="error" />}
+                <span>{sayText(t, text)}</span>
+                {exchange !== null && !isTrouble(state) && (
+                  <span
+                    className="session-exchange"
+                    role="img"
+                    data-tone={exchange.tone}
+                    aria-label={exchange.label}
+                    title={exchange.detail}
+                  >
+                    <Icon name={PADLOCKS[exchange.tone]} />
+                  </span>
+                )}
+              </span>
             </p>
           )}
         </>

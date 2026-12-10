@@ -10,7 +10,8 @@ type Item = View | "settings";
 
 /** The views of the side panel, one button each; the active one is pressed. Pressing it again
  *  hides the panel. Transfers says how many still have work to do (SSH-55). This machine's
- *  containers are there only where it has Docker or Podman (SSH-183). Settings sits at the
+ *  containers are there only where it has Docker or Podman (SSH-183). MCP agents shows what
+ *  agents did (SSH-261), always, right above Settings. Settings sits at the
  *  bottom and opens their tab. The bar is a toolbar with one tab stop (SSH-210): ↑ ↓ Home End
  *  move within it, and Tab leaves it for the side panel. */
 export function ActivityBar({
@@ -47,6 +48,7 @@ export function ActivityBar({
       : t("forwards.title");
   const containers = t("views.localContainers");
   const kubernetes = t("views.kubernetes");
+  const agents = t("views.agents");
   const settings = t("settings.title");
   // The one tab stop: the button last focused, else the open view's, else the first.
   const [focused, setFocused] = useState<Item | null>(null);
@@ -56,6 +58,7 @@ export function ActivityBar({
     "forwards",
     ...(localEngine ? (["containers"] as const) : []),
     ...(localKubectl ? (["kubernetes"] as const) : []),
+    "agents",
     "settings",
   ];
   const chosen: Item | null = settingsOpen ? "settings" : panel.kind === "hidden" ? null : panel.kind;
@@ -156,6 +159,18 @@ export function ActivityBar({
       <button
         type="button"
         className="activity-button activity-bottom"
+        aria-label={agents}
+        title={shownKeys("agents_panel") === "" ? agents : t("withShortcut", { label: agents, shortcut: shownKeys("agents_panel") })}
+        aria-pressed={panel.kind === "agents"}
+        aria-controls="agents-panel"
+        {...tabStop("agents")}
+        onClick={() => onPress("agents")}
+      >
+        <Icon name="agents" size="lg" />
+      </button>
+      <button
+        type="button"
+        className="activity-button"
         aria-label={settings}
         title={shownKeys("open_settings") === "" ? settings : t("withShortcut", { label: settings, shortcut: shownKeys("open_settings") })}
         aria-pressed={settingsOpen}

@@ -805,9 +805,8 @@ async fn a_pods_files_are_listed_and_transferred_through_the_hosts_kubectl() {
         "one\n"
     );
 
-    // SSH-228: an upload whose command ends before reading it all (the pod cannot create a
-    // file in /proc) fails in time with the reason, larger than a channel's window, and the
-    // files still work afterwards.
+    // SSH-228: the pod cannot stage an upload into /proc. A file larger than a channel's
+    // window fails promptly, names the requested destination, and leaves files usable.
     std::fs::write(
         here.path().join("big.bin"),
         blob.iter()
@@ -829,14 +828,8 @@ async fn a_pods_files_are_listed_and_transferred_through_the_hosts_kubectl() {
     );
     match transfer_ended(transfers, id).await {
         TransferState::Failed { failure } => {
-            let said = format!("{failure:?}");
-            assert!(
-                said.contains("spelaion-cannot-write-228")
-                    || said.contains("can't create")
-                    || said.contains("No such file")
-                    || said.contains("Permission denied"),
-                "{said}"
-            );
+            let said = failure.to_string();
+            assert!(said.contains("/proc/spelaion-cannot-write-228"), "{said}");
         }
         other => panic!("an upload into /proc: {other:?}"),
     }

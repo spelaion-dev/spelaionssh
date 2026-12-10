@@ -1,6 +1,5 @@
 // The connection tree's logic that needs no window (src/tree.ts, SSH-35).
 import assert from "node:assert/strict";
-import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import {
   buildTree,
@@ -12,6 +11,7 @@ import {
   serverCount,
   visibleRows,
 } from "../src/tree.ts";
+import { stringWork } from "./stringWork.mjs";
 import { PROD_NAME, typeNameIn } from "./texts.mjs";
 
 const server = (id, { name = id.split("/").pop(), host = "h", user = null, tags = [], description = null, env = null } = {}) => ({
@@ -104,30 +104,40 @@ test("a term searches one field, and several terms narrow together", () => {
   assert.equal(serverCount(rows), 1);
 });
 
-test("a tree of 2,000 servers filters within one frame (PERF-7)", () => {
-  const connections = [];
-  for (let i = 0; i < 2000; i += 1) {
-    connections.push(
-      server(`team-${i % 40}/zone-${i % 7}/srv-${i}`, {
-        host: `10.${i % 250}.${i % 13}.${i % 200}`,
-        user: i % 3 === 0 ? "deploy" : "ana",
-        tags: i % 5 === 0 ? ["web", "eu"] : ["db"],
-        description: `server number ${i}`,
-        env: i % 10 === 0 ? prod : null,
-      }),
-    );
-  }
-  const tree = buildTree({ connections, folders: [] }, "en", english);
-  const times = [];
-  for (const filter of ["srv-1", "tag:web env:prod", "number 19", "host:10.20.", "zzz", "user:deploy tag:db"]) {
-    for (let run = 0; run < 5; run += 1) {
-      const start = performance.now();
-      visibleRows(tree, new Set(), parseFilter(filter));
-      times.push(performance.now() - start);
+test("a tree of 2,000 servers filters in work that grows with the servers, not faster (PERF-7)", () => {
+  // Counted, not timed: a runner's clock is not trustworthy (AGENTS.md). PERF-7's milliseconds are
+  // measured on a real machine by `node scripts/budgets.mjs tree`.
+  // The larger tree is the same 2,000 servers twice, in a folder of their own, so only the size
+  // changes between the two, not what the filter finds.
+  const bigTree = (copies) => {
+    const connections = [];
+    for (const copy of copies) {
+      for (let i = 0; i < 2000; i += 1) {
+        connections.push(
+          server(`${copy}/team-${i % 40}/zone-${i % 7}/srv-${i}`, {
+            host: `10.${i % 250}.${i % 13}.${i % 200}`,
+            user: i % 3 === 0 ? "deploy" : "ana",
+            tags: i % 5 === 0 ? ["web", "eu"] : ["db"],
+            description: `server number ${i}`,
+            env: i % 10 === 0 ? prod : null,
+          }),
+        );
+      }
     }
+    return buildTree({ connections, folders: [] }, "en", english);
+  };
+  const small = bigTree(["first"]);
+  const large = bigTree(["first", "second"]);
+  assert.equal(serverCount(visibleRows(small, new Set(), parseFilter("tag:web env:prod"))), 200);
+  for (const filter of ["srv-1", "tag:web env:prod", "number 19", "host:10.20.", "zzz", "user:deploy tag:db"]) {
+    const terms = parseFilter(filter);
+    const [few, many] = [small, large].map((tree) => {
+      const work = stringWork(() => visibleRows(tree, new Set(), terms));
+      assert.equal(work.toLowerCase, 0, `"${filter}": a server's text is lowered once, when the tree is built, not at each keystroke`);
+      return work.total;
+    });
+    // Twice the servers, at most twice the work (and a little): a filter that compared every
+    // server with every other would do four times as much.
+    assert.ok(many <= 2.1 * few, `"${filter}": ${few} string calls over 2,000 servers, ${many} over 4,000`);
   }
-  times.sort((a, b) => a - b);
-  const median = times[Math.floor(times.length / 2)];
-  assert.ok(median < 16, `median ${median.toFixed(2)} ms`);
-  assert.equal(serverCount(visibleRows(tree, new Set(), parseFilter("tag:web env:prod"))), 200);
 });

@@ -1,13 +1,27 @@
 // The tabs' logic that needs no window (src/tabs.ts, SSH-23).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasFiles, NO_TABS, opened, openedFiles, openedQuick, sessionOf, withFilesPanel, withSession } from "../src/connections.ts";
+import {
+  closed,
+  hasFiles,
+  NO_TABS,
+  opened,
+  openedFiles,
+  openedQuick,
+  sessionOf,
+  splitTab,
+  stripTabs,
+  withFilesPanel,
+  withSession,
+} from "../src/connections.ts";
+import { focusedOf, panesOf } from "../src/panes.ts";
 import {
   asksBeforeClosing,
   cycled,
   duplicated,
   endedCleanly,
   moved,
+  paneClosedOnEnd,
   REMOTE_TITLE_MAX,
   remoteLabel,
   renamed,
@@ -109,4 +123,67 @@ test("a server's files open in a tab with no terminal, and beside a terminal fro
   assert.equal(hasFiles(files), true);
   const quick = openedQuick(NO_TABS, { text: "me@h", protocol: "ssh", user: "me", host: "h", port: null }, 7, 1);
   assert.equal(hasFiles(quick.tabs[0]), false, "a quick connection is not a file the core opens files from");
+});
+
+// SSH-263: a clean exit closes its pane, and the tab with its last pane.
+const clean = { state: "disconnected", reason: { kind: "ended", exit_status: 0 } };
+const splitInThree = () => {
+  let tabs = opened(NO_TABS, server("a", "A"), 1);
+  tabs = withSession(tabs, 1, { kind: "open", session: 10 });
+  const pane = (id, session) => ({ ...tabs.tabs[0], id, session: { kind: "open", session } });
+  tabs = splitTab(tabs, 1, "row", pane(2, 20));
+  tabs = splitTab(tabs, 2, "row", pane(3, 30));
+  // Another tab after it, which a pane closing must not touch.
+  tabs = withSession(opened(tabs, server("b", "B"), 4), 4, { kind: "open", session: 40 });
+  return { ...tabs, active: 1 };
+};
+const endClean = (tabs, session, on = true) => {
+  const pane = paneClosedOnEnd(tabs, session, clean, on);
+  return pane === null ? tabs : closed(tabs, pane);
+};
+
+test("a clean end closes its pane only; the others keep their sessions, and the focus moves", () => {
+  const before = splitInThree();
+  assert.equal(focusedOf(before.groups, 1), 3, "the last pane opened has the focus");
+  const after = endClean(before, 30);
+  assert.deepEqual(panesOf(after.groups, 1), [1, 2], "the other two stay, in their layout");
+  assert.deepEqual(after.tabs.map(sessionOf), [10, 40, 20]);
+  assert.equal(focusedOf(after.groups, 1), 1, "a pane left takes the focus");
+  assert.deepEqual(stripTabs(after).map((tab) => tab.id), [1, 4], "the tab stays, with the other tab");
+  assert.equal(after.active, 1);
+  // The leader's own session ending: the next pane leads the tab.
+  const leader = endClean(before, 10);
+  assert.deepEqual(panesOf(leader.groups, 2), [2, 3]);
+  assert.deepEqual(stripTabs(leader).map((tab) => tab.id), [2, 4]);
+  assert.equal(leader.active, 2);
+});
+
+test("a clean end of the last pane closes the tab", () => {
+  let tabs = endClean(endClean(splitInThree(), 30), 20);
+  assert.deepEqual(stripTabs(tabs).map((tab) => tab.id), [1, 4]);
+  assert.equal(tabs.groups.size, 0, "one pane left: no longer split");
+  tabs = endClean(tabs, 10);
+  assert.deepEqual(stripTabs(tabs).map((tab) => tab.id), [4], "its last pane gone, the tab goes");
+  assert.equal(tabs.active, 4);
+});
+
+test("a failure, a lost connection, another status or a live session keeps the pane", () => {
+  const tabs = splitInThree();
+  for (const state of [
+    { state: "disconnected", reason: { kind: "ended", exit_status: 1 } },
+    { state: "disconnected", reason: { kind: "ended", exit_status: null } },
+    { state: "disconnected", reason: { kind: "lost", message: "m" } },
+    { state: "connected" },
+    { state: "connecting", hop: 1, hops: 1 },
+    { state: "failed", error: { kind: "other", message: "m" } },
+  ]) {
+    assert.equal(paneClosedOnEnd(tabs, 30, state, true), null, JSON.stringify(state));
+  }
+  assert.equal(paneClosedOnEnd(tabs, 99, clean, true), null, "a session of no pane here closes nothing");
+});
+
+test("with the option off a clean end closes nothing", () => {
+  const tabs = splitInThree();
+  assert.equal(paneClosedOnEnd(tabs, 30, clean, false), null);
+  assert.deepEqual(endClean(tabs, 30, false), tabs);
 });

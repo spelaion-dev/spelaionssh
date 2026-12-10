@@ -50,6 +50,7 @@ export function SettingsDialog({
   onSchemeDraft,
   onSchemesChanged,
   onSnippetsChanged,
+  onShowAgentsActivity,
 }: {
   settings: Settings;
   problem: string | null;
@@ -68,6 +69,8 @@ export function SettingsDialog({
   onSchemesChanged: () => void;
   /** The snippets were saved, deleted or imported (SSH-73): the window loads them again. */
   onSnippetsChanged: () => void;
+  /** MCP agents' "Show the activity": the side panel's MCP agents view, Settings closed. */
+  onShowAgentsActivity: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -652,7 +655,7 @@ export function SettingsDialog({
           {category === "knownHosts" ? (
             <KnownHostsPage query={knownHostsQuery} />
           ) : category === "agents" ? (
-            <AgentsPage />
+            <AgentsPage onShowActivity={onShowAgentsActivity} />
           ) : category === "tools" ? (
             <ToolsPage />
           ) : category === "snippets" ? (

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use spelaion_transport::{
-    AuthMethod, HopSpec, RouteSpec, change_passphrase, connect, generate_key, public_line,
-    save_as_openssh,
+    AuthMethod, HopSpec, KeyFormats, KeyKind, NewKey, OpensshKdf, PpkKdf, RouteSpec,
+    change_passphrase, connect, generate, public_line, save_as_openssh,
 };
 use spelaionssh_config::{ConnectionId, ConnectionKey};
 use spelaionssh_core::files::{FilesError, RemotePath};
@@ -17,6 +17,20 @@ use spelaionssh_core::{
     Config, Core, HostInfo, Interaction, KnownHosts, NonInteractive, Secret, SecretRequest,
 };
 use spelaionssh_testing as env;
+
+/// A new Ed25519 key at `path` and its `.pub`, as "Generate a key…" makes one by default.
+fn generate_key(path: &Path, passphrase: Option<&Secret>, comment: &str) -> Result<String, String> {
+    let request = NewKey {
+        kind: KeyKind::Ed25519,
+        comment: comment.to_owned(),
+        formats: KeyFormats::default(),
+        openssh_kdf: OpensshKdf::default(),
+        ppk_kdf: PpkKdf::default(),
+    };
+    generate(path, passphrase, &request)
+        .map(|made| made.description.public_line)
+        .map_err(|error| error.to_string())
+}
 
 fn write(root: &Path, relative: &str, text: &str) {
     let path = root.join(relative);

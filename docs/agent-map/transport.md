@@ -207,11 +207,34 @@ starts an `ssh-agent`; `openssh` or `pageant` on Windows) and puts its own keys 
 It also loads a key file with a passphrase through `add_key_file` (SSH-135) and checks the agent
 lists it by the fingerprint `key_file` gives.
 
-`src/keygen.rs` (SSH-136, AUTH-9): `generate_key` (Ed25519, with or without a passphrase, and
-its `.pub`), `change_passphrase`, `save_as_openssh` (a `.ppk` or any readable key) and
-`public_line`; `canonical_public_line` rewrites a public key as one line. Every file is new:
-written beside, read back, then put in place; nothing is deleted; a private key is `0600` on
-Unix. Keys come from `russh::keys::key::safe_rng()`.
+`src/keygen.rs` (SSH-136, SSH-265, AUTH-9): `generate` makes a `NewKey` — a `KeyKind`
+(Ed25519; ECDSA on `KeyCurve` P-256/P-384/P-521; RSA of `RSA_SIZES` only, 2048/3072/4096, so
+nothing under 2048 and no DSA), a comment (`default_comment` proposes `user@host`), the
+`KeyFormats` to write (OpenSSH at the path, PuTTY v3 at `<path>.ppk`, `<path>.pub`,
+`<path>.rfc4716.pub`) and their KDF settings (`OpensshKdf` bcrypt rounds, 16 by default;
+`PpkKdf` Argon2id memory/passes/parallelism, PuTTY's defaults, passes `None` timed to 100 ms as
+`puttygen` does). It checks first that none of the files exists, writes each new
+(`create_new`), reads each back (the key, its comment, its passphrase) and, if one fails,
+removes the files this call wrote. `load_key` reads OpenSSH, PuTTY, PEM or PKCS#8 into a
+`LoadedKey` (`KeyDescription`: `KeyType` "Ed25519"/"ECDSA P-384"/"RSA 3072", SHA-256 and
+`MD5:` fingerprints, randomart titled as `ssh-keygen` titles it, public line, comment).
+`change_passphrase` and `change_comment` keep the file's format and settings (a `.pub` beside
+it holding the same key gets the new comment); `save_as_openssh` and `save_as_ppk` convert into
+a new file, encrypted only if the source was; `save_public_key` writes a public line as
+OpenSSH or RFC 4716. A file changed in place is written beside (`.spelaion-new`), read back,
+then renamed over it; nothing is deleted; a private file is `0600` on Unix. Keys come from
+`russh::keys::key::safe_rng()`. A passphrase is a `Secret` everywhere: errors carry paths,
+never it (a test checks every error's `Display` and `Debug`).
+`src/ppk.rs` writes PuTTY's v3 format by its spec: Argon2id over the passphrase gives the
+AES-256-CBC key, IV and HMAC-SHA-256 key; the private blob is padded with random bytes; the MAC
+covers algorithm, encryption, comment, public and private blobs (an empty key without a
+passphrase). Reading `.ppk` stays ssh-key's. `src/rfc4716.rs` writes and parses RFC 4716 public
+keys (`Comment:` quoted and continued past 72 bytes, base64 at 70 columns).
+The tests make every type and size with and without a passphrase in every format and read each
+back; `ssh-keygen -y` checks every OpenSSH file when it is on the `PATH` (it says SKIPPED when
+not), and `puttygen` every `.ppk` (Linux's `putty-tools`, installed by CI; skipped on Windows,
+where `puttygen` is PuTTY's window). The dev profile builds rsa, crypto-bigint, crypto-primes,
+argon2, blake2, bcrypt-pbkdf and blowfish optimized, or RSA 4096 and Argon2 take minutes.
 
 Remote forwards (SSH-67): `Connection::forward_remote` sends `tcpip-forward` to the last hop
 and registers a receiver by port in the route's `Forwarded` table; `HopHandler` accepts a

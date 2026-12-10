@@ -1,29 +1,53 @@
-import { type KeyboardEvent, type ReactElement, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type CommandError, type ContainerSessionItem, commands, type PodItem, type WorkloadItem } from "../bindings";
+import { type CommandError, type ContainerSessionItem, commands, type WorkloadItem } from "../bindings";
+import { startPod } from "../clusters";
+import { movedSelection } from "../connections";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
-import { startWorkload } from "../clusters";
-import { hostOf, podKey, type PodsOf, type PodTab, podsFiltered, portOf, workloadKindKey } from "../pods";
+import {
+  expandable,
+  type Listing,
+  namespaceId,
+  newTree,
+  parentRow,
+  podActions,
+  podId,
+  type PodTree,
+  rowTarget,
+  runningOf,
+  type TreeNote,
+  type TreeRequest,
+  type TreeRow,
+  treeAnswered,
+  treeAsked,
+  treeRefreshed,
+  treeRequests,
+  treeRows,
+  treeToggled,
+  workloadOf,
+} from "../podTree";
+import { hostOf, podKey, type PodsOf, type PodTab, portOf, workloadKindKey } from "../pods";
+import { LIST_KEYS } from "../shortcuts";
 import type { OpenIn } from "./ContainersPanel";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { Menu, type MenuItem } from "./Menu";
 
-type Listing<T> =
-  | { readonly kind: "loading" }
-  | { readonly kind: "loaded"; readonly items: readonly T[] }
-  | { readonly kind: "failed"; readonly message: string };
+type PodRow = Extract<TreeRow, { kind: "pod" | "container" }>;
 
-/** A Kubernetes browser (SSH-100, SSH-101, CONT-7, CONT-8): a host's, beside its session's
- *  terminal, through the host's own `kubectl`, or the person's clusters, in the side panel,
- *  through the settings' `kubectl`. A context and a namespace to choose, their workloads and a
- *  workload's pods with their state as text, and a filter over both lists. A pod opens its
- *  shell or its logs, a host's pod its files (SSH-105), and through the person's own `kubectl`
- *  forwards a port here; "Open all" opens every running pod of a workload, each in a pane of
- *  one tab, in one input group, and asks first on a server whose environment type is guarded (ADR-009). It shows and opens:
- *  nothing edits, deletes or deploys (ADR-015). The arrows move in a list, Enter opens the
- *  shell (or, in the workloads, opens all), Escape closes the panel. */
+/** A Kubernetes browser (SSH-100, SSH-101, SSH-262, CONT-7, CONT-8, CONT-9): a host's, beside
+ *  its session's terminal, through the host's own `kubectl`, or the person's clusters, in the
+ *  side panel, through the settings' `kubectl`. One tree: contexts (clusters), their namespaces,
+ *  a namespace's pods with their phase and their workload, and a pod's containers when it has
+ *  several, each level asked the first time it is expanded; a filter over what it shows. A
+ *  double click (or Enter) opens a pod's shell; its menu (right click, the menu key or
+ *  Shift+F10) opens its shell, its logs, a host's pod's files (SSH-105), forwards a port through
+ *  the person's own `kubectl`, and opens every running pod of its workload, each in a pane of
+ *  one tab, in one input group, asking first on a server whose environment type is guarded
+ *  (ADR-009). It shows and opens: nothing edits, deletes or deploys (ADR-015). Escape closes the
+ *  panel. */
 export function PodsPanel({
   of,
   onOpenPod,
@@ -36,8 +60,8 @@ export function PodsPanel({
   of: PodsOf;
   /** Opens a pod's session; says why it did not open, or `null`. */
   onOpenPod: (pod: PodTab, where: OpenIn) => Promise<CommandError | null>;
-  /** Opens the files of a pod's default container, through the host's `kubectl` (SSH-105): a
-   *  host's panel only, since this computer's pods have no files view yet. */
+  /** Opens the files of a pod's container, through the host's `kubectl` (SSH-105): a host's
+   *  panel only, since this computer's pods have no files view yet. */
   onFiles?: (pod: PodTab, where: OpenIn) => void;
   /** Opens every running pod of `workload` in one tab of panes, in one input group; `agreed`:
    *  the person was asked. Says why it did not open, or `null`. */
@@ -48,136 +72,220 @@ export function PodsPanel({
   const id = useId();
   const key = podKey(hostOf(of));
   const guardedType = hostOf(of).guardedType;
-  // A cluster entry's view starts at its context, namespace and pods (SSH-199); the person may
-  // browse on from there.
+  // A cluster entry's view starts open at its context and namespace, its pod selected (SSH-199);
+  // the person may browse on from there.
   const start = of.kind === "cluster" ? of.opened : null;
   const startPending = useRef(start !== null);
+  const [tree, setTree] = useState<PodTree>(() => newTree(start === null ? null : { context: start.context, namespace: start.namespace }));
+  const [selected, setSelected] = useState<string | null>(start === null ? null : namespaceId(start.context, start.namespace));
   const [filter, setFilter] = useState("");
-  const podList = useRef<HTMLUListElement>(null);
-  const loadingKey = key === null ? "pods.loadingLocal" : "pods.loading";
-  const [forwarding, setForwarding] = useState<{ readonly pod: string; readonly toPort: string; readonly port: string } | null>(null);
-  const [contexts, setContexts] = useState<Listing<string>>({ kind: "loading" });
-  const [context, setContext] = useState<string | null>(start?.context ?? null);
-  const [namespaces, setNamespaces] = useState<Listing<string>>({ kind: "loading" });
-  const [namespace, setNamespace] = useState<string | null>(start?.namespace ?? null);
-  const [workloads, setWorkloads] = useState<Listing<WorkloadItem>>({ kind: "loading" });
-  const [workload, setWorkload] = useState(0);
-  const [pods, setPods] = useState<Listing<PodItem>>({ kind: "loading" });
-  const [pod, setPod] = useState(0);
+  const treeRef = useRef<HTMLUListElement>(null);
+  const [menu, setMenu] = useState<{ readonly row: PodRow; readonly x: number; readonly y: number } | null>(null);
+  const [forwarding, setForwarding] = useState<{
+    readonly context: string;
+    readonly namespace: string;
+    readonly pod: string;
+    readonly toPort: string;
+    readonly port: string;
+  } | null>(null);
+  const [asking, setAsking] = useState<{ readonly context: string; readonly namespace: string; readonly workload: WorkloadItem; readonly running: number } | null>(null);
   const [openIn, setOpenIn] = useState<OpenIn>("pane");
-  const [asking, setAsking] = useState(false);
   const [notice, setNotice] = useState<{ readonly trouble: boolean; readonly text: string } | null>(null);
-  const [asked, setAsked] = useState(0);
+  // Answers to listings asked before "Ask again" are dropped.
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
 
-  const failed = (error: CommandError) => ({ kind: "failed", message: errorText(t, "open", error) }) as const;
-
-  // Each listing is asked again when what it depends on changes; a late answer to an older
-  // question is dropped.
+  // Each level is asked the first time it is expanded, and again after "Ask again".
   useEffect(() => {
-    let live = true;
-    setContexts({ kind: "loading" });
-    void commands.hostKubeContexts(key).then((result) => {
-      if (!live) return;
-      if (result.status === "error") {
-        setContexts(failed(result.error));
-        return;
-      }
-      setContexts({ kind: "loaded", items: result.data });
-      // An entry's context is kept even when the kubeconfig does not list it: `kubectl` then
-      // says so, rather than another cluster being shown in its place.
-      setContext((current) =>
-        current !== null && (result.data.includes(current) || current === start?.context) ? current : (result.data[0] ?? null),
-      );
-    });
-    return () => {
-      live = false;
-    };
-  }, [key, asked]);
-  useEffect(() => {
-    if (context === null) return;
-    let live = true;
-    setNamespaces({ kind: "loading" });
-    void commands.hostKubeNamespaces(key, context).then((result) => {
-      if (!live) return;
-      if (result.status === "error") {
-        setNamespaces(failed(result.error));
-        return;
-      }
-      setNamespaces({ kind: "loaded", items: result.data });
-      setNamespace((current) =>
-        current !== null && (result.data.includes(current) || current === start?.namespace)
-          ? current
-          : result.data.includes("default")
-            ? "default"
-            : (result.data[0] ?? null),
-      );
-    });
-    return () => {
-      live = false;
-    };
-  }, [key, context, asked]);
-  useEffect(() => {
-    if (context === null || namespace === null) return;
-    let live = true;
-    setWorkloads({ kind: "loading" });
-    void commands.hostKubeWorkloads(key, context, namespace).then((result) => {
-      if (!live) return;
-      setWorkloads(result.status === "ok" ? { kind: "loaded", items: result.data } : failed(result.error));
-      const first = startPending.current && start !== null && result.status === "ok";
-      setWorkload(first ? startWorkload(result.data, start.pods) : 0);
-      if (first) startPending.current = false;
-    });
-    return () => {
-      live = false;
-    };
-  }, [key, context, namespace, asked]);
-
-  const shownWorkloads = workloads.kind === "loaded" ? workloads.items : [];
-  const current: WorkloadItem | undefined = shownWorkloads[Math.min(workload, shownWorkloads.length - 1)];
-  useEffect(() => {
-    if (context === null || namespace === null || !current) {
-      setPods({ kind: "loaded", items: [] });
-      return;
+    const requests = treeRequests(tree);
+    if (requests.length === 0) return;
+    const asked = generation.current;
+    setTree((current) => requests.reduce(treeAsked, current));
+    for (const request of requests) {
+      void ask(request).then(([listing, workloads]) => {
+        if (asked === generation.current) setTree((current) => treeAnswered(current, request, listing, workloads));
+      });
     }
-    let live = true;
-    setPods({ kind: "loading" });
-    void commands.hostKubePods(key, context, namespace, current.selector).then((result) => {
-      if (!live) return;
-      setPods(result.status === "ok" ? { kind: "loaded", items: result.data } : failed(result.error));
-      setPod(0);
-    });
-    return () => {
-      live = false;
-    };
-  }, [key, context, namespace, current?.kind, current?.name, asked]);
+  }, [tree]);
 
-  const shownPods = useMemo(() => (pods.kind === "loaded" ? podsFiltered(pods.items, filter) : []), [pods, filter]);
-  const currentPod: PodItem | undefined = shownPods[Math.min(pod, shownPods.length - 1)];
-  // "Open all" opens every running pod of the workload, whatever the filter shows.
-  const running = pods.kind === "loaded" ? pods.items.filter((candidate) => candidate.phase === "running").length : 0;
+  /** One listing of `kubectl`, and a namespace's workloads with its pods: without them, its pods
+   *  still show, only "Open all pods of" has nothing to open. */
+  const ask = async (request: TreeRequest): Promise<[Listing<string> | Listing<PodRow["pod"]>, readonly WorkloadItem[]]> => {
+    const listing = <T,>(result: { status: "ok"; data: T[] } | { status: "error"; error: CommandError }): Listing<T> =>
+      result.status === "ok" ? { kind: "loaded", items: result.data } : { kind: "failed", error: result.error };
+    switch (request.kind) {
+      case "contexts":
+        return [listing(await commands.hostKubeContexts(key)), []];
+      case "namespaces":
+        return [listing(await commands.hostKubeNamespaces(key, request.context)), []];
+      case "pods": {
+        const [pods, workloads] = await Promise.all([
+          commands.hostKubePods(key, request.context, request.namespace),
+          commands.hostKubeWorkloads(key, request.context, request.namespace),
+        ]);
+        return [listing(pods), workloads.status === "ok" ? workloads.data : []];
+      }
+      default: {
+        const unknown: never = request;
+        return unknown;
+      }
+    }
+  };
 
-  const openPod = async (session: ContainerSessionItem) => {
-    if (!currentPod || context === null || namespace === null) return;
+  // A cluster entry's pod is selected once its namespace is listed.
+  useEffect(() => {
+    if (!startPending.current || start === null) return;
+    const id = namespaceId(start.context, start.namespace);
+    const pods = tree.pods.get(id);
+    if (pods === undefined || pods.kind === "loading") return;
+    startPending.current = false;
+    if (pods.kind !== "loaded") return;
+    const pod = startPod(pods.items, tree.workloads.get(id) ?? [], start.pods);
+    if (pod) setSelected(podId(start.context, start.namespace, pod.name));
+  }, [tree]);
+
+  const rows = useMemo(() => treeRows(tree, filter), [tree, filter]);
+  const found = rows.findIndex((row) => row.id === selected);
+  const index = found >= 0 ? found : 0;
+  const current: TreeRow | undefined = rows[index];
+  const rowElementId = (at: number) => `${id}-row-${at}`;
+
+  const select = (at: number) => {
+    const row = rows[at];
+    if (row) setSelected(row.id);
+  };
+  const toggle = (row: TreeRow, open?: boolean) => setTree((now) => treeToggled(now, row.id, open));
+
+  const where = (): OpenIn => (of.kind === "host" ? openIn : "tab");
+  const open = async (row: PodRow, session: ContainerSessionItem) => {
     setNotice(null);
-    const error = await onOpenPod({ context, namespace, pod: currentPod.name, container: null, session }, of.kind === "host" ? openIn : "tab");
+    const error = await onOpenPod(rowTarget(row, session), where());
     if (error !== null) setNotice({ trouble: true, text: errorText(t, "open", error) });
   };
-  const openAll = async (agreed: boolean) => {
-    if (!current || context === null || namespace === null) return;
+  const openAll = async (context: string, namespace: string, workload: WorkloadItem, agreed: boolean) => {
     setNotice(null);
-    const error = await onOpenAll(context, namespace, current, agreed);
+    const error = await onOpenAll(context, namespace, workload, agreed);
     if (error !== null) setNotice({ trouble: true, text: errorText(t, "open", error) });
+  };
+  /** "Open all pods of", after the question on a guarded server. */
+  const askOrOpenAll = (row: PodRow) => {
+    const workload = workloadOf(tree, row.context, row.namespace, row.pod.owner);
+    if (workload === null) return;
+    const running = runningOf(tree, row.context, row.namespace, workload);
+    if (running === 0) return;
+    if (guardedType !== null) setAsking({ context: row.context, namespace: row.namespace, workload, running });
+    else void openAll(row.context, row.namespace, workload, false);
+  };
+
+  /** What a double click or Enter does: a pod's or a container's shell, or a level opened or
+   *  closed. */
+  const activate = (row: TreeRow) => {
+    switch (row.kind) {
+      case "context":
+      case "namespace":
+        toggle(row);
+        return;
+      case "pod":
+      case "container":
+        void open(row, "shell");
+        return;
+      case "note":
+        return;
+      default: {
+        const unknown: never = row;
+        return unknown;
+      }
+    }
+  };
+
+  const menuItems = (row: PodRow): MenuItem[] =>
+    podActions(row, { forward: key === null, files: of.kind === "host" && onFiles !== undefined }).map((action): MenuItem => {
+      switch (action) {
+        case "shell":
+          return { id: action, label: t("containers.shell"), onSelect: () => void open(row, "shell") };
+        case "logs":
+          return { id: action, label: t("pods.viewLogs"), onSelect: () => void open(row, "logs") };
+        case "forward":
+          return {
+            id: action,
+            label: t("pods.forward.action"),
+            onSelect: () => setForwarding({ context: row.context, namespace: row.namespace, pod: row.pod.name, toPort: "", port: "" }),
+          };
+        case "files":
+          return { id: action, label: t("containers.files"), onSelect: () => onFiles?.(rowTarget(row, "shell"), openIn) };
+        case "openAll": {
+          const workload = workloadOf(tree, row.context, row.namespace, row.pod.owner);
+          const running = workload === null ? 0 : runningOf(tree, row.context, row.namespace, workload);
+          return {
+            id: action,
+            label: t("pods.openAllOf", { name: row.pod.owner?.name ?? "" }),
+            disabled: running === 0,
+            separatorBefore: true,
+            onSelect: () => askOrOpenAll(row),
+          };
+        }
+        default: {
+          const unknown: never = action;
+          return unknown;
+        }
+      }
+    });
+
+  const menuAt = (row: TreeRow, x: number, y: number) => {
+    if (row.kind === "pod" || row.kind === "container") setMenu({ row, x, y });
+  };
+
+  const onTreeKey = (event: KeyboardEvent<HTMLUListElement>) => {
+    const moved = movedSelection(event.key, index, rows.length);
+    if (moved !== null) {
+      event.preventDefault();
+      select(moved);
+      return;
+    }
+    if (!current) return;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      const next = rows[index + 1];
+      if (expandable(current) && !("expanded" in current && current.expanded)) toggle(current, true);
+      else if (next && next.depth > current.depth) select(index + 1);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      if ("expanded" in current && current.expanded && tree.expanded.has(current.id)) toggle(current, false);
+      else {
+        const parent = parentRow(rows, index);
+        if (parent >= 0) select(parent);
+      }
+    } else if (event.key === LIST_KEYS.open) {
+      event.preventDefault();
+      activate(current);
+    } else if (event.key === LIST_KEYS.menu || (event.shiftKey && event.key === LIST_KEYS.menuWithShift)) {
+      event.preventDefault();
+      const box = document.getElementById(rowElementId(index))?.getBoundingClientRect();
+      menuAt(current, box ? box.left + box.width / 2 : 0, box ? box.bottom : 0);
+    }
+  };
+
+  const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape" && !event.defaultPrevented && asking === null && forwarding === null && menu === null) {
+      event.preventDefault();
+      onClose();
+    }
   };
 
   /** Forwards the form's local port to the pod's port, through the person's own `kubectl`. */
   const forward = async () => {
-    if (!forwarding || context === null || namespace === null) return;
+    if (!forwarding) return;
     const toPort = portOf(forwarding.toPort, 1);
     const port = portOf(forwarding.port === "" ? "0" : forwarding.port, 0);
     if (toPort === null || port === null) return;
     setForwarding(null);
     setNotice(null);
-    const result = await commands.forwardPodPort(context, namespace, forwarding.pod, toPort, port);
+    const result = await commands.forwardPodPort(forwarding.context, forwarding.namespace, forwarding.pod, toPort, port);
     setNotice(
       result.status === "ok"
         ? { trouble: false, text: t("pods.forward.started", { pod: forwarding.pod, port: String(toPort) }) }
@@ -185,91 +293,134 @@ export function PodsPanel({
     );
   };
 
-  /** "Open all", after the question on a guarded server. */
-  const askOrOpenAll = () => {
-    if (!current || running === 0) return;
-    if (guardedType !== null) setAsking(true);
-    else void openAll(false);
-  };
-
-  /** The arrows move in a list; Enter does its first action. */
-  const listKeys = (count: number, select: (change: (index: number) => number) => void, enter: () => void) => (event: KeyboardEvent<HTMLUListElement>) => {
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        select((index) => Math.min(index + 1, Math.max(count - 1, 0)));
-        return;
-      case "ArrowUp":
-        event.preventDefault();
-        select((index) => Math.max(index - 1, 0));
-        return;
-      case "Home":
-        event.preventDefault();
-        select(() => 0);
-        return;
-      case "End":
-        event.preventDefault();
-        select(() => Math.max(count - 1, 0));
-        return;
-      case "Enter":
-        event.preventDefault();
-        enter();
-        return;
-      default:
-        return;
-    }
-  };
-
-  const note = <T,>(listing: Listing<T>, loading: string, none: string, list: () => ReactElement) => {
-    switch (listing.kind) {
+  const noteText = (note: TreeNote): string => {
+    switch (note.kind) {
       case "loading":
-        return <p className="containers-note">{t(loading)}</p>;
+        switch (note.what) {
+          case "contexts":
+            return t(key === null ? "pods.loadingLocal" : "pods.loading");
+          case "namespaces":
+            return t("pods.loadingNamespaces");
+          case "pods":
+            return t("pods.loadingPods");
+          default: {
+            const unknown: never = note.what;
+            return unknown;
+          }
+        }
       case "failed":
-        return (
-          <p className="containers-note containers-trouble" role="alert">
-            <Icon name="error" />
-            <span>{listing.message}</span>
-          </p>
-        );
-      case "loaded":
-        return listing.items.length === 0 ? <p className="containers-note">{t(none)}</p> : list();
+        return errorText(t, "open", note.error);
+      case "none":
+        switch (note.what) {
+          case "contexts":
+            return t(key === null ? "pods.noContextsLocal" : "pods.noContexts");
+          case "namespaces":
+            return t("pods.noNamespaces");
+          case "pods":
+            return t("pods.noPods");
+          default: {
+            const unknown: never = note.what;
+            return unknown;
+          }
+        }
       default: {
-        const unknown: never = listing;
+        const unknown: never = note;
         return unknown;
       }
     }
   };
 
-  const select = (label: string, listing: Listing<string>, value: string | null, onChange: (value: string) => void) => (
-    <label className="containers-open-in pods-choice">
-      <span>{t(label)}</span>
-      <select
-        className="field-input"
-        aria-label={t(label)}
-        value={value ?? ""}
-        disabled={listing.kind !== "loaded" || listing.items.length === 0}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {(listing.kind === "loaded" ? listing.items : []).map((item) => (
-          <option key={item} value={item}>
-            {item}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+  /** A row's content after its chevron: its icon, its name and what goes with it. */
+  const rowContent = (row: TreeRow) => {
+    switch (row.kind) {
+      case "context":
+        return (
+          <>
+            <Icon name="pods" />
+            <span className="connection-text">
+              <span className="connection-name">{row.context}</span>
+            </span>
+          </>
+        );
+      case "namespace":
+        return (
+          <>
+            <Icon name={row.expanded ? "folderOpen" : "folder"} />
+            <span className="connection-text">
+              <span className="connection-name">{row.namespace}</span>
+            </span>
+          </>
+        );
+      case "pod":
+        return (
+          <>
+            <Icon name="containers" />
+            <span className="pods-text">
+              <span className="connection-name pods-name">{row.pod.name}</span>
+              {row.pod.owner !== null && (
+                <span className="pods-owner">{t("pods.owner", { kind: t(workloadKindKey(row.pod.owner)), name: row.pod.owner.name })}</span>
+              )}
+            </span>
+            <span className={row.pod.phase === "running" ? "badge tone-green" : "badge tone-neutral"}>{t(`pods.phase.${row.pod.phase}`)}</span>
+          </>
+        );
+      case "container":
+        return (
+          <>
+            <Icon name="session" />
+            <span className="connection-text">
+              <span className="connection-name pods-name">{row.container}</span>
+            </span>
+          </>
+        );
+      case "note":
+        return (
+          <>
+            {row.note.kind === "failed" && <Icon name="error" />}
+            <span className="connection-text">
+              <span className="connection-name">{noteText(row.note)}</span>
+            </span>
+          </>
+        );
+      default: {
+        const unknown: never = row;
+        return unknown;
+      }
+    }
+  };
 
-  const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape" && !asking) {
-      event.preventDefault();
-      onClose();
+  const rowTitle = (row: TreeRow): string | undefined => {
+    switch (row.kind) {
+      case "context":
+        return row.context;
+      case "namespace":
+        return row.namespace;
+      case "pod":
+        return row.pod.name;
+      case "container":
+        return row.container;
+      case "note":
+        return noteText(row.note);
+      default: {
+        const unknown: never = row;
+        return unknown;
+      }
     }
   };
 
   const hostName = of.kind === "host" ? of.tab.name : "";
   const header = (
     <>
-      <button type="button" className="icon-button" aria-label={t("pods.refresh")} title={t("pods.refresh")} onClick={() => setAsked((n) => n + 1)}>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={t("pods.refresh")}
+        title={t("pods.refresh")}
+        onClick={() => {
+          generation.current += 1;
+          setTree(treeRefreshed);
+        }}
+      >
         <Icon name="reached" />
       </button>
       {of.kind === "host" ? (
@@ -291,100 +442,88 @@ export function PodsPanel({
   );
   const forwardTo = forwarding ? portOf(forwarding.toPort, 1) : null;
   const forwardFrom = forwarding ? portOf(forwarding.port === "" ? "0" : forwarding.port, 0) : null;
-  const content = contexts.kind === "failed" ? (
-    note(contexts, loadingKey, key !== null ? "pods.noContexts" : "pods.noContextsLocal", () => <></>)
-  ) : (
+  const content = (
     <>
-      {select("pods.context", contexts, context, (value) => {
-        setContext(value);
-        setNamespace(null);
-      })}
-      {select("pods.namespace", namespaces, namespace, setNamespace)}
-      {namespaces.kind === "failed" && note(namespaces, loadingKey, "pods.noNamespaces", () => <></>)}
-      <h4 className="pods-subheading">{t("pods.workloads")}</h4>
-      {note(workloads, "pods.loadingWorkloads", "pods.noWorkloads", () => (
-          <ul
-            className="containers-list pods-list"
-            role="listbox"
-            tabIndex={0}
-            aria-label={t("pods.workloads")}
-            aria-activedescendant={current ? `${id}-w-${current.kind}-${current.name}` : undefined}
-            onKeyDown={listKeys(shownWorkloads.length, setWorkload, askOrOpenAll)}
-          >
-            {shownWorkloads.map((item, index) => (
-              <li
-                key={`${item.kind}-${item.name}`}
-                id={`${id}-w-${item.kind}-${item.name}`}
-                role="option"
-                aria-selected={item === current}
-                className="containers-row pods-row"
-                onClick={() => setWorkload(index)}
-              >
-                <span className="containers-name">{item.name}</span>
-                <span className={item.ready === item.desired && item.desired > 0 ? "badge tone-green" : "badge tone-neutral"}>
-                  {t("pods.ready", { ready: String(item.ready), desired: String(item.desired) })}
-                </span>
-                <span className="containers-image">{t(workloadKindKey(item))}</span>
-              </li>
-            ))}
-          </ul>
-      ))}
-      <div className="containers-actions">
-        <button type="button" className="button button-primary" disabled={!current || running === 0} onClick={askOrOpenAll}>
-          {t("pods.openAll", { count: String(running) })}
-        </button>
-      </div>
-      <h4 className="pods-subheading">{current ? t("pods.podsOf", { name: current.name }) : t("pods.pods")}</h4>
       <input
         className="field-input containers-filter"
         type="search"
         aria-label={t("pods.filter")}
         placeholder={t("pods.filter")}
         value={filter}
-        onChange={(event) => {
-          setFilter(event.target.value);
-          setPod(0);
-        }}
+        onChange={(event) => setFilter(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
             event.preventDefault();
-            podList.current?.focus();
+            if (current) setSelected(current.id);
+            treeRef.current?.focus();
           }
         }}
       />
-      {note(pods, "pods.loadingPods", "pods.noPods", () =>
-        shownPods.length === 0 ? (
-          <p className="containers-note">{t("pods.noMatch")}</p>
-        ) : (
-          <ul
-            ref={podList}
-            className="containers-list pods-list"
-            role="listbox"
-            tabIndex={0}
-            aria-label={t("pods.pods")}
-            aria-activedescendant={currentPod ? `${id}-p-${currentPod.name}` : undefined}
-            onKeyDown={listKeys(shownPods.length, setPod, () => void openPod("shell"))}
-          >
-            {shownPods.map((item, index) => (
-              <li
-                key={item.name}
-                id={`${id}-p-${item.name}`}
-                role="option"
-                aria-selected={item === currentPod}
-                className="containers-row pods-row"
-                onClick={() => setPod(index)}
-                onDoubleClick={() => {
-                  setPod(index);
-                  void openPod("shell");
-                }}
-              >
-                <span className="containers-name">{item.name}</span>
-                <span className={item.phase === "running" ? "badge tone-green" : "badge tone-neutral"}>{t(`pods.phase.${item.phase}`)}</span>
-                <span className="containers-image">{item.containers.join(", ")}</span>
-              </li>
-            ))}
-          </ul>
-        ),
+      {rows.length === 0 ? (
+        <p className="containers-note">{t("pods.noMatch")}</p>
+      ) : (
+        <ul
+          ref={treeRef}
+          className="pods-tree"
+          role="tree"
+          tabIndex={0}
+          aria-label={t("pods.tree")}
+          aria-activedescendant={current ? rowElementId(index) : undefined}
+          onKeyDown={onTreeKey}
+        >
+          {rows.map((row, at) => (
+            <li
+              key={row.id}
+              id={rowElementId(at)}
+              // The indent is the row's depth, a value only the page knows: a custom property.
+              ref={(element) => element?.style.setProperty("--depth", String(row.depth))}
+              role="treeitem"
+              aria-level={row.depth + 1}
+              aria-selected={at === index}
+              aria-expanded={expandable(row) && "expanded" in row ? row.expanded : undefined}
+              className={
+                row.kind === "note" && row.note.kind === "failed"
+                  ? "tree-row pods-row pods-trouble"
+                  : row.kind === "note"
+                    ? "tree-row pods-row pods-note"
+                    : row.kind === "pod" && row.pod.owner !== null
+                      ? "tree-row pods-row pods-owned"
+                      : "tree-row pods-row"
+              }
+              title={rowTitle(row)}
+              onClick={() => {
+                select(at);
+                if (row.kind === "context" || row.kind === "namespace") toggle(row);
+              }}
+              onDoubleClick={() => {
+                if (row.kind === "pod" || row.kind === "container") activate(row);
+              }}
+              onContextMenu={(event: MouseEvent) => {
+                event.preventDefault();
+                select(at);
+                menuAt(row, event.clientX, event.clientY);
+              }}
+            >
+              {expandable(row) && "expanded" in row ? (
+                <span
+                  className="pods-chevron"
+                  aria-hidden="true"
+                  onClick={(event) => {
+                    if (row.kind !== "pod") return;
+                    event.stopPropagation();
+                    select(at);
+                    toggle(row);
+                  }}
+                >
+                  <Icon name={row.expanded ? "chevronOpen" : "chevronClosed"} />
+                </span>
+              ) : (
+                <span className="tree-spacer" aria-hidden="true" />
+              )}
+              {rowContent(row)}
+            </li>
+          ))}
+        </ul>
       )}
       {notice !== null && (
         <p className={notice.trouble ? "containers-note containers-trouble" : "containers-note"} role={notice.trouble ? "alert" : "status"}>
@@ -392,34 +531,8 @@ export function PodsPanel({
           <span>{notice.text}</span>
         </p>
       )}
-      <div className="containers-actions">
-        <button type="button" className="button" disabled={!currentPod} onClick={() => void openPod("shell")}>
-          {t("containers.shell")}
-        </button>
-        <button type="button" className="button" disabled={!currentPod} onClick={() => void openPod("logs")}>
-          {t("containers.logs")}
-        </button>
-        {key === null && (
-          <button
-            type="button"
-            className="button"
-            disabled={!currentPod}
-            onClick={() => currentPod && setForwarding({ pod: currentPod.name, toPort: "", port: "" })}
-          >
-            {t("pods.forward.action")}
-          </button>
-        )}
-        {of.kind === "host" && onFiles && (
-          <button
-            type="button"
-            className="button"
-            disabled={!currentPod}
-            onClick={() => currentPod && context !== null && namespace !== null && onFiles({ context, namespace, pod: currentPod.name, container: null, session: "shell" }, openIn)}
-          >
-            {t("containers.files")}
-          </button>
-        )}
-        {of.kind === "host" && (
+      {of.kind === "host" && (
+        <div className="containers-actions">
           <label className="containers-open-in">
             <span>{t("containers.openIn")}</span>
             <select className="field-input" value={openIn} onChange={(event) => setOpenIn(event.target.value === "tab" ? "tab" : "pane")}>
@@ -427,32 +540,41 @@ export function PodsPanel({
               <option value="tab">{t("containers.inTab")}</option>
             </select>
           </label>
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
   const dialogs = (
     <>
-      {asking && current && (
-        <Dialog title={t("pods.ask.title", { count: String(running), name: current.name })} size="sm" onCancel={() => setAsking(false)}>
-          <p className="dialog-text">{t("pods.ask.body", { count: String(running) })}</p>
+      {menu && (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          label={t("pods.actions", { name: menu.row.kind === "container" ? `${menu.row.pod.name}/${menu.row.container}` : menu.row.pod.name })}
+          items={menuItems(menu.row)}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {asking && (
+        <Dialog title={t("pods.ask.title", { count: String(asking.running), name: asking.workload.name })} size="sm" onCancel={() => setAsking(null)}>
+          <p className="dialog-text">{t("pods.ask.body", { count: String(asking.running) })}</p>
           <p className="dialog-warning" role="alert">
             <Icon name="error" />
             <span>{t("pods.ask.guarded", { host: hostName, type: guardedType ? environmentName(t, guardedType) : "" })}</span>
           </p>
           <div className="dialog-actions">
-            <button type="button" className="button" data-autofocus onClick={() => setAsking(false)}>
+            <button type="button" className="button" data-autofocus onClick={() => setAsking(null)}>
               {t("dialog.cancel")}
             </button>
             <button
               type="button"
               className="button button-danger"
               onClick={() => {
-                setAsking(false);
-                void openAll(true);
+                setAsking(null);
+                void openAll(asking.context, asking.namespace, asking.workload, true);
               }}
             >
-              {t("pods.ask.confirm", { count: String(running) })}
+              {t("pods.ask.confirm", { count: String(asking.running) })}
             </button>
           </div>
         </Dialog>

@@ -101,7 +101,7 @@
       "description": "What tabs do, and the window's title (SSH-23).",
       "$ref": "#/$defs/TabSettings",
       "default": {
-        "close_on_clean_exit": false,
+        "close_on_clean_exit": true,
         "remote_title": false,
         "reopen_sessions": false,
         "window_title": "{name}"
@@ -479,9 +479,9 @@
       "type": "object",
       "properties": {
         "close_on_clean_exit": {
-          "description": "A session that ends on its own with a clean exit closes its tab; after a failure or a\nlost connection the tab always stays, with the reason.",
+          "description": "A session that ends on its own with a clean exit closes its pane, and the tab with its\nlast pane (SSH-263); after a failure, a lost connection or a non-zero exit status the\npane always stays, with the reason.",
           "type": "boolean",
-          "default": false
+          "default": true
         },
         "remote_title": {
           "description": "The title a server sets becomes the tab's label (shown as plain text, cut short); a\nname the person gave the tab always wins.",

@@ -8,8 +8,9 @@
 //! - **At most two run at once per server's connection** ([`RUNNING_PER_CONNECTION`]).
 //! - **Resuming** continues from what is already there: a download appends to the file it
 //!   left when that is a file of its own (one link), and otherwise writes a new file renamed over
-//!   it; an upload to its partial file on the server (`<name>.spelaion-part`), which is renamed over
-//!   the name only once whole. A cancelled upload removes its partial file.
+//!   it; an upload continues its file in its private staging folder on the server from the last
+//!   offset the server confirmed, and that file is renamed over the name only once whole. A
+//!   cancelled upload removes its staging.
 //! - **When a file exists**, the window asked once for the batch ([`WhenExists`]).
 //! - File contents go between the disk and the server here, never through a page.
 
@@ -25,7 +26,9 @@ use spelaionssh_config::ConnectionKey;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use crate::files::{EntryKind, Files, FilesError, RemotePath, TransferSession, Whose};
+use crate::files::{
+    EntryKind, Files, FilesError, RemotePath, SftpUpload, Source, TransferSession, Whose,
+};
 
 mod download;
 
@@ -39,8 +42,9 @@ const RETRY_FREE_SESSION: Duration = Duration::from_secs(2);
 
 /// Bytes read and written at a time.
 const CHUNK: usize = 256 * 1024;
-
-const PART: &[u8] = b".spelaion-part";
+/// How often an SFTP upload waits for every write in flight, so that one whose channel is
+/// lost continues from there.
+const CHECKPOINT: u64 = 64 * 1024 * 1024;
 
 /// A transfer, as the queue names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -131,6 +135,7 @@ impl From<FilesError> for TransferFailure {
             | FilesError::NoSuchFile { .. }
             | FilesError::PermissionDenied { .. }
             | FilesError::Failed { .. }
+            | FilesError::UploadNotProtected { .. }
             | FilesError::UnsafeName { .. }
             | FilesError::NotARegularFile { .. }
             | FilesError::TimedOut { .. }
@@ -201,6 +206,16 @@ struct Entry {
     state: TransferState,
     /// Set while running: asks the running task to stop (pause or cancel).
     stop: Option<Arc<Stop>>,
+    uploads: PendingUploads,
+}
+
+type PendingUploads = Arc<Mutex<HashMap<RemotePath, SftpUpload>>>;
+
+async fn remove_pending(files: &Files, uploads: PendingUploads) {
+    let pending = std::mem::take(&mut *uploads.lock().unwrap_or_else(|error| error.into_inner()));
+    for upload in pending.into_values() {
+        upload.cleanup(files).await;
+    }
 }
 
 /// What a transfer holds of its server (SSH-204): its files, and so their connection, while it
@@ -247,6 +262,35 @@ struct Queue {
     /// Queued transfers, oldest first.
     order: VecDeque<TransferId>,
     listeners: Vec<mpsc::UnboundedSender<TransferEvent>>,
+    /// The staging of failed uploads cleared from the list while nothing held their server's
+    /// files: removed once a transfer opens those files again.
+    left: Vec<LeftStage>,
+}
+
+struct LeftStage {
+    connection: ConnectionKey,
+    whose: Whose,
+    stage: SftpUpload,
+}
+
+impl Queue {
+    /// Removes, in the background, the staging left on `files`' server for them.
+    fn remove_left(&mut self, connection: &ConnectionKey, files: &Arc<Files>) {
+        let whose = files.whose();
+        let (theirs, others) = std::mem::take(&mut self.left)
+            .into_iter()
+            .partition::<Vec<_>, _>(|left| left.connection == *connection && left.whose == whose);
+        self.left = others;
+        if theirs.is_empty() {
+            return;
+        }
+        let files = files.clone();
+        tokio::spawn(async move {
+            for left in theirs {
+                left.stage.cleanup(&files).await;
+            }
+        });
+    }
 }
 
 /// The core's transfers, for every window. Cloning it shares them.
@@ -313,6 +357,7 @@ impl Transfers {
             let state = TransferState::Queued {
                 waiting: Waiting::InLine,
             };
+            queue.remove_left(&connection, &files);
             queue.entries.insert(
                 id,
                 Entry {
@@ -322,6 +367,7 @@ impl Transfers {
                     exists,
                     state: state.clone(),
                     stop: None,
+                    uploads: PendingUploads::default(),
                 },
             );
             queue.order.push_back(id);
@@ -375,7 +421,7 @@ impl Transfers {
         };
         if let Some(state) = next {
             let partial = if cancel {
-                entry.files().map(|files| (files, entry.job.clone()))
+                entry.files().map(|files| (files, entry.uploads.clone()))
             } else {
                 None
             };
@@ -383,9 +429,9 @@ impl Transfers {
             queue.order.retain(|queued| *queued != id);
             announce(&mut queue, id, state);
             drop(queue);
-            if let Some((files, Job::Upload { remote, .. })) = partial {
+            if let Some((files, uploads)) = partial {
                 tokio::spawn(async move {
-                    let _ = files.remove_file(&partial_of(&remote)).await;
+                    remove_pending(&files, uploads).await;
                 });
             }
         }
@@ -455,12 +501,14 @@ impl Transfers {
             };
             match entry.state {
                 TransferState::Failed { .. } => {
-                    entry.link = Link::Held(files);
+                    entry.link = Link::Held(files.clone());
                     entry.exists = WhenExists::Resume;
                     let state = TransferState::Queued {
                         waiting: Waiting::InLine,
                     };
                     entry.settle(state.clone());
+                    let connection = entry.connection.clone();
+                    queue.remove_left(&connection, &files);
                     queue.order.push_back(id);
                     announce(&mut queue, id, state);
                 }
@@ -511,6 +559,7 @@ impl Transfers {
                 exists: entry.exists,
                 stop,
                 progress: Arc::new(Progress::default()),
+                uploads: entry.uploads.clone(),
             };
             queue.order.retain(|queued| *queued != id);
             announce(&mut queue, id, state);
@@ -562,8 +611,11 @@ impl Transfers {
             announce(&mut queue, id, state.clone());
             (state, waiting)
         };
-        if let (TransferState::Cancelled, Job::Upload { remote, .. }) = (&next.0, &work.job) {
-            let _ = work.files.remove_file(&partial_of(remote)).await;
+        if matches!(
+            next.0,
+            TransferState::Cancelled | TransferState::Done { .. }
+        ) {
+            remove_pending(&work.files, work.uploads.clone()).await;
         }
         if next.1 {
             // A free session is looked for again shortly; the others may start meanwhile.
@@ -622,11 +674,49 @@ impl Transfers {
     }
 
     /// Forgets the finished transfers. Returns how many.
+    ///
+    /// A failed upload's staging on the server goes with it: removed now through a transfer
+    /// that holds the same files, or once one opens them again (a failed transfer holds no
+    /// connection).
     pub fn clear_finished(&self) -> usize {
         let mut queue = self.lock();
-        let before = queue.entries.len();
-        queue.entries.retain(|_, entry| !entry.state.is_finished());
-        before - queue.entries.len()
+        let finished: Vec<TransferId> = queue
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.state.is_finished())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &finished {
+            let Some(entry) = queue.entries.remove(id) else {
+                continue;
+            };
+            let stages = std::mem::take(
+                &mut *entry
+                    .uploads
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()),
+            );
+            let whose = match &entry.link {
+                Link::Held(files) => files.whose(),
+                Link::Released(whose) => whose.clone(),
+            };
+            queue
+                .left
+                .extend(stages.into_values().map(|stage| LeftStage {
+                    connection: entry.connection.clone(),
+                    whose: whose.clone(),
+                    stage,
+                }));
+        }
+        let holders: Vec<(ConnectionKey, Arc<Files>)> = queue
+            .entries
+            .values()
+            .filter_map(|entry| Some((entry.connection.clone(), entry.files()?)))
+            .collect();
+        for (connection, files) in holders {
+            queue.remove_left(&connection, &files);
+        }
+        finished.len()
     }
 }
 
@@ -639,12 +729,6 @@ fn announce(queue: &mut Queue, id: TransferId, state: TransferState) {
             })
             .is_ok()
     });
-}
-
-fn partial_of(remote: &RemotePath) -> RemotePath {
-    let mut bytes = remote.as_bytes().to_vec();
-    bytes.extend_from_slice(PART);
-    RemotePath::new(bytes)
 }
 
 #[derive(Default)]
@@ -682,6 +766,7 @@ struct Work {
     exists: WhenExists,
     stop: Arc<Stop>,
     progress: Arc<Progress>,
+    uploads: PendingUploads,
 }
 
 impl Work {
@@ -920,17 +1005,10 @@ impl Work {
                 return Ok(Finished::Stopped);
             }
             let target = remote_of(&path);
-            let partial = partial_of(&target);
-            let exists = self.files.lstat(&target).await.is_ok();
-            let had_partial = self.files.lstat(&partial).await.ok().and_then(|m| m.size);
-            let start = match (exists, self.exists) {
-                (true, WhenExists::Skip) => {
-                    self.progress.done.fetch_add(size, Ordering::SeqCst);
-                    continue;
-                }
-                (_, WhenExists::Resume) => had_partial.unwrap_or(0).min(size),
-                (true, WhenExists::Replace) | (false, _) => 0,
-            };
+            if self.exists == WhenExists::Skip && self.files.lstat(&target).await.is_ok() {
+                self.progress.done.fetch_add(size, Ordering::SeqCst);
+                continue;
+            }
             let Some(session) = session else {
                 let (_, stopped) = self
                     .files
@@ -950,38 +1028,50 @@ impl Work {
                 self.progress.files.fetch_add(1, Ordering::SeqCst);
                 continue;
             };
-            self.progress.done.fetch_add(start, Ordering::SeqCst);
             let mut input = tokio::fs::File::open(&path)
                 .await
                 .map_err(|error| local_error(&path, &error))?;
-            let flags = if start > 0 {
-                OpenFlags::WRITE
+            let source = Source::of(&input, &path).await?;
+            let previous = self
+                .uploads
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .get(&target)
+                .cloned();
+            let resumed = if let Some(stage) = previous.as_ref() {
+                stage.resume(&self.files, session, source).await?
             } else {
-                OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE
+                None
             };
-            let mut output = match session
-                .sftp
-                .open_with_flags(partial.as_bytes(), flags)
-                .await
-            {
-                Ok(output) => output,
-                Err(error) => return Err(session.sftp_failed(&partial, error).await),
-            };
-            if start > 0 {
-                input
-                    .seek(SeekFrom::Start(start))
-                    .await
-                    .map_err(|error| local_error(&path, &error))?;
-                if let Err(error) = output.seek(SeekFrom::Start(start)).await {
-                    return Err(session.io_failed(&partial, &error).await);
+            let (stage, mut output, start) = match (previous, resumed) {
+                (Some(stage), Some((output, start))) => (stage, output, start),
+                (previous, None) => {
+                    if let Some(stage) = previous {
+                        stage.cleanup(&self.files).await;
+                    }
+                    let (stage, output) =
+                        SftpUpload::create(&self.files, session, &target, source).await?;
+                    self.uploads
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .insert(target.clone(), stage.clone());
+                    (stage, output, 0)
                 }
-            }
+                (None, Some(_)) => unreachable!("only a previous stage can resume"),
+            };
+            input
+                .seek(std::io::SeekFrom::Start(start))
+                .await
+                .map_err(|error| local_error(&path, &error))?;
+            self.progress.done.fetch_add(start, Ordering::SeqCst);
             let mut buffer = vec![0u8; CHUNK];
+            let mut written = start;
             loop {
                 if self.stopped() {
                     if let Err(error) = output.shutdown().await {
-                        return Err(session.io_failed(&partial, &error).await);
+                        return Err(session.write_failed(&mut output, &target, &error).await);
                     }
+                    stage.confirm(written);
                     return Ok(Finished::Stopped);
                 }
                 let read = input
@@ -992,14 +1082,31 @@ impl Work {
                     break;
                 }
                 if let Err(error) = output.write_all(&buffer[..read]).await {
-                    return Err(session.io_failed(&partial, &error).await);
+                    return Err(session.write_failed(&mut output, &target, &error).await);
                 }
+                let before = written;
+                written += read as u64;
                 self.progress.done.fetch_add(read as u64, Ordering::SeqCst);
+                // Now and then every write in flight is waited for, so that an upload whose
+                // channel is lost continues from there instead of from the start.
+                if before / CHECKPOINT != written / CHECKPOINT {
+                    if let Err(error) = output.flush().await {
+                        return Err(session.write_failed(&mut output, &target, &error).await);
+                    }
+                    stage.confirm(written);
+                }
             }
             if let Err(error) = output.shutdown().await {
-                return Err(session.io_failed(&partial, &error).await);
+                return Err(session.write_failed(&mut output, &target, &error).await);
             }
-            self.files.rename(&partial, &target, true).await?;
+            stage.confirm(written);
+            stage
+                .publish(&self.files, self.exists != WhenExists::Skip, written)
+                .await?;
+            self.uploads
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&target);
             self.progress.files.fetch_add(1, Ordering::SeqCst);
         }
         Ok(Finished::Whole)

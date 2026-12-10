@@ -32,12 +32,18 @@ amber one while it connects.
 - **Closing** a tab or a window whose session is live asks first (**Close the session?**).
   **Settings → Tabs and windows → Ask before closing** chooses whether that is whenever a live
   session would close, or only when two or more would.
-- **Settings → Tabs and windows → Close a tab when its session ends cleanly** closes it by
-  itself then. After a failure or a lost connection the tab always stays, with the reason.
+- **Settings → Tabs and windows → Close a session's pane when it ends cleanly**, on by
+  default: when you type `exit` and the session ends with status 0, its pane closes by itself
+  and the other panes of the tab keep their sessions; the tab closes with its last pane. After a
+  failure, a lost connection or a non-zero exit status the pane always stays, with the reason.
 
 **Duplicate** opens another session of the same server. A second session of a server opens on
 the connection the first one has, asking nothing again; if the server will not open one more
 session on it, **Open another connection?** asks before logging in again on a new one.
+
+The line under each pane names its connection on the left (a container's or pod's name, or a
+local shell's program), so you can tell which server each pane of a split tab is. A long name
+is cut short, and shows whole when you point at it. The session's state is on the right of that line.
 
 A session's state is written as text: connecting (with the hop it is on), **Connected**, ended,
 **Connection lost:** with the reason, or failed with the reason. Beside **Connected** is the
@@ -46,7 +52,8 @@ key exchange padlock ([Routes and authentication](routes.md#the-key-exchange-pad
 nothing you typed or ran is ever sent again. Keepalives (**Settings → Connections**, or per
 server in its editor) notice a dead connection.
 
-A server with an environment type shows its name above the terminal and in the tab, always.
+A server with an environment type shows its name in the tab and in the line under the terminal,
+before the server's name, always.
 **Settings → Terminal** can also draw a border of its color around the pane, or tint the
 terminal's background.
 
@@ -108,6 +115,7 @@ as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
 | New window | Ctrl+Shift+N |
 | Move to a new window | Ctrl+Shift+M |
 | Open the settings | Ctrl+, |
+| Show or hide the MCP agents' activity | Ctrl+Shift+Y |
 | Close the tab | Ctrl+W |
 | Next tab, Previous tab | Ctrl+PageDown, Ctrl+PageUp |
 | Split to the right, Split down | Shift+Alt+=, Shift+Alt+- (the panes' own) |
@@ -176,7 +184,7 @@ much is kept, 2,000 lines by default.
 
 **Settings → Terminal → Color scheme** is your default, for every server whose files name none:
 **Follow the app's theme**, or a scheme of yours. A server's own is chosen in its editor's
-**Terminal** section, and a folder's is written in its `_folder.toml` (`[terminal] scheme`). A
+**Terminal** tab, and a folder's is written in its `_folder.toml` (`[terminal] scheme`). A
 scheme a team folder names that you do
 not have falls back to your default, and the tab says so.
 
@@ -193,7 +201,7 @@ to the sessions already open.
 
 A session can write what its server sends to a file. It is off unless something turns it on:
 **Settings → Connections → Log every session** for all, or a server's **Session log** in its
-**Session** section (or a folder's, in its file). The folder, the file's name (`{name}`,
+**Session** tab (or a folder's, in its file). The folder, the file's name (`{name}`,
 `{host}`, `{date}`, `{time}`) and its contents (**The text as shown**, or **The bytes the
 server sent**) are only in your settings, so a team folder can turn a server's log on but never
 choose where it goes. Each connection writes a new file. What you type is never written: a
@@ -202,7 +210,7 @@ written stops the log, not the session, and the tab says so.
 
 ## Agent and X11 forwarding
 
-Both are off by default and turned on per server, in its **Session** section. While a session
+Both are off by default and turned on per server, in its **Session** tab. While a session
 forwards your SSH agent, it says that the server, and anyone with root on it, can use your keys
 to log in elsewhere as you. While it forwards X11, it says that they can show windows on your
 display, watch it and type into it.

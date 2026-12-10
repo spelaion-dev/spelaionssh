@@ -311,6 +311,25 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         refused[0].entry.connection,
         Some(ConnectionRef::personal("prod-db"))
     );
+    // Searched by the server's id, and paged after the latest entry (SSH-261).
+    let found = fx
+        .core
+        .agent_audit(AuditQuery {
+            search: Some("PROD".into()),
+            ..AuditQuery::latest(10)
+        })
+        .await
+        .unwrap();
+    assert_eq!(found, refused);
+    let older = fx
+        .core
+        .agent_audit(AuditQuery {
+            older_than: Some(all[0].sequence),
+            ..AuditQuery::latest(10)
+        })
+        .await
+        .unwrap();
+    assert_eq!(older, lab);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 // the core saves them, and the tabs a saved window comes back as, each waiting to connect.
 // Whether they connect by themselves is the core's to say (`RestoredWindowItem.connect`).
 import type { SavedLayoutItem_Deserialize, SavedLayoutItem_Serialize, SavedWindowItem_Deserialize, SavedWindowItem_Serialize } from "./bindings";
+import type { FilesSizes } from "./filesPanel.ts";
 import { type Connection, isLocalShellTab, NO_TABS, opened, sameKey, type Tab, type Tabs } from "./connections.ts";
 import { followers, type Layout, paneIds } from "./panes.ts";
 
@@ -44,12 +45,12 @@ function savedPanes(layout: RestoredLayout): Array<Extract<RestoredLayout, { kin
 }
 
 /** A window's tabs as the core saves them: each strip tab's panes by connection, the focused
- *  pane, whether it fills the tab, and the tab in front. A quick connection is not saved (no
+ *  pane, whether it fills the tab, the tab in front, and the sizes of its files panel (SSH-266). A quick connection is not saved (no
  *  file holds it, CONN-5), nor a container's or a pod's session opened from a panel (its
  *  connection would come back as the host's), nor a local shell tab's own shell (SSH-108: it
  *  opens again from the command, never by itself): its pane is left out, and a tab of only such
  *  panes too. */
-export function savedOf(tabs: Tabs): SavedWindowItem_Deserialize {
+export function savedOf(tabs: Tabs, files: FilesSizes): SavedWindowItem_Deserialize {
   const others = followers(tabs.groups);
   const byId = new Map(tabs.tabs.map((tab) => [tab.id, tab]));
   const keep = (id: number): Tab | null => {
@@ -68,7 +69,7 @@ export function savedOf(tabs: Tabs): SavedWindowItem_Deserialize {
     if (tabs.active === leader.id) active = saved.length;
     saved.push({ layout, focused, zoomed: group?.zoomed ?? false });
   }
-  return { tabs: saved, active };
+  return { tabs: saved, active, filesWidth: files.width, filesLocalShare: files.localShare };
 }
 
 /** The tabs a saved window comes back as, each pane waiting to connect, with ids from

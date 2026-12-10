@@ -43,7 +43,7 @@ paste by default on Linux), and **Copy what you select**.
 
 ## Tabs and windows
 
-**Close a tab when its session ends cleanly**, **Connect the tabs restored at start**, **Use the
+**Close a session's pane when it ends cleanly** (on by default), **Connect the tabs restored at start**, **Use the
 title a server sets as the tab's name**, **Window title** (with `{name}`, `{user}` and `{host}`),
 and **Ask before closing** (**Whenever a live session would close**, or **Only when two or more
 live sessions would close**). See [Terminal and workspace](workspace.md).
@@ -104,7 +104,7 @@ the update and checks it against SpelaionSSH's signing key before anything is cl
 installed; an update that does not match is refused, and nothing is installed. A build from
 source does not update itself.
 
-## Agents
+## MCP agents
 
-What agents may do on each server, how to add the MCP server to a client, and the audit
-([Agents](agents.md)).
+What agents may do on each server, how to add the MCP server to a client, and the way to their
+activity in the side panel ([Agents (MCP)](agents.md)).

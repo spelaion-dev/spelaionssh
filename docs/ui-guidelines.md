@@ -186,10 +186,11 @@ the tab strip over the sessions.
   line divides it from the workspace: the change of surface (`--sidebar` against `--bg`) does.
 - **Title bar.** The window draws its own (SSH-235), across the top, `--titlebar-h` tall on
   `--titlebar-bg`, with a hairline under it; there is no menu bar on any system. It carries
-  exactly three things: **Servers** at the left, a button that opens the page's menu of the
+  exactly two things: **Servers** at the left, a button that opens the page's menu of the
   pinned servers, the recent ones and the whole tree, each group apart (a folder is a submenu);
-  the search in the middle (`--titlebar-search-w`), a field-like button that opens the command
-  palette and shows its shortcut; and New connection with its arrow, as the side panel has it.
+  and the search in the middle (`--titlebar-search-w`), a field-like button that opens the
+  command palette and shows its shortcut. New connection is not there: it is the side panel's
+  (SSH-271).
   On Windows and Linux the window has no system decorations and the bar ends in minimise,
   maximise or restore, and close: on Windows wide and flat (`--window-control-w`), the bar's
   height, close in `--window-close-bg` under the pointer; on Linux round, as GNOME's. On macOS
@@ -264,6 +265,14 @@ the tab strip over the sessions.
   (SpelaionDB's ADR-106): their two parts touch, divided by a hairline (`.split-button`; on a
   primary one the line is `--split-primary-line`). The side panel's New connection is one (SSH-196):
   filled, `--control-sm` tall, its arrow's menu holding Import from OpenSSH…, Import from PuTTY…, Import from WinSSHTerm… and Quick connect.
+- **Splitters.** The app has one, `Splitter` (`components/Splitter.tsx`, `.splitter`): the 6px
+  gap (`--space-sm`) between two panes, between a terminal and its files panel, and between the
+  server's files and this computer's (SSH-266). Transparent, the accent under the pointer or the
+  keyboard's focus, dragged to resize, a `separator` with its orientation and name. Where it
+  takes the focus (the files panel's two) it says where it stands (`aria-valuenow`), the arrows
+  along its axis move it a step and a double click puts back the default; neither side gets
+  under its minimum (`--terminal-min-w`, `--files-list-min-w`). A list of files too narrow for
+  its columns hides them from the right, Name the last one left (`--files-name-min-w`).
 - **Segmented controls.** A choice among a few short, exclusive options is the app's one
   segmented control, `Segmented` (`.segment-control`), as SpelaionDB's: a radio group on a
   `--bg` track whose arrows, Home and End move the choice, the chosen option on `--panel` with
@@ -294,7 +303,9 @@ the tab strip over the sessions.
   the core names `prod` (`badgeClass`), never for a name a file writes.
 - **A session's environment type** (SSH-131, CONN-3): its name (a built-in type's in the
   interface's language, a file's own as written: ADR-027), as a badge of its tone, in its
-  tab and in its pane's header above the terminal, always as text: never told by color alone.
+  tab and in its pane's status line under the terminal, before the connection's name (SSH-268;
+  a pane with no status line, such as one still opening or a server's files alone, writes it
+  in its header), always as text: never told by color alone.
   With the settings (Terminal), a border of the tone around the pane (`--edge`, drawn over its
   edge; on by default) and a tint of it on the terminal's background (`TINT_SHARE` of the
   tone mixed into `--terminal-bg`, off by default). The tint keeps the text's contrast at 7:1
@@ -315,7 +326,18 @@ the tab strip over the sessions.
   dialog's width, under a `--line` on `--panel`, kept in sight while the body scrolls, with a
   secondary path at the left as a text button (`.dialog-actions-start`, `--accent` on `--panel`)
   and Cancel then the action at the right. The connection editor and Settings keep their size
-  (ADR-102 point 3); Settings keeps its own panel header. A security prompt (a host key, a team
+  (ADR-102 point 3); Settings keeps its own panel header.
+- **The connection editor's tabs** (SSH-269): its sections (General, Authentication, Route,
+  Terminal, Session, Files, Forwards, Tools, in that order) are a horizontal tab strip under the
+  dialog's header, and it opens on General. Only the chosen tab's fields show; a section the
+  protocol has no fields in has no tab (Telnet has no Authentication, Files or Forwards; a local
+  shell only General, Terminal and Tools). The tabs are chips, as the workspace's (see "Tabs"),
+  on one line, with no dots, counts or badges; a section where the server says nothing of its
+  own says "Inherited or default values" in `--muted` at the top of its panel. The dialog keeps
+  its height (`--editor-dialog-h`) whatever the tab: the strip stays under the header, the panel
+  scrolls, and the footer stays at the bottom (`Dialog`'s `tabbed`). A save that finds a field
+  to change shows that field's tab and puts the focus on it. The strip is a `tablist` with one
+  tab stop, its tabs and panel linked by `aria-controls` and `aria-labelledby`. A security prompt (a host key, a team
   folder's review, a password) keeps every word, choice and default: only its frame is this one.
 - **Settings** is a floating dialog, as in SpelaionDB (SSH-154): 760px wide over the backdrop, a
   header with its title and a close button, the categories in a list on the left and the chosen
@@ -352,22 +374,24 @@ in. A new action is added to this table in the same change.
 
 | Place | What goes there | Today |
 |---|---|---|
-| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Forwards (with the count of forwards working), This machine's containers (only where Docker or Podman is on the PATH, SSH-183), Kubernetes (only where the settings' `kubectl` is found, SSH-101), Settings |
+| Activity bar | the side panel's views; Settings at the bottom, which opens its dialog | Connections, Transfers (with the count of jobs still working), Forwards (with the count of forwards working), This machine's containers (only where Docker or Podman is on the PATH, SSH-183), Kubernetes (only where the settings' `kubectl` is found, SSH-101), MCP agents (what agents did, SSH-261: right above Settings), Settings |
 | This machine's containers (SSH-183) | each container of this machine's engine | Shell, Logs (each in a tab of its own), Start, Stop, Restart (each asked once); Ask again and Hide side panel in its header |
-| A host's Kubernetes (SSH-100), beside a pane | a context and a namespace of the host's `kubectl`; each workload; each pod of the chosen workload | Open all (each running pod in a pane of one tab, one input group; asked first on a guarded server); Shell, Logs (in a pane beside or a tab); Ask again and Close in its header. Opened from the tab's menu ("Kubernetes") or the palette |
-| Kubernetes, the person's clusters (SSH-101), a view of the side panel | a context and a namespace of the settings' `kubectl`; each workload; each pod of the chosen workload, which a filter narrows | Open all (each running pod in a pane of one tab, one input group); Shell, Logs (each in a tab of its own); Forward a port… (listed in Forwards, stopped there); Ask again and Hide side panel in its header. The arrows move in a list, Enter opens (a pod's shell, a workload's pods), the arrow down goes from the filter to the pods, Escape hides the view. It shows and opens: nothing edits, deletes or deploys |
-| A pane's header | its environment type, and its input group's marker on every member (ADR-009) | the group's size, and how many are not connected; nothing to press |
+| A host's Kubernetes (SSH-100), beside a pane | one tree (SSH-262) of the host's `kubectl`: contexts, namespaces, pods (with their phase and workload), a pod's containers when it has several, each level asked when first expanded; a filter over it | a double click or Enter opens a pod's shell (or a container's); a pod's or a container's menu (right click, the menu key, Shift+F10): Shell, View logs, Files (in a pane beside or a tab, as Open in at the bottom says), and on a pod of a workload Open all pods of it (each running pod in a pane of one tab, one input group; asked first on a guarded server); Ask again and Close in its header. Opened from the tab's menu ("Kubernetes") or the palette |
+| Kubernetes, the person's clusters (SSH-101), a view of the side panel | the same tree of the settings' `kubectl` | the same, each in a tab of its own, and Forward a port… in the menu (listed in Forwards, stopped there); Ask again and Hide side panel in its header. ↑ ↓ Home End move in the tree, → and ← open and close a level (or go to its first row and to its parent), the arrow down goes from the filter to the tree, Escape hides the view. It shows and opens: nothing edits, deletes or deploys |
+| A pane's header | its input group's marker on every member (ADR-009); the environment type only for a pane with no status line. A pane with neither has no header, and its terminal starts at its top | the group's size, and how many are not connected; nothing to press |
+| A pane's status line (SSH-264, SSH-268) | on the left its environment type's badge, then its connection's name; on the right the session's state and the key exchange padlock. When short, the name is cut first (an ellipsis, whole on hover), then the badge down to its first letters (`--status-badge-min`, whole on hover); the state keeps its room | nothing to press |
 | The forwards view (SSH-68) | each forward | Stop; Clear stopped and failed in its header |
+| The MCP agents view (SSH-261), a view of the side panel | what agents did: the audit's calls, newest first, and one status line | a call opens in place (its request, client and message); search, Tool, Outcome and server or cluster; Load more (200 at a time); Refresh, MCP agents settings and Hide side panel in its header. Nothing that changes what agents may do, and no export or clearing |
 | The transfers panel (SSH-55) | each job of the queue | Pause, Resume, Try again (a failed one), Cancel; Clear finished in its header |
 | A server's files (SSH-53), an entry or the folder | what acts on that entry, or on the folder | Open, Download, Rename…, Permissions…, New folder…, Refresh, Delete… |
 | The side panel, over the tree | quick connect (SSH-38) | the field, once chosen: Enter opens a tab, Escape clears it and then puts it away |
 | A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
 | Side panel header | the view itself | Network profiles…, Open team folder…, New connection… (the primary action, a split button: its arrow's menu holds Import from OpenSSH…, Import from PuTTY… and Import from WinSSHTerm…, SSH-167 and SSH-70: a preview and the report before anything is written, and Quick connect), Hide side panel; under it the tree's filter, with its shortcut |
-| A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
+| A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route tab |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Pin or Unpin (SSH-137), Edit…, Duplicate, Move to…, Delete… |
 | The side panel, above the tree (SSH-137) | the pinned and recent servers | Enter or a double click opens one (a team folder's server with changes to review shows the review first); its menu is the connection's |
-| The title bar (SSH-235) | the window | Servers (the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does), the search (the command palette), New connection and its arrow (Import from OpenSSH…, Import from PuTTY…, Import from WinSSHTerm…, Quick connect); on Windows and Linux minimise, maximise or restore, and close |
+| The title bar (SSH-235) | the window | Servers (the pinned servers, the recent ones and the whole tree; picking one opens it as the side panel does), the search (the command palette); on Windows and Linux minimise, maximise or restore, and close |
 | A folder's menu in the tree | the folder | Expand or Collapse; Run a command on its servers… (SSH-139) |
 | The servers chosen in the tree (SSH-230) | several servers at once: Ctrl+click (⌘ on macOS) adds or takes away one, Shift+click every server from the anchor; a plain click chooses one again | the menu of any of them: Open all as tabs, as a grid, as a grid typing into all |
 | The tree itself | moving a server | drag a server onto a folder, or onto the tree's empty space for the top (the same as Move to…) |
@@ -413,7 +437,7 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the title bar, the activity bar, the side panel, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, around the ends; each region takes the focus back where it had it last; not while a dialog is open). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+Y show or hide the MCP agents' activity (SSH-261); Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the title bar, the activity bar, the side panel, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, around the ends; each region takes the focus back where it had it last; not while a dialog is open). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
 | Commands with no keys by default, in the palette | New connection, Quick connect, Servers menu (it opens the title bar's Servers menu), Open a team folder, Network profiles, Import from OpenSSH, Import from PuTTY, Import from WinSSHTerm, Rename, Duplicate and Reconnect the tab, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine), New local shell, Local shell beside the pane, Show or hide the command bar, Run a command on several servers (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
 | The command palette | before anything is typed, the pinned and recent servers first (SSH-137); type to filter the commands by words; ↑ ↓ select; Enter runs or opens; Escape closes |
@@ -421,13 +445,16 @@ in. A new action is added to this table in the same change.
 | The pinned and recent servers, focused | ↑ ↓ Home End select; Enter (or a double click) opens; the menu key or Shift+F10 the server's menu |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
 | The activity bar, focused (SSH-210) | ↑ ↓ the next and previous button, around the ends; Home End the first and last; Enter or Space presses it; Tab goes on to the side panel |
+| The connection editor's tabs, focused (SSH-269) | ← → choose the next and previous tab, around the ends; Home End the first and last; Tab goes on to the tab's first field |
 | Settings' categories, focused (SSH-210) | ↑ ↓ choose the next and previous category, around the ends; Home End the first and last; Tab goes on to the category's first field |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |
 | The containers' panel, a host's or this machine's | ↑ ↓ Home End select; Enter opens the selected container's shell; ↓ from the filter goes into the list; Escape closes the panel |
+| The Kubernetes tree, a host's or the person's (SSH-262) | ↑ ↓ Home End select; → opens a context, a namespace or a pod of several containers, then goes into it; ← closes it, or goes to the row above; Enter (or a double click) opens a pod's or a container's shell, or opens and closes a context or a namespace; the menu key or Shift+F10 a pod's or a container's menu; ↓ from the filter goes into the tree; Escape closes the panel |
 | A focused terminal | every key is the terminal's, except the split panes' keys above, Ctrl+Shift+F (⌘F) search the scrollback, Ctrl+Shift+C copy (Windows: also Ctrl+C while text is selected; macOS: ⌘C) and the system's paste, which asks first for several lines |
 | The tab strip, focused | ← → the next and previous tab; Shift+← → move the tab; Home End the first and last |
 | The connection tree, focused | ↑ ↓ Home End select; → opens a folder, then goes into it; ← closes it, or goes to the folder above; Enter (or a double click) opens a server, or opens and closes a folder; F2 edit; Delete delete, after its confirmation; the menu key or Shift+F10 the row's menu; Escape cancels a drag; Shift+↑ ↓ Home End choose every server from the anchor (SSH-230); Ctrl+↑ ↓ Home End (⌘ on macOS) move without changing what is chosen; Ctrl+Space adds or takes away the server in focus |
+| A splitter, focused (beside a terminal's files, and between the two lists of files: SSH-266) | ← → move it a step (a twentieth of the room); a double click puts back the default |
 | A server's files, focused (SSH-53) | ↑ ↓ Page Up Page Down Home End select; Enter opens a folder; Backspace the folder above; F2 rename; Delete delete, after its confirmation; F5 refresh; Ctrl+Shift+N new folder; Ctrl+. hidden files; the menu key or Shift+F10 the entry's menu |
 | The tree's filter | Enter opens the selected match, else the first; ↓ goes into the tree; Escape clears it |
 

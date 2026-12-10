@@ -100,6 +100,13 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE audit_entry ADD COLUMN cluster_folder TEXT;
     ALTER TABLE audit_entry ADD COLUMN cluster_id TEXT;
     ALTER TABLE audit_entry ADD COLUMN inside TEXT;",
+    // 6: the files panel beside a terminal (SSH-266): the width the person gave it, in the
+    // page's pixels, and this machine's list's share of it when both lists show; NULL for the
+    // default. Windows saved before have neither.
+    "ALTER TABLE workspace_window ADD COLUMN files_width REAL
+        CHECK (files_width IS NULL OR files_width > 0);
+    ALTER TABLE workspace_window ADD COLUMN files_local_share REAL
+        CHECK (files_local_share IS NULL OR (files_local_share > 0 AND files_local_share < 1));",
 ];
 
 /// The schema version this build writes, and the newest it reads.
@@ -184,6 +191,13 @@ mod tests {
             )
             .unwrap();
         }
+        if version >= 6 {
+            conn.execute(
+                "UPDATE workspace_window SET files_width = 640.0, files_local_share = 0.4",
+                [],
+            )
+            .unwrap();
+        }
         if version >= 4 {
             conn.execute(
                 "INSERT INTO pinned_connection (folder, id, pinned_ms)
@@ -213,6 +227,12 @@ mod tests {
         if version >= 3 {
             let tab = &workspace.windows[0].tabs[0];
             assert_eq!((tab.focused, tab.zoomed, tab.layout.panes()), (1, false, 2));
+            let files = workspace.windows[0].files;
+            if version >= 6 {
+                assert_eq!((files.width, files.local_share), (Some(640.0), Some(0.4)));
+            } else {
+                assert_eq!(files, crate::FilesPanel::default());
+            }
             assert_eq!(db.begin_run().unwrap(), crate::PreviousRun::Ended);
         } else {
             assert!(workspace.windows.is_empty(), "{workspace:?}");

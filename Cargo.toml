@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/desktop/macros", "testing/support"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.9.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/spelaion-dev/spelaionssh"
@@ -41,6 +41,29 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Making keys in tests (SSH-265): an RSA 4096 key, bcrypt's rounds and Argon2's passes take
+# minutes unoptimized, and seconds optimized.
+[profile.dev.package.rsa]
+opt-level = 3
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.crypto-primes]
+opt-level = 3
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.bcrypt-pbkdf]
+opt-level = 3
+
+[profile.dev.package.blowfish]
+opt-level = 3
 
 # What the installers carry (PERF-2, SSH-185): the whole program optimized as one unit, which
 # drops what no caller reaches, and no symbol table. Speed stays at the default level: the

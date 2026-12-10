@@ -4,6 +4,7 @@ import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import { type Entry, dateText, movedSelection, rowWindow, sizeText, sorted, visible } from "../explorer";
 import type { DragSource } from "../fileDrag";
+import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
 
 /** The height of a row, as `--row-h` draws it. */
@@ -16,11 +17,14 @@ const ROW_HEIGHT = 26;
  *  file is read here. Only the rows in view are drawn. */
 export function LocalPane({
   reload,
+  share,
   dropFolder,
   onDragStart,
 }: {
   /** Changes when what the pane shows may have changed (a download into it ended). */
   reload: number;
+  /** Its share of the room beside the server's list (SSH-266). */
+  share: number;
   /** The folder row a drag is over, by name, highlighted; `""` for the pane's own folder. */
   dropFolder: string | null;
   /** A row was pressed: the explorer decides whether it becomes a drag. */
@@ -37,6 +41,7 @@ export function LocalPane({
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
   const list = useRef<HTMLDivElement>(null);
+  const columns = useFittingColumns(list, 2);
 
   useEffect(() => {
     void commands.localHome().then((result) => {
@@ -124,7 +129,8 @@ export function LocalPane({
   };
 
   return (
-    <section className="files files-local" aria-label={t("files.localLabel")}>
+    // Its share of the room beside the server's list: data, not a size of the design.
+    <section className="files files-local" aria-label={t("files.localLabel")} data-columns={columns} style={{ flexGrow: share }}>
       <form
         className="files-bar"
         onSubmit={(event: FormEvent) => {

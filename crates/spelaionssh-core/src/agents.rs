@@ -672,6 +672,7 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         | FilesError::NoSuchFile { .. }
         | FilesError::PermissionDenied { .. }
         | FilesError::Failed { .. }
+        | FilesError::UploadNotProtected { .. }
         | FilesError::UnsafeName { .. }
         | FilesError::NotARegularFile { .. }
         | FilesError::TimedOut { .. }

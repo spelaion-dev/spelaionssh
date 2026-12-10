@@ -2,14 +2,17 @@
 # `dev` or `main` without passing through here.
 #
 # It runs on every pull request, on every entry of `dev`'s merge queue, on every push to `dev`
-# and `main` (except one that only touches documentation), and by hand on any branch. The
-# repository is public, so Actions minutes are free: everything runs on Windows, Linux and
-# macOS where the operating system can make a difference.
+# and `main` (except one that only touches documentation), and by hand on any branch. A pull
+# request or queue entry that only touches documentation runs "What changed" and "CI passed"
+# only (the `changes` job says which files count). The repository is public, so Actions minutes
+# are free: everything runs on Windows, Linux and macOS where the operating system can make a
+# difference.
 #
 # Branch protection requires one check only: "CI passed", the last job. It passes only when
-# every other job of this file passed, and it fails if a job is missing from its `needs`. A
-# new job is therefore required as soon as it is added here and to that list; the protection
-# itself never changes (`.github/branch-protection/`).
+# every other job of this file passed (or was skipped because only documentation changed), and
+# it fails if a job is missing from its `needs`. A new job is therefore required as soon as it
+# is added here and to that list, gated on `changes` like the others; the protection itself
+# never changes (`.github/branch-protection/`).
 #
 # Versions: actions are pinned to a commit (the comment names the release), and Rust to a
 # version, so a run only changes when this file does. They are the ones SpelaionDB pins: bump
@@ -52,8 +55,57 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
+  # Whether this change has anything but documentation. A pull request or merge-queue entry
+  # that only touches documentation skips every other job, and "CI passed" accepts that. A
+  # document a test reads is not documentation here: `docs/configuration.md` (the config tests
+  # check its examples), `docs/mcp-security.md` (the threat-model test checks its claims) and
+  # anything under `templates/` (the template test). A push to `dev` or `main`, and a run by
+  # hand, always run everything (pushes skip documentation through `paths-ignore` above).
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            merge_group) range="$MQ_BASE..$MQ_HEAD" ;;
+            *) echo "code=true" >> "$GITHUB_OUTPUT"; echo "A $EVENT run checks everything."; exit 0 ;;
+          esac
+          files=$(git diff --name-only "$range")
+          echo "Changed:"; echo "$files"
+          code=false
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/configuration.md|docs/mcp-security.md|templates/*) code=true ;;
+              docs/*|*.md|LICENSE) ;;
+              *) code=true ;;
+            esac
+          done <<< "$files"
+          [ -z "$files" ] && code=true
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = true ]; then echo "Code changed: every job runs."; else echo "Only documentation changed: the other jobs are skipped."; fi
+
   fmt:
     name: Format
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -68,6 +120,8 @@ jobs:
 
   rust:
     name: Rust · ${{ matrix.os == 'ubuntu-latest' && 'Linux' || matrix.os == 'windows-latest' && 'Windows' || 'macOS' }} · clippy and tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     # A hung test must not hold the runner for GitHub's default of six hours.
     timeout-minutes: 60
@@ -102,6 +156,9 @@ jobs:
           if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
             packages+=(libdbus-1-dev)
           fi
+          # Not a library: PuTTY's puttygen, which the key generator's tests read every .ppk
+          # with (spelaion-transport's keygen.rs). They fail on a Linux runner without it.
+          packages+=(putty-tools)
           if [ "${#packages[@]}" -eq 0 ]; then
             echo "No crate in Cargo.lock needs a system library."
             exit 0
@@ -145,6 +202,8 @@ jobs:
   # skipped: SPELAION_TEST_REQUIRE turns a missing variable into a failing test.
   servers:
     name: Tests against real servers · Linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -165,6 +224,9 @@ jobs:
           if grep -qx 'name = "libdbus-sys"' Cargo.lock; then
             packages+=(libdbus-1-dev)
           fi
+          # Not a library: PuTTY's puttygen, which the key generator's tests read every .ppk
+          # with (spelaion-transport's keygen.rs). They fail on a Linux runner without it.
+          packages+=(putty-tools)
           if [ "${#packages[@]}" -eq 0 ]; then
             echo "No crate in Cargo.lock needs a system library."
             exit 0
@@ -211,6 +273,8 @@ jobs:
 
   deny:
     name: Licenses, advisories, bans and sources
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -246,6 +310,8 @@ jobs:
 
   frontend:
     name: App · ${{ matrix.name }} · frontend build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     # Not on macOS: the page is built by Node alone, the same on every system, and Linux and
@@ -308,6 +374,8 @@ jobs:
   # OpenSSH server, as a local user made for the run; Linux uses testing/docker's target.
   smoke:
     name: Smoke test of the app · ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -440,7 +508,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [fmt, rust, servers, deny, frontend, smoke]
+    needs: [changes, fmt, rust, servers, deny, frontend, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -453,6 +521,7 @@ jobs:
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
+          CODE: ${{ needs.changes.outputs.code }}
         run: |
           set -euo pipefail
           # The ids of this file's jobs: the keys indented by two spaces under `jobs:`.
@@ -468,7 +537,13 @@ jobs:
             done
             status=1
           fi
-          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          # With only documentation changed, the jobs past "What changed" are skipped, and that
+          # passes; "What changed" itself must still pass.
+          if [ "$CODE" = "false" ]; then
+            failed=$(jq -r 'to_entries[] | select(.value.result != "success" and (.key == "changes" or .value.result != "skipped")) | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          else
+            failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          fi
           if [ -n "$failed" ]; then
             while IFS= read -r line; do
               echo "::error title=Job did not pass::$line"

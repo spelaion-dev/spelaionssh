@@ -6,7 +6,8 @@
 // window that asked (SSH-41). An input group across two windows types into both its members,
 // each showing the marker, and one action leaves it (SSH-43). A folder of twelve servers and an
 // unreachable one opens as a grid in one input group, the production one asking first, and the
-// grid spreads into tabs and gathers back with its sessions (SSH-138).
+// grid spreads into tabs and gathers back with its sessions (SSH-138). Each pane's status line
+// names its connection on the left, cut first when short, with the state on the right (SSH-264).
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
 // connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
@@ -26,7 +27,8 @@
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
 // snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
 // Downloads folder (a file of its own name, removed once it arrived; on Linux, a Downloads folder
-// in the test's own folder).
+// in the test's own folder). And a clean exit (SSH-263): `exit` in one pane of two closes that
+// pane, the other still answering, and in the last pane closes its tab.
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
 //
@@ -378,12 +380,59 @@ async function environments(page) {
   const tabs = await driver.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`);
   if (!tabs.some((t) => t.includes("Smoke changed") && t.includes("Test"))) throw new Error(`no "Test" in its tab: ${tabs}`);
   if (!tabs.some((t) => t.includes("Smoke key") && t.includes("Production"))) throw new Error(`no "Production" in its tab: ${tabs}`);
-  const header = await driver.evaluate(`document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? ''`);
-  if (!header.includes("Production")) throw new Error(`the pane's header does not name its type: "${header}"`);
+  // SSH-268: the type is the status line's badge, before the name; no header above the terminal.
+  const line = await driver.evaluate(`(() => {
+    const line = document.querySelector('.tab-panel:not([hidden]) .session-status');
+    const who = line?.querySelector('.session-who');
+    const body = document.querySelector('.tab-panel:not([hidden]) .pane-body');
+    const terminal = document.querySelector('.tab-panel:not([hidden]) .terminal-host');
+    return {
+      first: who?.firstElementChild?.className ?? '',
+      badge: who?.querySelector('.session-badge')?.textContent ?? '',
+      title: who?.querySelector('.session-badge')?.title ?? '',
+      name: who?.querySelector('.session-name')?.textContent ?? '',
+      header: !!document.querySelector('.tab-panel:not([hidden]) .pane-header'),
+      gap: terminal && body ? terminal.getBoundingClientRect().top - (body.getBoundingClientRect().top + body.clientTop) : null,
+    };
+  })()`);
+  if (!(line.badge === "Production" && line.title === "Production" && line.first.includes("session-badge") && line.first.includes("badge-solid") && line.name === "Smoke key")) {
+    throw new Error(`the status line does not name its type before its name: ${JSON.stringify(line)}`);
+  }
+  // No group, no header: the terminal starts at the pane's top.
+  if (line.header || line.gap === null || Math.abs(line.gap) > 2) throw new Error(`a header still stands above the terminal: ${JSON.stringify(line)}`);
+  log(`the pane's type is in its status line ("${line.badge}" before "${line.name}"), and the terminal starts ${line.gap} px under the pane's top`);
+  // Made short, the name goes first, then the badge down to its first letters; the state stays whole.
+  const short = await driver.evaluate(`(() => {
+    const line = document.querySelector('.tab-panel:not([hidden]) .session-status');
+    const who = line.querySelector('.session-who');
+    const badge = who.querySelector('.session-badge');
+    const name = who.querySelector('.session-name');
+    const state = line.querySelector('.session-state');
+    const room = state.getBoundingClientRect().width;
+    const style = getComputedStyle(line);
+    const around = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.columnGap || '0');
+    const least = parseFloat(getComputedStyle(who).minWidth);
+    line.style.boxSizing = 'border-box';
+    line.style.width = (around + room + least) + 'px';
+    const result = {
+      // The badge keeps what the least leaves after the gap before the (empty) name.
+      least: least - parseFloat(getComputedStyle(who).columnGap || '0'),
+      name: name.clientWidth,
+      badge: badge.clientWidth,
+      badgeCut: badge.scrollWidth > badge.clientWidth,
+      stateWhole: Math.abs(state.getBoundingClientRect().width - room) < 1,
+    };
+    line.style.width = '';
+    line.style.boxSizing = '';
+    return result;
+  })()`);
+  if (!(short.name === 0 && short.badgeCut && short.badge > 0 && short.badge >= short.least - 1 && short.stateWhole)) {
+    throw new Error(`made short, the line did not cut the name, then the badge to its first letters: ${JSON.stringify(short)}`);
+  }
 
-  // ADR-027: in Spanish a built-in type is worded in Spanish, in the tree, the tab and the header.
+  // ADR-027: in Spanish a built-in type is worded in Spanish, in the tree, the tab and the status line.
   const TABS = `[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`;
-  const HEADER = `(document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? '')`;
+  const HEADER = `(document.querySelector('.tab-panel:not([hidden]) .session-status .session-badge')?.textContent ?? '')`;
   const TREE_BADGE = `[...document.querySelectorAll('[role=tree] .connection-text')]
     .find((row) => row.querySelector('.connection-name')?.textContent === 'Smoke key')?.querySelector('.badge')?.textContent`;
   await saveSettings({ language: "es" });
@@ -392,7 +441,7 @@ async function environments(page) {
     "the tabs in Spanish",
     `${TABS}.some((t) => t.includes('Smoke key') && t.includes('Producción')) && ${TABS}.some((t) => t.includes('Smoke changed') && t.includes('Pruebas'))`,
   );
-  await page.waitFor("the header in Spanish", `${HEADER}.includes('Producción')`);
+  await page.waitFor("the status line's badge in Spanish", `${HEADER}.includes('Producción')`);
   await page.shot("05e-environments-es");
   await saveSettings({ language: "en" });
   await page.waitFor("the tree's badge in English again", `${TREE_BADGE} === 'Production' && ${HEADER}.includes('Production')`);
@@ -569,6 +618,63 @@ async function terminalPaths(page) {
   await page.waitFor("the download done in the queue", `window.__TAURI_INTERNALS__.invoke('transfers_list').then((jobs) => jobs.length > 0 && jobs.every((job) => job.state.kind === 'done'))`);
 
   await page.typeInTerminal(`cd / && rm -rf "${folder}"`);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+}
+
+/** SSH-266: beside a terminal, the files panel has a splitter. Dragged to the right, the panel
+ *  narrows and the terminal widens (to the right: in a window as narrow as the CI runner's, the
+ *  default width is already the most the terminal's minimum leaves); an arrow key moves it back
+ *  a step, and a double click puts back the default width. With this machine's list shown too, both lists are wider than their
+ *  minimum, and the splitter between them drags. Any server's shell will do. */
+async function filesPanelResize(page) {
+  const tab = `document.querySelector('.tab-panel:not([hidden])')`;
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const widths = () =>
+    driver.evaluate(`(() => { const t = ${tab}; const w = (s) => t.querySelector(s).getBoundingClientRect().width;
+      return { terminal: w('.terminal-host'), files: w('.tab-split > .files') }; })()`);
+  /** A drag as the pointer makes one: pressed on `splitter`, moved `by` pixels, let go. */
+  const drag = (splitter, by) =>
+    driver.evaluate(`(() => { const s = document.querySelector(${JSON.stringify(splitter)}); const b = s.getBoundingClientRect();
+      const x = b.left + b.width / 2; const y = b.top + b.height / 2;
+      s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x + ${by} / 2, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x + ${by}, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: x + ${by}, clientY: y }));
+      return true; })()`);
+  const splitter = await page.mark("the files panel's splitter", `${tab}.querySelector('.files-splitter[role=separator]')`);
+  const before = await widths();
+  await drag(splitter, 120);
+  const dragged = await page.waitFor(
+    "the panel narrower and the terminal wider",
+    `(() => { const t = ${tab}; const w = (s) => t.querySelector(s).getBoundingClientRect().width;
+      const now = { terminal: w('.terminal-host'), files: w('.tab-split > .files') };
+      return now.files < ${before.files} - 100 && now.terminal > ${before.terminal} + 100 && now; })()`,
+  );
+  log(`the files panel's splitter dragged: panel ${Math.round(before.files)} → ${Math.round(dragged.files)} px, terminal ${Math.round(before.terminal)} → ${Math.round(dragged.terminal)} px`);
+  await driver.pressKey(splitter, "ArrowLeft");
+  await page.waitFor("the panel a step wider from the keyboard", `${tab}.querySelector('.tab-split > .files').getBoundingClientRect().width > ${dragged.files} + 10`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(splitter)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+  await page.waitFor("the panel back at its default width", `Math.abs(${tab}.querySelector('.tab-split > .files').getBoundingClientRect().width - ${before.files}) < 2`);
+
+  // Both lists: each wider than its minimum at the default width, and their splitter drags.
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
+  const lists = () =>
+    driver.evaluate(`(() => { const e = ${explorer()}; const w = (s) => e.querySelector(s).getBoundingClientRect().width;
+      return { local: w('.files-local'), remote: w('.files-remote'), min: parseFloat(getComputedStyle(e).getPropertyValue('--files-list-min-w')) }; })()`);
+  const two = await lists();
+  if (!(two.min > 0 && two.local > two.min && two.remote > two.min)) throw new Error(`a list is not wider than its minimum: ${JSON.stringify(two)}`);
+  const between = await page.mark("the lists' splitter", `${explorer()}.querySelector('.files-sides-splitter[role=separator]')`);
+  await drag(between, 30);
+  await page.waitFor("this machine's list wider", `${explorer()}.querySelector('.files-local').getBoundingClientRect().width > ${two.local} + 20`);
+  log(`both lists shown: ${Math.round(two.local)} and ${Math.round(two.remote)} px, each over its ${two.min} px minimum; their splitter drags`);
+  await page.shot("05hb-files-panel-resized");
+  // Left as they were, for the steps after.
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(between)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
   await tabMenu(page, "Smoke password", "Hide files");
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
@@ -781,6 +887,80 @@ async function localAnswers(page, host) {
   throw new Error(`the local shell never answered "${LOCAL.command}"`);
 }
 
+/** SSH-264: the line under each pane names its connection on the left, and says its state with
+ *  its padlock on the right. With a local shell beside "Smoke password", each pane's line has its
+ *  own name; made short, the name is cut with an ellipsis (the whole name in its title) while
+ *  the state and the padlock keep their room. */
+async function paneNames(page) {
+  const LINES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')]`;
+  await fromPalette(page, "Local shell beside the pane");
+  await page.waitFor(
+    "two panes, each with its status line",
+    `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2 && ${LINES}.length === 2 && ${LINES}.every((l) => l.querySelector('.session-state')?.innerText.includes('Connected'))`,
+  );
+  const lines = await driver.evaluate(`${LINES}.map((line) => {
+    const name = line.querySelector('.session-name');
+    const state = line.querySelector('.session-state');
+    const box = (e) => e.getBoundingClientRect();
+    return {
+      name: name?.textContent,
+      title: name?.title,
+      state: state?.querySelector(':scope > span')?.textContent,
+      padlock: !!state?.querySelector('.session-exchange'),
+      nameLeft: box(name).left - box(line).left,
+      stateRight: box(line).right - box(state).right,
+      nameBeforeState: box(name).right <= box(state).left,
+    };
+  })`);
+  const [remote, local] = lines;
+  const shell = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true] .tab-name')?.textContent.trim()`);
+  if (!(remote?.name === "Smoke password" && remote.title === "Smoke password" && remote.state === "Connected" && remote.padlock)) {
+    throw new Error(`the remote pane's line says ${JSON.stringify(remote)}`);
+  }
+  // The local shell's pane has the focus, so the tab is named by its shell, as its line.
+  if (!(local?.name && local.name !== remote.name && local.name === shell && local.state === "Connected")) {
+    throw new Error(`the local shell's line says ${JSON.stringify(local)} (its tab: ${shell})`);
+  }
+  for (const line of lines) {
+    // The name at the line's start, the state at its end, nothing overlapping.
+    if (!(line.nameBeforeState && line.nameLeft < 40 && line.stateRight < 40)) {
+      throw new Error(`a line is not name left, state right: ${JSON.stringify(line)}`);
+    }
+  }
+  await page.shot("05ia-pane-names");
+  // Made short, the name is cut and the state and the padlock are whole.
+  const cut = await driver.evaluate(`(() => {
+    const line = ${LINES}[0];
+    const name = line.querySelector('.session-name');
+    const state = line.querySelector('.session-state');
+    const room = state.getBoundingClientRect().width;
+    const style = getComputedStyle(line);
+    // Its padding and gap, the state's room and half the name: the line can show no more.
+    const around = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.columnGap || '0');
+    line.style.boxSizing = 'border-box';
+    line.style.width = (around + room + name.scrollWidth / 2) + 'px';
+    const result = {
+      nameCut: name.scrollWidth > name.clientWidth,
+      nameShown: name.clientWidth > 0,
+      ellipsis: getComputedStyle(name).textOverflow,
+      stateWhole: state.scrollWidth <= state.clientWidth + 1 && Math.abs(state.getBoundingClientRect().width - room) < 1,
+      stateInside: state.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1,
+    };
+    return result;
+  })()`);
+  await page.shot("05ib-pane-name-cut");
+  await driver.evaluate(`(${LINES}[0].style.width = '', ${LINES}[0].style.boxSizing = '', true)`);
+  if (!(cut.nameCut && cut.nameShown && cut.ellipsis === "ellipsis" && cut.stateWhole && cut.stateInside)) {
+    throw new Error(`made short, the line did not cut the name only: ${JSON.stringify(cut)}`);
+  }
+  await pressCtrlShift("W");
+  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+  await page.waitFor("the remote pane alone again", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1`);
+  log(`each pane's line names its connection ("${remote.name}", "${local.name}"), and a short one cuts the name, not the state`);
+}
+
 /** SSH-108 (WORK-8): a shell of this computer, the system's own, opens in a pane beside the
  *  remote session in the same tab and answers a command; then in a tab of its own. Each asks
  *  before it closes, as a live session does. */
@@ -816,6 +996,50 @@ async function localShell(page) {
   }
   await dismissDropNotice(page);
   await page.closeTab(name, { asks: true });
+}
+
+/** SSH-263: a clean exit closes its pane, and the tab with its last pane (on by default). A copy
+ *  of "Smoke password" is split in two; `exit` in one pane closes that pane while the other stays
+ *  connected and still answers; `exit` in the last pane closes the copy's tab. */
+async function cleanExitClosesPane(page) {
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')]`;
+  const STATUSES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')].map((s) => s.innerText)`;
+  const TABS = `document.querySelectorAll('[role=tab]').length`;
+  /** Types `line` and Enter in pane `host`, an expression. */
+  const typeIn = async (host, line) => {
+    const input = await page.mark("the pane's input", `${host}?.querySelector('.xterm-helper-textarea')`);
+    await driver.typeInto(input, line);
+    await driver.pressEnter(input);
+    log(`typed "${line}" in a pane`);
+  };
+  const tabs = await driver.evaluate(TABS);
+  await tabMenu(page, "Smoke password", "Duplicate");
+  await page.waitFor("the copy in a tab of its own", `${TABS} === ${tabs + 1}`);
+  await page.waitForStatus("Connected");
+  // Alt+Shift+Plus: a second session of the server, in a pane to the right, with the focus.
+  await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', altKey: true, shiftKey: true, bubbles: true }))`);
+  await page.waitFor("two panes, both connected", `${PANES}.length === 2 && ${STATUSES}.length === 2 && ${STATUSES}.every((t) => t.includes('Connected'))`);
+  const SESSIONS = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length)`;
+  const open = await driver.evaluate(SESSIONS);
+
+  await typeIn(`${PANES}.at(-1)`, "exit");
+  await page.waitFor("that pane closed, the other alone in the tab", `${PANES}.length === 1 && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+  if ((await driver.evaluate(TABS)) !== tabs + 1) throw new Error("a clean exit in one pane of two closed the tab");
+  await page.waitFor("its session gone", `${SESSIONS}.then((n) => n === ${open - 1})`);
+  const left = await driver.evaluate(STATUSES);
+  if (!(left.length === 1 && left[0].includes("Connected"))) throw new Error(`the pane left says ${JSON.stringify(left)}`);
+  // The pane left still takes input: its shell answers.
+  await typeIn(`${PANES}[0]`, config.command);
+  await page.waitFor(
+    `"${config.expect}" in the pane left`,
+    `[...(${PANES}[0]?.querySelectorAll('.xterm-rows > div') ?? [])].some((r) => r.textContent.trim() === ${JSON.stringify(config.expect)})`,
+  );
+  await page.shot("05jb-clean-exit-pane");
+
+  await typeIn(`${PANES}[0]`, "exit");
+  await page.waitFor("the copy's tab closed with its last pane", `${TABS} === ${tabs}`);
+  await page.waitForStatus("Connected");
+  log("a clean exit closed its pane, the other stayed and answered; the last pane's closed its tab");
 }
 
 /** SSH-43 (WORK-4, ADR-009): an input group across two windows. A second session of the server
@@ -1629,9 +1853,10 @@ async function localContainers(page) {
   await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
 }
 
-/** SSH-100: a whole workload in panes. From the Kubernetes panel beside a host that has kubectl,
- *  "Open all" on testing/docker's three-pod workload trio opens each pod's shell in a pane of
- *  one tab, every pane marked as a member of one input group of three, and one line typed in
+/** SSH-100: a whole workload in panes. From the Kubernetes tree beside a host that has kubectl
+ *  (SSH-262), a double click on one of testing/docker's three trio pods opens its shell, its menu
+ *  opens its files (SSH-105), and its "Open all pods of trio" opens each pod's shell in a pane
+ *  of one tab, every pane marked as a member of one input group of three, and one line typed in
  *  one pane reaches all three pods. Against kubehost (SMOKE_KUBE, 127.0.0.1:24261 by default,
  *  with testing/docker's `--profile kube`); where none answers it says it was skipped. */
 async function workloadPanes(page) {
@@ -1667,30 +1892,41 @@ identity_file = '${key}'
     `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide the server's Kubernetes"))`,
   );
   await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
-  await page.waitFor("the host's context", `document.querySelector('.pods-panel select[aria-label="Context"]')?.value === 'test'`);
-  await page.waitFor("the namespace spelaion-panes offered", `[...(document.querySelector('.pods-panel select[aria-label="Namespace"]')?.options ?? [])].some((o) => o.value === 'spelaion-panes')`);
-  await driver.evaluate(
-    `(() => { const e = document.querySelector('.pods-panel select[aria-label="Namespace"]');
-              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'spelaion-panes');
-              e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
+  // SSH-262: the tree, its context and namespace expanded with a click.
+  const panel = ".pods-panel";
+  await expandKube(page, panel, 1, "test");
+  await expandKube(page, panel, 2, "spelaion-panes");
+  await page.waitFor(
+    "trio's three pods, running, each of the deployment trio",
+    `${kubePods(panel, "trio-")}.filter((r) => r.textContent.includes('Running') && r.textContent.includes('Deployment trio')).length === 3`,
   );
-  const trio = await page.mark(
-    "the workload trio, three of three ready",
-    `[...document.querySelectorAll('.pods-panel .containers-row')].find((r) => r.querySelector('.containers-name')?.textContent === 'trio' && r.textContent.includes('3/3 ready'))`,
-  );
-  await driver.evaluate(`document.querySelector(${JSON.stringify(trio)}).click()`);
-  await page.waitFor("trio's three pods, running", `[...document.querySelectorAll('.pods-panel .containers-row')].filter((r) => r.querySelector('.containers-name')?.textContent.startsWith('trio-') && r.textContent.includes('Running')).length === 3`);
   await page.shot("21-pods-panel");
-  // SSH-105: the selected pod's files, in a tab of their own, through the host's kubectl.
-  const firstPod = await driver.evaluate(`document.querySelector('.pods-panel [role=listbox][aria-label="Pods"] .containers-row[aria-selected=true] .containers-name')?.textContent ?? ''`);
-  if (!firstPod.startsWith("trio-")) throw new Error(`the selected pod is ${JSON.stringify(firstPod)}`);
+  const firstPod = await driver.evaluate(`${kubePods(panel, "trio-")}[0].querySelector('.connection-name').textContent`);
+  const podRow = kubeRow(panel, 3, firstPod);
   await driver.evaluate(
-    `(() => { const e = [...document.querySelectorAll('.pods-panel .containers-open-in select')].find((s) => !s.hasAttribute('aria-label'));
+    `(() => { const e = document.querySelector('.pods-panel .containers-open-in select');
               Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'tab');
               e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
   );
-  const podFiles = await page.mark("the pod's Files button", `[...document.querySelectorAll('.pods-panel .containers-actions button')].find((b) => !b.disabled && b.textContent.trim() === 'Files')`);
-  await driver.evaluate(`(document.querySelector(${JSON.stringify(podFiles)}).click(), true)`);
+  // A double click on a pod opens its shell (bash, otherwise sh).
+  await driver.evaluate(`(${podRow}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+  await page.waitFor(
+    `a tab of ${firstPod}'s shell, in front`,
+    `document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes(${JSON.stringify(firstPod)}) && !!document.querySelector('.tab-panel:not([hidden]) .terminal-host')`,
+  );
+  await page.waitFor("the pod's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
+  log(`a double click on ${firstPod} opened its shell`);
+  await page.closeTab(firstPod, { asks: true });
+  // SSH-105, from the pod's menu: its files, in a tab of their own, through the host's kubectl.
+  const openMenu = () =>
+    driver.evaluate(
+      `(() => { const e = ${podRow}; const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); return true; })()`,
+    );
+  await openMenu();
+  const items = await page.waitFor("the pod's menu", `[...document.querySelectorAll('.menu [role=menuitem]')].map((e) => e.textContent.trim()).join(' | ')`);
+  if (items !== "Shell | View logs | Files | Open all pods of trio") throw new Error(`the pod's menu holds ${items}`);
+  await chooseInMenu(page, "Files");
   await page.waitFor(
     "the pod's files listed in a tab, nothing turned off",
     `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-status')].some((s) => s.textContent.includes(${JSON.stringify(firstPod)})) &&
@@ -1700,7 +1936,8 @@ identity_file = '${key}'
   await page.shot("21a-pod-files");
   log(`the files of pod ${firstPod} listed through the host's kubectl`);
   await page.closeTab(firstPod);
-  await page.clickButton("Open all (3)");
+  await openMenu();
+  await chooseInMenu(page, "Open all pods of trio");
   const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
   await page.waitFor(
     "three panes in one tab, each marked as one of an input group of three",
@@ -1729,6 +1966,83 @@ identity_file = '${key}'
   await page.closeTab("Smoke kube", { asks: true });
 }
 
+/** SSH-269: the connection editor's sections are tabs under its header. It opens on General; a
+ *  field of another tab is reached by choosing that tab; ← → Home End move between the tabs, one
+ *  tab stop; the dialog keeps its size and its footer whatever the tab; and a save with a wrong
+ *  field in another tab shows that tab, the focus on the field. Nothing is saved. */
+async function editorTabs(page) {
+  const DIALOG = "document.querySelector('dialog[open]')";
+  const chosen = `[...${DIALOG}.querySelectorAll('[role=tablist] [role=tab]')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent.trim()`;
+  const panel = `${DIALOG}.querySelector('[role=tabpanel]')`;
+  await page.clickButton("New connection…", { label: true });
+  await page.waitFor("the connection editor", `!!${DIALOG}?.querySelector('[role=tablist]')`);
+  const names = await driver.evaluate(`[...${DIALOG}.querySelectorAll('[role=tablist] [role=tab]')].map((t) => t.textContent.trim()).join(', ')`);
+  if (names !== "General, Authentication, Route, Terminal, Session, Files, Forwards, Tools") throw new Error(`the editor's tabs are ${names}`);
+  if ((await driver.evaluate(chosen)) !== "General") throw new Error(`the editor opens on ${await driver.evaluate(chosen)}, not General`);
+  const linked = await driver.evaluate(
+    `(() => { const t = ${DIALOG}.querySelector('[role=tab][aria-selected=true]'); const p = ${panel}; return t.getAttribute('aria-controls') === p.id && p.getAttribute('aria-labelledby') === t.id; })()`,
+  );
+  if (!linked) throw new Error("the chosen tab and its panel are not linked by aria-controls and aria-labelledby");
+  const oneLine = await driver.evaluate(
+    `(() => { const l = ${DIALOG}.querySelector('[role=tablist]'); const tops = new Set([...l.children].map((t) => Math.round(t.getBoundingClientRect().top))); return tops.size === 1 && l.scrollWidth <= l.clientWidth; })()`,
+  );
+  if (!oneLine) throw new Error("the editor's tabs do not fit on one line");
+  // The size of the dialog and where its footer is, to compare once another tab shows.
+  const frame = `(() => { const d = ${DIALOG}.getBoundingClientRect(); const f = ${DIALOG}.querySelector('.dialog-actions').getBoundingClientRect(); return [Math.round(d.width), Math.round(d.height), Math.round(f.top)].join('x'); })()`;
+  const general = await driver.evaluate(frame);
+  await page.fill("Host", "tabs.example.internal");
+
+  // A field of a tab that is not General: only the chosen tab's fields show.
+  await page.clickButton("Route");
+  await page.waitFor("the Route tab chosen", `${chosen} === 'Route'`);
+  if (await driver.evaluate(`!!${panel}.querySelector('input[id$="-host"]')`)) throw new Error("General's Host still shows in the Route tab");
+  await page.fill("Connect timeout (seconds)", "0");
+  // A new server's Route says nothing of its own: its tab says so at the top.
+  const note = await driver.evaluate(`${panel}.firstElementChild?.textContent.trim()`);
+  if (note !== "Inherited or default values") throw new Error(`the Route tab starts with "${note}", not the note of inherited values`);
+  const route = await driver.evaluate(frame);
+  if (route !== general) throw new Error(`the editor changed its size or footer with the tab: ${general} on General, ${route} on Route`);
+
+  // The arrows, Home and End move between the tabs, choosing each; one tab stop.
+  const press = async (key) => {
+    const at = await page.mark("the focused tab", `document.activeElement?.getAttribute('role') === 'tab' ? document.activeElement : null`);
+    await driver.pressKey(at, key);
+    return driver.evaluate(`(() => { const e = document.activeElement; return e.getAttribute('aria-selected') === 'true' ? e.textContent.trim() : 'not chosen: ' + e.textContent.trim(); })()`);
+  };
+  await driver.evaluate(`(${DIALOG}.querySelector('[role=tab][aria-selected=true]').focus(), true)`);
+  for (const [key, expected] of [
+    ["ArrowRight", "Terminal"],
+    ["ArrowLeft", "Route"],
+    ["End", "Tools"],
+    ["ArrowRight", "General"],
+    ["ArrowLeft", "Tools"],
+    ["Home", "General"],
+  ]) {
+    const now = await press(key);
+    if (now !== expected) throw new Error(`${key} in the editor's tabs gave ${now}, not ${expected}`);
+  }
+  const stops = await driver.evaluate(`[...${DIALOG}.querySelectorAll('[role=tablist] [role=tab]')].filter((t) => t.tabIndex === 0).length`);
+  if (stops !== 1) throw new Error(`the editor's tabs have ${stops} tab stops, not one`);
+  // Tab leaves the strip for the chosen tab's first field.
+  await driver.pressKey(await page.mark("the focused tab", `document.activeElement?.getAttribute('role') === 'tab' ? document.activeElement : null`), "Tab");
+  const next = await driver.evaluate(`(() => { const e = document.activeElement; return e.closest('[role=tabpanel]') ? 'panel' : e.getAttribute('role') ?? e.tagName; })()`);
+  if (next !== "panel") throw new Error(`Tab from the editor's tabs went to ${next}, not the tab's first field`);
+  await page.shot("02b-editor-tabs");
+  await page.accessible("the connection editor's tabs");
+
+  // Saved from General with a wrong field in Route: Route shows, the focus on the field.
+  await page.clickButton("Add connection");
+  await page.waitFor("the Route tab chosen by the save's problem", `${chosen} === 'Route'`);
+  await page.waitFor(
+    "the focus on the connect timeout, its problem said",
+    `document.activeElement?.closest('[role=tabpanel]') && document.activeElement.value === '0' && ${panel}.innerText.includes('Connect timeout') && !!${panel}.querySelector('.field-error')`,
+  );
+  await page.shot("02c-editor-problem-tab");
+  await page.clickButton("Cancel");
+  await page.waitFor("the editor closed", `!${DIALOG}`);
+  log("the connection editor's sections are tabs: one tab stop, its size kept, a save problem shows its tab");
+}
+
 /** SSH-210: the activity bar is a toolbar and Settings' categories a tablist, each one tab stop:
  *  ↑ ↓ Home End move within it, as a person presses them, and Tab leaves it in one step for the
  *  side panel, or for the category's first field. */
@@ -1748,6 +2062,8 @@ async function oneTabStop(page) {
     ["ArrowDown", "transfers"],
     ["ArrowUp", "connections"],
     ["End", "settings"],
+    ["ArrowUp", "agents"],
+    ["ArrowDown", "settings"],
     ["ArrowDown", "connections"],
     ["Home", "connections"],
   ];
@@ -1771,7 +2087,7 @@ async function oneTabStop(page) {
     ["Home", "Appearance / Appearance"],
     ["ArrowDown", "Terminal / Terminal"],
     ["ArrowUp", "Appearance / Appearance"],
-    ["End", "Agents / Agents"],
+    ["End", "MCP agents / MCP agents"],
     ["Home", "Appearance / Appearance"],
   ];
   for (const [key, expected] of categories) {
@@ -1837,6 +2153,33 @@ async function menuOn(page, name) {
   );
 }
 
+/** SSH-262: the Kubernetes tree's row in `panel` at `level` (1 a context, 2 a namespace, 3 a pod,
+ *  4 a container) named `name`, as a script that finds it. */
+function kubeRow(panel, level, name) {
+  return `[...document.querySelectorAll('${panel} [role=tree] [role=treeitem][aria-level="${level}"]')].find((r) => r.querySelector('.connection-name')?.textContent === ${JSON.stringify(name)})`;
+}
+
+/** The pod rows in `panel` whose name starts with `prefix`, as a script that lists them. */
+function kubePods(panel, prefix) {
+  return `[...document.querySelectorAll('${panel} [role=tree] [role=treeitem][aria-level="3"]')].filter((r) => r.querySelector('.connection-name')?.textContent.startsWith(${JSON.stringify(prefix)}))`;
+}
+
+/** Expands a row of the Kubernetes tree with a click, as a person does, unless it is open. */
+async function expandKube(page, panel, level, name) {
+  const row = await page.mark(`the tree's ${name}`, kubeRow(panel, level, name));
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(row)}); if (e.getAttribute('aria-expanded') !== 'true') e.click(); return true; })()`);
+  await page.waitFor(`${name} expanded`, `${kubeRow(panel, level, name)}?.getAttribute('aria-expanded') === 'true'`);
+}
+
+/** Chooses `text` in the open menu. */
+async function chooseInMenu(page, text) {
+  const item = await page.mark(
+    `the menu's "${text}"`,
+    `[...document.querySelectorAll('.menu [role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getAttribute('aria-disabled') !== 'true')`,
+  );
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(item)}).click(), true)`);
+}
+
 /** What a team connection that names a user variable and a named secret reaches once its values
  *  are given: with a keychain it connects with the secret saved; with none, a `keychain:`
  *  reference cannot be read, and the session says so (SSH-83). */
@@ -1845,7 +2188,7 @@ function reachedOne(page) {
     "connected, or the keychain's absence",
     `(document.querySelector('dialog[open]')?.innerText.startsWith('Values for') && 'values') ||
      (document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
-     (document.querySelector('.tab-panel:not([hidden]) .session-status > span')?.innerText === 'Connected' && 'connected') ||
+     (document.querySelector('.tab-panel:not([hidden]) .session-status .session-state > span')?.innerText === 'Connected' && 'connected') ||
      (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText.includes('no system keychain') && 'no-keychain') ||
      undefined`,
   );
@@ -1854,8 +2197,9 @@ function reachedOne(page) {
 /** SSH-235: the window draws its own title bar. It has no system decorations and no menu bar:
  *  on Windows a menu bar is the window's own (GetMenu answers 0 without one); on Linux it would
  *  sit above the page, inside the window, so the window's inside is as tall as the page. Its
- *  buttons are there, and on Windows maximise and restore work (under Linux's xvfb there is no
- *  window manager to maximise a window). The search opens the palette. macOS is not run here. */
+ *  buttons are there, New connection is not (it is the side panel's, SSH-271), and on Windows
+ *  maximise and restore work (under Linux's xvfb there is no window manager to maximise a
+ *  window). The search opens the palette. macOS is not run here. */
 async function titleBar(page) {
   const LABEL = `window.__TAURI_INTERNALS__.metadata.currentWindow.label`;
   const decorated = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:window|is_decorated', { label: ${LABEL} })`);
@@ -1877,7 +2221,15 @@ async function titleBar(page) {
   log("the window has no system decorations and no menu bar");
   const BAR = `document.querySelector('.title-bar')`;
   const named = (label) => `[...${BAR}.querySelectorAll('button')].some((b) => b.getAttribute('aria-label') === ${JSON.stringify(label)})`;
-  await page.waitFor("the title bar with its buttons", `${BAR} && ${named("Minimize")} && ${named("Maximize")} && ${named("Close window")} && ${named("New connection…")}`);
+  await page.waitFor("the title bar with its buttons", `${BAR} && ${named("Minimize")} && ${named("Maximize")} && ${named("Close window")}`);
+  // New connection and its arrow are the side panel's only (SSH-271).
+  const duplicated = await driver.evaluate(`${named("New connection…")} || ${named("More ways to add a connection")}`);
+  if (duplicated !== false) throw new Error("the title bar has New connection or its arrow: they are the side panel's only");
+  const inPanel = await driver.evaluate(
+    `[...document.querySelectorAll('aside.sidebar button')].filter((b) => ['New connection…', 'More ways to add a connection'].includes(b.getAttribute('aria-label'))).length`,
+  );
+  if (inPanel !== 2) throw new Error(`the side panel has ${inPanel} of New connection and its arrow, not both`);
+  log("the title bar has no New connection; the side panel has it with its arrow");
   await page.shot("01b-title-bar");
   if (windows) {
     const MAXIMIZED = `window.__TAURI_INTERNALS__.invoke('plugin:window|is_maximized', { label: ${LABEL} })`;
@@ -1909,7 +2261,7 @@ async function start(page) {
 }
 
 /** SSH-199: a team folder's cluster entry, in the tree under the folder's group, opens in the
- *  Kubernetes view at its context and namespace; a pulled change to its namespace shows the
+ *  Kubernetes view, its tree open at its context and namespace (SSH-262); a pulled change to its namespace shows the
  *  review before it opens, and once accepted it opens at the new one. Without a kubectl or a
  *  cluster answering, the view is checked by its heading alone, and the log says so. */
 async function teamClusterEntry(page) {
@@ -1933,8 +2285,9 @@ async function teamClusterEntry(page) {
   const opensAt = async (namespace) => {
     await page.waitFor("the cluster's view", `document.querySelector('${panel} h2')?.textContent === 'Kubernetes: Panes'`);
     if (!kube) return;
-    await page.waitFor("the entry's context", `document.querySelector('${panel} select[aria-label="Context"]')?.value === 'admin'`);
-    await page.waitFor(`the entry's namespace, ${namespace}`, `document.querySelector('${panel} select[aria-label="Namespace"]')?.value === ${JSON.stringify(namespace)}`);
+    // SSH-262: the tree starts open at the entry's context and namespace.
+    await page.waitFor("the entry's context, open", `${kubeRow(panel, 1, "admin")}?.getAttribute('aria-expanded') === 'true'`);
+    await page.waitFor(`the entry's namespace, ${namespace}, open`, `${kubeRow(panel, 2, namespace)}?.getAttribute('aria-expanded') === 'true'`);
   };
   const back = async () => {
     await page.clickButton("Connections", { label: true });
@@ -1944,10 +2297,7 @@ async function teamClusterEntry(page) {
   await page.clickButton("Open in Kubernetes");
   await opensAt("spelaion-panes");
   if (kube) {
-    await page.waitFor(
-      "trio's three pods",
-      `document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row').length === 3`,
-    );
+    await page.waitFor("trio's three pods, the first one selected", `${kubePods(panel, "trio-")}.length === 3 && ${kubePods(panel, "trio-")}[0].getAttribute('aria-selected') === 'true'`);
   }
   await page.shot("11e-team-cluster");
   await back();
@@ -1974,10 +2324,11 @@ async function teamClusterEntry(page) {
 }
 
 /** SSH-101: the person's own clusters, a view of the side panel through the settings' kubectl,
- *  driven from the keyboard. The palette shows it; trio's pods are filtered down to one, the
- *  arrow goes from the filter to the pods and Enter opens that pod's shell in a tab of its own,
- *  where a typed line reaches the pod; Enter on the workload opens all three in one input group;
- *  Escape hides the view. Against testing/docker's k3s (SMOKE_K3S, with `--profile kube`) through
+ *  driven from the keyboard. The palette shows it; the tree (SSH-262) is expanded with clicks,
+ *  the left and right arrows close and open a level; trio's pods are filtered down to one, the
+ *  arrow goes from the filter to the tree, End to the pod, and Enter opens that pod's shell in a
+ *  tab of its own, where a typed line reaches the pod; Shift+F10 opens the pod's menu, whose
+ *  Open all pods of trio opens all three in one input group; Escape hides the view. Against testing/docker's k3s (SMOKE_K3S, with `--profile kube`) through
  *  SMOKE_KUBECTL or kubectl on the PATH; without either it says it was skipped. */
 async function localKubernetes(page) {
   const button = `document.querySelector('.activity-button[aria-controls="kubernetes-panel"]')`;
@@ -2005,31 +2356,37 @@ async function localKubernetes(page) {
     `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide your Kubernetes clusters"))`,
   );
   await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
-  await page.waitFor("the kubeconfig's context", `document.querySelector('${panel} select[aria-label="Context"]')?.value === 'admin'`);
-  await page.waitFor("the namespace spelaion-panes offered", `[...(document.querySelector('${panel} select[aria-label="Namespace"]')?.options ?? [])].some((o) => o.value === 'spelaion-panes')`);
-  await driver.evaluate(
-    `(() => { const e = document.querySelector('${panel} select[aria-label="Namespace"]');
-              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'spelaion-panes');
-              e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
-  );
+  // SSH-262: the tree, expanded with a click; the keys close and open a level.
+  await expandKube(page, panel, 1, "admin");
+  await expandKube(page, panel, 2, "spelaion-panes");
   const names = await page.waitFor(
     "trio's three pods, running",
-    `(() => { const rows = [...document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row')];
-              return rows.length === 3 && rows.every((r) => r.textContent.includes('Running')) && rows.map((r) => r.querySelector('.containers-name').textContent).join(' '); })()`,
+    `(() => { const rows = ${kubePods(panel, "trio-")};
+              return rows.length === 3 && rows.every((r) => r.textContent.includes('Running')) && rows.map((r) => r.querySelector('.connection-name').textContent).join(' '); })()`,
   );
   await page.shot("23-local-kubernetes");
+  const tree = `${panel} [role=tree]`;
+  const selectedName = `document.querySelector('${tree} [role=treeitem][aria-selected=true] .connection-name')?.textContent`;
+  await keydown(tree, "Home");
+  await page.waitFor("the context selected", `${selectedName} === 'admin'`);
+  await keydown(tree, "ArrowLeft");
+  await page.waitFor("the context closed by the left arrow", `${kubeRow(panel, 1, "admin")}?.getAttribute('aria-expanded') === 'false' && ${kubePods(panel, "trio-")}.length === 0`);
+  await keydown(tree, "ArrowRight");
+  await page.waitFor("the context open again by the right arrow, its pods kept", `${kubePods(panel, "trio-")}.length === 3`);
   const pod = names.split(" ")[1];
-  const filter = await page.mark("the pods' filter", `document.querySelector('${panel} input[type=search]')`);
+  const filter = await page.mark("the tree's filter", `document.querySelector('${panel} input[type=search]')`);
   await driver.typeInto(filter, pod.slice(-5));
   await page.waitFor(
     `the filter keeping ${pod} alone`,
-    `(() => { const rows = [...document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row')];
-              return rows.length === 1 && rows[0].querySelector('.containers-name').textContent === ${JSON.stringify(pod)}; })()`,
+    `(() => { const rows = [...document.querySelectorAll('${tree} [role=treeitem][aria-level="3"]')];
+              return rows.length === 1 && rows[0].querySelector('.connection-name').textContent === ${JSON.stringify(pod)}; })()`,
   );
-  // The arrow goes from the filter to the pods; Enter opens the shell.
+  // The arrow goes from the filter to the tree, and down to the pod; Enter opens its shell.
   await keydown(filter, "ArrowDown");
-  await page.waitFor("the pods' list focused", `document.activeElement?.getAttribute('aria-label') === 'Pods'`);
-  await keydown(`${panel} .pods-list[aria-label="Pods"]`, "Enter");
+  await page.waitFor("the tree focused", `document.activeElement?.getAttribute('role') === 'tree'`);
+  await keydown(tree, "End");
+  await page.waitFor(`${pod} selected`, `${selectedName} === ${JSON.stringify(pod)}`);
+  await keydown(tree, "Enter");
   await page.waitFor(
     `a tab of ${pod}'s shell, in front`,
     `document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes(${JSON.stringify(pod)}) && !!document.querySelector('.tab-panel:not([hidden]) .terminal-host')`,
@@ -2040,8 +2397,15 @@ async function localKubernetes(page) {
   await page.shot("24-local-pod-shell");
   log(`a shell of ${pod} opened from the keyboard through this machine's kubectl`);
   await page.closeTab(pod, { asks: true });
-  // Enter on the workload opens all of it, each pod in a pane, in one input group.
-  await keydown(`${panel} .pods-list[aria-label="Workloads"]`, "Enter");
+  // Shift+F10 opens the pod's menu; its Open all pods of trio opens all of it, each pod in a
+  // pane, in one input group.
+  await driver.evaluate(
+    `(() => { const e = document.querySelector(${JSON.stringify(tree)}); e.focus();
+              e.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })); })()`,
+  );
+  const items = await page.waitFor("the pod's menu", `[...document.querySelectorAll('.menu [role=menuitem]')].map((e) => e.textContent.trim()).join(' | ')`);
+  if (items !== "Shell | View logs | Forward a port… | Open all pods of trio") throw new Error(`the pod's menu holds ${items}`);
+  await chooseInMenu(page, "Open all pods of trio");
   const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
   await page.waitFor(
     "three panes in one tab, each marked as one of an input group of three",
@@ -2051,7 +2415,7 @@ async function localKubernetes(page) {
   if (!leader) throw new Error("the workload's tab is not named after a pod");
   await page.closeTab(leader, { asks: true });
   // Escape hides the view.
-  await keydown(`${panel} .pods-list[aria-label="Workloads"]`, "Escape");
+  await keydown(tree, "Escape");
   await page.waitFor("the person's clusters hidden", `!document.querySelector('${panel}')`);
   await page.clickButton("Connections", { label: true });
   await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
@@ -2137,16 +2501,111 @@ async function externalTool(page) {
 }
 
 /** The steps, in the order a full run takes them (smoke/steps.mjs reads `needs`). */
+/** SSH-261: the MCP agents view of the side panel, opened from Settings' MCP agents. The
+ *  audit gets 450 calls, appended to the person's `ssh/state.db` as `spelaionssh mcp` appends
+ *  them (another program, the app running); the view shows the status line and the calls 200 at
+ *  a time with Load more, searches with `%` taken literally, filters by outcome past a page, and
+ *  a row opens in place. Pressed again, the activity bar's button hides it. */
+async function agentsActivity(page) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const file = join(dirs.personal, "ssh", "state.db");
+  for (let waited = 0; !existsSync(file) && waited < 10_000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA busy_timeout = 10000");
+  const insert = db.prepare(
+    "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message) VALUES (?, 'smoke-client 1', '', 'changed', 'run_command', ?, ?, ?)",
+  );
+  const now = Date.now();
+  db.exec("BEGIN IMMEDIATE");
+  for (let n = 0; n < 450; n += 1) {
+    const refused = n % 2 === 0;
+    insert.run(now - (450 - n) * 60_000, n === 7 ? "df -h | grep 100%" : `echo call-${n}`, refused ? "refused" : "done", refused ? "running commands is not turned on" : "exit 0");
+  }
+  db.exec("COMMIT");
+  db.close();
+
+  await page.clickButton("Show the activity");
+  await page.waitFor("Settings closed, the MCP agents view open", `!document.querySelector('dialog[open]') && !!document.querySelector('#agents-panel')`);
+  const opener = await page.mark(
+    "the activity bar's MCP agents, pressed",
+    `(() => { const b = document.querySelector('.activity-button[aria-controls="agents-panel"]'); return b?.getAttribute('aria-pressed') === 'true' ? b : null; })()`,
+  );
+  await page.waitFor(
+    "the status line: the server and the cluster turned on, and the last call",
+    `(() => { const t = document.querySelector('#agents-panel .agents-view-status')?.innerText ?? ''; return t.includes('Servers open to agents: 1') && t.includes('Clusters: 1') && t.includes('Last call') && t; })()`,
+  );
+  const rows = `document.querySelectorAll('#agents-panel .agents-view-row').length`;
+  const more = `[...document.querySelectorAll('#agents-panel button')].find((b) => b.textContent.trim() === 'Load more' && !b.disabled)`;
+  const count = async (what, expected) => {
+    await page.waitFor(what, `${rows} === ${expected}`);
+  };
+  await count("the latest 200 calls", 200);
+  const newest = await driver.evaluate(`document.querySelector('#agents-panel .agents-view-row')?.innerText ?? ''`);
+  if (!newest.includes("Run a command") || !newest.includes("changed") || !newest.includes("Done")) throw new Error(`the newest call reads "${newest}"`);
+  await page.shot("17-agents-activity");
+  await page.accessible("the MCP agents view");
+  await driver.evaluate(`${more}.click()`);
+  await count("400 calls after Load more", 400);
+  await driver.evaluate(`${more}.click()`);
+  await count("all 450 calls", 450);
+  if (await driver.evaluate(`!!${more}`)) throw new Error("Load more is still offered with every call shown");
+
+  // The search goes to the core: `%` is only itself.
+  const search = await page.mark("the view's search", `document.querySelector('#agents-panel input[type=search]')`);
+  const setSearch = (text) =>
+    driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(search)});
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(text)});
+                e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`,
+    );
+  await setSearch("%");
+  await page.waitFor("only the call with a %", `${rows} === 1 && document.querySelector('#agents-panel .agents-view-row')?.innerText.includes('Done')`);
+  await setSearch("call-44");
+  // call-44 and call-440 to call-449.
+  await count("the calls whose request has call-44", 11);
+  await setSearch("");
+  await count("the latest 200 again", 200);
+
+  // A filter past a page: 225 calls were refused.
+  const outcome = await page.mark("the view's Outcome", `document.querySelector('#agents-panel select[aria-label="Outcome"]')`);
+  await driver.evaluate(
+    `(() => { const e = document.querySelector(${JSON.stringify(outcome)});
+              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'refused');
+              e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+  );
+  await page.waitFor("200 refused calls", `${rows} === 200 && [...document.querySelectorAll('#agents-panel .agents-view-row')].every((r) => r.innerText.includes('Refused'))`);
+  await driver.evaluate(`${more}.click()`);
+  await count("all 225 refused calls", 225);
+
+  // A row opens in place: the request, the client and the outcome's message.
+  const row = await page.mark("the first call's row", `document.querySelector('#agents-panel .agents-view-call')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(row)}).click()`);
+  await page.waitFor(
+    "the call opened in place",
+    `(() => { const t = document.querySelector('#agents-panel .agents-view-detail')?.innerText ?? ''; return document.querySelector(${JSON.stringify(row)}).getAttribute('aria-expanded') === 'true' && t.includes('echo call-448') && t.includes('Client: smoke-client 1') && t.includes('running commands is not turned on') && t; })()`,
+  );
+  log("the MCP agents view shows the status line and the audit, 200 calls at a time, searched and filtered by the core");
+
+  // Pressed again, the view hides; then the connections, as the steps after this one expect.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(opener)}).click()`);
+  await page.waitFor("the MCP agents view hidden", `!document.querySelector('#agents-panel')`);
+  await page.clickButton("Connections", { label: true });
+  await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+}
+
 function steps() {
   return [
     {
       name: "add a connection",
       run: async (page) => {
+        // The side panel's New connection: the title bar has none (SSH-271).
         await page.clickButton("New connection…", { label: true });
         await page.waitFor("the connection dialog", `!!document.querySelector('dialog[open]')`);
         await page.fill("Name", "Smoke password");
         await page.fill("Host", config.host);
         await page.fill("Port", String(config.port));
+        // The user and how to log in are in the Authentication tab (SSH-269).
+        await page.clickButton("Authentication");
         await page.fill("User", config.user);
         await page.select("Authentication", "password");
         await page.shot("02-add-connection");
@@ -2156,7 +2615,13 @@ function steps() {
       },
     },
     {
-      name: "the window's own title bar: no menu bar, its buttons, and the search (SSH-235)",
+      name: "the connection editor's sections are tabs (SSH-269)",
+      run: async (page) => {
+        await editorTabs(page);
+      },
+    },
+    {
+      name: "the window's own title bar: no menu bar, its buttons, no New connection, and the search (SSH-235, SSH-271)",
       run: async (page) => {
         await titleBar(page);
       },
@@ -2309,10 +2774,31 @@ function steps() {
       },
     },
     {
+      name: "the files panel beside a terminal resizes, and its two lists share it (SSH-266)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await filesPanelResize(page);
+      },
+    },
+    {
+      name: "a clean exit closes its pane, and the tab with its last pane (SSH-263)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await cleanExitClosesPane(page);
+      },
+    },
+    {
       name: "a local shell opens beside the remote session, and in a tab of its own (SSH-108)",
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await localShell(page);
+      },
+    },
+    {
+      name: "each pane's status line names its connection, with the state on the right (SSH-264)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await paneNames(page);
       },
     },
     {
@@ -2409,7 +2895,7 @@ function steps() {
         const state = await page.waitFor(
           "connected, or the password",
           `(document.querySelector('dialog[open]')?.innerText.startsWith('Password') && 'password') ||
-           (document.querySelector('.tab-panel:not([hidden]) .session-status > span')?.innerText === 'Connected' && 'connected') || undefined`,
+           (document.querySelector('.tab-panel:not([hidden]) .session-status .session-state > span')?.innerText === 'Connected' && 'connected') || undefined`,
         );
         if (state === "password") {
           await page.answerSecret(config.password, "Log in");
@@ -2693,23 +3179,70 @@ function steps() {
       },
     },
     {
-      name: "the keys page opens, and offers to generate a key (SSH-164)",
+      name: "the keys page generates an ECDSA P-384 key with a passphrase, and loads it back (SSH-164, SSH-265)",
       run: async (page) => {
         await page.clickButton("Settings", { label: true });
         await page.clickButton("Keys and agents");
         await page.clickButton("Generate a key…");
-        // The generate dialog opens over Settings: the last open dialog.
-        await page.waitFor(
-          "the generate dialog",
-          `[...document.querySelectorAll('dialog[open]')].at(-1)?.innerText.includes('Where to write it')`,
-        );
+        // The generate dialog opens over Settings: the last open dialog, where its buttons are.
+        const top = `[...document.querySelectorAll('dialog[open]')].at(-1)`;
+        const inTop = async (what, finder) => {
+          const selector = await page.mark(what, `${top}?.querySelector(${JSON.stringify(finder)})`);
+          await driver.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+        };
+        const topButton = async (text) => {
+          const selector = await page.mark(
+            `the button "${text}" of the dialog in front`,
+            `[...${top}.querySelectorAll('button')].find((b) => !b.disabled && b.textContent.trim() === ${JSON.stringify(text)})`,
+          );
+          await driver.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+        };
+        await page.waitFor("the generate dialog", `${top}?.innerText.includes('Where to write it')`);
+        // Ed25519 is chosen first, and the file is proposed under its name.
+        await page.waitFor("Ed25519 chosen", `${top}.querySelector('input[type=radio][value=ed25519]')?.checked`);
+        await page.waitFor("the proposed file", `[...${top}.querySelectorAll('input')].some((i) => i.value.includes('id_ed25519'))`);
         await page.shot("14-generate-key");
-        const cancelGenerate = await page.mark(
-          "the generate dialog's Cancel",
-          `[...[...document.querySelectorAll('dialog[open]')].at(-1).querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel')`,
-        );
-        await driver.evaluate(`document.querySelector(${JSON.stringify(cancelGenerate)}).click()`);
-        await page.waitFor("the generate dialog closed", `![...document.querySelectorAll('dialog[open]')].some((d) => d.textContent.includes('Where to write it'))`);
+        await inTop("the type ECDSA", "input[type=radio][value=ecdsa]");
+        await page.waitFor("the file proposed for ECDSA", `[...${top}.querySelectorAll('input')].some((i) => i.value.includes('id_ecdsa'))`);
+        const p384 = await page.mark("the curve P-384", `[...${top}.querySelectorAll('[role=radio]')].find((b) => b.textContent.trim() === 'P-384')`);
+        await driver.evaluate(`document.querySelector(${JSON.stringify(p384)}).click()`);
+        await page.waitFor("P-384 chosen", `[...${top}.querySelectorAll('[role=radio]')].find((b) => b.textContent.trim() === 'P-384')?.getAttribute('aria-checked') === 'true'`);
+        const KEY = join(dirs.top, "id_smoke_ecdsa");
+        const PASSPHRASE = "smoke-key-passphrase-5d3a";
+        await page.fill("Where to write it", KEY);
+        // Two different passphrases are refused, and nothing is written.
+        await page.fill("Passphrase", PASSPHRASE);
+        await page.fill("Passphrase, again", `${PASSPHRASE}x`);
+        await topButton("Generate");
+        await page.waitFor("the passphrases refused", `${top}.innerText.includes('The two passphrases are not the same.')`);
+        if (existsSync(KEY)) throw new Error("a key was written with two different passphrases");
+        await page.fill("Passphrase", PASSPHRASE);
+        await page.fill("Passphrase, again", PASSPHRASE);
+        await topButton("Generate");
+        const made = await page.waitFor("the key made", `(() => { const t = ${top}?.innerText ?? ''; return t.includes('ECDSA P-384') && t.includes('SHA256:') && t; })()`, 60_000);
+        const sha256 = made.match(/SHA256:[A-Za-z0-9+/]{43}/)?.[0];
+        if (!sha256) throw new Error(`no SHA256 fingerprint in: ${made}`);
+        if (!existsSync(KEY) || !existsSync(`${KEY}.pub`)) throw new Error("the key's files were not written");
+        await page.noSecretInPage(PASSPHRASE);
+        await page.shot("14b-key-made");
+        await topButton("Done");
+        await page.waitFor("the generate dialog closed", `document.querySelectorAll('dialog[open]').length === 1`);
+        // Loaded back: its passphrase is asked, and it is the same key.
+        await page.clickButton("Load a key…");
+        await page.waitFor("the load dialog", `${top}?.innerText.includes('Key file (OpenSSH or PuTTY)')`);
+        await page.fill("Key file (OpenSSH or PuTTY)", KEY);
+        await topButton("Load");
+        await page.waitFor("its passphrase asked", `${top}.innerText.includes('The key has a passphrase')`);
+        await page.fill("Passphrase", PASSPHRASE);
+        await topButton("Load");
+        const loaded = await page.waitFor("the key loaded", `(() => { const t = ${top}?.innerText ?? ''; return t.includes('ECDSA P-384') && t.includes('SHA256:') && t; })()`);
+        if (!loaded.includes(sha256)) throw new Error(`the key loaded back is not the one made (${sha256}): ${loaded}`);
+        await page.noSecretInPage(PASSPHRASE);
+        await page.shot("14c-key-loaded");
+        await topButton("Done");
+        await page.waitFor("the load dialog closed", `document.querySelectorAll('dialog[open]').length === 1`);
+        // The keys list shows it with its type and size.
+        await page.waitFor("the key in the list with its type", `[...document.querySelectorAll('.key-item')].some((item) => item.innerText.includes('id_smoke_ecdsa') && item.innerText.includes('ECDSA P-384'))`);
         await page.clickButton("Close settings", { label: true });
         await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
       },
@@ -2842,7 +3375,7 @@ function steps() {
       name: "agent access is turned on in the settings, and the audit is shown",
       run: async (page) => {
         await page.clickButton("Settings", { label: true });
-        await page.clickButton("Agents");
+        await page.clickButton("MCP agents");
         await page.waitForDialog("own permissions are the boundary");
         const runOn = await page.mark(
           "the box Run commands on changed",
@@ -2872,11 +3405,11 @@ function steps() {
         };
         for (let waited = 0; !apart() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
         if (!apart()) throw new Error(`the containers' and the cluster's access were not written apart: ${readFileSync(agentsFile, "utf8")}`);
-        await page.waitForDialog("No calls match.");
+        // SSH-261: the audit is not in Settings any more, only the way to the side panel's view.
+        await page.waitForDialog("is in the MCP agents view of the activity bar");
         await page.shot("17-agents");
         await page.accessible("Settings' agents");
-        await page.clickButton("Close settings", { label: true });
-        await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+        await agentsActivity(page);
       },
     },
     {

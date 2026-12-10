@@ -80,6 +80,11 @@ into several of them, and move files between their machines and the servers.
   in a menu, and in the system's own lists where it has them. They are the person's, never
   written to a team folder.
 
+  *Note:* the system's own lists are not built. The Windows taskbar's jump list waits for a
+  code-signing certificate, and the macOS dock's menu for an API of Tauri's or `tao`'s
+  (ADR-032). Linux has no such list: a `.desktop` file's actions are fixed when it is
+  installed.
+
 ### Routes (ROUTE)
 - **ROUTE-1** A route is an ordered list of SSH hops, any number of them, then the target.
   Each hop is reached through the previous one.
@@ -117,8 +122,9 @@ into several of them, and move files between their machines and the servers.
   app closes, or is kept in the keychain, as the person chooses. Unlocked keys can be locked
   at any time.
 - **AUTH-9** A page lists the person's keys and what the running agent holds. From it a key is
-  loaded into the agent, made, given a new passphrase, and its public half installed on a
-  server.
+  made (Ed25519, ECDSA or RSA, saved as OpenSSH or PuTTY), inspected (type, size,
+  fingerprint), loaded into the agent, given a new passphrase or comment, converted, and its
+  public half installed on a server.
 - **AUTH-10** A session says which key exchange each hop of its route agreed, and whether it
   is post-quantum: a padlock beside its status, closed and green when every hop's exchange
   is, closed and amber with an exclamation mark when one is not, open and red when the session
@@ -192,8 +198,8 @@ into several of them, and move files between their machines and the servers.
   without a terminal.
 - **FILE-2** Browse, sort, create folders, rename, delete, change permissions, and show hidden
   files.
-- **FILE-3** Upload and download files and folders, by drag and drop (from and to the system's
-  file manager too), by menu and between a local pane and a remote pane.
+- **FILE-3** Upload and download files and folders, by drag and drop (from the system's file
+  manager too), by menu and between a local pane and a remote pane.
 - **FILE-4** Transfers run in a queue with progress, speed, cancel, retry and resume, and a
   choice when a file already exists (overwrite, skip, rename, newer only).
 - **FILE-5** Edit a remote file in the user's local editor: it is downloaded, watched and

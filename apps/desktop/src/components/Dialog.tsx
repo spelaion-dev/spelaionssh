@@ -10,13 +10,16 @@ import { Icon } from "./Icons";
  *  `data-autofocus` gets the focus when it opens (the safe choice of a destructive
  *  confirmation), else its first field: the close button comes last in the DOM, drawn at the top
  *  right, so it is never the first. With `closeLabel` it is a panel, as Settings is: a header
- *  with the title and its own close button, and its content edge to edge. The texts arrive
+ *  with the title and its own close button, and its content edge to edge. With `tabbed` its
+ *  body is a tab strip over a panel that scrolls (the connection editor, SSH-269): the dialog
+ *  keeps its height whatever the tab, and the footer stays at the bottom. The texts arrive
  *  translated. */
 export function Dialog({
   title,
   description,
   size,
   closeLabel,
+  tabbed = false,
   onCancel,
   onKeyDown,
   children,
@@ -26,6 +29,8 @@ export function Dialog({
   description?: string;
   size: "sm" | "md" | "lg";
   closeLabel?: string;
+  /** Its body is tabs whose panel scrolls: it keeps its height (SSH-269). */
+  tabbed?: boolean;
   onCancel: () => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void;
   children: ReactNode;
@@ -50,10 +55,11 @@ export function Dialog({
   }, []);
   const sizeClass = size === "sm" ? "dialog-sm" : size === "md" ? "dialog-md" : "dialog-lg";
   const close = t("dialog.close");
+  const frameClass = tabbed ? `dialog dialog-frame dialog-tabbed ${sizeClass}` : `dialog dialog-frame ${sizeClass}`;
   return (
     <dialog
       ref={ref}
-      className={closeLabel ? `dialog dialog-panel ${sizeClass}` : `dialog dialog-frame ${sizeClass}`}
+      className={closeLabel ? `dialog dialog-panel ${sizeClass}` : frameClass}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {

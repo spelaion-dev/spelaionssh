@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useTranslation } from "react-i18next";
 import type { CommandError, EditStateItem, FileActionItem, UnavailableItem, WhenExistsItem } from "../bindings";
@@ -23,10 +23,13 @@ import {
 } from "../explorer";
 import { resolvedPath, SNIPPET_SHELLS, type SnippetShell, snippet, textAsPath } from "../terminalPath";
 import { cssPoint, type DragSource, type DropTarget, dragAction, dropTargetOf, startsDrag } from "../fileDrag";
+import { draggedShare, filesSizes, localShare, pixels, shareSeparator, steppedShare } from "../filesPanel";
 import { Dialog } from "./Dialog";
+import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
 import { LocalPane } from "./LocalPane";
 import { Menu, type MenuItem } from "./Menu";
+import { Splitter } from "./Splitter";
 import type { PathAction } from "./TerminalView";
 
 /** The height of a row, as `--row-h` draws it: the rows drawn are worked out from it. */
@@ -69,6 +72,8 @@ export type BesideTerminal = {
   /** The folder it shows, once open; `null` when it closes (SSH-150: where a drop on the
    *  terminal asks from). */
   readonly onFolder: (folder: string | null) => void;
+  /** Whether this machine's list shows beside the server's (SSH-266: the panel is wider then). */
+  readonly onTwoLists: (two: boolean) => void;
 };
 
 /** An entry being dragged, and where the pointer is. */
@@ -120,12 +125,15 @@ export function FileExplorer({
   name,
   inside = null,
   terminal = null,
+  width = null,
 }: {
   connection: ConnectionKey;
   name: string;
   inside?: FilesInside | null;
   /** The terminal it is beside, when it is beside one (SSH-58). */
   terminal?: BesideTerminal | null;
+  /** Its width beside the terminal, in pixels (SSH-266); `null` for the default. */
+  width?: number | null;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [opened, setOpened] = useState<Opened>({ kind: "opening" });
@@ -191,6 +199,15 @@ export function FileExplorer({
   const id = useId();
   /** This machine's files beside the server's (SSH-54), and the folder they show. */
   const [localShown, setLocalShown] = useState(false);
+  // This machine's list and the server's share the panel (SSH-266): half each until the person
+  // drags the splitter between them; the share is the window's, kept with its layout.
+  const sides = useRef<HTMLDivElement>(null);
+  const [sidesRoom, setSidesRoom] = useState<{ readonly width: number; readonly splitter: number; readonly minList: number } | null>(null);
+  const sizes = useSyncExternalStore(filesSizes.subscribe, filesSizes.get);
+  const [sharing, setSharing] = useState<number | null>(null);
+  const sharePressed = useRef(0.5);
+  const shareMoving = useRef<number | null>(null);
+  const columns = useFittingColumns(list, 3);
   /** Bumped when a download into the local pane ends: it lists its folder again. */
   const [localReload, setLocalReload] = useState(0);
   const [dragging, setDragging] = useState<Dragging | null>(null);
@@ -663,6 +680,30 @@ export function FileExplorer({
       : []),
   ];
 
+  const onTwoLists = terminal?.onTwoLists;
+  useEffect(() => {
+    onTwoLists?.(localShown);
+  }, [onTwoLists, localShown]);
+  useEffect(() => {
+    const element = sides.current;
+    if (!element) return;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      setSidesRoom({
+        width: element.clientWidth,
+        splitter: pixels(style.getPropertyValue("--space-sm")),
+        minList: pixels(style.getPropertyValue("--files-list-min-w")),
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const share = sidesRoom ? (sharing ?? localShare(sizes.localShare, sidesRoom.width, sidesRoom.splitter, sidesRoom.minList)) : 0.5;
+  const remoteShare = 1 - share;
+  const keepShare = (next: number | null) => filesSizes.set({ ...filesSizes.get(), localShare: next });
+
   const header = (column: SortColumn, label: string) => (
     <button
       type="button"
@@ -676,7 +717,7 @@ export function FileExplorer({
   );
 
   return (
-    <section ref={section} className="files" aria-label={t("files.label", { name })}>
+    <section ref={section} className="files" aria-label={t("files.label", { name })} style={width === null ? undefined : { width }}>
       <form
         className="files-bar"
         onSubmit={(event: FormEvent) => {
@@ -773,15 +814,40 @@ export function FileExplorer({
           ))}
         </ul>
       )}
-      <div className="files-sides">
+      <div className="files-sides" ref={sides}>
       {localShown && (
         <LocalPane
           reload={localReload}
+          share={share}
           dropFolder={over?.side === "local" ? (over.name ?? "") : null}
           onDragStart={(source, entry, event) => beginDrag(source, entry, event)}
         />
       )}
-      <div className="files-remote">
+      {localShown && sidesRoom && (
+        <Splitter
+          direction="row"
+          className="files-sides-splitter"
+          label={t("files.sidesSplitter")}
+          value={shareSeparator(share, sidesRoom.width, sidesRoom.splitter, sidesRoom.minList)}
+          onStart={() => {
+            sharePressed.current = share;
+            shareMoving.current = null;
+          }}
+          onMove={(moved) => {
+            shareMoving.current = draggedShare(sharePressed.current, moved, sidesRoom.width, sidesRoom.splitter, sidesRoom.minList);
+            setSharing(shareMoving.current);
+          }}
+          onEnd={() => {
+            if (shareMoving.current !== null) keepShare(shareMoving.current);
+            shareMoving.current = null;
+            setSharing(null);
+          }}
+          onStep={(step) => keepShare(steppedShare(share, step, sidesRoom.width, sidesRoom.splitter, sidesRoom.minList))}
+          onReset={() => keepShare(null)}
+        />
+      )}
+      {/* Its share of the room beside this machine's list: data, not a size of the design. */}
+      <div className="files-remote" data-columns={columns} style={localShown ? { flexGrow: remoteShare } : undefined}>
       <div className="files-header" role="presentation">
         {header("name", t("files.name"))}
         {header("size", t("files.size"))}

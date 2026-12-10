@@ -15,6 +15,8 @@
 //   SMOKE_PORT       testing/docker's target, on 127.0.0.1 (default 24222)
 //   SMOKE_DOCKER     testing/docker's dockerhost (default 127.0.0.1:24250); without one the
 //                    containers' picture is skipped, saying so
+//   SMOKE_KUBE       testing/docker's kubehost, a host with kubectl (default 127.0.0.1:24261,
+//                    with `--profile kube`); without one the Kubernetes picture is skipped
 //   SHOTS_OUT        where the guide's images go (default docs/guide/images)
 //   SHOTS_HOME       the folder the made-up configuration goes in, its folders replaced (default
 //                    C:\spelaion-demo on Windows, /tmp/spelaion-demo elsewhere): a short path
@@ -34,6 +36,7 @@ const app = process.env.SMOKE_APP ?? join(root, "target", "debug", windows ? "sp
 const cdpPort = Number(process.env.SMOKE_CDP_PORT ?? 9555);
 const port = Number(process.env.SMOKE_PORT ?? 24222);
 const [dockerHost, dockerPort] = (process.env.SMOKE_DOCKER ?? "127.0.0.1:24250").split(":");
+const [kubeHost, kubePort] = (process.env.SMOKE_KUBE ?? "127.0.0.1:24261").split(":");
 const out = resolve(process.env.SHOTS_OUT ?? join(root, "docs", "guide", "images"));
 const website = join(root, "docs", "website", "ssh");
 const keys = join(root, "testing", "docker", "keys");
@@ -78,9 +81,12 @@ function folders(theme) {
   writeFileSync(join(personal, "servers", "databases", "db-prod.toml"), server("db-prod", "prod"));
   writeFileSync(join(personal, "servers", "new-host.toml"), server("new-host", null, "localhost"));
   writeFileSync(join(personal, "servers", "docker-host.toml"), server("docker-host", "dev", dockerHost, dockerPort));
+  writeFileSync(join(personal, "servers", "kube-host.toml"), server("kube-host", "dev", kubeHost, kubePort));
   writeFileSync(join(team, ".spelaion", "servers", "bastion.toml"), server("bastion", "prod"));
   const hostKey = readFileSync(join(keys, "hostkeys", "target", "ssh_host_ed25519_key.pub"), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
   writeFileSync(join(personal, "known_hosts"), `[127.0.0.1]:${port} ${hostKey}\n`);
+  // What agents may do on web-01, for the MCP agents view's status line (SSH-261).
+  writeFileSync(join(personal, "ssh", "agents.toml"), `schema_version = 1\n\n[[access]]\nserver = "web/web-01"\nrun_commands = true\nread_files = true\n`);
   return { personal, team, data, teamFile: join(team, ".spelaion", "servers", "bastion.toml"), server };
 }
 
@@ -117,12 +123,12 @@ async function shots(theme) {
     await page.clickButton("Trust");
     await page.waitFor("the team folder trusted", `!(${row("ops-team")}?.textContent.includes('Not trusted'))`);
 
-    // The connection editor.
+    // The connection editor, from the side panel's New connection (the title bar has none).
     await page.clickButton("New connection…", { label: true });
     await page.waitFor("the editor", `!!document.querySelector('dialog[open]')`);
     await page.fill("Name", "web-03");
     await page.fill("Host", "web-03.example.internal");
-    await page.fill("User", "deploy");
+    // Its sections are tabs (SSH-269): the picture shows General, the tab it opens on.
     await shot("connections-editor");
     await cancel();
 
@@ -191,6 +197,37 @@ async function shots(theme) {
       log(`SKIPPED containers-panel: no host of containers answers at ${dockerHost}:${dockerPort} (SMOKE_DOCKER)`);
     }
 
+    // A host's Kubernetes beside its session (SSH-262): the tree open at a namespace of several
+    // workloads, one pod open into its two containers.
+    if (await listening(kubeHost, kubePort)) {
+      await page.open("kube-host");
+      await page.waitForDialog("Trust this server's key?");
+      await page.clickButton("Trust and connect");
+      await page.waitForStatus("Connected");
+      await key("P");
+      await page.waitForDialog("Show all commands");
+      const command = await page.mark(
+        "the palette's Show or hide the server's Kubernetes",
+        `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide the server's Kubernetes"))`,
+      );
+      await driver.evaluate(`(document.querySelector(${js(command)}).click(), true)`);
+      const kubeRow = (level, name) =>
+        `[...document.querySelectorAll('.pods-panel [role=treeitem][aria-level="${level}"]')].find((r) => r.querySelector('.connection-name')?.textContent.startsWith(${js(name)}))`;
+      for (const [level, name] of [
+        [1, "test"],
+        [2, "spelaion-apps"],
+        [3, "web-"],
+      ]) {
+        await page.waitFor(`the tree's ${name}`, `!!${kubeRow(level, name)}`);
+        await driver.evaluate(`(${kubeRow(level, name)}.querySelector('.pods-chevron').click(), true)`);
+        await page.waitFor(`${name} open`, `${kubeRow(level, name)}?.getAttribute('aria-expanded') === 'true'`);
+      }
+      await page.waitFor("the pod's containers", `!!${kubeRow(4, "sidecar")}`);
+      await shot("kubernetes-tree");
+    } else {
+      log(`SKIPPED kubernetes-tree: no host with kubectl answers at ${kubeHost}:${kubePort} (SMOKE_KUBE)`);
+    }
+
     // A change pulled into the team folder, under review.
     writeFileSync(dirs.teamFile, dirs.server("bastion", "prod", "bastion.example.internal", 22));
     await page.waitFor("the change to review", `${row("ops-team")}?.textContent.includes('Changes to review')`);
@@ -199,7 +236,7 @@ async function shots(theme) {
     await shot("teams-review");
     await cancel();
 
-    // Settings: Appearance, Keys and agents, Agents.
+    // Settings: Appearance, Keys and agents, MCP agents; then the MCP agents view.
     await driver.evaluate(`(window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true })), true)`);
     await page.waitFor("Settings", `!!document.querySelector('.settings-nav-item')`);
     const category = async (name) => {
@@ -211,9 +248,36 @@ async function shots(theme) {
     await category("Keys and agents");
     await sleep(800);
     await shot("routes-keys-page");
-    await category("Agents");
+    await category("MCP agents");
     await sleep(500);
     await shot("agents-page");
+
+    // The MCP agents view (SSH-261): a few calls, appended as `spelaionssh mcp` appends them.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(dirs.personal, "ssh", "state.db"));
+    db.exec("PRAGMA busy_timeout = 10000");
+    const insert = db.prepare(
+      "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message) VALUES (?, 'claude-code 2.1', ?, ?, ?, ?, ?, ?)",
+    );
+    const now = Date.now();
+    for (const [ago, id, action, request, outcome, message] of [
+      [52, null, "list_connections", "", "done", "6 connections"],
+      [47, "web/web-01", "run_command", "uptime", "done", "exit 0"],
+      [41, "web/web-01", "read_file", "/etc/nginx/nginx.conf", "done", "2.4 KB"],
+      [30, "web/web-01", "run_command", "systemctl status nginx --no-pager", "done", "exit 0"],
+      [18, "databases/db-prod", "run_command", "df -h", "refused", "db-prod is not visible to agents"],
+      [9, "web/web-01", "write_file", "/etc/nginx/conf.d/cache.conf", "refused", "writing files is not turned on for web-01"],
+      [2, "web/web-01", "run_command", "nginx -t", "done", "exit 0"],
+    ]) {
+      insert.run(now - ago * 60_000, id === null ? null : "", id, action, request, outcome, message);
+    }
+    db.close();
+    await page.clickButton("Show the activity");
+    await page.waitFor("the MCP agents view", `document.querySelectorAll('#agents-panel .agents-view-row').length === 7`);
+    const first = await page.mark("the newest call", `document.querySelector('#agents-panel .agents-view-call')`);
+    await driver.evaluate(`(document.querySelector(${js(first)}).click(), true)`);
+    await page.waitFor("the call opened", `!!document.querySelector('#agents-panel .agents-view-detail')`);
+    await shot("agents-activity");
   } catch (error) {
     // What the window showed when a step failed, beside the images.
     await page.shot(`failed-${theme}`).catch(() => {});
