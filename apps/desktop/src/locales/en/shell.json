@@ -1159,6 +1159,7 @@
     "terminal": "Terminal",
     "session": "Session",
     "sectionInherited": "Inherited or default values",
+    "sections": "Sections",
     "inheritedFrom": "From {{file}}",
     "asFolders": "As the folders say ({{value}})",
     "description": "Description",

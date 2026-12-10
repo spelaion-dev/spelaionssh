@@ -1953,6 +1953,83 @@ identity_file = '${key}'
   await page.closeTab("Smoke kube", { asks: true });
 }
 
+/** SSH-269: the connection editor's sections are tabs under its header. It opens on General; a
+ *  field of another tab is reached by choosing that tab; ← → Home End move between the tabs, one
+ *  tab stop; the dialog keeps its size and its footer whatever the tab; and a save with a wrong
+ *  field in another tab shows that tab, the focus on the field. Nothing is saved. */
+async function editorTabs(page) {
+  const DIALOG = "document.querySelector('dialog[open]')";
+  const chosen = `[...${DIALOG}.querySelectorAll('[role=tablist] [role=tab]')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent.trim()`;
+  const panel = `${DIALOG}.querySelector('[role=tabpanel]')`;
+  await page.clickButton("New connection…", { label: true });
+  await page.waitFor("the connection editor", `!!${DIALOG}?.querySelector('[role=tablist]')`);
+  const names = await driver.evaluate(`[...${DIALOG}.querySelectorAll('[role=tablist] [role=tab]')].map((t) => t.textContent.trim()).join(', ')`);
+  if (names !== "General, Authentication, Route, Terminal, Session, Files, Forwards, Tools") throw new Error(`the editor's tabs are ${names}`);
+  if ((await driver.evaluate(chosen)) !== "General") throw new Error(`the editor opens on ${await driver.evaluate(chosen)}, not General`);
+  const linked = await driver.evaluate(
+    `(() => { const t = ${DIALOG}.querySelector('[role=tab][aria-selected=true]'); const p = ${panel}; return t.getAttribute('aria-controls') === p.id && p.getAttribute('aria-labelledby') === t.id; })()`,
+  );
+  if (!linked) throw new Error("the chosen tab and its panel are not linked by aria-controls and aria-labelledby");
+  const oneLine = await driver.evaluate(
+    `(() => { const l = ${DIALOG}.querySelector('[role=tablist]'); const tops = new Set([...l.children].map((t) => Math.round(t.getBoundingClientRect().top))); return tops.size === 1 && l.scrollWidth <= l.clientWidth; })()`,
+  );
+  if (!oneLine) throw new Error("the editor's tabs do not fit on one line");
+  // The size of the dialog and where its footer is, to compare once another tab shows.
+  const frame = `(() => { const d = ${DIALOG}.getBoundingClientRect(); const f = ${DIALOG}.querySelector('.dialog-actions').getBoundingClientRect(); return [Math.round(d.width), Math.round(d.height), Math.round(f.top)].join('x'); })()`;
+  const general = await driver.evaluate(frame);
+  await page.fill("Host", "tabs.example.internal");
+
+  // A field of a tab that is not General: only the chosen tab's fields show.
+  await page.clickButton("Route");
+  await page.waitFor("the Route tab chosen", `${chosen} === 'Route'`);
+  if (await driver.evaluate(`!!${panel}.querySelector('input[id$="-host"]')`)) throw new Error("General's Host still shows in the Route tab");
+  await page.fill("Connect timeout (seconds)", "0");
+  // A new server's Route says nothing of its own: its tab says so at the top.
+  const note = await driver.evaluate(`${panel}.firstElementChild?.textContent.trim()`);
+  if (note !== "Inherited or default values") throw new Error(`the Route tab starts with "${note}", not the note of inherited values`);
+  const route = await driver.evaluate(frame);
+  if (route !== general) throw new Error(`the editor changed its size or footer with the tab: ${general} on General, ${route} on Route`);
+
+  // The arrows, Home and End move between the tabs, choosing each; one tab stop.
+  const press = async (key) => {
+    const at = await page.mark("the focused tab", `document.activeElement?.getAttribute('role') === 'tab' ? document.activeElement : null`);
+    await driver.pressKey(at, key);
+    return driver.evaluate(`(() => { const e = document.activeElement; return e.getAttribute('aria-selected') === 'true' ? e.textContent.trim() : 'not chosen: ' + e.textContent.trim(); })()`);
+  };
+  await driver.evaluate(`(${DIALOG}.querySelector('[role=tab][aria-selected=true]').focus(), true)`);
+  for (const [key, expected] of [
+    ["ArrowRight", "Terminal"],
+    ["ArrowLeft", "Route"],
+    ["End", "Tools"],
+    ["ArrowRight", "General"],
+    ["ArrowLeft", "Tools"],
+    ["Home", "General"],
+  ]) {
+    const now = await press(key);
+    if (now !== expected) throw new Error(`${key} in the editor's tabs gave ${now}, not ${expected}`);
+  }
+  const stops = await driver.evaluate(`[...${DIALOG}.querySelectorAll('[role=tablist] [role=tab]')].filter((t) => t.tabIndex === 0).length`);
+  if (stops !== 1) throw new Error(`the editor's tabs have ${stops} tab stops, not one`);
+  // Tab leaves the strip for the chosen tab's first field.
+  await driver.pressKey(await page.mark("the focused tab", `document.activeElement?.getAttribute('role') === 'tab' ? document.activeElement : null`), "Tab");
+  const next = await driver.evaluate(`(() => { const e = document.activeElement; return e.closest('[role=tabpanel]') ? 'panel' : e.getAttribute('role') ?? e.tagName; })()`);
+  if (next !== "panel") throw new Error(`Tab from the editor's tabs went to ${next}, not the tab's first field`);
+  await page.shot("02b-editor-tabs");
+  await page.accessible("the connection editor's tabs");
+
+  // Saved from General with a wrong field in Route: Route shows, the focus on the field.
+  await page.clickButton("Add connection");
+  await page.waitFor("the Route tab chosen by the save's problem", `${chosen} === 'Route'`);
+  await page.waitFor(
+    "the focus on the connect timeout, its problem said",
+    `document.activeElement?.closest('[role=tabpanel]') && document.activeElement.value === '0' && ${panel}.innerText.includes('Connect timeout') && !!${panel}.querySelector('.field-error')`,
+  );
+  await page.shot("02c-editor-problem-tab");
+  await page.clickButton("Cancel");
+  await page.waitFor("the editor closed", `!${DIALOG}`);
+  log("the connection editor's sections are tabs: one tab stop, its size kept, a save problem shows its tab");
+}
+
 /** SSH-210: the activity bar is a toolbar and Settings' categories a tablist, each one tab stop:
  *  ↑ ↓ Home End move within it, as a person presses them, and Tab leaves it in one step for the
  *  side panel, or for the category's first field. */
@@ -2465,12 +2542,20 @@ function steps() {
         await page.fill("Name", "Smoke password");
         await page.fill("Host", config.host);
         await page.fill("Port", String(config.port));
+        // The user and how to log in are in the Authentication tab (SSH-269).
+        await page.clickButton("Authentication");
         await page.fill("User", config.user);
         await page.select("Authentication", "password");
         await page.shot("02-add-connection");
         await page.accessible("the connection editor");
         await page.clickButton("Add connection");
         await page.waitFor("the new connection in the tree", `document.querySelectorAll('[role=treeitem]').length === 4`);
+      },
+    },
+    {
+      name: "the connection editor's sections are tabs (SSH-269)",
+      run: async (page) => {
+        await editorTabs(page);
       },
     },
     {

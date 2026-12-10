@@ -184,7 +184,7 @@ much is kept, 2,000 lines by default.
 
 **Settings → Terminal → Color scheme** is your default, for every server whose files name none:
 **Follow the app's theme**, or a scheme of yours. A server's own is chosen in its editor's
-**Terminal** section, and a folder's is written in its `_folder.toml` (`[terminal] scheme`). A
+**Terminal** tab, and a folder's is written in its `_folder.toml` (`[terminal] scheme`). A
 scheme a team folder names that you do
 not have falls back to your default, and the tab says so.
 
@@ -201,7 +201,7 @@ to the sessions already open.
 
 A session can write what its server sends to a file. It is off unless something turns it on:
 **Settings → Connections → Log every session** for all, or a server's **Session log** in its
-**Session** section (or a folder's, in its file). The folder, the file's name (`{name}`,
+**Session** tab (or a folder's, in its file). The folder, the file's name (`{name}`,
 `{host}`, `{date}`, `{time}`) and its contents (**The text as shown**, or **The bytes the
 server sent**) are only in your settings, so a team folder can turn a server's log on but never
 choose where it goes. Each connection writes a new file. What you type is never written: a
@@ -210,7 +210,7 @@ written stops the log, not the session, and the tab says so.
 
 ## Agent and X11 forwarding
 
-Both are off by default and turned on per server, in its **Session** section. While a session
+Both are off by default and turned on per server, in its **Session** tab. While a session
 forwards your SSH agent, it says that the server, and anyone with root on it, can use your keys
 to log in elsewhere as you. While it forwards X11, it says that they can show windows on your
 display, watch it and type into it.

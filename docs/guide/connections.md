@@ -85,13 +85,18 @@ never inherited. [`../configuration.md`](../configuration.md#what-a-server-inher
 complete rules.
 
 The server editor says, for each value the server does not set itself, which file it comes
-from (**From …**), under **Inherited or default values**.
+from (**From …**). A tab where the server sets nothing of its own says **Inherited or default
+values** at its top.
 
 ## The server editor
 
-**New connection…** (or **Edit…** on a server) opens the editor, in sections. A new server's
-editor opens on what it needs: its name and host, and how it logs in. Sections that the
-server's own file says something in start open.
+**New connection…** (or **Edit…** on a server) opens the editor. Its sections are tabs under
+its title, and it opens on **General**: choose a tab to see its fields, or move between the
+tabs with ← → (Home and End go to the first and the last). A section the protocol has no
+fields in has no tab: a Telnet server has no **Authentication**, **Files** or **Forwards**, and
+a local shell has only **General**, **Terminal** and **Tools**. The editor keeps its size
+whatever the tab; a long tab scrolls. When **Add connection** or **Save connection** finds a
+field to change, the editor shows that field's tab and puts the cursor in it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/connections-editor-dark.png">

@@ -582,6 +582,52 @@ export type Section = "general" | "authentication" | "route" | "terminal" | "ses
 
 export const SECTIONS: readonly Section[] = ["general", "authentication", "route", "terminal", "session", "files", "forwards", "tools"];
 
+/** The editor's tabs for a protocol, in order (SSH-269): a section the protocol has no fields
+ *  in has no tab. A Telnet device asks for its user in the session, and has no files or
+ *  forwards; a shell of this computer has no host, route or session either (SSH-108). */
+export function sectionsFor(protocol: ProtocolItem): readonly Section[] {
+  switch (protocol) {
+    case "ssh":
+      return SECTIONS;
+    case "telnet":
+      return ["general", "route", "terminal", "session", "tools"];
+    case "local":
+      return ["general", "terminal", "tools"];
+    default: {
+      const unknown: never = protocol;
+      return unknown;
+    }
+  }
+}
+
+/** The section that holds the field a save problem names: the editor shows its tab and puts
+ *  the focus on the field (SSH-269). */
+export function sectionOf(problem: FormProblem): Section {
+  switch (problem.field) {
+    case "host":
+    case "port":
+      return "general";
+    case "connectTimeout":
+    case "knock":
+    case "knockPause":
+      return "route";
+    case "sessionEnv":
+    case "keepaliveInterval":
+    case "keepaliveCount":
+      return "session";
+    case "filesPort":
+      return "files";
+    case "forward":
+      return "forwards";
+    case "tool":
+      return "tools";
+    default: {
+      const unknown: never = problem;
+      return unknown;
+    }
+  }
+}
+
 /** Which sections a server's own file says something in: the editor opens those and closes
  *  the rest, whose fields all keep a folder's value or the default. */
 export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {

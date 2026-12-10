@@ -5,7 +5,7 @@ How to use SpelaionSSH, one page per part of the app. It describes the app as it
 
 | Page | What it covers |
 | --- | --- |
-| [Connections](connections.md) | The side panel's tree, folders and what they pass down, the server editor and its sections, environment types, the filter and its terms (`tag:`, `env:`), quick connect, importing from OpenSSH, moving your personal servers to another machine |
+| [Connections](connections.md) | The side panel's tree, folders and what they pass down, the server editor and its tabs, environment types, the filter and its terms (`tag:`, `env:`), quick connect, importing from OpenSSH, moving your personal servers to another machine |
 | [Routes and authentication](routes.md) | Network profiles: hops, proxies, a command that reaches a hop, port knocking; testing a route; passwords and where they are kept, keys, agents and passphrases; host keys and the known hosts page; legacy algorithms; the key exchange padlock; the connection log |
 | [Terminal and workspace](workspace.md) | Tabs, panes and windows, the command palette and the shortcut map, search, copy and paste, color schemes, the session log, X11 forwarding, a shell of this computer, what comes back at the next start, running a command on several servers |
 | [Files](files.md) | A server's file explorer, beside its terminal or in a tab of its own; downloads and the Transfers view; editing a server's file in your own editor |

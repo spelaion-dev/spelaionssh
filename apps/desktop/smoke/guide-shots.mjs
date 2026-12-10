@@ -124,7 +124,7 @@ async function shots(theme) {
     await page.waitFor("the editor", `!!document.querySelector('dialog[open]')`);
     await page.fill("Name", "web-03");
     await page.fill("Host", "web-03.example.internal");
-    await page.fill("User", "deploy");
+    // Its sections are tabs (SSH-269): the picture shows General, the tab it opens on.
     await shot("connections-editor");
     await cancel();
 

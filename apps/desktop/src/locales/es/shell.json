@@ -1159,6 +1159,7 @@
     "terminal": "Terminal",
     "session": "Sesión",
     "sectionInherited": "Valores heredados o por defecto",
+    "sections": "Secciones",
     "inheritedFrom": "De {{file}}",
     "asFolders": "Como digan las carpetas ({{value}})",
     "description": "Descripción",
