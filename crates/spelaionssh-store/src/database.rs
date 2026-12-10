@@ -11,8 +11,8 @@ use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
 use crate::recent::{ConnectionRef, RecentConnection};
 use crate::workspace::{
-    Node, NodeKind, PreviousRun, SavedPane, SavedTab, SavedWindow, SplitDirection, Workspace,
-    flatten, unflatten,
+    FilesPanel, Node, NodeKind, PreviousRun, SavedPane, SavedTab, SavedWindow, SplitDirection,
+    Workspace, flatten, unflatten,
 };
 
 /// How long a write waits for the other process's write to end before failing. Writes are a
@@ -421,9 +421,11 @@ impl Database {
                     .active
                     .filter(|active| *active < window.tabs.len())
                     .and_then(|active| i64::try_from(active).ok());
+                let files = window.files.checked();
                 tx.execute(
-                    "INSERT INTO workspace_window (position, active_tab) VALUES (?1, ?2)",
-                    params![w, active],
+                    "INSERT INTO workspace_window (position, active_tab, files_width, files_local_share)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![w, active, files.width, files.local_share],
                 )?;
                 for (t, tab) in window.tabs.iter().enumerate() {
                     let t = i64::try_from(t).unwrap_or(i64::MAX);
@@ -481,10 +483,19 @@ impl Database {
     /// damaged layout loses that tab, nothing else.
     pub(crate) fn workspace(&mut self) -> Result<Workspace, StoreError> {
         let read = || -> rusqlite::Result<Workspace> {
-            let windows: Vec<(i64, Option<i64>)> = self
+            let windows: Vec<(i64, Option<i64>, FilesPanel)> = self
                 .conn
-                .prepare("SELECT position, active_tab FROM workspace_window ORDER BY position")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .prepare(
+                    "SELECT position, active_tab, files_width, files_local_share
+                     FROM workspace_window ORDER BY position",
+                )?
+                .query_map([], |row| {
+                    let files = FilesPanel {
+                        width: row.get(2)?,
+                        local_share: row.get(3)?,
+                    };
+                    Ok((row.get(0)?, row.get(1)?, files.checked()))
+                })?
                 .collect::<rusqlite::Result<_>>()?;
             let mut tabs_of = self.conn.prepare(
                 "SELECT position, focused, zoomed FROM workspace_tab WHERE window = ?1 ORDER BY position",
@@ -494,13 +505,16 @@ impl Database {
                  WHERE window = ?1 AND tab = ?2 ORDER BY node",
             )?;
             let mut workspace = Workspace::default();
-            for (position, active) in windows {
+            for (position, active, files) in windows {
                 let tabs: Vec<(i64, i64, i64)> = tabs_of
                     .query_map([position], |row| {
                         Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                     })?
                     .collect::<rusqlite::Result<_>>()?;
-                let mut window = SavedWindow::default();
+                let mut window = SavedWindow {
+                    files,
+                    ..SavedWindow::default()
+                };
                 for (tab, focused, zoomed) in tabs {
                     let nodes: Vec<Option<Node>> = nodes_of
                         .query_map(params![position, tab], |row| {

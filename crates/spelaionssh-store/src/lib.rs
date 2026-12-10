@@ -30,8 +30,8 @@ use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
 pub use crate::recent::{ConnectionRef, RecentConnection};
 pub use crate::workspace::{
-    PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout, SplitDirection,
-    Workspace,
+    FilesPanel, PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout,
+    SplitDirection, Workspace,
 };
 
 /// The name of the state file inside the personal `ssh` folder.

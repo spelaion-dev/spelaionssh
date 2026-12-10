@@ -3913,19 +3913,35 @@ export type SavedTabItem_Serialize = {
 	zoomed: boolean,
 };
 
-/**  A window's tabs in the strip's order, and the one in front by its place. */
+/**
+ *  A window's tabs in the strip's order, the one in front by its place, and the sizes the
+ *  person gave its files panel (SSH-266): its width in the page's pixels, and this machine's
+ *  list's share of it when both lists show; `null` for the default.
+ */
 export type SavedWindowItem = SavedWindowItem_Serialize | SavedWindowItem_Deserialize;
 
-/**  A window's tabs in the strip's order, and the one in front by its place. */
+/**
+ *  A window's tabs in the strip's order, the one in front by its place, and the sizes the
+ *  person gave its files panel (SSH-266): its width in the page's pixels, and this machine's
+ *  list's share of it when both lists show; `null` for the default.
+ */
 export type SavedWindowItem_Deserialize = {
 	tabs: SavedTabItem_Deserialize[],
 	active?: number | null,
+	filesWidth?: number | null,
+	filesLocalShare?: number | null,
 };
 
-/**  A window's tabs in the strip's order, and the one in front by its place. */
+/**
+ *  A window's tabs in the strip's order, the one in front by its place, and the sizes the
+ *  person gave its files panel (SSH-266): its width in the page's pixels, and this machine's
+ *  list's share of it when both lists show; `null` for the default.
+ */
 export type SavedWindowItem_Serialize = {
 	tabs: SavedTabItem_Serialize[],
 	active: number | null,
+	filesWidth: number | null,
+	filesLocalShare: number | null,
 };
 
 /**

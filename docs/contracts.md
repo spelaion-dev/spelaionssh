@@ -1058,8 +1058,8 @@ SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Sto
 reads the latest entries of one connection, tool or outcome (SSH-64). The workspace to restore (SSH-46):
 `Store::save_workspace` (whole, every time), `Store::workspace`, `Store::begin_run` (how the
 previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`, with
-`Workspace`, `SavedWindow`, `SavedTab`, `SavedLayout`, `SharedLayout`, `SavedPane` and
-`SplitDirection`. The app reaches them only through `spelaionssh_core::workspace`:
+`Workspace`, `SavedWindow` (with `FilesPanel`, the sizes of the window's files panel, SSH-266),
+`SavedTab`, `SavedLayout`, `SharedLayout`, `SavedPane` and `SplitDirection`. The app reaches them only through `spelaionssh_core::workspace`:
 `Workspaces::{open, start, save, end}`, and the rule `reopen(previous, asked)`, which says
 `Reopen::Connect` only when the person asked for it (`tabs.reopen_sessions`) and the last run
 ended; after a crash every restored tab waits for the person. The servers at hand (SSH-137,

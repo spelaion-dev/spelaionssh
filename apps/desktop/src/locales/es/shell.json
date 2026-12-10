@@ -1822,6 +1822,8 @@
     "close": "Cerrar la búsqueda (Escape)"
   },
   "files": {
+    "splitter": "Cambiar el tamaño del panel de archivos",
+    "sidesSplitter": "Cambiar el tamaño de los archivos de este equipo y los del servidor",
     "label": "Archivos de {{name}}",
     "path": "Ruta",
     "up": "Carpeta superior",

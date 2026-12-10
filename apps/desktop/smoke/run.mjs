@@ -574,6 +574,63 @@ async function terminalPaths(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** SSH-266: beside a terminal, the files panel has a splitter. Dragged to the right, the panel
+ *  narrows and the terminal widens (to the right: in a window as narrow as the CI runner's, the
+ *  default width is already the most the terminal's minimum leaves); an arrow key moves it back
+ *  a step, and a double click puts back the default width. With this machine's list shown too, both lists are wider than their
+ *  minimum, and the splitter between them drags. Any server's shell will do. */
+async function filesPanelResize(page) {
+  const tab = `document.querySelector('.tab-panel:not([hidden])')`;
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const widths = () =>
+    driver.evaluate(`(() => { const t = ${tab}; const w = (s) => t.querySelector(s).getBoundingClientRect().width;
+      return { terminal: w('.terminal-host'), files: w('.tab-split > .files') }; })()`);
+  /** A drag as the pointer makes one: pressed on `splitter`, moved `by` pixels, let go. */
+  const drag = (splitter, by) =>
+    driver.evaluate(`(() => { const s = document.querySelector(${JSON.stringify(splitter)}); const b = s.getBoundingClientRect();
+      const x = b.left + b.width / 2; const y = b.top + b.height / 2;
+      s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x + ${by} / 2, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x + ${by}, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: x + ${by}, clientY: y }));
+      return true; })()`);
+  const splitter = await page.mark("the files panel's splitter", `${tab}.querySelector('.files-splitter[role=separator]')`);
+  const before = await widths();
+  await drag(splitter, 120);
+  const dragged = await page.waitFor(
+    "the panel narrower and the terminal wider",
+    `(() => { const t = ${tab}; const w = (s) => t.querySelector(s).getBoundingClientRect().width;
+      const now = { terminal: w('.terminal-host'), files: w('.tab-split > .files') };
+      return now.files < ${before.files} - 100 && now.terminal > ${before.terminal} + 100 && now; })()`,
+  );
+  log(`the files panel's splitter dragged: panel ${Math.round(before.files)} → ${Math.round(dragged.files)} px, terminal ${Math.round(before.terminal)} → ${Math.round(dragged.terminal)} px`);
+  await driver.pressKey(splitter, "ArrowLeft");
+  await page.waitFor("the panel a step wider from the keyboard", `${tab}.querySelector('.tab-split > .files').getBoundingClientRect().width > ${dragged.files} + 10`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(splitter)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+  await page.waitFor("the panel back at its default width", `Math.abs(${tab}.querySelector('.tab-split > .files').getBoundingClientRect().width - ${before.files}) < 2`);
+
+  // Both lists: each wider than its minimum at the default width, and their splitter drags.
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
+  const lists = () =>
+    driver.evaluate(`(() => { const e = ${explorer()}; const w = (s) => e.querySelector(s).getBoundingClientRect().width;
+      return { local: w('.files-local'), remote: w('.files-remote'), min: parseFloat(getComputedStyle(e).getPropertyValue('--files-list-min-w')) }; })()`);
+  const two = await lists();
+  if (!(two.min > 0 && two.local > two.min && two.remote > two.min)) throw new Error(`a list is not wider than its minimum: ${JSON.stringify(two)}`);
+  const between = await page.mark("the lists' splitter", `${explorer()}.querySelector('.files-sides-splitter[role=separator]')`);
+  await drag(between, 30);
+  await page.waitFor("this machine's list wider", `${explorer()}.querySelector('.files-local').getBoundingClientRect().width > ${two.local} + 20`);
+  log(`both lists shown: ${Math.round(two.local)} and ${Math.round(two.remote)} px, each over its ${two.min} px minimum; their splitter drags`);
+  await page.shot("05hb-files-panel-resized");
+  // Left as they were, for the steps after.
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(between)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+}
+
 /** Files from the system's file manager over and onto a terminal (SSH-150), as Tauri's own drop
  *  events, which the window cannot tell from a real drag: at the middle of `terminal`, in
  *  physical pixels. Returns what the terminal showed while they were over it, and drops them
@@ -2351,6 +2408,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await panesFill(page);
+      },
+    },
+    {
+      name: "the files panel beside a terminal resizes, and its two lists share it (SSH-266)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await filesPanelResize(page);
       },
     },
     {

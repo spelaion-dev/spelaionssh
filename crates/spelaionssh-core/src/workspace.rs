@@ -13,8 +13,8 @@ use spelaionssh_config::{ConnectionId, ConnectionKey, FolderRoot};
 use spelaionssh_store::{FILE_NAME, Store, StoreError};
 
 pub use spelaionssh_store::{
-    ConnectionRef, PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout,
-    SplitDirection, Workspace,
+    ConnectionRef, FilesPanel, PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow,
+    SharedLayout, SplitDirection, Workspace,
 };
 
 /// What the restored tabs do at start.

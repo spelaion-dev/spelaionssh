@@ -1822,6 +1822,8 @@
     "close": "Close the search (Escape)"
   },
   "files": {
+    "splitter": "Resize the files panel",
+    "sidesSplitter": "Resize this computer's files and the server's",
     "label": "Files of {{name}}",
     "path": "Path",
     "up": "Folder above",

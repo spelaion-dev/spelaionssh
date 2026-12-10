@@ -213,8 +213,23 @@ container's files in a pane or tab with no terminal (`podFilesTab`, which splits
 pod's shell), and the files panel beside a pod's shell or logs shows its container's.
 `FileExplorer` takes `inside` (`FilesInside`: a container or a pod, `filesInside(tab)`) and
 calls `files_open_container` or `files_open_pod`.
+The files panel's sizes (SSH-266): a `Splitter` between the terminal and the panel
+(`TerminalWithFiles`, `.files-splitter`) and one between the two lists (`FileExplorer`,
+`.files-sides-splitter`), both dragged, moved by the arrows when focused and put back by a double
+click. The logic is `src/filesPanel.ts` (`scripts/filesPanel.test.mjs`): the panel's width clamped
+between its minimum (one list, or two and their splitter) and the terminal's, each keeping a share
+of the room when there is not enough for both minimums; the lists half each by default. The
+minimums and the default are tokens (`--terminal-min-w`, `--files-list-min-w`, `--files-panel-w`)
+the components read with `getComputedStyle`. What the person chose is the window's
+(`filesSizes`, read by every tab's panel), saved with its layout (`savedOf`'s `FilesSizes`, the
+store's migration 6) and restored at start; the width chosen is kept as it was when the window
+shrinks, so it comes back when it grows. A list too narrow for its columns gets `data-columns`
+(`components/fittingColumns.ts`, from `--files-name-min-w` and the columns' tokens) and hides them
+from the right. The panel under the terminal does not exist, so there is no horizontal one. The
+smoke step drags the panel's splitter, moves it with an arrow, resets it, and checks both lists
+over their minimum with this computer's shown.
 The local pane and drag and drop (SSH-54, FILE-3): the explorer's "This computer's files"
-button shows `components/LocalPane.tsx` on its left, listed by the core (`local_files`, over
+button shows `components/LocalPane.tsx` on its left (its share of the panel the person's, SSH-266), listed by the core (`local_files`, over
 `local_home`, `local_list`, `local_join` and `local_up`); nothing of a file is read in the page.
 A drag is the pointer's own (`src/fileDrag.ts`, `scripts/fileDrag.test.mjs`): a row pressed and
 moved past a few pixels, and let go on the other side's list or on a folder row there
@@ -492,7 +507,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   preview lists each server's host and warns when it forwards the agent (both from the core).
 - The split panes' layout (SSH-173): `.panes`, `.pane-split-row|column`, `.pane-slot` (its
   inline `flex-grow` is the layout's share), `.pane` (a zoomed one covers the tab, absolutely
-  placed) and `.pane-divider` (the 6px gap, `--space-sm`, transparent, `--accent` on hover).
+  placed) and `.pane-divider` (a `Splitter` since SSH-266: the 6px gap, `--space-sm`,
+  transparent, `--accent` on hover).
   They shipped with SSH-40 without styles, so a terminal filled half its tab. The smoke test
   measures a terminal against its tab, and each pane of a split to the right and down against
   its half.

@@ -29,6 +29,8 @@ const KEYS = {
   Tab: { code: 9, webdriver: "" },
   ArrowUp: { code: 38, webdriver: "" },
   ArrowDown: { code: 40, webdriver: "" },
+  ArrowLeft: { code: 37, webdriver: "" },
+  ArrowRight: { code: 39, webdriver: "" },
   Home: { code: 36, webdriver: "" },
   End: { code: 35, webdriver: "" },
   F6: { code: 117, webdriver: "" },

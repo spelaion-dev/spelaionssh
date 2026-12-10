@@ -7,7 +7,6 @@
   --files-col-date: 132px;
   --files-col-size: 80px;
   --files-panel-w: 520px;
-  --files-local-w: 440px;
   --import-preview-max-h: 360px;
   --shadow-bell: inset 0 0 0 var(--edge) var(--accent);
   /* Surfaces */
@@ -164,7 +163,11 @@
   --palette-list-max-h: 360px;
   /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
   --files-panel-w: 520px;
-  --files-local-w: 440px;
+  /* Beside a terminal (SSH-266): the narrowest the terminal and a list of files get, and the
+     room a list's name keeps before its other columns are hidden from the right. */
+  --terminal-min-w: 240px;
+  --files-list-min-w: 160px;
+  --files-name-min-w: 120px;
   --files-col-size: 80px;
   --files-col-date: 132px;
   --files-col-mode: 92px;
@@ -1491,21 +1494,27 @@ button {
   z-index: var(--z-sticky);
   background: var(--bg);
 }
-/* The 6px gap between two panes is the divider: transparent until the pointer is on it. */
-.pane-divider {
+/* The app's one splitter (`Splitter`): the 6px gap between two panes, between a terminal and
+   its files, and between the two lists of files. Transparent until the pointer is on it, or the
+   keyboard's focus. */
+.splitter {
   flex: none;
   border-radius: var(--radius-sm);
   background: transparent;
   transition: background-color var(--duration-fast) var(--ease-out);
 }
-.pane-divider:hover {
+.splitter:hover,
+.splitter:focus-visible {
   background: var(--accent);
 }
-.pane-split-row > .pane-slot > .pane-divider {
+.splitter:focus-visible {
+  outline: none;
+}
+.splitter-row {
   width: var(--space-sm);
   cursor: col-resize;
 }
-.pane-split-column > .pane-slot > .pane-divider {
+.splitter-column {
   height: var(--space-sm);
   cursor: row-resize;
 }
@@ -3006,12 +3015,14 @@ button {
   min-height: 0;
   background: var(--panel);
 }
+/* Its width is the person's (SSH-266), set on it by the page; this is the default's. */
 .tab-split > .files {
   flex: none;
   width: var(--files-panel-w);
   border-left: var(--hairline) solid var(--line);
 }
-/* The local pane beside the server's files (SSH-54): this machine's on the left. */
+/* The local pane beside the server's files (SSH-54): this machine's on the left. Each list's
+   `flex-grow` is its share, set by the page (SSH-266): half each by default. */
 .files-sides {
   display: flex;
   flex: 1;
@@ -3019,20 +3030,36 @@ button {
 }
 .files-remote {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
 .files-sides > .files-local {
-  flex: none;
-  width: var(--files-local-w);
+  flex: 1 1 0;
   border-right: var(--hairline) solid var(--line);
 }
 /* Name, size and time: no permissions column (after `.files-header, .files-row`'s four). */
 .files-local .files-header-local,
 .files-local .files-row-local {
   grid-template-columns: minmax(0, 1fr) var(--files-col-size) var(--files-col-date);
+}
+/* A list too narrow for its columns hides them from the right, Name the last one left
+   (SSH-266): `data-columns` says how many after the name it has room for. After the rules
+   that give each list its columns, which these narrow. */
+[data-columns="0"] :is(.files-header, .files-row) {
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-columns="1"] :is(.files-header, .files-row) {
+  grid-template-columns: minmax(0, 1fr) var(--files-col-size);
+}
+[data-columns="2"] :is(.files-header, .files-row) {
+  grid-template-columns: minmax(0, 1fr) var(--files-col-size) var(--files-col-date);
+}
+[data-columns="0"] :is(.files-header, .files-row) > :nth-child(n + 2),
+[data-columns="1"] :is(.files-header, .files-row) > :nth-child(n + 3),
+[data-columns="2"] :is(.files-header, .files-row) > :nth-child(n + 4) {
+  display: none;
 }
 .icon-button[aria-pressed="true"] {
   color: var(--accent);

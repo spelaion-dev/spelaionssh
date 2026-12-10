@@ -1,13 +1,36 @@
-import { type ComponentProps, useCallback, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useTranslation } from "react-i18next";
 import type { ConnectionKey, FilesInside } from "../connections";
+import {
+  draggedWidth,
+  filesSizes,
+  minPanelWidth,
+  panelWidth,
+  pixels,
+  type Room,
+  steppedWidth,
+  widthSeparator,
+} from "../filesPanel";
 import { type BesideTerminal, FileExplorer } from "./FileExplorer";
+import { Splitter } from "./Splitter";
 import { TerminalDrop } from "./TerminalDrop";
 import { type PathAction, TerminalView } from "./TerminalView";
+
+/** What the tab split's tokens say, in pixels: the splitter's width, the minimums and the
+ *  panel's default width (SSH-266). */
+type Measures = {
+  readonly total: number;
+  readonly splitter: number;
+  readonly minTerminal: number;
+  readonly minList: number;
+  readonly defaultWidth: number;
+};
 
 /** A session's terminal and, beside it, its server's files when they are shown (SSH-53): what
  *  the terminal tells the explorer goes through here (SSH-58, FILE-7). The directory its shell
  *  last reported, whether the explorer follows it, and a path chosen in the terminal's menu are
- *  states of this page alone, kept while the tab is open, the explorer shown or not. */
+ *  states of this page alone, kept while the tab is open, the explorer shown or not. A splitter
+ *  between them resizes the panel (SSH-266); its width is the window's, kept with its layout. */
 export function TerminalWithFiles({
   files,
   onShowTransfers,
@@ -28,10 +51,18 @@ export function TerminalWithFiles({
     readonly onShow: () => void;
   } | null;
 }) {
+  const { t } = useTranslation("shell");
   const [directory, setDirectory] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
   const [asked, setAsked] = useState<BesideTerminal["asked"]>(null);
   const [explorerFolder, setExplorerFolder] = useState<string | null>(null);
+  const [twoLists, setTwoLists] = useState(false);
+  const [measures, setMeasures] = useState<Measures | null>(null);
+  /** The width while the splitter is dragged; the window's sizes take it when it is let go. */
+  const [dragging, setDragging] = useState<number | null>(null);
+  const pressedAt = useRef(0);
+  const moving = useRef<number | null>(null);
+  const sizes = useSyncExternalStore(filesSizes.subscribe, filesSizes.get);
   const split = useRef<HTMLDivElement>(null);
   const nextAsk = useRef(1);
   const onPath = (action: PathAction, text: string) => {
@@ -40,6 +71,37 @@ export function TerminalWithFiles({
   };
   // Each path asked for is acted on once: a files panel closed and shown again does not repeat it.
   const onAnswered = useCallback((id: number) => setAsked((now) => (now?.id === id ? null : now)), []);
+
+  useEffect(() => {
+    const element = split.current;
+    if (!element) return;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      setMeasures({
+        total: element.clientWidth,
+        splitter: pixels(style.getPropertyValue("--space-sm")),
+        minTerminal: pixels(style.getPropertyValue("--terminal-min-w")),
+        minList: pixels(style.getPropertyValue("--files-list-min-w")),
+        defaultWidth: pixels(style.getPropertyValue("--files-panel-w")),
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const shown = files?.shown === true;
+  const room: Room | null = measures && {
+    total: measures.total,
+    splitter: measures.splitter,
+    minTerminal: measures.minTerminal,
+    minPanel: minPanelWidth(measures.minList, measures.splitter, twoLists),
+    defaultWidth: measures.defaultWidth,
+  };
+  const width = room ? (dragging ?? panelWidth(sizes, room)) : null;
+  const keep = (next: number | null) => filesSizes.set({ ...filesSizes.get(), width: next });
+
   return (
     <div className="tab-split" ref={split}>
       <TerminalView {...terminal} onDirectory={setDirectory} onPath={files ? onPath : null} />
@@ -48,17 +110,41 @@ export function TerminalWithFiles({
         split={split}
         files={files ? { connection: files.connection, name: files.name, inside: files.inside } : null}
         directory={directory}
-        explorerFolder={files?.shown ? explorerFolder : null}
+        explorerFolder={shown ? explorerFolder : null}
         guardedType={terminal.guardedType}
         onShowTransfers={onShowTransfers}
       />
+      {shown && room && width !== null && (
+        <Splitter
+          direction="row"
+          className="files-splitter"
+          label={t("files.splitter")}
+          value={widthSeparator(width, room)}
+          onStart={() => {
+            pressedAt.current = width;
+            moving.current = null;
+          }}
+          onMove={(moved) => {
+            moving.current = draggedWidth(pressedAt.current, moved, room);
+            setDragging(moving.current);
+          }}
+          onEnd={() => {
+            if (moving.current !== null) keep(moving.current);
+            moving.current = null;
+            setDragging(null);
+          }}
+          onStep={(step) => keep(steppedWidth(width, step, room))}
+          onReset={() => keep(null)}
+        />
+      )}
       {/* Beside the terminal, on the session's connection when it can be (ADR-021). */}
       {files?.shown && (
         <FileExplorer
           connection={files.connection}
           name={files.name}
           inside={files.inside}
-          terminal={{ directory, follow, onFollow: setFollow, asked, onAnswered, onFolder: setExplorerFolder }}
+          width={width}
+          terminal={{ directory, follow, onFollow: setFollow, asked, onAnswered, onFolder: setExplorerFolder, onTwoLists: setTwoLists }}
         />
       )}
     </div>
