@@ -1771,7 +1771,7 @@ async function oneTabStop(page) {
     ["Home", "Appearance / Appearance"],
     ["ArrowDown", "Terminal / Terminal"],
     ["ArrowUp", "Appearance / Appearance"],
-    ["End", "Agents / Agents"],
+    ["End", "MCP agents / MCP agents"],
     ["Home", "Appearance / Appearance"],
   ];
   for (const [key, expected] of categories) {
