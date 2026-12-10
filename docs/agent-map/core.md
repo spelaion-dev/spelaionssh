@@ -506,7 +506,10 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   only each entry's kind is checked, the folder's ACLs (inherited from the target's) keeping
   it, and an upload is never resumed. The queue confirms an offset at each 64 MiB checkpoint
   (a flush waits for the pipelined writes) and at a pause; a resume truncates to it and seeks,
-  reading nothing back. What is not the upload's own any more is never written, renamed or
+  reading nothing back. A failed write is answered while the writes sent after it are still on
+  their way: before an upload is reported failed, `TransferSession::write_failed` waits for
+  every one of them and closes the file (SSH-273), so no earlier attempt still writes to a
+  staging that a resume checks or that a restart left as it is. What is not the upload's own any more is never written, renamed or
   removed. SCP and containers hold their private stage as a working directory, checked by
   inode (`stat -c %a:%d:%i`), while receiving bytes and restart the file on retry.
   `tests/upload_staging.rs` holds an SFTP server of its own that answers as Windows does and

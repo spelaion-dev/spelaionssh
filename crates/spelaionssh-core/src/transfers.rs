@@ -1069,7 +1069,7 @@ impl Work {
             loop {
                 if self.stopped() {
                     if let Err(error) = output.shutdown().await {
-                        return Err(session.io_failed(&target, &error).await);
+                        return Err(session.write_failed(&mut output, &target, &error).await);
                     }
                     stage.confirm(written);
                     return Ok(Finished::Stopped);
@@ -1082,7 +1082,7 @@ impl Work {
                     break;
                 }
                 if let Err(error) = output.write_all(&buffer[..read]).await {
-                    return Err(session.io_failed(&target, &error).await);
+                    return Err(session.write_failed(&mut output, &target, &error).await);
                 }
                 let before = written;
                 written += read as u64;
@@ -1091,13 +1091,13 @@ impl Work {
                 // channel is lost continues from there instead of from the start.
                 if before / CHECKPOINT != written / CHECKPOINT {
                     if let Err(error) = output.flush().await {
-                        return Err(session.io_failed(&target, &error).await);
+                        return Err(session.write_failed(&mut output, &target, &error).await);
                     }
                     stage.confirm(written);
                 }
             }
             if let Err(error) = output.shutdown().await {
-                return Err(session.io_failed(&target, &error).await);
+                return Err(session.write_failed(&mut output, &target, &error).await);
             }
             stage.confirm(written);
             stage
