@@ -550,8 +550,8 @@ export const commands = {
 	hostKubeNamespaces: (key: ConnectionKeyItem_Deserialize | null, context: string) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_namespaces", { key, context })),
 	/**  The workloads of `namespace`. */
 	hostKubeWorkloads: (key: ConnectionKeyItem_Deserialize | null, context: string, namespace: string) => typedError<WorkloadItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_workloads", { key, context, namespace })),
-	/**  The pods `selector` selects in `namespace`: a workload's. An empty selector selects none. */
-	hostKubePods: (key: ConnectionKeyItem_Deserialize | null, context: string, namespace: string, selector: { [key in string]: string }) => typedError<PodItem[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_pods", { key, context, namespace, selector })),
+	/**  Every pod of `namespace` (SSH-262): the Kubernetes tree's pods, each with its workload. */
+	hostKubePods: (key: ConnectionKeyItem_Deserialize | null, context: string, namespace: string) => typedError<PodItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("host_kube_pods", { key, context, namespace })),
 	/**
 	 *  Opens a pod's shell or its followed logs as a session, through the host's `kubectl` or, with
 	 *  no key, the person's own (a session on this machine).
@@ -3141,11 +3141,31 @@ export type PlannedServerItem_Serialize = {
 	guarded: boolean,
 };
 
-/**  A pod: its phase and its containers' names. */
-export type PodItem = {
+/**  A pod: its phase, its containers' names and the workload it belongs to. */
+export type PodItem = PodItem_Serialize | PodItem_Deserialize;
+
+/**  A pod: its phase, its containers' names and the workload it belongs to. */
+export type PodItem_Deserialize = {
 	name: string,
 	phase: PodPhaseItem,
 	containers: string[],
+	/**  The workload that controls it; `null` for none, or a kind not listed. */
+	owner?: PodOwnerItem | null,
+};
+
+/**  A pod: its phase, its containers' names and the workload it belongs to. */
+export type PodItem_Serialize = {
+	name: string,
+	phase: PodPhaseItem,
+	containers: string[],
+	/**  The workload that controls it; `null` for none, or a kind not listed. */
+	owner: PodOwnerItem | null,
+};
+
+/**  The workload a pod belongs to: its kind and its name. */
+export type PodOwnerItem = {
+	kind: WorkloadKindItem,
+	name: string,
 };
 
 export type PodPhaseItem = "pending" | "running" | "succeeded" | "failed" | "unknown";

@@ -1,7 +1,7 @@
 // Cluster entries in the window (SSH-199): what needs no window. The labels the editor reads and
-// writes as text, the tab a cluster's pods open from, and the workload the Kubernetes browser
-// starts at.
-import type { ClusterPodsItem, OpenedClusterItem_Serialize, WorkloadItem } from "./bindings";
+// writes as text, the tab a cluster's pods open from, and the pod the Kubernetes tree selects
+// first.
+import type { ClusterPodsItem, OpenedClusterItem_Serialize, PodItem_Serialize, WorkloadItem, WorkloadKindItem } from "./bindings";
 import type { Connection } from "./connections.ts";
 import { displayName } from "./connections.ts";
 import type { Tab } from "./connections.ts";
@@ -51,22 +51,26 @@ export function clusterHost(opened: OpenedClusterItem_Serialize, connections: re
   };
 }
 
-/** Where the browser starts in a cluster entry's namespace: its workload, or the one whose
- *  selector is the entry's own; else the first. */
-export function startWorkload(workloads: readonly WorkloadItem[], pods: ClusterPodsItem): number {
-  const index = (() => {
-    switch (pods.kind) {
+/** The pod the Kubernetes tree selects first in a cluster entry's namespace (SSH-199, SSH-262):
+ *  the first of its workload's, or of the workload whose selector is the entry's own; else the
+ *  namespace's first. */
+export function startPod(pods: readonly PodItem_Serialize[], workloads: readonly WorkloadItem[], entry: ClusterPodsItem): PodItem_Serialize | undefined {
+  const owned = (kind: WorkloadKindItem, name: string) => pods.find((pod) => pod.owner?.kind === kind && pod.owner.name === name);
+  const found = (() => {
+    switch (entry.kind) {
       case "all":
-        return 0;
+        return undefined;
       case "workload":
-        return workloads.findIndex((workload) => workload.kind === pods.workloadKind && workload.name === pods.name);
-      case "selector":
-        return workloads.findIndex((workload) => labelsText(workload.selector) === labelsText(pods.labels));
+        return owned(entry.workloadKind, entry.name);
+      case "selector": {
+        const workload = workloads.find((candidate) => labelsText(candidate.selector) === labelsText(entry.labels));
+        return workload ? owned(workload.kind, workload.name) : undefined;
+      }
       default: {
-        const unknown: never = pods;
+        const unknown: never = entry;
         return unknown;
       }
     }
   })();
-  return Math.max(index, 0);
+  return found ?? pods[0];
 }

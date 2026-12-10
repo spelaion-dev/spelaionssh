@@ -3633,30 +3633,50 @@ button {
 .forward-row {
   flex-wrap: wrap;
 }
-/* A Kubernetes browser, beside a host's pane (SSH-100) or in the side panel (SSH-101): the
-   containers panel's look, with a context and a namespace to choose and two lists, its
-   workloads and their pods. */
-.pods-choice {
-  justify-content: space-between;
-}
-.pods-choice .field-input {
-  flex: 1;
-  min-width: 0;
-}
-.pods-subheading {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.pods-list {
+/* A Kubernetes browser, beside a host's pane (SSH-100) or in the side panel (SSH-101): one tree
+   (SSH-262) of contexts, namespaces, pods and a pod's containers, in the connections tree's rows,
+   under the filter. */
+.pods-tree {
   flex: 1 1 0;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--space-xs));
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.pods-tree:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 /* A namespace may hold thousands of pods (SSH-101): rows out of sight are neither laid out nor
-   painted, so filtering redraws only what shows. Two rows' height until a row is seen. */
+   painted, so filtering redraws only what shows. */
 .pods-row {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto calc(var(--row-h) * 2);
+  contain-intrinsic-block-size: auto var(--row-h);
+}
+.pods-row > .badge {
+  margin-right: var(--space-xs);
+}
+.pods-chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--muted);
+}
+.pods-name {
+  font-family: var(--font-code);
+}
+/* A level being asked, or empty: quieter than its rows. */
+.pods-note {
+  color: var(--muted);
+}
+/* kubectl's error, in place of the level it could not list. */
+.pods-trouble,
+.pods-trouble > .icon {
+  color: var(--danger-fg);
+}
+.tree-row[aria-selected="true"] .pods-owner {
+  color: var(--fg);
 }
 /* An input group's marker on every member's pane (ADR-009): its icon and how many sessions. */
 .group-mark {

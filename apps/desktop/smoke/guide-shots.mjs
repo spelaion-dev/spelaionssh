@@ -15,6 +15,8 @@
 //   SMOKE_PORT       testing/docker's target, on 127.0.0.1 (default 24222)
 //   SMOKE_DOCKER     testing/docker's dockerhost (default 127.0.0.1:24250); without one the
 //                    containers' picture is skipped, saying so
+//   SMOKE_KUBE       testing/docker's kubehost, a host with kubectl (default 127.0.0.1:24261,
+//                    with `--profile kube`); without one the Kubernetes picture is skipped
 //   SHOTS_OUT        where the guide's images go (default docs/guide/images)
 //   SHOTS_HOME       the folder the made-up configuration goes in, its folders replaced (default
 //                    C:\spelaion-demo on Windows, /tmp/spelaion-demo elsewhere): a short path
@@ -34,6 +36,7 @@ const app = process.env.SMOKE_APP ?? join(root, "target", "debug", windows ? "sp
 const cdpPort = Number(process.env.SMOKE_CDP_PORT ?? 9555);
 const port = Number(process.env.SMOKE_PORT ?? 24222);
 const [dockerHost, dockerPort] = (process.env.SMOKE_DOCKER ?? "127.0.0.1:24250").split(":");
+const [kubeHost, kubePort] = (process.env.SMOKE_KUBE ?? "127.0.0.1:24261").split(":");
 const out = resolve(process.env.SHOTS_OUT ?? join(root, "docs", "guide", "images"));
 const website = join(root, "docs", "website", "ssh");
 const keys = join(root, "testing", "docker", "keys");
@@ -78,6 +81,7 @@ function folders(theme) {
   writeFileSync(join(personal, "servers", "databases", "db-prod.toml"), server("db-prod", "prod"));
   writeFileSync(join(personal, "servers", "new-host.toml"), server("new-host", null, "localhost"));
   writeFileSync(join(personal, "servers", "docker-host.toml"), server("docker-host", "dev", dockerHost, dockerPort));
+  writeFileSync(join(personal, "servers", "kube-host.toml"), server("kube-host", "dev", kubeHost, kubePort));
   writeFileSync(join(team, ".spelaion", "servers", "bastion.toml"), server("bastion", "prod"));
   const hostKey = readFileSync(join(keys, "hostkeys", "target", "ssh_host_ed25519_key.pub"), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
   writeFileSync(join(personal, "known_hosts"), `[127.0.0.1]:${port} ${hostKey}\n`);
@@ -191,6 +195,37 @@ async function shots(theme) {
       await shot("containers-panel");
     } else {
       log(`SKIPPED containers-panel: no host of containers answers at ${dockerHost}:${dockerPort} (SMOKE_DOCKER)`);
+    }
+
+    // A host's Kubernetes beside its session (SSH-262): the tree open at a namespace of several
+    // workloads, one pod open into its two containers.
+    if (await listening(kubeHost, kubePort)) {
+      await page.open("kube-host");
+      await page.waitForDialog("Trust this server's key?");
+      await page.clickButton("Trust and connect");
+      await page.waitForStatus("Connected");
+      await key("P");
+      await page.waitForDialog("Show all commands");
+      const command = await page.mark(
+        "the palette's Show or hide the server's Kubernetes",
+        `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide the server's Kubernetes"))`,
+      );
+      await driver.evaluate(`(document.querySelector(${js(command)}).click(), true)`);
+      const kubeRow = (level, name) =>
+        `[...document.querySelectorAll('.pods-panel [role=treeitem][aria-level="${level}"]')].find((r) => r.querySelector('.connection-name')?.textContent.startsWith(${js(name)}))`;
+      for (const [level, name] of [
+        [1, "test"],
+        [2, "spelaion-apps"],
+        [3, "web-"],
+      ]) {
+        await page.waitFor(`the tree's ${name}`, `!!${kubeRow(level, name)}`);
+        await driver.evaluate(`(${kubeRow(level, name)}.querySelector('.pods-chevron').click(), true)`);
+        await page.waitFor(`${name} open`, `${kubeRow(level, name)}?.getAttribute('aria-expanded') === 'true'`);
+      }
+      await page.waitFor("the pod's containers", `!!${kubeRow(4, "sidecar")}`);
+      await shot("kubernetes-tree");
+    } else {
+      log(`SKIPPED kubernetes-tree: no host with kubectl answers at ${kubeHost}:${kubePort} (SMOKE_KUBE)`);
     }
 
     // A change pulled into the team folder, under review.

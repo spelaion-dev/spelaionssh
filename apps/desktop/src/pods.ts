@@ -1,12 +1,12 @@
 // Kubernetes in the window (SSH-100, SSH-101, CONT-7, CONT-8), the logic that needs no window:
 // whose kubectl a browser uses, the tab a pod's session becomes, a whole workload opened as one
-// tab of panes, which pods a filter keeps, and what marks a pane whose session is in an input
-// group (ADR-009). The core lists the pods, checks every name and holds the groups.
+// tab of panes, and what marks a pane whose session is in an input group (ADR-009). The tree
+// itself is src/podTree.ts. The core lists the pods, checks every name and holds the groups.
 import type {
   ConnectionKeyItem_Serialize,
   InputGroupItem,
   OpenedClusterItem_Serialize,
-  OpenedWorkloadItem_Serialize, PodItem, PodTargetItem_Serialize, WorkloadItem } from "./bindings";
+  OpenedWorkloadItem_Serialize, PodTargetItem_Serialize, WorkloadItem } from "./bindings";
 import { addedTab, type ConnectionKey, type Tab, type Tabs } from "./connections.ts";
 import { tiled } from "./panes.ts";
 
@@ -71,8 +71,8 @@ export function groupMark(
   return group ? { group: group.group, size: group.members.length, notConnected: group.notConnected.length } : null;
 }
 
-/** A workload's kind as a key of the interface's texts. */
-export function workloadKindKey(workload: WorkloadItem): string {
+/** A workload's kind (a workload's, or a pod's owner's) as a key of the interface's texts. */
+export function workloadKindKey(workload: Pick<WorkloadItem, "kind">): string {
   return `pods.kind.${workload.kind}`;
 }
 
@@ -132,23 +132,6 @@ export function hostOf(of: PodsOf): Tab {
       return unknown;
     }
   }
-}
-
-/** Each listing's pods as the text a filter searches, lowered once per listing. */
-const searchable = new WeakMap<readonly PodItem[], readonly string[]>();
-
-/** The pods whose name, phase or containers hold every word of `filter` (case aside). The text
- *  searched is made once per listing, so a namespace of thousands filters within a frame. */
-export function podsFiltered(pods: readonly PodItem[], filter: string): PodItem[] {
-  const words = filter.toLowerCase().split(/\s+/).filter((word) => word !== "");
-  if (words.length === 0) return [...pods];
-  let texts = searchable.get(pods);
-  if (!texts) {
-    texts = pods.map((pod) => `${pod.name} ${pod.phase} ${pod.containers.join(" ")}`.toLowerCase());
-    searchable.set(pods, texts);
-  }
-  const found = texts;
-  return pods.filter((_, index) => words.every((word) => (found[index] ?? "").includes(word)));
 }
 
 /** A port typed in the forward's form: a whole number from `min` to 65535, else `null`. */
