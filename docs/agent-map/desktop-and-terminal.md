@@ -88,7 +88,9 @@ by a focused terminal's key handler instead of being sent, and the window acts o
 Each pane's status line (SSH-264) starts with its tab's `name` (the connection's, a container's
 or pod's, a local shell's program; never the person's name for the tab nor the server's title),
 cut first with an ellipsis and whole in its `title`; the state and the padlock are after it, at
-the line's end, in `.session-state`, which the smoke test reads.
+the line's end, in `.session-state`, which the smoke test reads. Before the name, in
+`.session-who`, goes the environment type's badge (SSH-268, `.session-badge`), cut after the
+name down to `--status-badge-min`.
 The connection log (SSH-156): the tab's menu's "Connection log" opens a panel over the status
 line (its text stays as it was: the smoke test reads it), with
 the core's lines (`session_log`, then `SessionEvent::LogLine` as they come) and "Save to a
@@ -555,7 +557,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   `title`. Quick connect's field mounts only while shown: the palette's `quick` request shows it
   and then focuses it (`quickFocus`). `filter_connections` (Ctrl+Shift+E) focuses the filter.
   `badgeClass` in `environment.ts` is the one place a badge's classes are made: Production
-  (`BuiltInTypeItem` `prod`) is solid there, in the tree, the tab and the pane's header.
+  (`BuiltInTypeItem` `prod`) is solid there, in the tree, the tab and the pane's status line.
 - Dialogs on one frame, and the welcome screen (SSH-197, SpelaionDB's ADR-100 points 3 and 4,
   ADR-102): `Dialog` draws every modal's frame (header, optional `description`, scrolling body,
   close button). A dialog adds nothing for it: its `.dialog-actions`, kept as the body's last
@@ -592,9 +594,11 @@ only for the personal folder and hides host, route, session, files and forwards 
   open. A new region of the window adds its selector there, and to the smoke test's
   `regionKeys`.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
-  listing's `EnvironmentItem::Type`), a badge in the tab strip and in `.pane-header` above the
-  terminal. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows
-  one (the tree's badge, the tab, the header, the paste question, the agents page, the keys
+  listing's `EnvironmentItem::Type`), a badge in the tab strip and in the pane's status line
+  before its name (SSH-268); `.pane-header` shows it only for a pane with no status line (not
+  an open session), and otherwise holds only the input group's marker, so a pane in no group
+  has no header. The name is an `EnvironmentNameItem` (ADR-027, SSH-187): every place that shows
+  one (the tree's badge, the tab, the status line, the paste question, the agents page, the keys
   page's install question, and the tree's and agents page's filters) words it with
   `environmentName` (`src/environment.ts`): a built-in type from `environmentTypes.*`, a
   written one as written. The page never reads `env` nor compares names; the pure modules take

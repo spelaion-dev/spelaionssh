@@ -380,12 +380,59 @@ async function environments(page) {
   const tabs = await driver.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`);
   if (!tabs.some((t) => t.includes("Smoke changed") && t.includes("Test"))) throw new Error(`no "Test" in its tab: ${tabs}`);
   if (!tabs.some((t) => t.includes("Smoke key") && t.includes("Production"))) throw new Error(`no "Production" in its tab: ${tabs}`);
-  const header = await driver.evaluate(`document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? ''`);
-  if (!header.includes("Production")) throw new Error(`the pane's header does not name its type: "${header}"`);
+  // SSH-268: the type is the status line's badge, before the name; no header above the terminal.
+  const line = await driver.evaluate(`(() => {
+    const line = document.querySelector('.tab-panel:not([hidden]) .session-status');
+    const who = line?.querySelector('.session-who');
+    const body = document.querySelector('.tab-panel:not([hidden]) .pane-body');
+    const terminal = document.querySelector('.tab-panel:not([hidden]) .terminal-host');
+    return {
+      first: who?.firstElementChild?.className ?? '',
+      badge: who?.querySelector('.session-badge')?.textContent ?? '',
+      title: who?.querySelector('.session-badge')?.title ?? '',
+      name: who?.querySelector('.session-name')?.textContent ?? '',
+      header: !!document.querySelector('.tab-panel:not([hidden]) .pane-header'),
+      gap: terminal && body ? terminal.getBoundingClientRect().top - (body.getBoundingClientRect().top + body.clientTop) : null,
+    };
+  })()`);
+  if (!(line.badge === "Production" && line.title === "Production" && line.first.includes("session-badge") && line.first.includes("badge-solid") && line.name === "Smoke key")) {
+    throw new Error(`the status line does not name its type before its name: ${JSON.stringify(line)}`);
+  }
+  // No group, no header: the terminal starts at the pane's top.
+  if (line.header || line.gap === null || Math.abs(line.gap) > 2) throw new Error(`a header still stands above the terminal: ${JSON.stringify(line)}`);
+  log(`the pane's type is in its status line ("${line.badge}" before "${line.name}"), and the terminal starts ${line.gap} px under the pane's top`);
+  // Made short, the name goes first, then the badge down to its first letters; the state stays whole.
+  const short = await driver.evaluate(`(() => {
+    const line = document.querySelector('.tab-panel:not([hidden]) .session-status');
+    const who = line.querySelector('.session-who');
+    const badge = who.querySelector('.session-badge');
+    const name = who.querySelector('.session-name');
+    const state = line.querySelector('.session-state');
+    const room = state.getBoundingClientRect().width;
+    const style = getComputedStyle(line);
+    const around = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.columnGap || '0');
+    const least = parseFloat(getComputedStyle(who).minWidth);
+    line.style.boxSizing = 'border-box';
+    line.style.width = (around + room + least) + 'px';
+    const result = {
+      // The badge keeps what the least leaves after the gap before the (empty) name.
+      least: least - parseFloat(getComputedStyle(who).columnGap || '0'),
+      name: name.clientWidth,
+      badge: badge.clientWidth,
+      badgeCut: badge.scrollWidth > badge.clientWidth,
+      stateWhole: Math.abs(state.getBoundingClientRect().width - room) < 1,
+    };
+    line.style.width = '';
+    line.style.boxSizing = '';
+    return result;
+  })()`);
+  if (!(short.name === 0 && short.badgeCut && short.badge > 0 && short.badge >= short.least - 1 && short.stateWhole)) {
+    throw new Error(`made short, the line did not cut the name, then the badge to its first letters: ${JSON.stringify(short)}`);
+  }
 
-  // ADR-027: in Spanish a built-in type is worded in Spanish, in the tree, the tab and the header.
+  // ADR-027: in Spanish a built-in type is worded in Spanish, in the tree, the tab and the status line.
   const TABS = `[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`;
-  const HEADER = `(document.querySelector('.tab-panel:not([hidden]) .pane-header')?.textContent ?? '')`;
+  const HEADER = `(document.querySelector('.tab-panel:not([hidden]) .session-status .session-badge')?.textContent ?? '')`;
   const TREE_BADGE = `[...document.querySelectorAll('[role=tree] .connection-text')]
     .find((row) => row.querySelector('.connection-name')?.textContent === 'Smoke key')?.querySelector('.badge')?.textContent`;
   await saveSettings({ language: "es" });
@@ -394,7 +441,7 @@ async function environments(page) {
     "the tabs in Spanish",
     `${TABS}.some((t) => t.includes('Smoke key') && t.includes('Producción')) && ${TABS}.some((t) => t.includes('Smoke changed') && t.includes('Pruebas'))`,
   );
-  await page.waitFor("the header in Spanish", `${HEADER}.includes('Producción')`);
+  await page.waitFor("the status line's badge in Spanish", `${HEADER}.includes('Producción')`);
   await page.shot("05e-environments-es");
   await saveSettings({ language: "en" });
   await page.waitFor("the tree's badge in English again", `${TREE_BADGE} === 'Production' && ${HEADER}.includes('Production')`);
