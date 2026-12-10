@@ -34,6 +34,10 @@ const TEAM: u32 = 4242;
 /// What every write past this offset gets from a server told to fail once: an error, as a
 /// full disk or a lost channel would. Past the queue's first checkpoint (64 MiB).
 const FAIL_AT: u64 = 66 * 1024 * 1024;
+/// How long the server holds the first write queued behind a failed one, so that it and those
+/// behind it land after the client heard of the failure, as on a busy server. The server
+/// answers in order, so all of them wait.
+const BEHIND_FAILURE: Duration = Duration::from_millis(200);
 
 // --- A server of this test's own --------------------------------------------------------------
 
@@ -324,6 +328,8 @@ struct Sftp {
     disk: Shared,
     handles: HashMap<Vec<u8>, (Vec<u8>, bool)>,
     next: u64,
+    /// The handle a write just failed on: the next write to it is held [`BEHIND_FAILURE`].
+    failed: Option<Vec<u8>>,
 }
 
 fn ok(id: u32) -> Status {
@@ -531,9 +537,14 @@ impl russh_sftp::server::Handler for Sftp {
         data: Vec<u8>,
     ) -> Result<Status, Self::Error> {
         let path = self.path_of(&handle)?;
+        if self.failed.as_deref() == Some(handle.as_bytes()) {
+            self.failed = None;
+            tokio::time::sleep(BEHIND_FAILURE).await;
+        }
         let mut disk = self.disk.lock().unwrap();
         if disk.fail_once && offset >= FAIL_AT {
             disk.fail_once = false;
+            self.failed = Some(handle.as_bytes().to_vec());
             return Err(StatusCode::Failure);
         }
         disk.writes.push((path.clone(), offset));
@@ -692,6 +703,7 @@ impl russh::server::Handler for Ssh {
                     disk: self.disk.clone(),
                     handles: HashMap::new(),
                     next: 0,
+                    failed: None,
                 };
                 russh_sftp::server::run(opened.into_stream(), sftp).await;
             }

@@ -22,6 +22,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use spelaion_transport::{ConnectionState, Interaction, RouteSpec, Secret, TransportError};
@@ -41,6 +42,8 @@ pub(crate) use upload::{SftpUpload, Source};
 
 /// Seconds an SFTP request may wait for its reply before its channel is replaced.
 const REQUEST_TIMEOUT_SECS: u64 = 15;
+/// Writes a transfer's SFTP session keeps in flight.
+const WRITES_IN_FLIGHT: usize = 64;
 
 /// How long a stopped SFTP session's connection is given to say it went down: the route learns
 /// it from the transport just after the connection's channels end.
@@ -1545,7 +1548,7 @@ impl Files {
         let channel = self.opener.channel(self.opener.route()?, asker).await?;
         let ended = channel.ended.clone();
         let config = SftpConfig {
-            max_concurrent_writes: 64,
+            max_concurrent_writes: WRITES_IN_FLIGHT,
             request_timeout_secs: REQUEST_TIMEOUT_SECS,
             ..SftpConfig::default()
         };
@@ -1623,10 +1626,10 @@ impl Files {
         let written = async {
             let copied = match tokio::io::copy(&mut input, &mut file).await {
                 Ok(copied) => copied,
-                Err(error) => return Err(session.io_failed(remote, &error).await),
+                Err(error) => return Err(session.write_failed(&mut file, remote, &error).await),
             };
             if let Err(error) = file.shutdown().await {
-                return Err(session.io_failed(remote, &error).await);
+                return Err(session.write_failed(&mut file, remote, &error).await);
             }
             stage.publish(self, true, copied).await?;
             Ok::<u64, FilesError>(copied)
@@ -1665,6 +1668,34 @@ impl TransferSession {
     /// `error` of reading or writing the file `path`, told apart the same way.
     pub(crate) async fn io_failed(&self, path: &RemotePath, error: &std::io::Error) -> FilesError {
         self.ended.io(path, error).await
+    }
+
+    /// `error` of writing the upload's `file` at `path`, once nothing of it is in flight any
+    /// more ([`abandon`]): only then may the upload be reported failed, resumed or started over.
+    pub(crate) async fn write_failed(
+        &self,
+        file: &mut SftpFile,
+        path: &RemotePath,
+        error: &std::io::Error,
+    ) -> FilesError {
+        abandon(file).await;
+        self.io_failed(path, error).await
+    }
+}
+
+/// Lets go of an upload's file whose write, flush or close failed: waits until every write
+/// still in flight is answered, whatever it answers, and the handle is closed. Writes are
+/// pipelined, so a failed write is answered while those sent after it are still on their way,
+/// and the server applies them after the failure is known. Dropped without this, the file would
+/// still be written after its upload was reported failed: a staging folder found changed and
+/// left as it is would still get them, and a resumed upload's checks would race them.
+async fn abandon(file: &mut SftpFile) {
+    // Each failed try gives up one write's answer; once none is left the handle is closed,
+    // or the session is gone and closing fails every time.
+    for _ in 0..=WRITES_IN_FLIGHT {
+        if file.shutdown().await.is_ok() {
+            return;
+        }
     }
 }
 
