@@ -19,6 +19,9 @@ import {
   openedQuick,
   quickForm,
   savedQuick,
+  SECTIONS,
+  sectionOf,
+  sectionsFor,
   sectionsSaid,
   sessionOf,
   sortedForList,
@@ -466,4 +469,48 @@ test("a server's forwards round-trip, are checked by row, open their section, an
   assert.deepEqual(fieldsOf({ ...form, host: "h", forwards: [{ kind: "local", port: "70000", toHost: "a", toPort: "1", withSession: false }] }).problem, { field: "forward", row: 0 });
   assert.equal(fieldsOf({ ...form, host: "h", protocol: "telnet" }).ok.forwards, null);
   assert.deepEqual(fieldsOf({ ...formOf({ ...NOTHING_SAID, forwards: [] }), host: "h" }).ok.forwards, [], "forwards = [] is kept");
+});
+
+test("a save problem shows the tab that holds its field, for each section that can have one (SSH-269)", () => {
+  const ssh = { ...EMPTY_FORM, host: "h" };
+  const forward = { kind: "local", port: "x", toHost: "a", toPort: "1", withSession: false };
+  const tool = { name: "rdp", port: "0", open: false, scheme: "", path: "" };
+  const cases = [
+    [{ ...EMPTY_FORM, host: " " }, "general"],
+    [{ ...ssh, port: "x" }, "general"],
+    [{ ...ssh, connectTimeout: "0" }, "route"],
+    [{ ...ssh, knock: [{ port: "x", udp: false }] }, "route"],
+    [{ ...ssh, knockPause: "10001" }, "route"],
+    [{ ...ssh, sessionEnv: [{ name: "1A", value: "v" }] }, "session"],
+    [{ ...ssh, keepaliveInterval: "x" }, "session"],
+    [{ ...ssh, keepaliveCount: "x" }, "session"],
+    [{ ...ssh, filesPort: "65536" }, "files"],
+    [{ ...ssh, forwards: [forward] }, "forwards"],
+    [{ ...ssh, tools: [tool] }, "tools"],
+  ];
+  for (const [form, section] of cases) {
+    const checked = fieldsOf(form);
+    assert.ok("problem" in checked, `${section}: ${JSON.stringify(checked)}`);
+    assert.equal(sectionOf(checked.problem), section, JSON.stringify(checked.problem));
+    // The tab is there to show: the protocol has that section.
+    assert.ok(sectionsFor(form.protocol).includes(section), section);
+  }
+  // Telnet's problems are in tabs Telnet has.
+  const telnet = { ...EMPTY_FORM, protocol: "telnet", host: "h" };
+  for (const form of [{ ...telnet, host: "" }, { ...telnet, connectTimeout: "0" }, { ...telnet, keepaliveCount: "x" }]) {
+    const checked = fieldsOf(form);
+    assert.ok("problem" in checked, JSON.stringify(form));
+    assert.ok(sectionsFor("telnet").includes(sectionOf(checked.problem)), JSON.stringify(checked.problem));
+  }
+});
+
+test("a section a protocol has no fields in has no tab, and the tabs keep the sections' order (SSH-269)", () => {
+  assert.deepEqual(sectionsFor("ssh"), SECTIONS);
+  assert.deepEqual(sectionsFor("telnet"), ["general", "route", "terminal", "session", "tools"]);
+  assert.deepEqual(sectionsFor("local"), ["general", "terminal", "tools"]);
+  for (const protocol of ["ssh", "telnet", "local"]) {
+    const tabs = sectionsFor(protocol);
+    assert.equal(tabs[0], "general", protocol);
+    assert.deepEqual(tabs, SECTIONS.filter((section) => tabs.includes(section)), protocol);
+  }
 });

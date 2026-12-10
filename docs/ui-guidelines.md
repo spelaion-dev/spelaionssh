@@ -325,7 +325,18 @@ the tab strip over the sessions.
   dialog's width, under a `--line` on `--panel`, kept in sight while the body scrolls, with a
   secondary path at the left as a text button (`.dialog-actions-start`, `--accent` on `--panel`)
   and Cancel then the action at the right. The connection editor and Settings keep their size
-  (ADR-102 point 3); Settings keeps its own panel header. A security prompt (a host key, a team
+  (ADR-102 point 3); Settings keeps its own panel header.
+- **The connection editor's tabs** (SSH-269): its sections (General, Authentication, Route,
+  Terminal, Session, Files, Forwards, Tools, in that order) are a horizontal tab strip under the
+  dialog's header, and it opens on General. Only the chosen tab's fields show; a section the
+  protocol has no fields in has no tab (Telnet has no Authentication, Files or Forwards; a local
+  shell only General, Terminal and Tools). The tabs are chips, as the workspace's (see "Tabs"),
+  on one line, with no dots, counts or badges; a section where the server says nothing of its
+  own says "Inherited or default values" in `--muted` at the top of its panel. The dialog keeps
+  its height (`--editor-dialog-h`) whatever the tab: the strip stays under the header, the panel
+  scrolls, and the footer stays at the bottom (`Dialog`'s `tabbed`). A save that finds a field
+  to change shows that field's tab and puts the focus on it. The strip is a `tablist` with one
+  tab stop, its tabs and panel linked by `aria-controls` and `aria-labelledby`. A security prompt (a host key, a team
   folder's review, a password) keeps every word, choice and default: only its frame is this one.
 - **Settings** is a floating dialog, as in SpelaionDB (SSH-154): 760px wide over the backdrop, a
   header with its title and a close button, the categories in a list on the left and the chosen
@@ -375,7 +386,7 @@ in. A new action is added to this table in the same change.
 | The side panel, over the tree | quick connect (SSH-38) | the field, once chosen: Enter opens a tab, Escape clears it and then puts it away |
 | A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |
 | Side panel header | the view itself | Network profiles…, Open team folder…, New connection… (the primary action, a split button: its arrow's menu holds Import from OpenSSH…, Import from PuTTY… and Import from WinSSHTerm…, SSH-167 and SSH-70: a preview and the report before anything is written, and Quick connect), Hide side panel; under it the tree's filter, with its shortcut |
-| A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route section |
+| A server's editor | the server, and what it goes through | Test connection (saves first), Network profiles… in its Route tab |
 | A network profile's editor | that profile | Test connection (saves first), Delete… |
 | A connection's menu (right click, the menu key, Shift+F10, or its row's "…") | what acts on that connection | Open, Open files (SSH-53), Start forwards (SSH-68), Pin or Unpin (SSH-137), Edit…, Duplicate, Move to…, Delete… |
 | The side panel, above the tree (SSH-137) | the pinned and recent servers | Enter or a double click opens one (a team folder's server with changes to review shows the review first); its menu is the connection's |
@@ -433,6 +444,7 @@ in. A new action is added to this table in the same change.
 | The pinned and recent servers, focused | ↑ ↓ Home End select; Enter (or a double click) opens; the menu key or Shift+F10 the server's menu |
 | Settings' Shortcuts | Change… then the new keys (Escape cancels); No shortcut; Default |
 | The activity bar, focused (SSH-210) | ↑ ↓ the next and previous button, around the ends; Home End the first and last; Enter or Space presses it; Tab goes on to the side panel |
+| The connection editor's tabs, focused (SSH-269) | ← → choose the next and previous tab, around the ends; Home End the first and last; Tab goes on to the tab's first field |
 | Settings' categories, focused (SSH-210) | ↑ ↓ choose the next and previous category, around the ends; Home End the first and last; Tab goes on to the category's first field |
 | The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |

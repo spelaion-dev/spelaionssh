@@ -8,10 +8,10 @@ right server.
 A route is an optional proxy, then any number of SSH hops (jump servers) in order, then the
 server; each hop is reached through the one before. A route is kept as a **network profile**, a
 file under `tunnels/` that SpelaionDB uses too, and servers name it in their editor's **Route**
-section. A folder can give one to every server below it; a server that must not use it chooses
+tab. A folder can give one to every server below it; a server that must not use it chooses
 **None, whatever the folders say**.
 
-**Network profiles…** (in the side panel's header, in a server's **Route** section, or in the
+**Network profiles…** (in the side panel's header, in a server's **Route** tab, or in the
 palette) lists the profiles, each with how many servers go through it. **New profile…** or
 **Edit…** opens a profile:
 
@@ -39,7 +39,7 @@ A Telnet device can be reached through the same hops and proxies.
 ### Port knocking
 
 For a host whose firewall opens its SSH port only after knocks on other ports, a server's
-**Route** section lists them: **Add knock**, each port with its **Protocol** (TCP or UDP), and
+**Route** tab lists them: **Add knock**, each port with its **Protocol** (TCP or UDP), and
 **Pause after each knock (ms)** (200 when empty, at most 10000). The knocks go to the first
 address of the route: the server, or its profile's first hop. A route that starts with a proxy
 cannot knock, and such a server is refused.
@@ -56,7 +56,7 @@ in time, its key was not accepted, or the login failed, with the methods that we
 
 ## Logging in
 
-A server's **Authentication** section, and each hop of a profile, say how to log in:
+A server's **Authentication** tab, and each hop of a profile, say how to log in:
 
 - **SSH agent:** the system's OpenSSH agent (its socket, or its named pipe on Windows) or
   Pageant on Windows. **Default (SSH agent)** is what a server that says nothing uses. A
@@ -190,7 +190,7 @@ A search field finds hosts, key types and fingerprints.
 ## Legacy algorithms
 
 Old equipment may speak only key exchanges and ciphers that current servers have dropped.
-**Legacy algorithms**, in a server's **Route** section, also offers them (SHA-1 key exchanges,
+**Legacy algorithms**, in a server's **Route** tab, also offers them (SHA-1 key exchanges,
 CBC ciphers, 3DES) after the modern ones, for that server alone and never for its profile's
 hops. **It weakens the connection**, and the editor says so: someone on its path who can break
 those algorithms could read or change it. Turn it on only for equipment that speaks nothing

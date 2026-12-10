@@ -11,8 +11,9 @@ import {
   fieldsOf,
   type ForwardRow,
   type KnockRow,
-  SECTIONS,
   type Section,
+  sectionOf,
+  sectionsFor,
   type Switch,
   type ToolRow,
   type TunnelChoice,
@@ -22,9 +23,10 @@ import { errorText } from "../errorText";
 import type { Place } from "../teams";
 import { CheckResults, useCheck } from "./CheckResults";
 import { Dialog } from "./Dialog";
-import { EditorSection, MethodList, SelectField, TextField } from "./Fields";
+import { MethodList, SelectField, TextField } from "./Fields";
 import { Icon } from "./Icons";
 import { ProfilesDialog } from "./ProfilesDialog";
+import { rovingTarget } from "../roving";
 
 /** What the editor does: add a connection, or edit one, starting from its own values. */
 export type ConnectionDialogMode =
@@ -34,9 +36,12 @@ export type ConnectionDialogMode =
   | { readonly kind: "view"; readonly key: ConnectionKeyItem_Serialize };
 
 /** The server editor (SSH-36, CONN-1, ROUTE-5): its fields in sections, as WinSSHTerm's
- *  connection panel has them: General, Authentication, Route, Terminal and Session. A value a
- *  folder above gives is shown as such, with the file it comes from; a section where the server
- *  says nothing of its own starts closed and says so. "Test connection" saves first, then
+ *  connection panel has them, each section a tab under the header (SSH-269): General,
+ *  Authentication, Route, Terminal, Session, Files, Forwards and Tools, as the protocol has
+ *  them. A value a folder above gives is shown as such, with the file it comes from; a section
+ *  where the server says nothing of its own says so at the top of its tab. It opens on General,
+ *  keeps its size while the tabs change, and a save problem shows its field's tab.
+ *  "Test connection" saves first, then
  *  reaches each part of the route in order. The configuration writes the file and says what is
  *  wrong with it; the form only asks for a host, and numbers that are numbers.
  *
@@ -52,7 +57,8 @@ export function ConnectionDialog({
 }: {
   mode: ConnectionDialogMode;
   initial: Form;
-  /** The sections the server's own file says something in: they start open. */
+  /** The sections the server's own file says something in: the others' tabs say that their
+   *  values are inherited or the defaults. */
   said: ReadonlySet<Section>;
   onCancel: () => void;
   onSaved: (key: ConnectionKeyItem_Serialize) => void;
@@ -69,8 +75,8 @@ export function ConnectionDialog({
   const [problem, setProblem] = useState<FormProblem | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // Viewing, every section is open: their toggles are disabled with the rest.
-  const [open, setOpen] = useState<ReadonlySet<Section>>(viewing ? new Set(SECTIONS) : said);
+  // The tab shown: General when the editor opens (SSH-269).
+  const [tab, setTab] = useState<Section>("general");
   const [inherited, setInherited] = useState<readonly InheritedItem[]>([]);
   const [profiles, setProfiles] = useState<readonly string[]>([]);
   const [editingProfiles, setEditingProfiles] = useState(false);
@@ -123,35 +129,41 @@ export function ConnectionDialog({
     const item = from(name);
     return item ? t("editor.inheritedFrom", { file: item.from }) : help;
   };
-  const toggle = (section: Section) =>
-    setOpen((now) => {
-      const next = new Set(now);
-      if (next.has(section)) next.delete(section);
-      else next.add(section);
-      return next;
-    });
-  const closedNote = (section: Section) => (said.has(section) ? null : t("editor.sectionInherited"));
+  // A section the protocol has no fields in has no tab; the protocol is chosen in General.
+  const tabs = sectionsFor(form.protocol);
+  const shown: Section = tabs.includes(tab) ? tab : "general";
+  const tabTitle = (section: Section): string => {
+    switch (section) {
+      case "general":
+        return t("editor.general");
+      case "authentication":
+        return t("editor.authentication");
+      case "route":
+        return t("editor.route");
+      case "terminal":
+        return t("editor.terminal");
+      case "session":
+        return t("editor.session");
+      case "files":
+        return t("editor.files");
+      case "forwards":
+        return t("forwards.title");
+      case "tools":
+        return t("tools.title");
+      default: {
+        const unknown: never = section;
+        return unknown;
+      }
+    }
+  };
 
   /** Saves the form; the connection's key, or `null` when there was something to fix. */
   const save = async (): Promise<ConnectionKeyItem_Serialize | null> => {
     const checked = fieldsOf(form);
     if ("problem" in checked) {
       setProblem(checked.problem);
-      const section: Section =
-        checked.problem.field === "host" || checked.problem.field === "port"
-          ? "general"
-          : checked.problem.field === "sessionEnv" ||
-              checked.problem.field === "keepaliveInterval" ||
-              checked.problem.field === "keepaliveCount"
-            ? "session"
-            : checked.problem.field === "filesPort"
-              ? "files"
-              : checked.problem.field === "forward"
-                ? "forwards"
-                : checked.problem.field === "tool"
-                  ? "tools"
-                  : "route";
-      setOpen((now) => new Set([...now, section]));
+      // The field's tab shows, and the focus goes to the field (the effect below).
+      setTab(sectionOf(checked.problem));
       return null;
     }
     setSaving(true);
@@ -296,16 +308,53 @@ export function ConnectionDialog({
     <Dialog
       title={viewing ? t("connectionDialog.viewTitle") : key === null ? t("connectionDialog.addTitle") : t("connectionDialog.editTitle")}
       size="lg"
+      tabbed
       onCancel={onCancel}
     >
-      <form className="form editor" noValidate onSubmit={(event) => void submit(event)}>
+      <form className="form editor editor-tabbed" noValidate onSubmit={(event) => void submit(event)}>
+        {/* The sections are a horizontal tablist with one tab stop (SSH-269): ← → Home End
+            choose one, and Tab goes on to its first field. Outside the fieldset, so a
+            read-only server's tabs still change. */}
+        <div
+          className="editor-tabs"
+          role="tablist"
+          aria-label={t("editor.sections")}
+          onKeyDown={(event) => {
+            const to = rovingTarget(event.key, tabs.indexOf(shown), tabs.length, "horizontal");
+            const which = to === null ? undefined : tabs[to];
+            if (which === undefined) return;
+            event.preventDefault();
+            document.getElementById(`${id}-tab-${which}`)?.focus();
+            setTab(which);
+          }}
+        >
+          {tabs.map((section) => (
+            <button
+              key={section}
+              id={`${id}-tab-${section}`}
+              type="button"
+              role="tab"
+              className="editor-tab"
+              aria-selected={section === shown}
+              aria-controls={`${id}-panel`}
+              tabIndex={section === shown ? 0 : -1}
+              onClick={() => setTab(section)}
+            >
+              {tabTitle(section)}
+            </button>
+          ))}
+        </div>
+        <div className="editor-scroll">
         {viewing && (
           <p className="dialog-note" role="status">
             {t("connectionDialog.readOnlyNote")}
           </p>
         )}
+        <section id={`${id}-panel`} className="editor-panel" role="tabpanel" aria-labelledby={`${id}-tab-${shown}`}>
+        {!said.has(shown) && <p className="editor-panel-note">{t("editor.sectionInherited")}</p>}
         <fieldset className="editor-fieldset" disabled={viewing}>
-        <EditorSection title={t("editor.general")} open={open.has("general")} onToggle={() => toggle("general")} closedNote={null}>
+        {shown === "general" && (
+        <>
           {places.length > 1 && (
             <SelectField
               id={field("place")}
@@ -425,15 +474,11 @@ export function ConnectionDialog({
               <p className="dialog-note">{t("connectionDialog.telnetNote")}</p>
             </>
           )}
-        </EditorSection>
+        </>
+        )}
 
-        {ssh && (
-          <EditorSection
-            title={t("editor.authentication")}
-            open={open.has("authentication")}
-            onToggle={() => toggle("authentication")}
-            closedNote={closedNote("authentication")}
-          >
+        {shown === "authentication" && (
+          <>
             <TextField
               id={field("user")}
               label={t("connectionDialog.user")}
@@ -484,11 +529,11 @@ export function ConnectionDialog({
               help={inheritedHelp("password", t("editor.passwordHelp"))}
               code
             />
-          </EditorSection>
+          </>
         )}
 
-        {!local && (
-        <EditorSection title={t("editor.route")} open={open.has("route")} onToggle={() => toggle("route")} closedNote={closedNote("route")}>
+        {shown === "route" && (
+        <>
           <div className="field-row field-row-end">
             <div className="field-grow">
               <SelectField
@@ -602,15 +647,11 @@ export function ConnectionDialog({
               />
             )}
           </fieldset>
-        </EditorSection>
+        </>
         )}
 
-        <EditorSection
-          title={t("editor.terminal")}
-          open={open.has("terminal")}
-          onToggle={() => toggle("terminal")}
-          closedNote={closedNote("terminal")}
-        >
+        {shown === "terminal" && (
+        <>
           <div className="field-row">
             <TextField
               className="field field-grow"
@@ -654,15 +695,11 @@ export function ConnectionDialog({
             onChange={(value) => set("terminalScheme", value)}
             help={from("terminal.scheme") ? t("editor.inheritedFrom", { file: from("terminal.scheme")?.from }) : t("schemes.help")}
           />
-        </EditorSection>
+        </>
+        )}
 
-        {!local && (
-        <EditorSection
-          title={t("editor.session")}
-          open={open.has("session")}
-          onToggle={() => toggle("session")}
-          closedNote={closedNote("session")}
-        >
+        {shown === "session" && (
+        <>
           {ssh && (
             <>
               <TextField
@@ -803,16 +840,11 @@ export function ConnectionDialog({
               numeric
             />
           </div>
-        </EditorSection>
+        </>
         )}
 
-        {ssh && (
-          <EditorSection
-            title={t("editor.files")}
-            open={open.has("files")}
-            onToggle={() => toggle("files")}
-            closedNote={closedNote("files")}
-          >
+        {shown === "files" && (
+          <>
             <SelectField
               id={field("filesProtocol")}
               label={t("editor.filesProtocol")}
@@ -853,16 +885,11 @@ export function ConnectionDialog({
                 code
               />
             </div>
-          </EditorSection>
+          </>
         )}
 
-        {ssh && (
-          <EditorSection
-            title={t("forwards.title")}
-            open={open.has("forwards")}
-            onToggle={() => toggle("forwards")}
-            closedNote={closedNote("forwards")}
-          >
+        {shown === "forwards" && (
+          <>
             <div className="row-list">
               <p className="field-help">
                 {from("forwards") && form.forwards.length === 0
@@ -950,10 +977,11 @@ export function ConnectionDialog({
                 </button>
               </div>
             </div>
-          </EditorSection>
+          </>
         )}
 
-        <EditorSection title={t("tools.title")} open={open.has("tools")} onToggle={() => toggle("tools")} closedNote={closedNote("tools")}>
+        {shown === "tools" && (
+        <>
           <div className="row-list">
             <p className="field-help">
               {from("tools") && form.tools.length === 0
@@ -1047,9 +1075,11 @@ export function ConnectionDialog({
               />
             )}
           </div>
-        </EditorSection>
+        </>
+        )}
 
         </fieldset>
+        </section>
         <CheckResults state={check.state} onCancel={check.cancel} />
         {failure !== null && (
           <p className="dialog-error" role="alert">
@@ -1057,6 +1087,7 @@ export function ConnectionDialog({
             <span>{failure}</span>
           </p>
         )}
+        </div>
         {viewing ? (
           <div className="dialog-actions">
             <button type="button" className="button" onClick={onCancel}>

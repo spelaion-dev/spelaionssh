@@ -195,6 +195,8 @@
   /* The Settings dialog (SSH-154): its height, its list of categories, and its fields. */
   --dialog-lg: 760px;
   --settings-dialog-h: 600px;
+  /* The connection editor's height, whatever its tab shows (SSH-269). */
+  --editor-dialog-h: 640px;
   --settings-nav-w: 180px;
   --settings-max-w: 640px;
   /* The paste question's view of the lines. */
@@ -2111,8 +2113,9 @@ button {
 }
 
 /* ---------------------------------------------------------------- editors */
-/* The server and network profile editors (SSH-36): sections that open and close, ordered lists
-   of methods, rows of knocks and variables, hops, and a connection test's result. */
+/* The server and network profile editors (SSH-36): ordered lists of methods, rows of knocks and
+   variables, hops, and a connection test's result. The server editor's sections are tabs
+   (SSH-269); the key's advanced options are a section that opens and closes. */
 .editor {
   gap: var(--space-md);
 }
@@ -2160,6 +2163,89 @@ button {
   flex-direction: column;
   gap: var(--space-lg);
   padding: var(--space-md) var(--space-xs) var(--space-xl);
+}
+/* A dialog whose body is tabs (the connection editor, SSH-269): it keeps its height, the tab
+   strip stays under the header, the panel scrolls, and the footer stays at the bottom. */
+.dialog-tabbed[open] {
+  height: min(var(--editor-dialog-h), calc(100vh - 2 * var(--space-2xl)));
+}
+.dialog-tabbed .dialog-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.editor-tabbed {
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+}
+/* The tabs are chips, as the workspace's (ui-guidelines, "Tabs"): the chosen one is --panel
+   inside a --line border, the others have no surface. Every tab keeps its border's width, so
+   none moves when it is chosen. One line: the strip never wraps. */
+.editor-tabs {
+  display: flex;
+  flex: none;
+  gap: var(--space-2xs);
+  padding: 0 var(--space-2xl) var(--space-md);
+  overflow-x: auto;
+  border-bottom: var(--hairline) solid var(--line);
+}
+.editor-tab {
+  flex: none;
+  height: var(--control-md);
+  padding: 0 var(--space-md);
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.editor-tab:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.editor-tab[aria-selected="true"] {
+  border-color: var(--line);
+  color: var(--fg);
+  background: var(--panel);
+}
+.editor-tab:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
+.editor-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-height: 0;
+  padding: var(--space-lg) var(--space-2xl) var(--space-2xl);
+  overflow-y: auto;
+}
+.editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+/* What a section with nothing of the server's own holds: a muted note at the top of its tab. */
+.editor-panel-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.editor-panel > .editor-fieldset {
+  gap: var(--space-lg);
+}
+/* The footer bar stays at the bottom of the dialog, under the panel that scrolls. */
+.dialog-tabbed .dialog-body .form .dialog-actions {
+  position: static;
+  flex: none;
+  margin: 0;
 }
 .editor-group {
   display: flex;

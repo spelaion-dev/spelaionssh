@@ -4,7 +4,7 @@ A server's port forwards are set in its editor and started from the tree, with n
 
 ## Setting them
 
-A server's **Forwards** section lists them; **Add a forward** adds one, of a **Kind**:
+A server's **Forwards** tab lists them; **Add a forward** adds one, of a **Kind**:
 
 - **Local:** a **Port** on this computer's `127.0.0.1`, forwarded **To host** and **To port**
   as the server reaches them. For example, `127.0.0.1:15432` to `db.internal:5432`.

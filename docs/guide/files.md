@@ -102,7 +102,7 @@ Kate, gedit, Mousepad or Xed. If none is installed, select a program in Settings
 
 ## How the files are reached
 
-A server's **Files** section, or a folder's `[files]` in its file, changes how:
+A server's **Files** tab, or a folder's `[files]` in its file, changes how:
 
 - **Protocol for files:** **Default (SFTP, else SCP)**; **SFTP**, which never falls back; or
   **SCP, always**. A server with no SFTP subsystem is browsed by commands and copied by SCP, and

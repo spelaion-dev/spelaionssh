@@ -29,7 +29,7 @@ yours with the name of one of the app's replaces it.
 
 ## A server's tools
 
-A server's **Tools** section names the tools it opens in: **Add tool**, then the **Tool**, its
+A server's **Tools** tab names the tools it opens in: **Add tool**, then the **Tool**, its
 **Port** (empty, the tool's own), and for the browser a **Scheme** (`http` or `https`) and a
 **Path** that starts with `/`. **When the server is opened** chooses **A terminal** or one of its
 tools; a server that opens in a tool needs no SSH on its target, and the tree says "Opens in …

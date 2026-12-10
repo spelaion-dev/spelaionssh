@@ -18,7 +18,12 @@ Authentication (the methods in order, the certificate, the password as a referen
 network profile by name, the connect timeout, port knocking), Terminal and Session (command,
 environment variables, agent and X11 forwarding, keepalive). A value a folder gives is shown as
 its placeholder, with the file it comes from (`connection_inherited`); a section the server's
-own file says nothing in starts closed and says so. The fields later items bring (start
+own file says nothing in says so at the top of its tab. The sections are tabs under the
+dialog's header (SSH-269): `sectionsFor` gives a protocol's tabs, `sectionOf` the tab a save
+problem's field is in (the editor shows it and focuses the field), and `Dialog`'s `tabbed`
+keeps the dialog's height while its panel scrolls. The smoke step "the connection editor's
+sections are tabs" drives them with the arrows; any smoke step that fills a field outside
+General clicks its tab first. The fields later items bring (start
 directory, login commands, files, forwards: SSH-120, SSH-121, SSH-123, SSH-73,
 SSH-67) are not there, and what the editor does not show is
 kept as the file says it. The network profiles (SSH-36): a list and an editor (`ProfilesDialog`),
@@ -710,7 +715,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   (`futures_util::future::abortable`): cancelling drops it, which closes what it opened. Its
   questions go through the window's `Prompts`, as a session's do.
 - `src/profiles.ts` (`scripts/profiles.test.mjs`): the profile editor's form and what it
-  saves; `src/connections.ts` the server editor's (`fieldsOf`, `sectionsSaid`, `checkStepText`).
+  saves; `src/connections.ts` the server editor's (`fieldsOf`, `sectionsSaid`, `sectionsFor`,
+  `sectionOf`, `checkStepText`).
   `components/Fields.tsx` holds the editors' fields, sections and ordered list of methods;
   `components/CheckResults.tsx` a test's state and its result.
 - `src-tauri/src/keys.rs` and `src/components/KeysPage.tsx` (SSH-135): the keys and agents
