@@ -26,7 +26,8 @@
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
 // snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
 // Downloads folder (a file of its own name, removed once it arrived; on Linux, a Downloads folder
-// in the test's own folder).
+// in the test's own folder). And a clean exit (SSH-263): `exit` in one pane of two closes that
+// pane, the other still answering, and in the last pane closes its tab.
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
 //
@@ -816,6 +817,50 @@ async function localShell(page) {
   }
   await dismissDropNotice(page);
   await page.closeTab(name, { asks: true });
+}
+
+/** SSH-263: a clean exit closes its pane, and the tab with its last pane (on by default). A copy
+ *  of "Smoke password" is split in two; `exit` in one pane closes that pane while the other stays
+ *  connected and still answers; `exit` in the last pane closes the copy's tab. */
+async function cleanExitClosesPane(page) {
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')]`;
+  const STATUSES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')].map((s) => s.innerText)`;
+  const TABS = `document.querySelectorAll('[role=tab]').length`;
+  /** Types `line` and Enter in pane `host`, an expression. */
+  const typeIn = async (host, line) => {
+    const input = await page.mark("the pane's input", `${host}?.querySelector('.xterm-helper-textarea')`);
+    await driver.typeInto(input, line);
+    await driver.pressEnter(input);
+    log(`typed "${line}" in a pane`);
+  };
+  const tabs = await driver.evaluate(TABS);
+  await tabMenu(page, "Smoke password", "Duplicate");
+  await page.waitFor("the copy in a tab of its own", `${TABS} === ${tabs + 1}`);
+  await page.waitForStatus("Connected");
+  // Alt+Shift+Plus: a second session of the server, in a pane to the right, with the focus.
+  await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', altKey: true, shiftKey: true, bubbles: true }))`);
+  await page.waitFor("two panes, both connected", `${PANES}.length === 2 && ${STATUSES}.length === 2 && ${STATUSES}.every((t) => t.includes('Connected'))`);
+  const SESSIONS = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length)`;
+  const open = await driver.evaluate(SESSIONS);
+
+  await typeIn(`${PANES}.at(-1)`, "exit");
+  await page.waitFor("that pane closed, the other alone in the tab", `${PANES}.length === 1 && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+  if ((await driver.evaluate(TABS)) !== tabs + 1) throw new Error("a clean exit in one pane of two closed the tab");
+  await page.waitFor("its session gone", `${SESSIONS}.then((n) => n === ${open - 1})`);
+  const left = await driver.evaluate(STATUSES);
+  if (!(left.length === 1 && left[0].includes("Connected"))) throw new Error(`the pane left says ${JSON.stringify(left)}`);
+  // The pane left still takes input: its shell answers.
+  await typeIn(`${PANES}[0]`, config.command);
+  await page.waitFor(
+    `"${config.expect}" in the pane left`,
+    `[...(${PANES}[0]?.querySelectorAll('.xterm-rows > div') ?? [])].some((r) => r.textContent.trim() === ${JSON.stringify(config.expect)})`,
+  );
+  await page.shot("05jb-clean-exit-pane");
+
+  await typeIn(`${PANES}[0]`, "exit");
+  await page.waitFor("the copy's tab closed with its last pane", `${TABS} === ${tabs}`);
+  await page.waitForStatus("Connected");
+  log("a clean exit closed its pane, the other stayed and answered; the last pane's closed its tab");
 }
 
 /** SSH-43 (WORK-4, ADR-009): an input group across two windows. A second session of the server
@@ -2306,6 +2351,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await panesFill(page);
+      },
+    },
+    {
+      name: "a clean exit closes its pane, and the tab with its last pane (SSH-263)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await cleanExitClosesPane(page);
       },
     },
     {

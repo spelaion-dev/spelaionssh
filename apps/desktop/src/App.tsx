@@ -92,11 +92,10 @@ import {
   asksBeforeClosing,
   cycled,
   duplicated,
-  endedCleanly,
   moved,
+  paneClosedOnEnd,
   renamed,
   tabLabel,
-  tabOfSession,
   windowTitle,
   withRemoteTitle,
 } from "./tabs";
@@ -456,6 +455,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           return next;
         });
       }
+      if (payload.event === "changed") {
+        // An option, on by default (SSH-263): a session that ends on its own with a clean exit
+        // closes its pane as closing it by hand does, without the question, and the tab with
+        // its last pane. After a failure, a lost connection or another status the pane stays.
+        const session = payload.session;
+        const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
+        if (pane !== null) {
+          void commands.closeSession(session);
+          setTabs((tabs) => closed(tabs, pane));
+        }
+      }
       setStates((current) => {
         const next = new Map(current);
         switch (payload.event) {
@@ -464,16 +474,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             break;
           case "changed":
             next.set(payload.session, payload.state);
-            // An option, off by default: a session that ends on its own with a clean exit
-            // closes its tab. After a failure or a lost connection the tab always stays.
-            if (endedCleanly(payload.state) && settingsRef.current?.closeOnCleanExit) {
-              const session = payload.session;
-              void commands.closeSession(session);
-              setTabs((tabs) => {
-                const tab = tabOfSession(tabs, session);
-                return tab ? closed(tabs, tab.id) : tabs;
-              });
-            }
             break;
           case "removed":
             next.delete(payload.session);

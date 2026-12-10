@@ -32,8 +32,10 @@ amber one while it connects.
 - **Closing** a tab or a window whose session is live asks first (**Close the session?**).
   **Settings → Tabs and windows → Ask before closing** chooses whether that is whenever a live
   session would close, or only when two or more would.
-- **Settings → Tabs and windows → Close a tab when its session ends cleanly** closes it by
-  itself then. After a failure or a lost connection the tab always stays, with the reason.
+- **Settings → Tabs and windows → Close a session's pane when it ends cleanly**, on by
+  default: when you type `exit` and the session ends with status 0, its pane closes by itself
+  and the other panes of the tab keep their sessions; the tab closes with its last pane. After a
+  failure, a lost connection or a non-zero exit status the pane always stays, with the reason.
 
 **Duplicate** opens another session of the same server. A second session of a server opens on
 the connection the first one has, asking nothing again; if the server will not open one more

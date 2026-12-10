@@ -316,7 +316,7 @@ middle_button = "nothing"       # paste or nothing; absent, paste on Linux, noth
 select_to_copy = false
 
 [tabs]
-close_on_clean_exit = false
+close_on_clean_exit = true      # a clean exit closes its pane, and the tab with its last pane
 remote_title = false
 window_title = "{name}"         # {name}, {user} and {host}, the server's own
 reopen_sessions = false         # restored tabs connect at start, only after a clean exit

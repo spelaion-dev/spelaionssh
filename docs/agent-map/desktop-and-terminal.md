@@ -49,9 +49,9 @@ SSH-24 and SSH-37 to read; applying them to open sessions and other windows is S
 terminal already takes a new font, size, cursor, scrollback and renderer at once). The X server (SSH-133, `x_server.rs`): saving the settings hands the core its `[x_server]` and display; `at_start` starts it when they say "with the app"; the app runs with `build` + `run` so that `RunEvent::Exit` calls `at_exit`, which stops what the app started. Settings' Connections shows its state with Start and Stop (`XServerControl`), and the arguments are one line split by `settings::argumentsOf`, never a shell. The tabs
 (SSH-23): reordered by dragging or Shift+arrows, renamed, duplicated, closed with the question
 the settings choose; the session's state written in the tab and in the status line under the
-terminal; the two options (a clean exit closes the tab; a server's title names it, made a short
-plain label); the window's title from the settings' pattern, set by `set_window_title` from the
-server's own configuration. The tab's menu reconnects a disconnected or failed session
+terminal; the two options (a clean exit closes its pane, and the tab with its last pane, on by
+default since SSH-263; a server's title names it, made a short plain label); the window's
+title from the settings' pattern, set by `set_window_title` from the server's own configuration. The tab's menu reconnects a disconnected or failed session
 (SSH-37: `reconnect_session`, `canReconnect`), its questions in that window. The files are
 loaded with the settings' keepalive (`load_config` in `sessions.rs`). The smoke test is
 there (SSH-26, below).

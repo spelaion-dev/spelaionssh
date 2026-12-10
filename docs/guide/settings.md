@@ -43,7 +43,7 @@ paste by default on Linux), and **Copy what you select**.
 
 ## Tabs and windows
 
-**Close a tab when its session ends cleanly**, **Connect the tabs restored at start**, **Use the
+**Close a session's pane when it ends cleanly** (on by default), **Connect the tabs restored at start**, **Use the
 title a server sets as the tab's name**, **Window title** (with `{name}`, `{user}` and `{host}`),
 and **Ask before closing** (**Whenever a live session would close**, or **Only when two or more
 live sessions would close**). See [Terminal and workspace](workspace.md).
