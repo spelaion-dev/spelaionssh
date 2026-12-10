@@ -789,7 +789,7 @@
     "shortcuts": "Atajos",
     "reopenSessions": "Conectar las pestañas restauradas al iniciar",
     "reopenSessionsHelp": "Las ventanas, pestañas y paneles vuelven siempre. Con esto activado, sus sesiones también se conectan, pero solo si la aplicación se cerró con normalidad: tras un fallo cada pestaña te espera.",
-    "agents": "Agentes",
+    "agents": "Agentes MCP",
     "schemes": "Esquemas de color",
     "tools": "Herramientas",
     "snippets": "Fragmentos",

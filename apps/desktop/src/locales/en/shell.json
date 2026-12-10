@@ -789,7 +789,7 @@
     "shortcuts": "Shortcuts",
     "reopenSessions": "Connect the tabs restored at start",
     "reopenSessionsHelp": "Windows, tabs and panes always come back. With this on, their sessions connect too, but only if the app was closed normally: after a crash every tab waits for you.",
-    "agents": "Agents",
+    "agents": "MCP agents",
     "schemes": "Color schemes",
     "tools": "Tools",
     "snippets": "Snippets",

@@ -6,7 +6,7 @@ turn on what they may do on it, and every call is audited before its result is r
 
 ## Turning it on per server
 
-**Settings → Agents** lists every server, personal and of the team folders, with **Find a
+**Settings → MCP agents** lists every server, personal and of the team folders, with **Find a
 server or a cluster**. For each, three switches on the server, and the same three apart for its
 containers:
 
@@ -27,7 +27,7 @@ A local shell of this computer is never offered to agents.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-page-dark.png">
-  <img src="images/agents-page-light.png" alt="The Agents page of Settings" width="1280">
+  <img src="images/agents-page-light.png" alt="The MCP agents page of Settings" width="1280">
 </picture>
 
 ## What an agent can do
@@ -72,7 +72,7 @@ you unlocked in the app are not seen by `spelaionssh mcp`, which is another prog
 
 ## Adding it to an MCP client
 
-**Add to an MCP client**, in **Settings → Agents**, shows how to add SpelaionSSH's server to
+**Add to an MCP client**, in **Settings → MCP agents**, shows how to add SpelaionSSH's server to
 the client that runs your agent: choose the **Client** (**Claude Code (command line)**,
 **Claude Desktop (claude_desktop_config.json)** or **Codex (~/.codex/config.toml)**) and
 **Copy** what it shows. If the `spelaionssh` program is not beside the app, the page says so:
