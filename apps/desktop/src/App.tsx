@@ -1477,9 +1477,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         serversRequest={serversRequest}
         onOpenServer={(connection) => void openAtHandRef.current(connection)}
         onSearch={() => setPaletteOpen(true)}
-        onNewConnection={() => askSidebar("add")}
-        onImport={(source) => askImport(source)}
-        onQuickConnect={() => askSidebar("quick")}
         onClose={() => closeWindowRef.current()}
       />
       <ActivityBar

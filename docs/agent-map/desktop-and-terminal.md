@@ -380,11 +380,11 @@ The window's own title bar (SSH-235, `components/TitleBar.tsx`): `build_window`
 (`src-tauri/src/windows.rs`) builds every window with no system decorations on Windows and
 Linux, and on macOS with the overlay title bar style and its title hidden, so the traffic lights
 stay native over the bar's left end. There is no native menu anywhere. The bar is the first row
-of `.app`'s grid; it holds Servers (a page `Menu`: `Menu` has separators and submenus for it),
-the search (opens the palette) and New connection with its arrow (`askSidebar`, as the palette's
-commands), then minimise, maximise or restore (read from `isMaximized` on every resize) and close
-(App's `closeWindow`, which asks first as the system's close does, then `close_window`). Its
-empty parts carry `data-tauri-drag-region`: Tauri moves the window from them and maximises on a
+of `.app`'s grid; it holds Servers (a page `Menu`: `Menu` has separators and submenus for it)
+and the search (opens the palette), then minimise, maximise or restore (read from
+`isMaximized` on every resize) and close (App's `closeWindow`, which asks first as the system's
+close does, then `close_window`). New connection is the side panel's only (SSH-271): the smoke
+test checks the bar has none. Its empty parts carry `data-tauri-drag-region`: Tauri moves the window from them and maximises on a
 double click. The capability grants only `core:window:allow-minimize`,
 `allow-toggle-maximize` and `allow-start-dragging` over `core:default`. It is a toolbar with one
 tab stop and the first region of `regions.ts`. The smoke test checks no decorations and no menu
@@ -673,7 +673,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   by default, no longer pane keys: a focused explorer still takes Ctrl+Shift+N for a new folder
   (it prevents the default, which App's listener respects).
 - `src-tauri/src/import_from.rs` (SSH-167, SSH-70, CONN-7): "Import from OpenSSH…", "…PuTTY…"
-  and "…WinSSHTerm…", in the menus of New connection's arrow (side panel and title bar) and the
+  and "…WinSSHTerm…", in the menu of the side panel's New connection arrow and the
   palette. `import_preview(source, path)` reads the file (each source's default place when
   none is typed; PuTTY on Windows has none: `ReasonItem::PuttyNeedsExport`) through the
   configuration and writes nothing; `import_write` reads it again and writes through

@@ -2197,8 +2197,9 @@ function reachedOne(page) {
 /** SSH-235: the window draws its own title bar. It has no system decorations and no menu bar:
  *  on Windows a menu bar is the window's own (GetMenu answers 0 without one); on Linux it would
  *  sit above the page, inside the window, so the window's inside is as tall as the page. Its
- *  buttons are there, and on Windows maximise and restore work (under Linux's xvfb there is no
- *  window manager to maximise a window). The search opens the palette. macOS is not run here. */
+ *  buttons are there, New connection is not (it is the side panel's, SSH-271), and on Windows
+ *  maximise and restore work (under Linux's xvfb there is no window manager to maximise a
+ *  window). The search opens the palette. macOS is not run here. */
 async function titleBar(page) {
   const LABEL = `window.__TAURI_INTERNALS__.metadata.currentWindow.label`;
   const decorated = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:window|is_decorated', { label: ${LABEL} })`);
@@ -2220,7 +2221,15 @@ async function titleBar(page) {
   log("the window has no system decorations and no menu bar");
   const BAR = `document.querySelector('.title-bar')`;
   const named = (label) => `[...${BAR}.querySelectorAll('button')].some((b) => b.getAttribute('aria-label') === ${JSON.stringify(label)})`;
-  await page.waitFor("the title bar with its buttons", `${BAR} && ${named("Minimize")} && ${named("Maximize")} && ${named("Close window")} && ${named("New connection…")}`);
+  await page.waitFor("the title bar with its buttons", `${BAR} && ${named("Minimize")} && ${named("Maximize")} && ${named("Close window")}`);
+  // New connection and its arrow are the side panel's only (SSH-271).
+  const duplicated = await driver.evaluate(`${named("New connection…")} || ${named("More ways to add a connection")}`);
+  if (duplicated !== false) throw new Error("the title bar has New connection or its arrow: they are the side panel's only");
+  const inPanel = await driver.evaluate(
+    `[...document.querySelectorAll('aside.sidebar button')].filter((b) => ['New connection…', 'More ways to add a connection'].includes(b.getAttribute('aria-label'))).length`,
+  );
+  if (inPanel !== 2) throw new Error(`the side panel has ${inPanel} of New connection and its arrow, not both`);
+  log("the title bar has no New connection; the side panel has it with its arrow");
   await page.shot("01b-title-bar");
   if (windows) {
     const MAXIMIZED = `window.__TAURI_INTERNALS__.invoke('plugin:window|is_maximized', { label: ${LABEL} })`;
@@ -2589,6 +2598,7 @@ function steps() {
     {
       name: "add a connection",
       run: async (page) => {
+        // The side panel's New connection: the title bar has none (SSH-271).
         await page.clickButton("New connection…", { label: true });
         await page.waitFor("the connection dialog", `!!document.querySelector('dialog[open]')`);
         await page.fill("Name", "Smoke password");
@@ -2611,7 +2621,7 @@ function steps() {
       },
     },
     {
-      name: "the window's own title bar: no menu bar, its buttons, and the search (SSH-235)",
+      name: "the window's own title bar: no menu bar, its buttons, no New connection, and the search (SSH-235, SSH-271)",
       run: async (page) => {
         await titleBar(page);
       },
