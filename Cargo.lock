@@ -4998,7 +4998,7 @@ dependencies = [
 
 [[package]]
 name = "spelaion-transport"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -5020,7 +5020,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-cli"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "rmcp",
  "serde_json",
@@ -5034,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-config"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
@@ -5050,7 +5050,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aes-gcm",
  "apple-native-keyring-store",
@@ -5085,7 +5085,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-desktop"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "enigo",
  "fontdb",
@@ -5112,7 +5112,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-desktop-macros"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5121,7 +5121,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-mcp"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "base64 0.23.1",
  "rmcp",
@@ -5139,7 +5139,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-store"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -5149,7 +5149,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-testing"
-version = "0.9.0"
+version = "0.9.1"
 
 [[package]]
 name = "spki"
