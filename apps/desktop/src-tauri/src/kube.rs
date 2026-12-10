@@ -90,13 +90,23 @@ impl From<PodPhase> for PodPhaseItem {
     }
 }
 
-/// A pod: its phase and its containers' names.
+/// A pod: its phase, its containers' names and the workload it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PodItem {
     pub name: String,
     pub phase: PodPhaseItem,
     pub containers: Vec<String>,
+    /// The workload that controls it; `null` for none, or a kind not listed.
+    pub owner: Option<PodOwnerItem>,
+}
+
+/// The workload a pod belongs to: its kind and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PodOwnerItem {
+    pub kind: WorkloadKindItem,
+    pub name: String,
 }
 
 impl From<Pod> for PodItem {
@@ -105,6 +115,10 @@ impl From<Pod> for PodItem {
             name: pod.name,
             phase: pod.phase.into(),
             containers: pod.containers.into_iter().map(|c| c.name).collect(),
+            owner: pod.owner.map(|owner| PodOwnerItem {
+                kind: owner.kind.into(),
+                name: owner.name,
+            }),
         }
     }
 }
@@ -247,21 +261,17 @@ pub async fn host_kube_workloads(
         .collect())
 }
 
-/// The pods `selector` selects in `namespace`: a workload's. An empty selector selects none.
+/// Every pod of `namespace` (SSH-262): the Kubernetes tree's pods, each with its workload.
 #[command]
 pub async fn host_kube_pods(
     key: Option<ConnectionKeyItem>,
     context: String,
     namespace: String,
-    selector: BTreeMap<String, String>,
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<Vec<PodItem>> {
-    if selector.is_empty() {
-        return Ok(Vec::new());
-    }
     Ok(kubectl(key.as_ref(), &window, &state)?
-        .pods(&context, &namespace, Some(&selector))
+        .pods(&context, &namespace, None)
         .await
         .map_err(failed)?
         .into_iter()

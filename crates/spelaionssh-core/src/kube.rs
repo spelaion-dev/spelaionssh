@@ -185,12 +185,22 @@ pub enum PodPhase {
     Unknown,
 }
 
-/// A pod and its containers.
+/// A pod, its containers, and the workload it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pod {
     pub name: String,
     pub phase: PodPhase,
     pub containers: Vec<Container>,
+    /// The workload that controls it, as its controller reference says; `None` for a pod of
+    /// none, or of a kind not listed.
+    pub owner: Option<PodOwner>,
+}
+
+/// The workload a pod belongs to: its kind and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PodOwner {
+    pub kind: WorkloadKind,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1252,6 +1262,40 @@ fn pod_of(item: &Value) -> Result<Pod, KubeError> {
         name,
         phase,
         containers,
+        owner: owner_of(item),
+    })
+}
+
+/// The workload of a pod, from its controller reference. A deployment's pods are controlled by
+/// a replica set the deployment named `{deployment}-{pod-template-hash}`, the hash also a label
+/// of the pod: the deployment is that name less the hash. A replica set of no deployment, or any
+/// other controller, gives `None`.
+fn owner_of(item: &Value) -> Option<PodOwner> {
+    let controller = item
+        .pointer("/metadata/ownerReferences")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|reference| reference.get("controller").and_then(Value::as_bool) == Some(true))?;
+    let name = controller.get("name").and_then(Value::as_str)?;
+    let (kind, name) = match controller.get("kind").and_then(Value::as_str)? {
+        "ReplicaSet" => {
+            let hash = item
+                .pointer("/metadata/labels/pod-template-hash")
+                .and_then(Value::as_str)?;
+            let deployment = name.strip_suffix(hash)?.strip_suffix('-')?;
+            (WorkloadKind::Deployment, deployment)
+        }
+        "StatefulSet" => (WorkloadKind::StatefulSet, name),
+        "DaemonSet" => (WorkloadKind::DaemonSet, name),
+        "Job" => (WorkloadKind::Job, name),
+        _ => return None,
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some(PodOwner {
+        kind,
+        name: name.to_owned(),
     })
 }
 
@@ -1385,6 +1429,101 @@ mod tests {
             }
         );
         assert_eq!(pod.containers[2].state, ContainerState::Unknown);
+        assert_eq!(
+            pod.owner, None,
+            "a pod of no controller belongs to no workload"
+        );
+    }
+
+    #[test]
+    fn a_pods_workload_is_read_from_its_controller_reference() {
+        let pod = |references: Value, labels: Value| {
+            pod_of(&serde_json::json!({
+                "metadata": {"name": "p", "labels": labels, "ownerReferences": references},
+                "status": {"phase": "Running"}
+            }))
+            .unwrap()
+            .owner
+        };
+        let owner = |kind, name: &str| {
+            Some(PodOwner {
+                kind,
+                name: name.to_owned(),
+            })
+        };
+        let hash = serde_json::json!({"app": "trio", "pod-template-hash": "5d8f7c9b4"});
+        assert_eq!(
+            pod(
+                serde_json::json!([{"kind": "ReplicaSet", "name": "trio-5d8f7c9b4", "controller": true}]),
+                hash.clone()
+            ),
+            owner(WorkloadKind::Deployment, "trio"),
+            "a deployment's pod, through its replica set"
+        );
+        assert_eq!(
+            pod(
+                serde_json::json!([{"kind": "ReplicaSet", "name": "colombia-dashboard-1-5d8f7c9b4", "controller": true}]),
+                hash.clone()
+            ),
+            owner(WorkloadKind::Deployment, "colombia-dashboard-1"),
+        );
+        assert_eq!(
+            pod(
+                serde_json::json!([{"kind": "ReplicaSet", "name": "alone", "controller": true}]),
+                hash.clone()
+            ),
+            None,
+            "a replica set of no deployment"
+        );
+        assert_eq!(
+            pod(
+                serde_json::json!([{"kind": "ReplicaSet", "name": "trio-5d8f7c9b4", "controller": true}]),
+                serde_json::json!({"app": "trio"})
+            ),
+            None,
+            "no hash, no deployment"
+        );
+        assert_eq!(
+            pod(
+                serde_json::json!([{"kind": "ReplicaSet", "name": "-5d8f7c9b4", "controller": true}]),
+                hash.clone()
+            ),
+            None,
+            "no name left"
+        );
+        for (kind, workload) in [
+            ("StatefulSet", WorkloadKind::StatefulSet),
+            ("DaemonSet", WorkloadKind::DaemonSet),
+            ("Job", WorkloadKind::Job),
+        ] {
+            assert_eq!(
+                pod(
+                    serde_json::json!([{"kind": kind, "name": "db", "controller": true}]),
+                    serde_json::json!({})
+                ),
+                owner(workload, "db"),
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            pod(
+                serde_json::json!([
+                    {"kind": "StatefulSet", "name": "not-the-controller"},
+                    {"kind": "Job", "name": "once", "controller": true}
+                ]),
+                serde_json::json!({})
+            ),
+            owner(WorkloadKind::Job, "once"),
+            "only the controller counts"
+        );
+        assert_eq!(
+            pod(
+                serde_json::json!([{"kind": "Node", "name": "k3s", "controller": true}]),
+                serde_json::json!({})
+            ),
+            None,
+            "a static pod's node is no workload"
+        );
     }
 
     #[test]

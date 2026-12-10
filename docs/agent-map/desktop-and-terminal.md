@@ -219,8 +219,8 @@ not the host's; `FileExplorer` with a `container` calls `files_open_container`. 
 image has no program for (`ExplorerItem.unavailable`) is turned off in the menu, its keys and
 the new-folder button, and a note above the list names the programs. An image with no shell,
 or no `stat`, fails to open saying so (`CommandError::ContainerNoShell`, `ContainerLacks`).
-A pod's files (SSH-105): the Kubernetes panel's "Files" opens the selected pod's default
-container's files in a pane or tab with no terminal (`podFilesTab`, which splits into the
+A pod's files (SSH-105): "Files" in a host's Kubernetes tree's menu opens a pod's default
+container's files (or a container row's own) in a pane or tab with no terminal (`podFilesTab`, which splits into the
 pod's shell), and the files panel beside a pod's shell or logs shows its container's.
 `FileExplorer` takes `inside` (`FilesInside`: a container or a pod, `filesInside(tab)`) and
 calls `files_open_container` or `files_open_pod`.
@@ -268,7 +268,18 @@ A host's Kubernetes (SSH-100, CONT-8): `components/PodsPanel.tsx` beside a pane'
 the tab's menu ("Kubernetes") or the palette's `pods`, over `src-tauri/src/kube.rs`
 (`host_kube_contexts`, `host_kube_namespaces`, `host_kube_workloads`, `host_kube_pods`,
 `open_pod_session`, `open_workload`), all through the host's own `kubectl` (`Kubectl::on_host`);
-the page passes a workload's selector back, never a command. A pod's session is a `Tab` whose
+the page passes a workload's selector back, never a command. The panel is one tree (SSH-262,
+`src/podTree.ts`, `scripts/podTree.test.mjs`): contexts → namespaces → pods → a pod's containers
+when it has more than one. `treeRequests` says which listing an expansion needs (a context's
+namespaces; a namespace's pods with `host_kube_pods`, every pod of it, and its workloads with
+`host_kube_workloads`, asked together), `treeRows` the rows with a note where a level is asked,
+failed (`kubectl`'s error in place) or empty, and the filter. A pod's workload is the core's
+(`Pod::owner`, from the controller reference: a replica set's deployment is its name less the
+`pod-template-hash` label), and "Open all pods of {workload}" finds the workload's selector among
+the namespace's (`workloadOf`). A double click or Enter opens a pod's shell in its default
+container, or a container row's; the menu (`podActions`, `components/Menu.tsx`) holds Shell,
+View logs, Forward a port… (the person's `kubectl` only), Files (a host's only) and, on a pod of a
+workload, Open all pods of it. "Open in" stays at the bottom of a host's panel. A pod's session is a `Tab` whose
 `pod` says which one (`src/pods.ts`), so a split, a duplicate or a moved tab
 (`MovedTab.pod`) opens it again, and it is left out of the saved workspace. "Open all" is
 `open_workload`: the core's `open_pods_grouped` over the workload's running pods, which the page
@@ -288,11 +299,14 @@ when the settings change. Every `kube.rs` command takes `key: null` for the pers
 (`local:kubernetes`, which no configuration id can be), so `podKey` reopens them through the
 same `kubectl` on a split, a duplicate or a move. A pod's port is forwarded only there
 (`forward_pod_port`, `Kubectl::port_forward` into the core's `Forwards`, shown in Forwards): a
-host's `kubectl` would listen on the host. The filter (`podsFiltered`) searches each listing's
-text, lowered once per listing, and `.pods-row` has `content-visibility: auto`: a 2,000-pod
-filter is tested in `scripts/pods.test.mjs` to take under 4 ms. The smoke step writes its own
-kubeconfig for testing/docker's k3s (`SMOKE_K3S`) and names `SMOKE_KUBECTL` in the settings, and
-drives the view from the keyboard; without a `kubectl` or the cluster it says it was skipped.
+host's `kubectl` would listen on the host. The filter (in `treeRows`) keeps a row whose text and
+its parents' hold every word, and the rows above it, a row kept only for what is under it shown
+open; each pod's text is lowered once, and `.pods-row` has `content-visibility: auto`: a
+2,000-pod filter is tested in `scripts/podTree.test.mjs` to take under 8 ms. The smoke step
+writes its own kubeconfig for testing/docker's k3s (`SMOKE_K3S`) and names `SMOKE_KUBECTL` in the
+settings, and drives the tree from the keyboard (the arrows, Enter, Shift+F10 for the menu);
+without a `kubectl` or the cluster it says it was skipped. The host's step double-clicks a pod
+and uses its menu's Files and Open all pods of trio.
 Not here: a pod's files (SSH-97).
 The MCP agents view (SSH-261, MCP-5): `components/AgentsPanel.tsx`, the side panel's view
 "MCP agents" (`SidePanel` `agents`), always in the activity bar right above Settings, and the
@@ -319,9 +333,9 @@ missing values, invalid with its typed `InvalidClusterItem` (SSH-250, worded by
 retries on accept, a `missingVariables` reason asks with `MissingValues` (`of: { kind: "cluster" }`,
 `give_cluster_values`), and a resolved entry becomes `PodsOf { kind: "cluster", tab, opened }`:
 `clusterHost` (`src/clusters.ts`) makes the tab its pods open from, the server's or
-`THIS_MACHINE_KUBE`, with the entry's guarded type; `PodsPanel` starts at its context and
-namespace, keeping them even when unlisted so `kubectl` says what is wrong, and at its workload
-(`startWorkload`). Leaving the view goes back to the person's own clusters. `ClusterDialog` edits
+`THIS_MACHINE_KUBE`, with the entry's guarded type; `PodsPanel`'s tree starts open at its
+context and namespace (`newTree`), keeping them even when unlisted so `kubectl` says what is
+wrong, and selects its workload's first pod (`startPod`). Leaving the view goes back to the person's own clusters. `ClusterDialog` edits
 `ClusterFields`, which has no field for a `kubectl`, a kubeconfig or a credential, and saves
 with `add_cluster` (where, by `savePlaces`) or `edit_cluster`. The smoke step opens a team
 folder's entry at its namespace, then pulls a namespace change and expects the review first.

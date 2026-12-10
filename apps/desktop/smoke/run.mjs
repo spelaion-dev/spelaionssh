@@ -1853,9 +1853,10 @@ async function localContainers(page) {
   await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
 }
 
-/** SSH-100: a whole workload in panes. From the Kubernetes panel beside a host that has kubectl,
- *  "Open all" on testing/docker's three-pod workload trio opens each pod's shell in a pane of
- *  one tab, every pane marked as a member of one input group of three, and one line typed in
+/** SSH-100: a whole workload in panes. From the Kubernetes tree beside a host that has kubectl
+ *  (SSH-262), a double click on one of testing/docker's three trio pods opens its shell, its menu
+ *  opens its files (SSH-105), and its "Open all pods of trio" opens each pod's shell in a pane
+ *  of one tab, every pane marked as a member of one input group of three, and one line typed in
  *  one pane reaches all three pods. Against kubehost (SMOKE_KUBE, 127.0.0.1:24261 by default,
  *  with testing/docker's `--profile kube`); where none answers it says it was skipped. */
 async function workloadPanes(page) {
@@ -1891,30 +1892,41 @@ identity_file = '${key}'
     `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide the server's Kubernetes"))`,
   );
   await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
-  await page.waitFor("the host's context", `document.querySelector('.pods-panel select[aria-label="Context"]')?.value === 'test'`);
-  await page.waitFor("the namespace spelaion-panes offered", `[...(document.querySelector('.pods-panel select[aria-label="Namespace"]')?.options ?? [])].some((o) => o.value === 'spelaion-panes')`);
-  await driver.evaluate(
-    `(() => { const e = document.querySelector('.pods-panel select[aria-label="Namespace"]');
-              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'spelaion-panes');
-              e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
+  // SSH-262: the tree, its context and namespace expanded with a click.
+  const panel = ".pods-panel";
+  await expandKube(page, panel, 1, "test");
+  await expandKube(page, panel, 2, "spelaion-panes");
+  await page.waitFor(
+    "trio's three pods, running, each of the deployment trio",
+    `${kubePods(panel, "trio-")}.filter((r) => r.textContent.includes('Running') && r.textContent.includes('Deployment trio')).length === 3`,
   );
-  const trio = await page.mark(
-    "the workload trio, three of three ready",
-    `[...document.querySelectorAll('.pods-panel .containers-row')].find((r) => r.querySelector('.containers-name')?.textContent === 'trio' && r.textContent.includes('3/3 ready'))`,
-  );
-  await driver.evaluate(`document.querySelector(${JSON.stringify(trio)}).click()`);
-  await page.waitFor("trio's three pods, running", `[...document.querySelectorAll('.pods-panel .containers-row')].filter((r) => r.querySelector('.containers-name')?.textContent.startsWith('trio-') && r.textContent.includes('Running')).length === 3`);
   await page.shot("21-pods-panel");
-  // SSH-105: the selected pod's files, in a tab of their own, through the host's kubectl.
-  const firstPod = await driver.evaluate(`document.querySelector('.pods-panel [role=listbox][aria-label="Pods"] .containers-row[aria-selected=true] .containers-name')?.textContent ?? ''`);
-  if (!firstPod.startsWith("trio-")) throw new Error(`the selected pod is ${JSON.stringify(firstPod)}`);
+  const firstPod = await driver.evaluate(`${kubePods(panel, "trio-")}[0].querySelector('.connection-name').textContent`);
+  const podRow = kubeRow(panel, 3, firstPod);
   await driver.evaluate(
-    `(() => { const e = [...document.querySelectorAll('.pods-panel .containers-open-in select')].find((s) => !s.hasAttribute('aria-label'));
+    `(() => { const e = document.querySelector('.pods-panel .containers-open-in select');
               Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'tab');
               e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
   );
-  const podFiles = await page.mark("the pod's Files button", `[...document.querySelectorAll('.pods-panel .containers-actions button')].find((b) => !b.disabled && b.textContent.trim() === 'Files')`);
-  await driver.evaluate(`(document.querySelector(${JSON.stringify(podFiles)}).click(), true)`);
+  // A double click on a pod opens its shell (bash, otherwise sh).
+  await driver.evaluate(`(${podRow}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+  await page.waitFor(
+    `a tab of ${firstPod}'s shell, in front`,
+    `document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes(${JSON.stringify(firstPod)}) && !!document.querySelector('.tab-panel:not([hidden]) .terminal-host')`,
+  );
+  await page.waitFor("the pod's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
+  log(`a double click on ${firstPod} opened its shell`);
+  await page.closeTab(firstPod, { asks: true });
+  // SSH-105, from the pod's menu: its files, in a tab of their own, through the host's kubectl.
+  const openMenu = () =>
+    driver.evaluate(
+      `(() => { const e = ${podRow}; const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); return true; })()`,
+    );
+  await openMenu();
+  const items = await page.waitFor("the pod's menu", `[...document.querySelectorAll('.menu [role=menuitem]')].map((e) => e.textContent.trim()).join(' | ')`);
+  if (items !== "Shell | View logs | Files | Open all pods of trio") throw new Error(`the pod's menu holds ${items}`);
+  await chooseInMenu(page, "Files");
   await page.waitFor(
     "the pod's files listed in a tab, nothing turned off",
     `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-status')].some((s) => s.textContent.includes(${JSON.stringify(firstPod)})) &&
@@ -1924,7 +1936,8 @@ identity_file = '${key}'
   await page.shot("21a-pod-files");
   log(`the files of pod ${firstPod} listed through the host's kubectl`);
   await page.closeTab(firstPod);
-  await page.clickButton("Open all (3)");
+  await openMenu();
+  await chooseInMenu(page, "Open all pods of trio");
   const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
   await page.waitFor(
     "three panes in one tab, each marked as one of an input group of three",
@@ -2140,6 +2153,33 @@ async function menuOn(page, name) {
   );
 }
 
+/** SSH-262: the Kubernetes tree's row in `panel` at `level` (1 a context, 2 a namespace, 3 a pod,
+ *  4 a container) named `name`, as a script that finds it. */
+function kubeRow(panel, level, name) {
+  return `[...document.querySelectorAll('${panel} [role=tree] [role=treeitem][aria-level="${level}"]')].find((r) => r.querySelector('.connection-name')?.textContent === ${JSON.stringify(name)})`;
+}
+
+/** The pod rows in `panel` whose name starts with `prefix`, as a script that lists them. */
+function kubePods(panel, prefix) {
+  return `[...document.querySelectorAll('${panel} [role=tree] [role=treeitem][aria-level="3"]')].filter((r) => r.querySelector('.connection-name')?.textContent.startsWith(${JSON.stringify(prefix)}))`;
+}
+
+/** Expands a row of the Kubernetes tree with a click, as a person does, unless it is open. */
+async function expandKube(page, panel, level, name) {
+  const row = await page.mark(`the tree's ${name}`, kubeRow(panel, level, name));
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(row)}); if (e.getAttribute('aria-expanded') !== 'true') e.click(); return true; })()`);
+  await page.waitFor(`${name} expanded`, `${kubeRow(panel, level, name)}?.getAttribute('aria-expanded') === 'true'`);
+}
+
+/** Chooses `text` in the open menu. */
+async function chooseInMenu(page, text) {
+  const item = await page.mark(
+    `the menu's "${text}"`,
+    `[...document.querySelectorAll('.menu [role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getAttribute('aria-disabled') !== 'true')`,
+  );
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(item)}).click(), true)`);
+}
+
 /** What a team connection that names a user variable and a named secret reaches once its values
  *  are given: with a keychain it connects with the secret saved; with none, a `keychain:`
  *  reference cannot be read, and the session says so (SSH-83). */
@@ -2212,7 +2252,7 @@ async function start(page) {
 }
 
 /** SSH-199: a team folder's cluster entry, in the tree under the folder's group, opens in the
- *  Kubernetes view at its context and namespace; a pulled change to its namespace shows the
+ *  Kubernetes view, its tree open at its context and namespace (SSH-262); a pulled change to its namespace shows the
  *  review before it opens, and once accepted it opens at the new one. Without a kubectl or a
  *  cluster answering, the view is checked by its heading alone, and the log says so. */
 async function teamClusterEntry(page) {
@@ -2236,8 +2276,9 @@ async function teamClusterEntry(page) {
   const opensAt = async (namespace) => {
     await page.waitFor("the cluster's view", `document.querySelector('${panel} h2')?.textContent === 'Kubernetes: Panes'`);
     if (!kube) return;
-    await page.waitFor("the entry's context", `document.querySelector('${panel} select[aria-label="Context"]')?.value === 'admin'`);
-    await page.waitFor(`the entry's namespace, ${namespace}`, `document.querySelector('${panel} select[aria-label="Namespace"]')?.value === ${JSON.stringify(namespace)}`);
+    // SSH-262: the tree starts open at the entry's context and namespace.
+    await page.waitFor("the entry's context, open", `${kubeRow(panel, 1, "admin")}?.getAttribute('aria-expanded') === 'true'`);
+    await page.waitFor(`the entry's namespace, ${namespace}, open`, `${kubeRow(panel, 2, namespace)}?.getAttribute('aria-expanded') === 'true'`);
   };
   const back = async () => {
     await page.clickButton("Connections", { label: true });
@@ -2247,10 +2288,7 @@ async function teamClusterEntry(page) {
   await page.clickButton("Open in Kubernetes");
   await opensAt("spelaion-panes");
   if (kube) {
-    await page.waitFor(
-      "trio's three pods",
-      `document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row').length === 3`,
-    );
+    await page.waitFor("trio's three pods, the first one selected", `${kubePods(panel, "trio-")}.length === 3 && ${kubePods(panel, "trio-")}[0].getAttribute('aria-selected') === 'true'`);
   }
   await page.shot("11e-team-cluster");
   await back();
@@ -2277,10 +2315,11 @@ async function teamClusterEntry(page) {
 }
 
 /** SSH-101: the person's own clusters, a view of the side panel through the settings' kubectl,
- *  driven from the keyboard. The palette shows it; trio's pods are filtered down to one, the
- *  arrow goes from the filter to the pods and Enter opens that pod's shell in a tab of its own,
- *  where a typed line reaches the pod; Enter on the workload opens all three in one input group;
- *  Escape hides the view. Against testing/docker's k3s (SMOKE_K3S, with `--profile kube`) through
+ *  driven from the keyboard. The palette shows it; the tree (SSH-262) is expanded with clicks,
+ *  the left and right arrows close and open a level; trio's pods are filtered down to one, the
+ *  arrow goes from the filter to the tree, End to the pod, and Enter opens that pod's shell in a
+ *  tab of its own, where a typed line reaches the pod; Shift+F10 opens the pod's menu, whose
+ *  Open all pods of trio opens all three in one input group; Escape hides the view. Against testing/docker's k3s (SMOKE_K3S, with `--profile kube`) through
  *  SMOKE_KUBECTL or kubectl on the PATH; without either it says it was skipped. */
 async function localKubernetes(page) {
   const button = `document.querySelector('.activity-button[aria-controls="kubernetes-panel"]')`;
@@ -2308,31 +2347,37 @@ async function localKubernetes(page) {
     `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith("Show or hide your Kubernetes clusters"))`,
   );
   await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
-  await page.waitFor("the kubeconfig's context", `document.querySelector('${panel} select[aria-label="Context"]')?.value === 'admin'`);
-  await page.waitFor("the namespace spelaion-panes offered", `[...(document.querySelector('${panel} select[aria-label="Namespace"]')?.options ?? [])].some((o) => o.value === 'spelaion-panes')`);
-  await driver.evaluate(
-    `(() => { const e = document.querySelector('${panel} select[aria-label="Namespace"]');
-              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'spelaion-panes');
-              e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
-  );
+  // SSH-262: the tree, expanded with a click; the keys close and open a level.
+  await expandKube(page, panel, 1, "admin");
+  await expandKube(page, panel, 2, "spelaion-panes");
   const names = await page.waitFor(
     "trio's three pods, running",
-    `(() => { const rows = [...document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row')];
-              return rows.length === 3 && rows.every((r) => r.textContent.includes('Running')) && rows.map((r) => r.querySelector('.containers-name').textContent).join(' '); })()`,
+    `(() => { const rows = ${kubePods(panel, "trio-")};
+              return rows.length === 3 && rows.every((r) => r.textContent.includes('Running')) && rows.map((r) => r.querySelector('.connection-name').textContent).join(' '); })()`,
   );
   await page.shot("23-local-kubernetes");
+  const tree = `${panel} [role=tree]`;
+  const selectedName = `document.querySelector('${tree} [role=treeitem][aria-selected=true] .connection-name')?.textContent`;
+  await keydown(tree, "Home");
+  await page.waitFor("the context selected", `${selectedName} === 'admin'`);
+  await keydown(tree, "ArrowLeft");
+  await page.waitFor("the context closed by the left arrow", `${kubeRow(panel, 1, "admin")}?.getAttribute('aria-expanded') === 'false' && ${kubePods(panel, "trio-")}.length === 0`);
+  await keydown(tree, "ArrowRight");
+  await page.waitFor("the context open again by the right arrow, its pods kept", `${kubePods(panel, "trio-")}.length === 3`);
   const pod = names.split(" ")[1];
-  const filter = await page.mark("the pods' filter", `document.querySelector('${panel} input[type=search]')`);
+  const filter = await page.mark("the tree's filter", `document.querySelector('${panel} input[type=search]')`);
   await driver.typeInto(filter, pod.slice(-5));
   await page.waitFor(
     `the filter keeping ${pod} alone`,
-    `(() => { const rows = [...document.querySelectorAll('${panel} .pods-list[aria-label="Pods"] .containers-row')];
-              return rows.length === 1 && rows[0].querySelector('.containers-name').textContent === ${JSON.stringify(pod)}; })()`,
+    `(() => { const rows = [...document.querySelectorAll('${tree} [role=treeitem][aria-level="3"]')];
+              return rows.length === 1 && rows[0].querySelector('.connection-name').textContent === ${JSON.stringify(pod)}; })()`,
   );
-  // The arrow goes from the filter to the pods; Enter opens the shell.
+  // The arrow goes from the filter to the tree, and down to the pod; Enter opens its shell.
   await keydown(filter, "ArrowDown");
-  await page.waitFor("the pods' list focused", `document.activeElement?.getAttribute('aria-label') === 'Pods'`);
-  await keydown(`${panel} .pods-list[aria-label="Pods"]`, "Enter");
+  await page.waitFor("the tree focused", `document.activeElement?.getAttribute('role') === 'tree'`);
+  await keydown(tree, "End");
+  await page.waitFor(`${pod} selected`, `${selectedName} === ${JSON.stringify(pod)}`);
+  await keydown(tree, "Enter");
   await page.waitFor(
     `a tab of ${pod}'s shell, in front`,
     `document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes(${JSON.stringify(pod)}) && !!document.querySelector('.tab-panel:not([hidden]) .terminal-host')`,
@@ -2343,8 +2388,15 @@ async function localKubernetes(page) {
   await page.shot("24-local-pod-shell");
   log(`a shell of ${pod} opened from the keyboard through this machine's kubectl`);
   await page.closeTab(pod, { asks: true });
-  // Enter on the workload opens all of it, each pod in a pane, in one input group.
-  await keydown(`${panel} .pods-list[aria-label="Workloads"]`, "Enter");
+  // Shift+F10 opens the pod's menu; its Open all pods of trio opens all of it, each pod in a
+  // pane, in one input group.
+  await driver.evaluate(
+    `(() => { const e = document.querySelector(${JSON.stringify(tree)}); e.focus();
+              e.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })); })()`,
+  );
+  const items = await page.waitFor("the pod's menu", `[...document.querySelectorAll('.menu [role=menuitem]')].map((e) => e.textContent.trim()).join(' | ')`);
+  if (items !== "Shell | View logs | Forward a port… | Open all pods of trio") throw new Error(`the pod's menu holds ${items}`);
+  await chooseInMenu(page, "Open all pods of trio");
   const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
   await page.waitFor(
     "three panes in one tab, each marked as one of an input group of three",
@@ -2354,7 +2406,7 @@ async function localKubernetes(page) {
   if (!leader) throw new Error("the workload's tab is not named after a pod");
   await page.closeTab(leader, { asks: true });
   // Escape hides the view.
-  await keydown(`${panel} .pods-list[aria-label="Workloads"]`, "Escape");
+  await keydown(tree, "Escape");
   await page.waitFor("the person's clusters hidden", `!document.querySelector('${panel}')`);
   await page.clickButton("Connections", { label: true });
   await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);

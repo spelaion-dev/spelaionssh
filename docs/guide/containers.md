@@ -49,19 +49,48 @@ their own. Their files cannot be browsed yet.
 
 **Kubernetes**, in a session's tab menu (or **Show or hide the server's Kubernetes** in the
 palette), opens a panel beside the pane that uses the server's own `kubectl` and kubeconfig,
-through the connection it already has. Choose a **Context** and a **Namespace**; the panel lists
-the **Workloads** (deployments, stateful sets, daemon sets, jobs) with how many pods are ready,
-and the **Pods** of the one chosen, each with its phase. **Ask again** lists them again.
+through the connection it already has. It is one tree: the kubeconfig's **contexts** (its
+clusters), and under each its **namespaces**, and under each its **pods**, each with its phase
+(**Running**, **Pending**…) and the workload it belongs to (a deployment, stateful set, daemon
+set or job). A pod with more than one container opens one level more, into its containers. Each
+level is asked for the first time you open it, saying so while it waits, and if `kubectl` fails
+its message shows in its place. The filter at the top narrows what the tree shows: a pod by its
+name, phase, containers or workload, and a namespace or a context by its name. **Ask again**
+asks for everything open again.
 
-A pod has **Shell** and **Logs**, opened in a pane beside or in a tab. **Open all** opens every
-running pod of the workload, each in a pane of one tab, in one **input group**: what is typed in
-one goes to all of them, and every pane's header says "Input group · N sessions". It asks
-first; on a production or other guarded server it says that every line reaches all of them at
-once. A pod's session is not kept in the saved workspace.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/kubernetes-tree-dark.png">
+  <img src="images/kubernetes-tree-light.png" alt="The Kubernetes tree beside a session, a pod open into its containers" width="1280">
+</picture>
+
+A double click on a pod opens a shell in it (the first of `bash` and `sh` it has), in its default
+container; on a container, in that container. The right button (or the menu key, or Shift+F10)
+opens a pod's or a container's menu:
+
+- **Shell** opens a shell in it.
+- **View logs** opens its logs as a session that follows them.
+- **Files** opens its files in the explorer, as a container's ([below](#a-containers-files)).
+- **Open all pods of …**, on a pod of a workload, opens every running pod of that workload, each
+  in a pane of one tab, in one **input group**: what is typed in one goes to all of them, and
+  every pane's header says "Input group · N sessions". On a production or other guarded server
+  it asks first, saying that every line reaches all of them at once.
+
+**Open in**, at the bottom, chooses where these go: **a pane beside** the host's session, or
+**a tab**. A pod's session is not kept in the saved workspace.
+
+| Keys, in the tree | |
+| --- | --- |
+| ↑ ↓ Home End | select |
+| → ← | open and close a level, or go into it and back to the row above |
+| Enter | open a pod's or a container's shell, or open and close a context or a namespace |
+| the menu key, Shift+F10 | a pod's or a container's menu |
+| ↓ from the filter | go into the tree |
+| Escape | close the panel |
 
 Where your settings name a `kubectl` (Settings, **Kubernetes**), the activity bar also has
-**Kubernetes**: the same view of your own kubeconfig's clusters, without a server, where a pod's
-port can also be forwarded to this computer.
+**Kubernetes**: the same tree of your own kubeconfig's clusters, without a server. Its sessions
+open in a tab of their own, and a pod's or a container's menu also has **Forward a port…**, which
+forwards a port of this computer to the pod's (Forwards lists it, and stops it).
 
 ## Cluster entries
 
@@ -71,13 +100,14 @@ servers: your own after your servers, a team folder's inside its group. Its row 
 environment type and namespace, and says when it cannot open as it is: **Not trusted**, **To
 review**, **N values missing**, **Not valid** or **Unreachable**.
 
-**Open in Kubernetes** (or Enter, or a double click) opens it in the Kubernetes view at its
-context, namespace and pods, through the `kubectl` of the server it names, else your own. A team
-folder's entry whose file changed since you trusted it shows the review first, and opens once you
-accept; a value it needs and you have not given (such as `${user.kube_context}`) is asked first,
-once. **New cluster…**, in the menu beside **New connection**, and **Edit…** save one in your
-personal folder or a team folder you may save in, as a server is saved. There is no field for a
-`kubectl`, a kubeconfig or a credential: those stay in your own settings and kubeconfig.
+**Open in Kubernetes** (or Enter, or a double click) opens it in the Kubernetes view, its tree
+open at its context and namespace and its first pod selected, through the `kubectl` of the server
+it names, else your own. A team folder's entry whose file changed since you trusted it shows the
+review first, and opens once you accept; a value it needs and you have not given (such as
+`${user.kube_context}`) is asked first, once. **New cluster…**, in the menu beside **New
+connection**, and **Edit…** save one in your personal folder or a team folder you may save in, as
+a server is saved. There is no field for a `kubectl`, a kubeconfig or a credential: those stay in
+your own settings and kubeconfig.
 
 ## A container's files
 
