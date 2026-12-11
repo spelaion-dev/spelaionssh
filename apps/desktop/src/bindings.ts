@@ -163,6 +163,15 @@ export const commands = {
 	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
 	/**  Sets `path`'s permission bits (`0o7777`). */
 	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
+	/**  The follow-the-terminal snippet for `shell`, its startup file and what adding it appends. */
+	followSnippet: (shell: SnippetShellItem) => __TAURI_INVOKE<FollowSnippetItem>("follow_snippet", { shell }),
+	/**
+	 *  Adds `shell`'s snippet to the login user's startup file in its home, over the explorer
+	 *  `handle`'s file channel (SSH-279): the core reads the file, appends the snippet between its
+	 *  markers unless they are there, and writes it back. Only on the person's click; nothing is
+	 *  typed into a terminal.
+	 */
+	filesAddToStartupFile: (handle: number, shell: SnippetShellItem) => typedError<StartupFileAddedItem, CommandError_Serialize>(__TAURI_INVOKE("files_add_to_startup_file", { handle, shell })),
 	/**
 	 *  "Edit": downloads `remote`, a regular file of explorer `handle`'s server, to a private
 	 *  folder, watches it, and opens it in the settings' editor, else a local text editor. Closing the explorer closes the edit and deletes the copy.
@@ -2136,6 +2145,19 @@ export type FolderItem_Serialize = {
 	problem: FileProblemItem_Serialize | null,
 };
 
+/**
+ *  What makes a shell report its directory, and where it is added: the core's text, shown and
+ *  copied as it is.
+ */
+export type FollowSnippetItem = {
+	/**  The snippet, for the person to copy. */
+	snippet: string,
+	/**  The startup file it is added to, as a person reads it: `~/.bashrc`. */
+	file: string,
+	/**  The exact text "Add to my startup file" appends: the snippet between its marker lines. */
+	addition: string,
+};
+
 /**  A forward changed, told to every window. */
 export type ForwardChanged = {
 	id: ForwardIdItem,
@@ -3614,6 +3636,11 @@ export type ReasonItem_Deserialize =
  *  replaced.
  */
 { kind: "uploadNotProtected"; path: string } | 
+/**
+ *  A shell's startup file (`~/.bashrc`) is written only as the server's login user: these
+ *  files are a container's or another account's (SSH-279).
+ */
+{ kind: "startupFileNotLogin"; file: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
 { kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
@@ -3793,6 +3820,11 @@ export type ReasonItem_Serialize =
  *  replaced.
  */
 { kind: "uploadNotProtected"; path: string } | 
+/**
+ *  A shell's startup file (`~/.bashrc`) is written only as the server's login user: these
+ *  files are a container's or another account's (SSH-279).
+ */
+{ kind: "startupFileNotLogin"; file: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
 { kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
@@ -4749,6 +4781,9 @@ export type SnippetRefusal =
 /**  Values someone else wrote cannot go into a line (SSH-245): every such session. */
 { kind: "refused"; refused: RefusedValueItem[] };
 
+/**  A shell the follow-the-terminal snippet is given for (SSH-58, SSH-279). */
+export type SnippetShellItem = "bash" | "zsh" | "sh";
+
 /**  Why a shell did not start in its start directory (SSH-120). */
 export type StartDirectoryProblemItem = 
 /**  `cd` could not enter it, with the first line of what the server said. */
@@ -4779,6 +4814,13 @@ export type StartOutcome_Serialize = { kind: "started"; run: RunIdItem } | { kin
 { kind: "mustConfirmGuarded"; names: string[] } | 
 /**  The run is gone, still runs, or has no such server: the window reads it again. */
 { kind: "notNow" };
+
+/**  What adding the snippet did. */
+export type StartupFileAddedItem = 
+/**  The startup file now ends with it. */
+"added" | 
+/**  Its markers were already there: nothing was written. */
+"alreadyThere";
 
 /**  Whether the keychain holds a named secret. */
 export type StoredItem = "kept" | "missing" | 

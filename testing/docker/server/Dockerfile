@@ -7,8 +7,9 @@ FROM alpine:3.22
 # openssh-client-default: scp, whose server end the SCP fallback speaks to (SSH-57).
 # xauth and xset: X11 forwarding (SSH-72), sshd's cookie for each session and a client to try it.
 # openssl: the `keys` service's TLS certificates for dockerhost's daemon (SSH-98).
+# bash and zsh: the shells the follow-the-terminal snippet is added for (SSH-279).
 RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox-extras socat \
-    vim htop sudo openssh-client-default xauth xset fish tcsh openssl \
+    vim htop sudo openssh-client-default xauth xset fish tcsh openssl bash zsh \
  && adduser -D -s /bin/sh spelaion \
  # The target's password; the bastions refuse passwords. Also the Telnet login.
  && echo 'spelaion:spelaion-test' | chpasswd \
@@ -38,6 +39,19 @@ RUN apk add --no-cache openssh-server openssh-keygen openssh-sftp-server busybox
  && adduser -D -s "$(command -v tcsh)" spelaion-tcsh \
  && echo 'spelaion-fish:spelaion-test' | chpasswd \
  && echo 'spelaion-tcsh:spelaion-test' | chpasswd \
+ # The follow-the-terminal snippet added to a startup file over the file channel (SSH-279), one
+ # login per shell so that what one test writes reaches no other: spelaion-bash (~/.bashrc,
+ # read through ~/.bash_profile as Debian's and Red Hat's skeletons do), spelaion-zsh
+ # (~/.zshrc) and spelaion-ash (BusyBox ash, ~/.profile) for the core's tests, and
+ # spelaion-follow (ash) for the app's smoke test. Each starts with no startup file of its own.
+ && adduser -D -s /bin/bash spelaion-bash \
+ && printf '%s\n' '[ -f ~/.bashrc ] && . ~/.bashrc' > /home/spelaion-bash/.bash_profile \
+ && chown spelaion-bash:spelaion-bash /home/spelaion-bash/.bash_profile \
+ && adduser -D -s /bin/zsh spelaion-zsh \
+ && adduser -D -s /bin/sh spelaion-ash \
+ && adduser -D -s /bin/sh spelaion-follow \
+ && for user in spelaion-bash spelaion-zsh spelaion-ash spelaion-follow; do \
+      echo "$user:spelaion-test" | chpasswd; done \
  && mkdir -p /etc/ssh/authorized_keys \
  # No host keys in the image: each server gets its own from ./keys (gen-keys.sh).
  && rm -f /etc/ssh/ssh_host_*

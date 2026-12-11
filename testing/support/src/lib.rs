@@ -85,6 +85,17 @@ pub const SSH_USER: &str = "spelaion";
 /// Logins of the targets whose shell is not a POSIX one, with the keys of [`SSH_USER`]: `fish`
 /// and `tcsh` (ADR-022).
 pub const SSH_USERS_NOT_POSIX: [&str; 2] = ["spelaion-fish", "spelaion-tcsh"];
+/// Logins of the targets whose login shell is bash, zsh and BusyBox ash, with the keys of
+/// [`SSH_USER`] and no startup file of their own: the follow-the-terminal snippet is added to
+/// them by the core's tests (SSH-279). bash reads `~/.bashrc` through `~/.bash_profile`.
+pub const SSH_USERS_BY_SHELL: [(&str, &str); 3] = [
+    ("bash", "spelaion-bash"),
+    ("zsh", "spelaion-zsh"),
+    ("ash", "spelaion-ash"),
+];
+/// A login of the targets (BusyBox ash) whose `~/.profile` the app's smoke test adds the
+/// snippet to (SSH-279); no other test writes it.
+pub const SSH_USER_FOLLOW: &str = "spelaion-follow";
 /// The password of [`SSH_USER`]: the targets and Telnet accept it, the bastions do not.
 pub const SSH_PASSWORD: &str = "spelaion-test";
 /// The passphrase of the key `id_ed25519_pass`.

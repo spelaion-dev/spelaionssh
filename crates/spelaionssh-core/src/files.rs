@@ -35,9 +35,11 @@ use crate::routes::{Asker, BeforeRun, Lease, Routes, Unavailable};
 
 mod for_agent;
 mod in_container;
+mod startup_file;
 mod upload;
 
 pub use in_container::{FileAction, Inside};
+pub use startup_file::{BEGIN_MARKER, END_MARKER, StartupFileAdded, StartupShell};
 pub(crate) use upload::{SftpUpload, Source};
 
 /// Seconds an SFTP request may wait for its reply before its channel is replaced.
@@ -257,6 +259,12 @@ pub enum FilesError {
         container: String,
         program: &'static str,
     },
+    /// A shell's startup file (`file`, as `~/.bashrc`) is written only in the login user's home,
+    /// as that user (SSH-279): these files are a container's or another account's.
+    #[error(
+        "{file} is written only as the server's login user, and these files are a container's or another account's"
+    )]
+    StartupFileNotLogin { file: String },
 }
 
 /// Whether `error` says the SFTP session stopped: its channel ended, so the requests waiting

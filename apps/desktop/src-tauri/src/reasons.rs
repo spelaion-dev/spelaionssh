@@ -634,6 +634,11 @@ pub enum ReasonItem {
     UploadNotProtected {
         path: String,
     },
+    /// A shell's startup file (`~/.bashrc`) is written only as the server's login user: these
+    /// files are a container's or another account's (SSH-279).
+    StartupFileNotLogin {
+        file: String,
+    },
     /// A folder being downloaded lists a name that cannot be a file's name here.
     UnsafeName {
         folder: String,
@@ -1470,6 +1475,7 @@ pub fn files(error: FilesError) -> Reasoned {
         .into(),
         FilesError::NotARegularFile { path, .. } => ReasonItem::NotARegularFile { path }.into(),
         FilesError::UploadNotProtected { path } => ReasonItem::UploadNotProtected { path }.into(),
+        FilesError::StartupFileNotLogin { file } => ReasonItem::StartupFileNotLogin { file }.into(),
         FilesError::UnsafeName { folder, name } => ReasonItem::UnsafeName { folder, name }.into(),
         FilesError::TimedOut { path } => ReasonItem::FileTimedOut { path }.into(),
         FilesError::Local { path, message } => ReasonItem::Io {

@@ -49,6 +49,7 @@ export type Action =
   | "openFiles"
   | "listFiles"
   | "findPath"
+  | "addToStartupFile"
   | "changeFiles"
   | "changeTransfer"
   | "download"
@@ -152,6 +153,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.openFiles");
     case "listFiles":
       return t("shell:errors.actions.listFiles");
+    case "addToStartupFile":
+      return t("shell:errors.actions.addToStartupFile");
     case "findPath":
       return t("shell:errors.actions.findPath");
     case "changeFiles":

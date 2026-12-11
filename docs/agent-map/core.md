@@ -475,6 +475,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   failed `real_path` asks `lstat` whether the path is there, and a missing one is
   `NoSuchFile`. `tests/locate.rs` (target and target-nosftp): names with spaces, a quote and a
   command that never runs, a relative path, `..`, a link, and two missing paths.
+- **Done for the follow-the-terminal snippet (SSH-279)**: `src/files/startup_file.rs`.
+  `StartupShell` owns the snippet's text (bash, zsh, sh), its startup file (`.bashrc`,
+  `.zshrc`, `.profile`) and the addition between `BEGIN_MARKER` and `END_MARKER`.
+  `Files::add_to_startup_file` refuses files that are not the login user's
+  (`StartupFileNotLogin`), resolves the home with `real_path(".")`, follows a link to the file
+  it leads to, refuses a file without the owner's write bit or owned by another account than the
+  home's (`PermissionDenied`: a rename would replace it anyway), downloads it, appends unless a
+  line is the first marker (`AlreadyThere`, nothing written), then `upload`s it (staged and
+  renamed, as an edit's save) and puts its mode back (`0644` for a new file). Nothing is typed
+  and no command of its own is sent: without SFTP it is the file client's own scripts.
+  `tests/startup_file.rs` gives each test a login of its own (`SSH_USERS_BY_SHELL`): an
+  existing `.bashrc` through SFTP and SCP, a new `.zshrc`, a second Add, a read-only
+  `.profile`, files as root refused, and a new bash, zsh and BusyBox ash reporting OSC 7.
 - **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
   queued jobs in order while their connection runs fewer than two; each running job is a task
   with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress

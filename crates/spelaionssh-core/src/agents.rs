@@ -682,7 +682,8 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         | FilesError::ConnectionLost { .. }
         | FilesError::ChannelClosed { .. }
         | FilesError::NoShellInContainer { .. }
-        | FilesError::ContainerLacks { .. } => error.to_string(),
+        | FilesError::ContainerLacks { .. }
+        | FilesError::StartupFileNotLogin { .. } => error.to_string(),
     }
 }
 

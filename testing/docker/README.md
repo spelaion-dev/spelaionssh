@@ -137,6 +137,12 @@ and the Telnet server logs in.
 - Two more users with the same keys and password, whose login shell is not a POSIX one:
   `spelaion-fish` (`fish`) and `spelaion-tcsh` (`tcsh`). The app sends them no quoted path and
   no script (ADR-022): its files by commands and its key install are refused for them.
+- Four more users with the same keys and password and no startup file of their own, whose
+  startup file gets the follow-the-terminal snippet (SSH-279): `spelaion-bash` (`bash`, its
+  `~/.bash_profile` reading `~/.bashrc` as Debian's and Red Hat's skeletons do),
+  `spelaion-zsh` (`zsh`) and `spelaion-ash` (BusyBox `ash`, `~/.profile`) for the core's tests
+  (`SSH_USERS_BY_SHELL`), and `spelaion-follow` (`ash`) for the app's smoke test. Each test
+  removes the file it wrote.
 - The targets read each user's own `~/.ssh/authorized_keys` too, after `/keys/authorized_keys`:
   the keys the app installs on a server (SSH-136). A test leaves it absent when it ends.
 - SSH user: `spelaion`, on every server. Password `spelaion-test`: the targets accept it, the
