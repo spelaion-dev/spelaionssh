@@ -11,6 +11,7 @@ import {
   steppedWidth,
   widthSeparator,
 } from "../filesPanel";
+import { entryOf } from "../regions";
 import { type BesideTerminal, FileExplorer } from "./FileExplorer";
 import { Splitter } from "./Splitter";
 import { TerminalDrop } from "./TerminalDrop";
@@ -49,6 +50,8 @@ export function TerminalWithFiles({
     readonly shown: boolean;
     /** Shows it. */
     readonly onShow: () => void;
+    /** Hides it, as the tab's menu's "Hide files" does (SSH-277). */
+    readonly onHide: () => void;
   } | null;
 }) {
   const { t } = useTranslation("shell");
@@ -68,6 +71,18 @@ export function TerminalWithFiles({
   const onPath = (action: PathAction, text: string) => {
     setAsked({ id: nextAsk.current++, action, text });
     if (files && !files.shown) files.onShow();
+  };
+  // The panel's own close (SSH-277): when the focus was in it, it goes back to the terminal.
+  const onHide = () => {
+    if (!files) return;
+    const element = split.current;
+    const hadFocus = element?.querySelector(".files")?.contains(document.activeElement) === true;
+    files.onHide();
+    if (!hadFocus || !element) return;
+    requestAnimationFrame(() => {
+      const xterm = element.querySelector(".xterm");
+      if (xterm) entryOf(xterm)?.focus();
+    });
   };
   // Each path asked for is acted on once: a files panel closed and shown again does not repeat it.
   const onAnswered = useCallback((id: number) => setAsked((now) => (now?.id === id ? null : now)), []);
@@ -144,7 +159,7 @@ export function TerminalWithFiles({
           name={files.name}
           inside={files.inside}
           width={width}
-          terminal={{ directory, follow, onFollow: setFollow, asked, onAnswered, onFolder: setExplorerFolder, onTwoLists: setTwoLists }}
+          terminal={{ directory, follow, onFollow: setFollow, asked, onAnswered, onFolder: setExplorerFolder, onTwoLists: setTwoLists, onHide }}
         />
       )}
     </div>

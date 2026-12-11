@@ -6,7 +6,8 @@ Every SSH server has a built-in file explorer, with no other program to install.
 
 - **Beside its terminal:** **Show files** in the tab's menu, or **Show or hide the server's
   files** in the palette. The explorer opens a channel of the session's own connection, so it
-  asks for nothing again. **Hide files** closes it.
+  asks for nothing again. The **×** at the right end of the explorer's bar (**Hide files**)
+  closes it, as **Hide files** in the tab's menu does, and the terminal gets the keys back.
 - **In a tab of their own, with no terminal:** **Open files** in the server's menu in the tree.
 
 The explorer opens in the server's **Start directory** when it has one, else in the home folder;

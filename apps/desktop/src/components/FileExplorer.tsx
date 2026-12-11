@@ -5,6 +5,7 @@ import type { CommandError, EditStateItem, FileActionItem, UnavailableItem, When
 import { commands, events } from "../bindings";
 import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
+import { shownKeys } from "../keymap";
 import {
   type Entry,
   joined,
@@ -74,6 +75,8 @@ export type BesideTerminal = {
   readonly onFolder: (folder: string | null) => void;
   /** Whether this machine's list shows beside the server's (SSH-266: the panel is wider then). */
   readonly onTwoLists: (two: boolean) => void;
+  /** Hides the panel, as the tab's menu's "Hide files" does (SSH-277). */
+  readonly onHide: () => void;
 };
 
 /** An entry being dragged, and where the pointer is. */
@@ -776,6 +779,17 @@ export function FileExplorer({
         >
           <Icon name="connections" />
         </button>
+        {terminal && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("tabs.hideFiles")}
+            title={shownKeys("toggle_files") === "" ? t("tabs.hideFiles") : t("withShortcut", { label: t("tabs.hideFiles"), shortcut: shownKeys("toggle_files") })}
+            onClick={terminal.onHide}
+          >
+            <Icon name="close" />
+          </button>
+        )}
       </form>
       {lackingPrograms.length > 0 && (
         <p className="files-note" role="note">

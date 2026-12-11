@@ -117,8 +117,9 @@ scheme at once (`TerminalController::setScheme`), so a scheme edited in Settings
 shows in the open sessions that use it as it is edited. A name the person lacks says so in the
 tab. The server editor's Terminal section and Settings' Terminal (the default) choose one.
 The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
-menu ("Show files"), or a tab of its own with no terminal, from a server's menu in the tree
-("Open files"; `TabSession` `noTerminal`). Either opens its own SFTP channel through the core
+menu ("Show files"; hidden again from the same menu or the × at the end of the panel's bar,
+SSH-277, which gives the terminal the focus back), or a tab of its own with no terminal, from
+a server's menu in the tree ("Open files"; `TabSession` `noTerminal`). Either opens its own SFTP channel through the core
 (`files_open`, on the route's connection, or a new one for a tab with no session), and closes it
 when it goes. The page holds only listings and paths: a file's contents never pass through it.
 Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder of 50,000

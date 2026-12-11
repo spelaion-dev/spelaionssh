@@ -679,6 +679,51 @@ async function filesPanelResize(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** SSH-277: the files panel beside a terminal closes from the × at the end of its own bar,
+ *  named "Hide files" as the tab's menu's item: the panel goes, the terminal takes its whole
+ *  width back and the keys, and the files shown again keep the width last dragged (SSH-266).
+ *  The button is focused and clicked, as a person's click does in WebView2 and WebKitGTK. Any
+ *  server's shell will do. */
+async function filesPanelClose(page) {
+  const tab = `document.querySelector('.tab-panel:not([hidden])')`;
+  const terminalWidth = () => driver.evaluate(`${tab}.querySelector('.terminal-host').getBoundingClientRect().width`);
+  const alone = await terminalWidth();
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  // A width of the person's own, for the panel shown again.
+  const splitter = await page.mark("the files panel's splitter", `${tab}.querySelector('.files-splitter[role=separator]')`);
+  const panel = `${tab}.querySelector('.tab-split > .files').getBoundingClientRect().width`;
+  const usual = await driver.evaluate(panel);
+  await driver.pressKey(splitter, "ArrowRight");
+  await driver.pressKey(splitter, "ArrowRight");
+  const chosen = await page.waitFor("the panel narrower from the keyboard", `(() => { const w = ${panel}; return w < ${usual} - 10 && w; })()`);
+  const close = await page.mark(
+    "the panel's Hide files button",
+    `[...${explorer()}.querySelectorAll('.files-bar button')].find((b) => b.getAttribute('aria-label') === 'Hide files' && b.title === 'Hide files')`,
+  );
+  const last = await driver.evaluate(`[...${explorer()}.querySelectorAll('.files-bar > *')].at(-1) === document.querySelector(${JSON.stringify(close)})`);
+  if (!last) throw new Error("the panel's Hide files button is not at the end of its bar");
+  await page.shot("05hc-files-panel-close");
+  await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(close)}); b.focus(); b.click(); return true; })()`);
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+  await page.waitFor(
+    "the terminal focused",
+    `document.activeElement?.classList.contains('xterm-helper-textarea') && ${tab}.contains(document.activeElement)`,
+  );
+  await page.waitFor("the terminal at its whole width again", `Math.abs(${tab}.querySelector('.terminal-host').getBoundingClientRect().width - ${alone}) < 2`);
+  log(`the panel's own Hide files closed it: the terminal has the focus and its ${Math.round(alone)} px back`);
+
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer shown again", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the panel at the width last chosen", `Math.abs(${panel} - ${chosen}) < 2`);
+  log(`shown again from the tab's menu, the panel keeps its ${Math.round(chosen)} px`);
+  // Left as they were, for the steps after.
+  const again = await page.mark("the files panel's splitter", `${tab}.querySelector('.files-splitter[role=separator]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(again)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+}
+
 /** Files from the system's file manager over and onto a terminal (SSH-150), as Tauri's own drop
  *  events, which the window cannot tell from a real drag: at the middle of `terminal`, in
  *  physical pixels. Returns what the terminal showed while they were over it, and drops them
@@ -2778,6 +2823,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await filesPanelResize(page);
+      },
+    },
+    {
+      name: "the files panel beside a terminal closes from its own header (SSH-277)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await filesPanelClose(page);
       },
     },
     {

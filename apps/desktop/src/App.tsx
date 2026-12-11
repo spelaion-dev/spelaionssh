@@ -1659,6 +1659,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         onKnownHosts={openKnownHosts}
                         onConnect={() => connectWaiting(paneId)}
                         onShowFiles={() => setTabs((current) => withFilesPanel(current, paneId, true))}
+                        onHideFiles={() => setTabs((current) => withFilesPanel(current, paneId, false))}
                         onShowTransfers={() => setPanel(TRANSFERS)}
                         groupSize={mark?.size ?? null}
                       />
@@ -2077,6 +2078,7 @@ function TabContent({
   onKnownHosts,
   onConnect,
   onShowFiles,
+  onHideFiles,
   onShowTransfers,
   groupSize,
 }: {
@@ -2115,6 +2117,8 @@ function TabContent({
   onConnect: () => void;
   /** Shows the files panel beside its terminal (SSH-58). */
   onShowFiles: () => void;
+  /** Hides it, from the panel's own close (SSH-277). */
+  onHideFiles: () => void;
   /** Shows the transfers panel (SSH-150: files dropped on the terminal were queued). */
   onShowTransfers: () => void;
   /** How many sessions its input group has, when it is in one (ADR-009): a paste of several
@@ -2245,7 +2249,7 @@ function TabContent({
               tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
               searchAsked={searchAsked}
               onTitle={(title) => onTitle(session.session, title)}
-              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles } : null}
+              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles, onHide: onHideFiles } : null}
               onShowTransfers={onShowTransfers}
             />
           )}
