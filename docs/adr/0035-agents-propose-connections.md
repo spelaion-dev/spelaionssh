@@ -1,11 +1,13 @@
 # ADR-035: Agents propose new connections; the person adds them in the app
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
-- **Amends, once accepted:** ADR-011 (its tools, and what an agent may do with the
-  configuration), MCP-3 and MCP-5 of `docs/product-spec.md`, which also gains MCP-9, and
-  `docs/mcp-security.md`. The exact texts are under "What changes in other documents"; those
-  files stay as they are until the owner accepts this.
+- **Accepted by the owner:** 2026-12-11, in chat ("Acepto todo": the seven answers below, as
+  recommended)
+- **Amends:** ADR-011 (its tools, and what an agent may do with the configuration), MCP-3 and
+  MCP-5 of `docs/product-spec.md`, which also gains MCP-9, and `docs/mcp-security.md` and
+  `docs/configuration.md` once the tool exists. The exact texts are under "What changes in
+  other documents".
 
 ## Context
 On 2026-12-11 the owner asked for agents to be able to add connections through
@@ -243,9 +245,12 @@ the type at the moment access is turned on, as today.
   it. It follows a rename or move made in the app and is lost if the file is moved outside
   it: it is information, not a barrier. The audit is the record.
 
-## What changes in other documents, once accepted
-The texts below replace or join the current ones. Until the owner accepts this ADR, none of
-those files is changed.
+## What changes in other documents
+The texts below replace or join the current ones. The product spec and the ADR index change
+with this ADR, since the spec says what the product must do. `docs/mcp-security.md` and
+`docs/configuration.md` say what the code does: their texts arrive with the implementation
+item. A claim in the threat model names the test that proves it, and an `agents.toml` with
+`propose_connections` today would not load, which takes every agent's access away.
 
 ### ADR-011
 Not edited (ADRs are superseded, not rewritten); its line in the index gains "(an agent
@@ -329,6 +334,8 @@ own decision. Or people ask for proposals into team folders, for clusters and co
 for a status tool.
 
 ## What the owner decides
+Decided on 2026-12-11: all seven, as recommended.
+
 1. Whether agents may add connections at all, and if so as **proposals reviewed in the app**
    (B), not written at once (A).
 2. **Adding only**: no edit and no removal, even of what an agent proposed.
@@ -340,9 +347,9 @@ for a status tool.
 6. **The numbers**: 100 connections per call, 500 waiting for review.
 7. Whether the switch's name is "Agents may propose new connections".
 
-## Items that follow, once accepted
+## Items that follow
 - The implementation: the `propose_connections` tool, its checks and limits, the proposals
   and the provenance mark in the store, the switch on the agents page, the review in the app
-  built on the import preview, the audit of calls and answers, the texts above in the spec,
+  built on the import preview, the audit of calls and answers, the texts above in
   `docs/mcp-security.md` and `docs/configuration.md`, and the tests that try to get around
   each rule.

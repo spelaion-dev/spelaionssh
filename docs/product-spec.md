@@ -253,11 +253,13 @@ into several of them, and move files between their machines and the servers.
 - **MCP-2** A connection is invisible to agents until the user turns agent access on for it.
   Access is granted per capability: run commands, read files, write files.
 - **MCP-3** Tools: list the connections it may use; run a command and get its output, error
-  output and exit status; list a directory; read a file; write a file.
+  output and exit status; list a directory; read a file; write a file; propose new connections
+  (MCP-9).
 - **MCP-4** It never prompts. A host key it does not know, or an authentication that needs the
   user, is a refusal that says what to do in the app.
 - **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
-  log the app shows: time, connection, tool, command or path, exit status, bytes.
+  log the app shows: time, connection, tool, command or path, exit status, bytes, or the
+  connections proposed and the person's answer.
 - **MCP-6** The server's own permissions are the boundary: the guidance and the editor
   recommend a dedicated, restricted account for agent access. An optional list of allowed
   commands is a convenience and is described as one, not as a security barrier.
@@ -265,6 +267,13 @@ into several of them, and move files between their machines and the servers.
   such, never as instructions.
 - **MCP-8** A connection of a guarded environment type (production) needs a second, explicit
   confirmation to enable agent access.
+- **MCP-9** When the person turns it on, off by default, an agent may propose new SSH and
+  Telnet servers for the personal folder: name, host, port, user, authentication methods,
+  folder, tags, description, environment type, and a network profile and a key by name only.
+  Nothing is written until the person accepts them in the app, where each is shown with what
+  it would inherit that sends or runs something. A proposal never holds a secret or anything
+  that runs a program, and never turns agent access on: an accepted connection is invisible to
+  agents like any other (MCP-2). Agents never edit or remove a connection.
 
 ### Teams (TEAM)
 - **TEAM-1** A team keeps its connections, folders, network profiles and host keys in a
