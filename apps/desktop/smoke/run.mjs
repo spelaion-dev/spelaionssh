@@ -589,8 +589,11 @@ async function addToStartupFile(page) {
 async function typeUntilAnswered(page, line, answer) {
   await page.waitFor("the shell's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
   const answered = `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => r.textContent.trim() === ${JSON.stringify(answer)})`;
+  const input = await page.mark("the terminal's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
   for (let attempt = 1; ; attempt++) {
-    await page.typeInTerminal(line);
+    await sendToTerminal(page, input, () => driver.typeInto(input, line));
+    await sendToTerminal(page, input, () => driver.pressEnter(input));
+    log(`typed "${line}" in the terminal`);
     try {
       await page.waitFor(`"${answer}" in the terminal`, answered, 3_000);
       return;
@@ -600,16 +603,50 @@ async function typeUntilAnswered(page, line, answer) {
   }
 }
 
+/** Sends keys to a terminal's input, focused first. WebKitGTK refuses keys ("element not
+ *  interactable") while a tab just opened from the tree is still settling its focus: the
+ *  terminal is focused again and the same keys sent again, so no half-typed line is left. */
+async function sendToTerminal(page, input, send) {
+  for (let attempt = 1; ; attempt++) {
+    await page.waitFor(
+      "the terminal focused",
+      `(() => { const e = document.querySelector(${JSON.stringify(input)}); e?.focus(); return !!e && document.activeElement === e; })()`,
+    );
+    try {
+      await send();
+      return;
+    } catch (error) {
+      if (attempt === 10 || !/not interactable/.test(String(error))) throw error;
+      log(`the terminal refused the keys (${String(error).split("\n")[0].slice(-60)}), sent again`);
+      await new Promise((done) => setTimeout(done, 300));
+    }
+  }
+}
+
+/** Waits until `count` tabs are named `name` and the newest of them is in front, its own panel
+ *  the one shown: until then "the active tab" is still the one in front before (another
+ *  connected session), and keys sent to it go to a terminal being hidden. */
+async function waitForNewestTabInFront(page, name, count) {
+  await page.waitFor(
+    `the newest "${name}" tab in front`,
+    `(() => { const tabs = [...document.querySelectorAll('[role=tab]')].filter((t) => t.textContent.includes(${JSON.stringify(name)}));
+       const newest = tabs.at(-1); const shown = document.querySelector('.tab-panel:not([hidden])');
+       return tabs.length === ${count} && newest?.getAttribute('aria-selected') === 'true' && !!shown && shown.id === newest.getAttribute('aria-controls'); })()`,
+  );
+}
+
 /** SSH-279's step itself, once the login's server is in the tree. */
 async function followThroughStartupFile(page, folder) {
   // No snippet: a run stopped halfway may have left one, which a shell reads as it starts, so
   // it is removed in a tab of its own and the step starts again from a new one.
   await page.open("Smoke follow");
+  await waitForNewestTabInFront(page, "Smoke follow", 1);
   await page.waitForStatus("Connected");
   await typeUntilAnswered(page, "rm -f ~/.profile; echo removed-$((40 + 4))", "removed-44");
   await page.closeTab("Smoke follow");
   await page.waitFor("the cleaning tab closed", `![...document.querySelectorAll('[role=tab]')].some((t) => t.textContent.includes('Smoke follow'))`);
   await page.open("Smoke follow");
+  await waitForNewestTabInFront(page, "Smoke follow", 1);
   await page.waitForStatus("Connected");
   await tabMenu(page, "Smoke follow", "Show files");
   await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
@@ -638,7 +675,7 @@ async function followThroughStartupFile(page, folder) {
 
   // A new shell of the login reads it, and says where it is: its explorer follows a cd.
   await tabMenu(page, "Smoke follow", "Duplicate");
-  await page.waitFor("the second tab", `[...document.querySelectorAll('[role=tab]')].filter((t) => t.textContent.includes('Smoke follow')).length === 2`);
+  await waitForNewestTabInFront(page, "Smoke follow", 2);
   await page.waitForStatus("Connected");
   // A duplicated tab keeps its files panel, not following yet.
   await page.waitFor("the new tab's explorer", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
@@ -651,7 +688,9 @@ async function followThroughStartupFile(page, folder) {
   log(`a new shell read ~/.profile and the explorer followed its cd to ${folder}`);
   await typeUntilAnswered(page, `cd / && rm -rf "${folder}" ~/.profile; echo cleaned-$((40 + 5))`, "cleaned-45");
   // The new shell's clean exit closes its tab (SSH-263); then the first tab is closed.
-  await page.typeInTerminal("exit");
+  const input = await page.mark("the new shell's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
+  await sendToTerminal(page, input, () => driver.typeInto(input, "exit"));
+  await sendToTerminal(page, input, () => driver.pressEnter(input));
   await page.waitFor("the new shell's tab closed", `[...document.querySelectorAll('[role=tab]')].filter((t) => t.textContent.includes('Smoke follow')).length === 1`);
   await page.closeTab("Smoke follow");
 }
