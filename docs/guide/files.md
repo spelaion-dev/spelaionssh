@@ -50,6 +50,17 @@ beside it moves to. The shell has to say where it is: until it does, the explore
 to add to its startup file (bash, zsh or sh), with **Copy**; add it and open a new shell. Nothing
 is ever typed into the shell for it.
 
+**Add to my startup file**, beside **Copy**, adds it for you, once per server. It asks first,
+showing the shell (which you can switch), the file it writes (`~/.bashrc`, `~/.zshrc` or
+`~/.profile`, in your home folder on the server) and the exact text: the line between two
+comment lines that name SpelaionSSH. **Add** writes it through the explorer's own file channel,
+as your login user: the rest of the file stays exactly as it was and keeps its permissions, and
+a missing file is created. If the file already has it, nothing is written and the explorer says
+so. It takes effect in the next shell you open: the explorer then follows it. A file it cannot
+write (read-only, or another account's) is named in the error, and nothing of it changes. A
+container's files do not offer it, and files opened as another account refuse it: the file
+would be that account's.
+
 A path selected in the terminal, on one line, can be opened from the terminal's menu: **Open in
 files** shows its folder (a file is selected in it), and **Download** queues it. `~` is the home
 folder, and a relative path is taken from the shell's directory. The path is only looked up by

@@ -1,7 +1,15 @@
 import { type FormEvent, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useTranslation } from "react-i18next";
-import type { CommandError, EditStateItem, FileActionItem, UnavailableItem, WhenExistsItem } from "../bindings";
+import type {
+  CommandError,
+  EditStateItem,
+  FileActionItem,
+  FollowSnippetItem,
+  SnippetShellItem,
+  UnavailableItem,
+  WhenExistsItem,
+} from "../bindings";
 import { commands, events } from "../bindings";
 import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
@@ -22,7 +30,7 @@ import {
   validName,
   visible,
 } from "../explorer";
-import { resolvedPath, SNIPPET_SHELLS, type SnippetShell, snippet, textAsPath } from "../terminalPath";
+import { resolvedPath, SNIPPET_SHELLS, textAsPath } from "../terminalPath";
 import { cssPoint, type DragSource, type DropTarget, dragAction, dropTargetOf, startsDrag } from "../fileDrag";
 import { draggedShare, filesSizes, localShare, pixels, shareSeparator, steppedShare } from "../filesPanel";
 import { Dialog } from "./Dialog";
@@ -797,7 +805,12 @@ export function FileExplorer({
           <span>{t("files.containerLacks", { programs: lackingPrograms.join(", ") })}</span>
         </p>
       )}
-      {terminal?.follow && terminal.directory === null && <FollowSnippet text={t("files.followWaiting")} />}
+      {terminal?.follow && terminal.directory === null && (
+        <FollowSnippet
+          text={t("files.followWaiting")}
+          handle={opened.kind === "open" && opened.container === null ? opened.handle : null}
+        />
+      )}
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />
@@ -1038,39 +1051,54 @@ function editText(state: EditStateItem): { readonly key: string; readonly values
   }
 }
 
+/** The follow-the-terminal snippet of `shell`, its startup file and what adding it appends, as
+ *  the core has them; `null` until the core answers. */
+function useFollowSnippet(shell: SnippetShellItem): FollowSnippetItem | null {
+  const [info, setInfo] = useState<{ readonly shell: SnippetShellItem; readonly item: FollowSnippetItem } | null>(null);
+  useEffect(() => {
+    let current = true;
+    void commands.followSnippet(shell).then((item) => {
+      if (current) setInfo({ shell, item });
+    });
+    return () => {
+      current = false;
+    };
+  }, [shell]);
+  return info !== null && info.shell === shell ? info.item : null;
+}
+
+/** What adding the snippet to the startup file said, under the snippet (SSH-279). */
+type Added =
+  | { readonly kind: "none" }
+  | { readonly kind: "added"; readonly file: string }
+  | { readonly kind: "alreadyThere"; readonly file: string };
+
 /** Following the terminal, before its shell has said where it is: what to add to the shell's
- *  startup file so that it does (OSC 7), for the shell the person picks, and a button that
- *  copies it. Nothing is sent to the shell: the person adds it. */
-/** The snippet that makes a shell report its directory, under `text` (what it is for). */
-export function FollowSnippet({ text: about }: { text: string }) {
+ *  startup file so that it does (OSC 7), for the shell the person picks, a button that copies
+ *  it and, with the explorer's `handle` (a server's own files), one that adds it to the startup
+ *  file over the file channel once the person confirms (SSH-279). Nothing is sent to the shell. */
+export function FollowSnippet({ text: about, handle = null }: { text: string; handle?: number | null }) {
   const { t } = useTranslation("shell");
   const id = useId();
-  const [shell, setShell] = useState<SnippetShell>("bash");
+  const [shell, setShell] = useState<SnippetShellItem>("bash");
   const [copied, setCopied] = useState(false);
-  const text = snippet(shell);
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState<Added>({ kind: "none" });
+  const info = useFollowSnippet(shell);
+  const text = info?.snippet ?? "";
   return (
     <div className="files-snippet">
       <p className="files-snippet-text">{about}</p>
       <div className="files-snippet-bar">
         <label htmlFor={`${id}-shell`}>{t("files.snippetShell")}</label>
-        <select
-          id={`${id}-shell`}
-          className="input"
-          value={shell}
-          onChange={(event) => {
-            setShell(event.target.value as SnippetShell);
-            setCopied(false);
-          }}
-        >
-          {SNIPPET_SHELLS.map((each) => (
-            <option key={each} value={each}>
-              {each}
-            </option>
-          ))}
-        </select>
+        <ShellChoice id={`${id}-shell`} shell={shell} onShell={(each) => {
+          setShell(each);
+          setCopied(false);
+        }} />
         <button
           type="button"
           className="button"
+          disabled={info === null}
           onClick={() => {
             void navigator.clipboard.writeText(text).then(
               () => setCopied(true),
@@ -1080,12 +1108,159 @@ export function FollowSnippet({ text: about }: { text: string }) {
         >
           {t("files.snippetCopy")}
         </button>
+        {handle !== null && (
+          <button type="button" className="button" onClick={() => setAdding(true)}>
+            {t("files.snippetAdd")}
+          </button>
+        )}
         <span role="status">{copied ? t("files.snippetCopied") : ""}</span>
       </div>
       <pre className="files-snippet-code" aria-label={t("files.snippetLabel", { shell })}>
         {text}
       </pre>
+      <AddedText added={added} />
+      {adding && handle !== null && (
+        <AddToStartupDialog
+          handle={handle}
+          initial={shell}
+          onCancel={() => setAdding(false)}
+          onDone={(done) => {
+            setAdding(false);
+            setAdded(done);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** The shells a snippet is given for, as a choice. */
+function ShellChoice({ id, shell, onShell }: { id: string; shell: SnippetShellItem; onShell: (shell: SnippetShellItem) => void }) {
+  return (
+    <select id={id} className="input" value={shell} onChange={(event) => onShell(event.target.value as SnippetShellItem)}>
+      {SNIPPET_SHELLS.map((each) => (
+        <option key={each} value={each}>
+          {each}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The result of adding the snippet, inline where it was asked for. */
+function AddedText({ added }: { added: Added }) {
+  const { t } = useTranslation("shell");
+  switch (added.kind) {
+    case "none":
+      return null;
+    case "added":
+      return (
+        <p className="files-snippet-text" role="status">
+          {t("files.snippetAdded", { file: added.file })}
+        </p>
+      );
+    case "alreadyThere":
+      return (
+        <p className="files-snippet-text" role="status">
+          {t("files.snippetAlreadyThere", { file: added.file })}
+        </p>
+      );
+    default: {
+      const unknown: never = added;
+      return unknown;
+    }
+  }
+}
+
+/** The confirmation of "Add to my startup file" (SSH-279): the shell (which the person can
+ *  switch), the file it writes and the exact text it appends, and that it takes effect in the
+ *  next shell. Add asks the core, which reads the file, appends the text unless its markers are
+ *  there, and writes it back; an error stays in the dialog, above its buttons. */
+function AddToStartupDialog({
+  handle,
+  initial,
+  onCancel,
+  onDone,
+}: {
+  handle: number;
+  initial: SnippetShellItem;
+  onCancel: () => void;
+  onDone: (added: Added) => void;
+}) {
+  const { t } = useTranslation("shell");
+  const id = useId();
+  const [shell, setShell] = useState<SnippetShellItem>(initial);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const info = useFollowSnippet(shell);
+  const add = (file: string) => {
+    setBusy(true);
+    setProblem(null);
+    void commands.filesAddToStartupFile(handle, shell).then((result) => {
+      setBusy(false);
+      if (result.status === "error") {
+        setProblem(errorText(t, "addToStartupFile", result.error));
+        return;
+      }
+      switch (result.data) {
+        case "added":
+          onDone({ kind: "added", file });
+          break;
+        case "alreadyThere":
+          onDone({ kind: "alreadyThere", file });
+          break;
+        default: {
+          const unknown: never = result.data;
+          return unknown;
+        }
+      }
+    });
+  };
+  return (
+    <Dialog title={t("files.snippetAddTitle")} size="md" onCancel={onCancel}>
+      <div className="files-snippet-bar">
+        <label htmlFor={`${id}-shell`}>{t("files.snippetShell")}</label>
+        <ShellChoice id={`${id}-shell`} shell={shell} onShell={(each) => {
+          setShell(each);
+          setProblem(null);
+        }} />
+      </div>
+      {info !== null && (
+        <>
+          <p className="dialog-text">{t("files.snippetAddBody", { file: info.file })}</p>
+          <pre className="files-snippet-code" aria-label={t("files.snippetAddLabel", { file: info.file })}>
+            {info.addition}
+          </pre>
+          <p className="dialog-text">{t("files.snippetAddNext")}</p>
+        </>
+      )}
+      {busy && info !== null && (
+        <p className="dialog-text" role="status">
+          {t("files.snippetAdding", { file: info.file })}
+        </p>
+      )}
+      {problem !== null && (
+        <p className="dialog-error" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="dialog-actions">
+        <button type="button" className="button" onClick={onCancel}>
+          {t("dialog.cancel")}
+        </button>
+        <button
+          type="button"
+          className="button button-primary"
+          data-autofocus
+          disabled={info === null || busy}
+          onClick={() => {
+            if (info !== null) add(info.file);
+          }}
+        >
+          {t("files.snippetAddConfirm")}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

@@ -386,6 +386,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "invalidAuthorityKey":
       return { key, values: {}, lists: { why: [authorityKeySaid(reason.problem)] } };
     case "notTheAppsFile":
+    case "startupFileNotLogin":
       return { key, values: { file: reason.file } };
     case "stateFolder":
     case "stateOpen":

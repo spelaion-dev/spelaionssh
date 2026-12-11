@@ -141,8 +141,15 @@ for from the terminal's menu; states of the page only, kept while the explorer i
   from the core's buffer reads the reports it replays, so it ends on the latest one.
 - **Following** is a checkbox in the explorer's bar. Each report moves the explorer while it
   is on. Before the shell has reported, the explorer shows a snippet to add to its startup
-  file (`snippet` for bash, zsh and sh), checked in bash 5, zsh 5 and BusyBox ash. Nothing is
+  file for bash, zsh and sh, checked in bash 5, zsh 5 and BusyBox ash. Its text is the core's
+  (`StartupShell::snippet`, through `follow_snippet`): the page never holds a copy. Nothing is
   ever typed into the shell for it.
+- **Add to my startup file** (SSH-279), beside Copy, only for a server's own files (not a
+  container's): `AddToStartupDialog` shows the shell (switchable), the file and the core's exact
+  addition, then `files_add_to_startup_file` asks the core (`Files::add_to_startup_file`),
+  which decides and writes everything; the page shows "Added to…" or "already has it" inline
+  under the snippet, and an error inside the dialog. Files opened as another account are
+  refused by the core.
 - **"Open in files" and "Download"** are in the terminal's menu when the server has files
   (`hasFiles`); they show the explorer if it is hidden. The selection is a path when it is one
   line (`textAsPath`), and is resolved by `resolvedPath`:

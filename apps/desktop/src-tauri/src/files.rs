@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use specta::Type;
-use spelaionssh_core::files::{EntryKind, FileAction, Files, FilesError, RemotePath};
+use spelaionssh_core::files::{
+    EntryKind, FileAction, Files, FilesError, RemotePath, StartupFileAdded, StartupShell,
+};
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
 
@@ -377,4 +379,75 @@ pub async fn files_set_permissions(handle: u32, path: String, mode: u32) -> CmdR
         .set_permissions(&RemotePath::from(path.as_str()), mode & 0o7777)
         .await
         .map_err(failed)
+}
+
+/// A shell the follow-the-terminal snippet is given for (SSH-58, SSH-279).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SnippetShellItem {
+    Bash,
+    Zsh,
+    Sh,
+}
+
+impl From<SnippetShellItem> for StartupShell {
+    fn from(shell: SnippetShellItem) -> Self {
+        match shell {
+            SnippetShellItem::Bash => StartupShell::Bash,
+            SnippetShellItem::Zsh => StartupShell::Zsh,
+            SnippetShellItem::Sh => StartupShell::Sh,
+        }
+    }
+}
+
+/// What makes a shell report its directory, and where it is added: the core's text, shown and
+/// copied as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FollowSnippetItem {
+    /// The snippet, for the person to copy.
+    pub snippet: String,
+    /// The startup file it is added to, as a person reads it: `~/.bashrc`.
+    pub file: String,
+    /// The exact text "Add to my startup file" appends: the snippet between its marker lines.
+    pub addition: String,
+}
+
+/// The follow-the-terminal snippet for `shell`, its startup file and what adding it appends.
+#[command]
+pub fn follow_snippet(shell: SnippetShellItem) -> FollowSnippetItem {
+    let shell = StartupShell::from(shell);
+    FollowSnippetItem {
+        snippet: shell.snippet().to_owned(),
+        file: shell.file_shown(),
+        addition: shell.addition(),
+    }
+}
+
+/// What adding the snippet did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupFileAddedItem {
+    /// The startup file now ends with it.
+    Added,
+    /// Its markers were already there: nothing was written.
+    AlreadyThere,
+}
+
+/// Adds `shell`'s snippet to the login user's startup file in its home, over the explorer
+/// `handle`'s file channel (SSH-279): the core reads the file, appends the snippet between its
+/// markers unless they are there, and writes it back. Only on the person's click; nothing is
+/// typed into a terminal.
+#[command]
+pub async fn files_add_to_startup_file(
+    handle: u32,
+    shell: SnippetShellItem,
+) -> CmdResult<StartupFileAddedItem> {
+    let added = explorer(handle)?
+        .add_to_startup_file(shell.into())
+        .await
+        .map_err(failed)?;
+    Ok(match added {
+        StartupFileAdded::Added => StartupFileAddedItem::Added,
+        StartupFileAdded::AlreadyThere => StartupFileAddedItem::AlreadyThere,
+    })
 }

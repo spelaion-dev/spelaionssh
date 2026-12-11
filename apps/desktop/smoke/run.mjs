@@ -27,7 +27,9 @@
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
 // snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
 // Downloads folder (a file of its own name, removed once it arrived; on Linux, a Downloads folder
-// in the test's own folder). And a clean exit (SSH-263): `exit` in one pane of two closes that
+// in the test's own folder). And "Add to my startup file" (SSH-279): on a login with no snippet,
+// the explorer adds it to `~/.profile` over its file channel once confirmed, and a new shell's
+// `cd` is followed. And a clean exit (SSH-263): `exit` in one pane of two closes that
 // pane, the other still answering, and in the last pane closes its tab.
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
@@ -55,6 +57,9 @@
 //   SMOKE_ALIAS           another name of the same server, for the changed key (default localhost)
 //   SMOKE_USER, SMOKE_PASSWORD  (default spelaion, spelaion-test)
 //   SMOKE_KEY             a private key with a passphrase (default testing/docker/keys/id_ed25519_pass)
+//   SMOKE_FOLLOW_USER, SMOKE_FOLLOW_KEY  a login of the server whose `~/.profile` the SSH-279 step
+//                         writes (removed before and after), and its key without a passphrase
+//                         (default spelaion-follow, testing/docker/keys/id_ed25519)
 //   SMOKE_PASSPHRASE      its passphrase (default spelaion-test)
 //   SMOKE_COMMAND, SMOKE_EXPECT  a command whose output holds what its line does not
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
@@ -103,6 +108,8 @@ const config = {
   password: process.env.SMOKE_PASSWORD ?? "spelaion-test",
   key: process.env.SMOKE_KEY ?? join(root, "testing", "docker", "keys", "id_ed25519_pass"),
   passphrase: process.env.SMOKE_PASSPHRASE ?? "spelaion-test",
+  followUser: process.env.SMOKE_FOLLOW_USER ?? "spelaion-follow",
+  followKey: process.env.SMOKE_FOLLOW_KEY ?? join(root, "testing", "docker", "keys", "id_ed25519"),
   command: process.env.SMOKE_COMMAND ?? "echo smoke-$((40 + 2))",
   expect: process.env.SMOKE_EXPECT ?? "smoke-42",
   shell: process.env.SMOKE_SHELL ?? (process.env.SMOKE_COMMAND?.includes("^") ? "cmd" : "sh"),
@@ -536,6 +543,117 @@ async function tabMenu(page, name, text) {
     document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
   const item = await page.mark(`the tab's menu's "${text}"`, `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)})`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+}
+
+/** SSH-279: on a login whose `~/.profile` has no snippet (the step's own `rm`, typed as the
+ *  person would, in a tab closed before the step's own), "Add to my startup file" shows the shell, the file and the exact text, and
+ *  Add writes it over the explorer's file channel: nothing is typed into the terminal for it,
+ *  and the explorer says it was added. A new shell of the login (a second tab) then reports its
+ *  directory, and its explorer follows a `cd`. The file is removed at the end. */
+async function addToStartupFile(page) {
+  const folder = `/tmp/smoke follow ${process.pid}`;
+  const before = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true]')?.textContent ?? null`);
+  // The login's server, only for this step: other steps count the tree's rows.
+  const server = join(dirs.personal, "servers", "follow.toml");
+  writeFileSync(
+    server,
+    `schema_version = 1\nname = "Smoke follow"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.followUser}"\n` +
+      `auth = ["key"]\nidentity_file = '${config.followKey}'\n`,
+  );
+  // The tree is where the server is opened from: the side panel is shown if it was hidden.
+  const hidden = await driver.evaluate(`!document.querySelector('#connections-panel')`);
+  if (hidden) {
+    await page.clickButton("Connections", { label: true });
+    await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+  }
+  try {
+    await page.waitFor("the follow server in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke follow'))`);
+    await followThroughStartupFile(page, folder);
+  } finally {
+    rmSync(server, { force: true });
+  }
+  await page.waitFor("the follow server gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke follow'))`);
+  if (hidden) {
+    await page.clickButton("Connections", { label: true });
+    await page.waitFor("the side panel hidden again", `!document.querySelector('#connections-panel')`);
+  }
+  // The tab in front before, in front again for the steps after.
+  if (before !== null) {
+    await driver.evaluate(`[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === ${JSON.stringify(before)})?.click()`);
+    await page.waitFor("the tab in front before", `document.querySelector('[role=tab][aria-selected=true]')?.textContent === ${JSON.stringify(before)}`);
+  }
+}
+
+/** Types `line` in the active tab's terminal once its prompt is there, again every 3 s until
+ *  `answer` is a row of its own: a BusyBox shell just started loses what arrives before it reads. */
+async function typeUntilAnswered(page, line, answer) {
+  await page.waitFor("the shell's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
+  const answered = `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => r.textContent.trim() === ${JSON.stringify(answer)})`;
+  for (let attempt = 1; ; attempt++) {
+    await page.typeInTerminal(line);
+    try {
+      await page.waitFor(`"${answer}" in the terminal`, answered, 3_000);
+      return;
+    } catch (error) {
+      if (attempt === 10) throw error;
+    }
+  }
+}
+
+/** SSH-279's step itself, once the login's server is in the tree. */
+async function followThroughStartupFile(page, folder) {
+  // No snippet: a run stopped halfway may have left one, which a shell reads as it starts, so
+  // it is removed in a tab of its own and the step starts again from a new one.
+  await page.open("Smoke follow");
+  await page.waitForStatus("Connected");
+  await typeUntilAnswered(page, "rm -f ~/.profile; echo removed-$((40 + 4))", "removed-44");
+  await page.closeTab("Smoke follow");
+  await page.waitFor("the cleaning tab closed", `![...document.querySelectorAll('[role=tab]')].some((t) => t.textContent.includes('Smoke follow'))`);
+  await page.open("Smoke follow");
+  await page.waitForStatus("Connected");
+  await tabMenu(page, "Smoke follow", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
+  // Its shell reports nothing: the snippet, with the button.
+  await page.waitFor("the snippet", `(${explorer()}?.querySelector('.files-snippet-code')?.textContent ?? '').startsWith('__spelaion_cwd')`);
+  const typedBefore = await driver.evaluate(`[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => r.textContent).join('\\n')`);
+  await page.clickButton("Add to my startup file");
+  await page.waitForDialog("Add to your startup file?");
+  await page.select("Shell", "sh");
+  const asked = await page.waitFor(
+    "the file and the exact text for sh",
+    `(() => { const d = document.querySelector('dialog[open]'); const t = d?.innerText ?? ''; const code = d?.querySelector('.files-snippet-code')?.textContent ?? '';
+       return t.includes('~/.profile') && t.includes('next shell') && code.startsWith('# >>> SpelaionSSH') && code.includes('PS1=') && t; })()`,
+  );
+  log(`the confirmation: ${asked.replace(/\s+/g, " ").slice(0, 160)}…`);
+  await page.accessible("the startup file's confirmation");
+  await page.shot("05d-add-to-startup-file");
+  await page.clickButton("Add");
+  await page.waitFor("the explorer saying it was added", `(${explorer()}?.innerText ?? '').includes('Added to ~/.profile. Open a new shell to follow the terminal.')`);
+  const typedAfter = await driver.evaluate(`[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => r.textContent).join('\\n')`);
+  if (typedAfter !== typedBefore) throw new Error("the terminal changed while the snippet was added: something was typed into it");
+  await page.shot("05e-added-to-startup-file");
+  log("Add to my startup file wrote ~/.profile, nothing typed into the terminal");
+
+  // A new shell of the login reads it, and says where it is: its explorer follows a cd.
+  await tabMenu(page, "Smoke follow", "Duplicate");
+  await page.waitFor("the second tab", `[...document.querySelectorAll('[role=tab]')].filter((t) => t.textContent.includes('Smoke follow')).length === 2`);
+  await page.waitForStatus("Connected");
+  // A duplicated tab keeps its files panel, not following yet.
+  await page.waitFor("the new tab's explorer", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const followed = await page.mark("Follow the terminal in the new tab", `${explorer()}?.querySelector('.files-follow input')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(followed)}).click()`);
+  await typeUntilAnswered(page, `mkdir -p "${folder}" && cd "${folder}" && echo moved-$((40 + 6))`, "moved-46");
+  await page.waitFor("the explorer following the new shell's cd", `${explorer()}?.querySelector('.files-path')?.value === ${JSON.stringify(folder)}`);
+  if (await driver.evaluate(`!!${explorer()}.querySelector('.files-snippet')`)) throw new Error("the new shell did not report its directory");
+  await page.shot("05f-new-shell-followed");
+  log(`a new shell read ~/.profile and the explorer followed its cd to ${folder}`);
+  await typeUntilAnswered(page, `cd / && rm -rf "${folder}" ~/.profile; echo cleaned-$((40 + 5))`, "cleaned-45");
+  // The new shell's clean exit closes its tab (SSH-263); then the first tab is closed.
+  await page.typeInTerminal("exit");
+  await page.waitFor("the new shell's tab closed", `[...document.querySelectorAll('[role=tab]')].filter((t) => t.textContent.includes('Smoke follow')).length === 1`);
+  await page.closeTab("Smoke follow");
 }
 
 /** The active tab's explorer, as an expression. */
@@ -2809,6 +2927,15 @@ function steps() {
       run: async (page) => {
         if (config.shell === "sh") await dropWhereTheShellIs(page);
         else log("SSH-150's step skipped: the server's shell is cmd, which has no snippet");
+      },
+    },
+    {
+      name: "Add to my startup file writes the snippet over the file channel, and a new shell is followed (SSH-279)",
+      // The server's host key, trusted by the password step.
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        if (config.shell === "sh") await addToStartupFile(page);
+        else log("SSH-279's step skipped: the server's shell is cmd, which has no snippet");
       },
     },
     {

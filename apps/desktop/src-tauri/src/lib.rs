@@ -100,6 +100,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::files_rename,
             files::files_delete,
             files::files_set_permissions,
+            files::follow_snippet,
+            files::files_add_to_startup_file,
             edits::edit_open,
             edits::edit_resolve,
             edits::edit_close,
