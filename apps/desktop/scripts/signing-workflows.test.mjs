@@ -61,7 +61,7 @@ test("release eligibility runs without signing secrets before source code from t
   assert.match(version, /^      sha: \$\{\{ steps\.source\.outputs\.sha \}\}$/m);
   assert.match(version, /^      tag: \$\{\{ steps\.source\.outputs\.tag \}\}$/m);
 
-  for (const name of ["app", "measure", "manifest", "budgets", "update-test"]) {
+  for (const name of ["app", "measure", "manifest", "budgets"]) {
     assert.match(job(release, name), /^          ref: \$\{\{ needs\.version\.outputs\.sha \}\}$/m, name);
   }
 });
@@ -173,4 +173,15 @@ test("the release validator binds the requested tag to an exact commit on the di
   run("mismatched tag and SHA", { tag: release.tag, inputSha: dispatch });
   run("tag outside main", { tag: "v1.2.5", inputSha: offMain });
   run("tag on main after the dispatch", { tag: "v1.2.6", inputSha: later });
+});
+
+test("a release waits on the update signatures, not on an update installed end to end", () => {
+  // SSH-259: the update test that built the app twice on each system is gone; the app's own
+  // signature check runs in CI's tests (src-tauri/src/update.rs) and each build still verifies
+  // its update artifacts against the key it gave the app.
+  const release = workflow("release");
+  assert.doesNotMatch(release, /^  update-test:$/m);
+  assert.doesNotMatch(release, /update-e2e|--features update-test/);
+  assert.match(job(release, "release"), /^    needs: \[version, app, manifest, budgets\]$/m);
+  assert.match(job(release, "app"), /release\.mjs verify-artifacts dist /);
 });
