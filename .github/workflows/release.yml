@@ -20,9 +20,11 @@
 # `RELEASE_UPDATE_KEY` (and `RELEASE_UPDATE_KEY_PASSWORD`), and the public key must
 # be in `tauri.update.conf.json`: without either the signing job fails, and no
 # unsigned update metadata is ever published. A rehearsal signs with a throwaway key made on
-# the runner. The update test builds the app twice and checks, on each system, that an older
-# build updates to a newer one and that a tampered or wrongly signed update is refused; a tag
-# is not published unless it passes.
+# the runner. Each build's update artifacts must verify against the public key that build gave
+# the app (`release.mjs verify-artifacts`), or nothing is published. That the app refuses a
+# tampered update, or one signed by another key, is tested by CI with the updater's own check
+# and no build (`src-tauri/src/update.rs`); no release job installs an update (SSH-259,
+# `docs/releasing.md`).
 #
 # Performance budgets (SSH-77): the Windows and Linux jobs time the built app's start to a usable
 # window and read the memory of that window (PERF-1, PERF-3), the Linux job times the tree's
@@ -69,7 +71,6 @@ on:
       - crates/spelaionssh-core/tests/groups.rs
       - apps/desktop/smoke/drivers.mjs
       - apps/desktop/scripts/start-in-container.sh
-      - apps/desktop/scripts/update-e2e.mjs
       - apps/desktop/src-tauri/tauri.update.conf.json
       - apps/desktop/src-tauri/src/update.rs
       - apps/desktop/src-tauri/src/startup.rs
@@ -658,66 +659,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Done when of SSH-76, on each system: the app built twice (0.0.1 and 0.0.2, signed with a
-  # throwaway key made by the test), the older updates to the newer, and a tampered update and
-  # one signed by another key are refused (`scripts/update-e2e.mjs`).
-  update-test:
-    needs: version
-    name: Update test · ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout || 60 }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            os: windows-latest
-          # Each Mac updates to its own architecture's app (ADR-033): both are tried, each
-          # natively. The Intel runner builds the app twice, slowly.
-          - name: macOS Apple Silicon
-            os: macos-latest
-          - name: macOS Intel
-            os: macos-26-intel
-            timeout: 120
-          - name: Linux
-            os: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.version.outputs.sha }}
-          persist-credentials: false
-      - name: Install the system libraries (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends pkg-config             libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev libssl-dev             libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
-        with:
-          toolchain: 1.99.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - working-directory: apps/desktop
-        run: npm ci
-      - name: Update test (Linux)
-        if: runner.os == 'Linux'
-        working-directory: apps/desktop
-        run: xvfb-run -a node scripts/update-e2e.mjs
-      - name: Update test
-        if: runner.os != 'Linux'
-        working-directory: apps/desktop
-        run: node scripts/update-e2e.mjs
-
   release:
     name: Attach to the release
-    needs: [version, app, manifest, update-test, budgets]
+    needs: [version, app, manifest, budgets]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15

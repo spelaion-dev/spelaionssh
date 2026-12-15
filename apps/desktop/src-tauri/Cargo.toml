@@ -37,9 +37,6 @@ bindings = []
 # The measurement build of PERF-5 and PERF-6 (src/measure.rs, scripts/measure.mjs): real key
 # presses timed to their bytes. Never in a release the app ships.
 measure = ["dep:enigo"]
-# The end-to-end test of updates (src/update.rs, scripts/update-e2e.mjs): at start the app checks
-# and installs what it finds, writing each step to a file. Never in a release the app ships.
-update-test = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

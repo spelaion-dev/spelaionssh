@@ -177,9 +177,11 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      # The desktop app's own tests (commands that panic, `src-tauri/src/panics.rs`): its
-      # library says `test = false` because a Tauri test executable does not start on Windows,
-      # so `--workspace` skips them. On Linux it starts: named, they run.
+      # The desktop app's own tests (commands that panic, `src-tauri/src/panics.rs`; the
+      # update's signature check, `src-tauri/src/update.rs`, which stands in for the release's
+      # dropped update test, SSH-259): its library says `test = false` because a Tauri test
+      # executable does not start on Windows, so `--workspace` skips them. On Linux it starts:
+      # named, they run.
       - name: The desktop app's tests (Linux)
         if: runner.os == 'Linux'
         run: cargo test --locked -p spelaionssh-desktop --lib

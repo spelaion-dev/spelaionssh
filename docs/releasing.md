@@ -28,7 +28,7 @@ the artifacts to the tag's GitHub release:
   into the release notes as they are, `AGENTS.md`). A version with a suffix (`0.2.0-rc.1`) is
   marked as a pre-release; any other is published as the latest release.
 
-A failed build, size check, start check or update test publishes nothing: the release is made,
+A failed build, size check, signature check or start check publishes nothing: the release is made,
 as a draft first, only after every installer passed. With the installers it carries the
 update artifacts, their signatures and `latest.json` (below).
 
@@ -156,12 +156,8 @@ read. The run's summary shows the installers' sizes and the notes a release woul
   measured, the memory per session, the key presses and a flood measured in the app on Linux,
   and the table of every budget written for the notes (`budgets.mjs launch`, `tree` and
   `report`, `measure.mjs --out`; see "Performance budgets").
-- **Update test** (`apps/desktop/scripts/update-e2e.mjs`), on each system: two throwaway keys
-  made by the test, the app built as 0.0.1 and 0.0.2 with `--features update-test` (a build that
-  checks and installs at start, never released), and a manifest served from 127.0.0.1. With
-  0.0.1 installed, an update with one byte changed is refused, the same update signed by the
-  other key is refused, and the update as built installs 0.0.2, which starts by itself. macOS
-  runs it twice, on an Apple Silicon and an Intel runner, each with its own architecture's app.
+- **Refusing a bad update** is not a job of this workflow: CI tests it on every pull request
+  that changes code, in seconds and with no app built (see "What is tested, and what is not").
 - **Install and start**: each installer is installed as a person would and the installed app
   is started with a personal folder of its own; it passes when the app still runs, with its
   window open, 20 seconds later.
@@ -180,6 +176,32 @@ read. The run's summary shows the installers' sizes and the notes a release woul
 
 What no runner shows is a person at a real screen: the macOS app is never looked at, and no
 check clicks through an installer's pages. Those are tried by hand when a release says so.
+
+### What is tested, and what is not
+
+The release used to install an update on each system: the app built twice (0.0.1 and 0.0.2),
+the older one updating to the newer. It took over half an hour on the macOS Intel runner and
+held every release, and in v0.9.0 and v0.9.1 it hung there and was cancelled; the owner dropped
+it on 2026-12-09 (SSH-259). What stands in its place:
+
+- **The app's own check, in CI.** The desktop app's tests (`src-tauri/src/update.rs`, run on
+  Linux by CI's Rust job) set up the updater plugin from `tauri.update.conf.json` in a mock
+  app, with no build, and give it a file the Tauri CLI signed for version 0.2.0 with a
+  throwaway key (`apps/desktop/scripts/fixtures/update-probe.*`). The same check the app runs
+  on every download before installing it (`Update::verify`) accepts the file as signed and
+  refuses it with one byte changed, added or taken away; signed by another key; announced as
+  another version than it was signed for; or with a signature that is not one. Each refusal is
+  the app's `UpdateRefused`, which the person sees.
+- **The release's own signatures.** Every update artifact a build makes verifies against the
+  public key that build gave the app (`release.mjs verify-artifacts`, above), and `latest.json`
+  refuses a missing signature or one made for another version (`release.mjs manifest`).
+
+What is no longer tested by any run: that an installed copy finds an update, downloads it,
+replaces itself and starts as the new version, on each system's installer (the NSIS installer
+run by the updater, the `.app.tar.gz` unpacked over the app, the AppImage replaced). That part
+is Tauri's updater plugin, not the app's code. When a release changes how the app updates (the
+plugin's major version, `tauri.update.conf.json`, the installers' kinds), try one update by hand
+on each system before it is published: install the previous release, then let it update.
 
 ## Signing by the operating system
 

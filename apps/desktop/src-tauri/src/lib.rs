@@ -330,8 +330,6 @@ pub fn run() {
             // The pinned and recent servers (SSH-137).
             app.manage(at_hand::AtHandState::start());
             connections::watch(app.handle().clone());
-            #[cfg(feature = "update-test")]
-            update::run_test(app.handle().clone());
             // The first window, at the interface size of the settings, as every other.
             windows::build_window(app.handle(), "main")?;
             Ok(())
