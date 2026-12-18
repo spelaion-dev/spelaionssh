@@ -470,6 +470,8 @@ export function reasonSaid(reason: ReasonItem): StateText {
             values: { server: reason.server },
             lists: { environment: [environmentSaid(reason.environment)] },
           };
+    case "shellsOnAServerOnly":
+      return { key, values: { target: reason.target } };
     case "notAsked":
       return { key, values: { what: reason.what } };
     case "invalidContainerName":

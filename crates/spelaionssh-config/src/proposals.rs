@@ -650,6 +650,7 @@ fn refused_field(name: &str) -> Option<ProposalRule> {
         | "run_commands"
         | "read_files"
         | "write_files"
+        | "interactive_shells"
         | "containers"
         | "cluster"
         | "propose_connections" => ProposalRule::AgentAccess,

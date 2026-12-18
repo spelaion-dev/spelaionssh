@@ -215,6 +215,9 @@ pub(crate) struct Shared {
     typing: Arc<crate::pacing::Typing>,
     /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
     agent_idle_ms: AtomicU64,
+    /// Agents' shells of their own (ADR-028): never in `directory`, so never a session of the
+    /// person's, never viewed, never in an input group.
+    agent_shells: crate::agent_shells::AgentShells,
     directory: Mutex<Directory>,
 }
 
@@ -318,9 +321,15 @@ impl Core {
                 next_view: AtomicU64::new(1),
                 typing: Arc::new(crate::pacing::Typing::new()),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
+                agent_shells: crate::agent_shells::AgentShells::default(),
                 directory: Mutex::new(Directory::default()),
             }),
         }
+    }
+
+    /// Agents' shells of their own (ADR-028), apart from the person's sessions.
+    pub(crate) fn agent_shells(&self) -> &crate::agent_shells::AgentShells {
+        &self.shared.agent_shells
     }
 
     /// Runs `read` with the files as last loaded; the lock is never held across an `.await`.

@@ -26,6 +26,10 @@ export const TOOLS: readonly AuditToolItem[] = [
   "listPods",
   "proposeConnections",
   "answerProposal",
+  "openShell",
+  "sendInput",
+  "readScreen",
+  "closeShell",
 ];
 
 export const OUTCOMES: readonly AuditOutcomeItem[] = ["done", "failed", "refused"];
@@ -100,8 +104,8 @@ export function openToAgents(listing: Pick<AgentServersItem, "servers" | "cluste
   readonly servers: number;
   readonly clusters: number;
 } {
-  const any = (access: { runCommands: boolean; readFiles: boolean; writeFiles: boolean }) =>
-    access.runCommands || access.readFiles || access.writeFiles;
+  const any = (access: { runCommands: boolean; readFiles: boolean; writeFiles: boolean; interactiveShells: boolean }) =>
+    access.runCommands || access.readFiles || access.writeFiles || access.interactiveShells;
   return {
     servers: listing.servers.filter((server) => any(server.access) || any(server.containers)).length,
     clusters: listing.clusters.filter((cluster) => any(cluster.access)).length,

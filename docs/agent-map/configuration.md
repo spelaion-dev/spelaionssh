@@ -186,7 +186,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   agent_access`. Nothing in a team folder is read for it. Its top-level `propose_connections`
   (ADR-035, SSH-275) is `Config::agents_may_propose` (off when the file does not load) and is
   written by `set_propose_connections`, which keeps the rest as written; `check` refuses it in
-  a team folder's `agents.toml` at its line (`proposing_line`).
+  a team folder's `agents.toml` at its line (`proposing_line`). `interactive_shells` (SSH-216,
+  ADR-028) is the fourth field of `AgentAccess` (`#[serde(default)]`): `target_of` refuses it
+  beside `containers` or a `cluster` (the file then gives nothing to anyone), and
+  `set_agent_target_access` never writes it for an `AgentTarget::Containers` or `Cluster`. A
+  proposal refuses it by name, like the other capabilities.
 - `proposals.rs` (SSH-275, ADR-035): what an agent may propose, and the person's review.
   `check_proposal` checks each JSON item alone (`check_proposed`) against the allowlist
   (`PROPOSABLE_FIELDS`, every other field refused by name with a `ProposalRule`), the bounds,

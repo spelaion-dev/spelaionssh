@@ -30,6 +30,8 @@ pub enum Capability {
     RunCommands,
     ReadFiles,
     WriteFiles,
+    /// Shells of the agent's own (ADR-028).
+    InteractiveShells,
 }
 
 impl Capability {
@@ -38,6 +40,7 @@ impl Capability {
             Capability::RunCommands => access.run_commands,
             Capability::ReadFiles => access.read_files,
             Capability::WriteFiles => access.write_files,
+            Capability::InteractiveShells => access.interactive_shells,
         }
     }
 
@@ -46,6 +49,7 @@ impl Capability {
             Capability::RunCommands => "running commands",
             Capability::ReadFiles => "reading files",
             Capability::WriteFiles => "writing files",
+            Capability::InteractiveShells => "interactive shells",
         }
     }
 }
@@ -139,6 +143,29 @@ pub enum AgentError {
         max = spelaionssh_config::MAX_WAITING
     )]
     TooManyWaiting,
+    /// One more shell on this server would pass the limit (ADR-028).
+    #[error(
+        "agents may have at most {most} shells open on {id}, and have {most}: close_shell one \
+         first"
+    )]
+    TooManyShellsHere { id: String, most: usize },
+    /// One more shell would pass the limit of all (ADR-028).
+    #[error(
+        "agents may have at most {most} shells open in all, and have {most}: close_shell one first"
+    )]
+    TooManyShells { most: usize },
+    /// No shell of that id is open, nor ended lately.
+    #[error("there is no shell {shell}: open_shell opens one")]
+    NoSuchShell { shell: String },
+    /// The shell has ended (ADR-028): nothing typed into it is ever sent again.
+    #[error(
+        "{shell} has ended: {why}. Nothing typed into it is sent again anywhere; open_shell opens \
+         a new one"
+    )]
+    ShellEnded { shell: String, why: String },
+    /// The input is not one an agent may send (ADR-028): nothing of it was sent.
+    #[error("{0}; nothing was sent")]
+    InputRefused(String),
     /// Allowed, and it failed: the core's own words.
     #[error("{message}")]
     Failed { message: String },
@@ -424,7 +451,7 @@ impl Core {
     }
 
     /// Whether the call may run, and the connection it runs on.
-    fn agent_check(&self, call: &AgentCall) -> Result<ResolvedConnection, AgentError> {
+    pub(crate) fn agent_check(&self, call: &AgentCall) -> Result<ResolvedConnection, AgentError> {
         let id = call.connection.id.to_string();
         let access = self.with_config(|config| config.agent_access(&call.connection));
         if !access.any() {
@@ -965,6 +992,12 @@ pub enum AgentAccessError {
         server: String,
         environment: Option<EnvironmentName>,
     },
+    /// Interactive shells asked for a server's containers or a cluster's pods (ADR-028).
+    #[error(
+        "agents get shells of their own on a server itself only, never in the containers or pods \
+         of {target}"
+    )]
+    ShellsOnAServerOnly { target: String },
     #[error(transparent)]
     Write(#[from] AgentsWriteError),
 }
@@ -1056,9 +1089,18 @@ impl Core {
                 )
             }
         };
+        // An agent's shell is a server's alone (ADR-028): never its containers' or a cluster's.
+        match target {
+            AgentTarget::Server(_) => {}
+            AgentTarget::Containers(_) | AgentTarget::Cluster(_) if access.interactive_shells => {
+                return Err(AgentAccessError::ShellsOnAServerOnly { target: shown_as });
+            }
+            AgentTarget::Containers(_) | AgentTarget::Cluster(_) => {}
+        }
         let turns_on = (access.run_commands && !before.run_commands)
             || (access.read_files && !before.read_files)
-            || (access.write_files && !before.write_files);
+            || (access.write_files && !before.write_files)
+            || (access.interactive_shells && !before.interactive_shells);
         match confirmation {
             GuardedConfirmation::GivenTwice => {}
             GuardedConfirmation::NotGiven if turns_on && guarded => {

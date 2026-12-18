@@ -141,6 +141,14 @@ export function AgentsPanel({
         return t("agents.toolProposeConnections");
       case "answerProposal":
         return t("agents.toolAnswerProposal");
+      case "openShell":
+        return t("agents.toolOpenShell");
+      case "sendInput":
+        return t("agents.toolSendInput");
+      case "readScreen":
+        return t("agents.toolReadScreen");
+      case "closeShell":
+        return t("agents.toolCloseShell");
       default: {
         const unknown: never = which;
         return unknown;

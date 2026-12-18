@@ -29,6 +29,9 @@ pub struct AgentAccessItem {
     pub run_commands: bool,
     pub read_files: bool,
     pub write_files: bool,
+    /// Shells of the agent's own (ADR-028): a server's alone, never its containers' or a
+    /// cluster's.
+    pub interactive_shells: bool,
 }
 
 impl From<AgentAccess> for AgentAccessItem {
@@ -37,6 +40,7 @@ impl From<AgentAccess> for AgentAccessItem {
             run_commands: access.run_commands,
             read_files: access.read_files,
             write_files: access.write_files,
+            interactive_shells: access.interactive_shells,
         }
     }
 }
@@ -47,6 +51,7 @@ impl From<AgentAccessItem> for AgentAccess {
             run_commands: access.run_commands,
             read_files: access.read_files,
             write_files: access.write_files,
+            interactive_shells: access.interactive_shells,
         }
     }
 }
@@ -135,6 +140,10 @@ pub enum AuditToolItem {
     ListPods,
     ProposeConnections,
     AnswerProposal,
+    OpenShell,
+    SendInput,
+    ReadScreen,
+    CloseShell,
 }
 
 impl From<AuditAction> for AuditToolItem {
@@ -149,6 +158,10 @@ impl From<AuditAction> for AuditToolItem {
             AuditAction::ListPods => Self::ListPods,
             AuditAction::ProposeConnections => Self::ProposeConnections,
             AuditAction::AnswerProposal => Self::AnswerProposal,
+            AuditAction::OpenShell => Self::OpenShell,
+            AuditAction::SendInput => Self::SendInput,
+            AuditAction::ReadScreen => Self::ReadScreen,
+            AuditAction::CloseShell => Self::CloseShell,
         }
     }
 }
@@ -165,6 +178,10 @@ impl From<AuditToolItem> for AuditAction {
             AuditToolItem::ListPods => Self::ListPods,
             AuditToolItem::ProposeConnections => Self::ProposeConnections,
             AuditToolItem::AnswerProposal => Self::AnswerProposal,
+            AuditToolItem::OpenShell => Self::OpenShell,
+            AuditToolItem::SendInput => Self::SendInput,
+            AuditToolItem::ReadScreen => Self::ReadScreen,
+            AuditToolItem::CloseShell => Self::CloseShell,
         }
     }
 }

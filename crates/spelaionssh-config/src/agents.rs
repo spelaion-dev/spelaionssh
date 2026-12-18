@@ -9,6 +9,10 @@
 //! (`server = "web"`), the containers of a server's Docker or Podman (`server = "web"` with
 //! `containers = true`), or the pods of a cluster entry (`cluster = "shop"`). Access to a
 //! server never reaches its containers, nor theirs the server.
+//!
+//! `interactive_shells` (ADR-028) goes beside a server itself only: a server's containers and
+//! a cluster's pods never get an agent's shell, and an entry that turns it on for them makes
+//! the file give nothing to anyone.
 
 use std::io;
 use std::path::Path;
@@ -55,6 +59,9 @@ struct AccessEntry {
     read_files: bool,
     #[serde(default)]
     write_files: bool,
+    /// Shells of the agent's own (ADR-028): beside a server itself only.
+    #[serde(default)]
+    interactive_shells: bool,
 }
 
 /// What one entry of agent access is about, each turned on alone (CONT-12).
@@ -92,6 +99,7 @@ impl AgentsState {
                     run_commands: all.run_commands || access.run_commands,
                     read_files: all.read_files || access.read_files,
                     write_files: all.write_files || access.write_files,
+                    interactive_shells: all.interactive_shells || access.interactive_shells,
                 }),
             AgentsState::Broken(_) => AgentAccess::default(),
         }
@@ -145,6 +153,7 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
             run_commands: entry.run_commands,
             read_files: entry.read_files,
             write_files: entry.write_files,
+            interactive_shells: entry.interactive_shells,
         };
         entries.push((target, access));
     }
@@ -155,9 +164,15 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
 }
 
 /// What an entry is about, or why it names nothing it may: exactly one of `server` and
-/// `cluster`, and `containers` only beside a server. A file that breaks this does not load, so
-/// no agent gets anything from it.
+/// `cluster`, `containers` only beside a server, and `interactive_shells` only beside a server
+/// itself (ADR-028). A file that breaks this does not load, so no agent gets anything from it.
 fn target_of(entry: &AccessEntry) -> Result<AgentTarget, &'static str> {
+    if entry.interactive_shells && (entry.containers || entry.cluster.is_some()) {
+        return Err(
+            "turns on `interactive_shells` for containers or pods: agents get shells of \
+                    their own on a server itself only",
+        );
+    }
     let folder = entry.folder.as_deref().map(folder_root);
     match (&entry.server, &entry.cluster) {
         (Some(server), None) => {
@@ -280,6 +295,15 @@ pub fn set_agent_target_access(
         file: file.clone(),
         source,
     };
+    // An agent's shell is a server's alone (ADR-028): never written for its containers or a
+    // cluster, which would make the file give nothing to anyone.
+    let access = match target {
+        AgentTarget::Server(_) => access,
+        AgentTarget::Containers(_) | AgentTarget::Cluster(_) => AgentAccess {
+            interactive_shells: false,
+            ..access
+        },
+    };
     let mut document = editable(personal, &file)?;
     let same = |table: &toml_edit::Table| {
         let text = |name: &str| {
@@ -327,6 +351,7 @@ pub fn set_agent_target_access(
             ("run_commands", access.run_commands),
             ("read_files", access.read_files),
             ("write_files", access.write_files),
+            ("interactive_shells", access.interactive_shells),
         ] {
             if on {
                 table[name] = toml_edit::value(true);

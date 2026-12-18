@@ -36,7 +36,7 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-config/tests/local_shell.rs: agents_never_get_a_local_shell_whatever_agents_toml_says`
 - A server agents may not use is never reached: nothing connects to it.
   - `crates/spelaionssh-core/tests/agents_run.rs: a_server_agents_may_not_use_is_never_reached`
-- Each capability (run commands, read files, write files) is checked alone.
+- Each capability (run commands, read files, write files, interactive shells) is checked alone.
   - `crates/spelaionssh-config/tests/agents.rs: each_capability_is_turned_on_alone_for_the_server_named`
   - `crates/spelaionssh-core/tests/agents.rs: each_capability_is_checked_alone`
   - `crates/spelaionssh-mcp/tests/files.rs: each_file_tool_is_refused_without_its_capability_and_audited_with_its_path`
@@ -207,6 +207,68 @@ nothing is written until the person accepts them in the app.
   - `crates/spelaionssh-mcp/tests/policy.rs: a_second_call_within_the_idle_time_does_not_log_in_again`
   - `crates/spelaionssh-mcp/tests/files.rs: a_file_calls_connection_is_kept_for_the_agents_next_call`
 
+## An agent's shell is its own, and narrow (ADR-028)
+
+Interactive shells are the fourth capability: a shell of the agent's own on an SSH server, typed
+into and read as a screen. They are kept as narrow as below, and each rule has a test that tries
+to get around it against testing/docker's target.
+
+- Interactive shells are turned on alone, beside a server itself: run commands does not give
+  them, nor they run commands. Turned on for a server's containers or a cluster's pods, the file
+  gives nothing to anyone, and the core refuses to write it there, even confirmed twice. A
+  guarded server asks twice for them, as for any capability (MCP-8).
+  - `crates/spelaionssh-config/tests/agents.rs: interactive_shells_are_turned_on_alone_and_only_beside_a_server_itself`
+  - `crates/spelaionssh-core/tests/agents_access.rs: interactive_shells_ask_twice_on_a_guarded_server_and_never_reach_containers_or_pods`
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_containers_or_a_clusters_entry_cannot_turn_shells_on`
+- Another server, another spelling of a server's id, a server with run commands only and a
+  Telnet device get no shell; a server agents may not use reads like one that does not exist.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: another_server_a_container_or_a_telnet_device_gets_no_shell`
+- An agent's shell is never a session of the person's: it is not among the person's sessions
+  and in no input group, and an agent names only its own shells (`shell-N`): no session's id,
+  number or other spelling reads or types into a person's session.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: an_agent_never_reaches_a_session_of_the_persons`
+  - `crates/spelaionssh-core/src/agent_shells.rs: a_shell_is_named_only_by_its_own_form`
+- None of the server's `[session]` settings reach it, each turned on for the server: no agent
+  socket, no `DISPLAY`, no session variable, no login command and no `command` on the screen, no
+  forward listening, the login directory instead of `start_directory`; the terminal is
+  `xterm-256color`, 120 by 40, whatever the server's `[terminal]` says.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_shell_is_typed_into_and_read_and_no_session_setting_reaches_it`
+- Input is text and named keys only: text holding an escape, a carriage return or any control
+  character but a newline (sent as Enter) or a tab, and a key not on the list, are refused whole
+  before anything is sent, and audited with their size, never their text.
+  - `crates/spelaionssh-core/src/agent_shells.rs: text_with_a_control_character_or_a_key_off_the_list_is_refused_whole`
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_raw_escape_or_a_control_character_is_refused_and_nothing_is_sent`
+  - `crates/spelaionssh-mcp/tests/shells.rs: a_client_opens_types_into_reads_and_closes_a_shell_of_its_own`
+- The audit keeps an input's size and keys, and a line of its text only when the line came back
+  on the screen where it was typed with nothing else changed. A password typed at a prompt that
+  does not echo, a prompt that echoes something else, a full-screen program, a screen that
+  changed elsewhere: in doubt the text is never kept.
+  - `crates/spelaionssh-core/src/agent_shells.rs: a_text_counts_as_shown_only_where_it_was_typed_and_nothing_else_changed`
+  - `crates/spelaionssh-core/src/agent_shells.rs: the_size_of_an_input_says_no_text`
+  - `crates/spelaionssh-core/src/agent_shells.rs: the_audit_message_keeps_only_the_text_that_came_back`
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_password_typed_at_a_prompt_that_does_not_echo_is_never_in_the_audit`
+- No secret of SpelaionSSH is typed into an agent's shell: what reaches it is the agent's
+  checked input and the core's own answers to the program's terminal queries (where the
+  cursor is), made from the screen.
+  - `crates/spelaionssh-core/src/agent_shells.rs: the_terminal_answers_where_the_cursor_is_from_the_screen`
+- At most two shells on a server and four in all: one more is refused with the limit, and
+  audited.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_third_shell_on_a_server_and_a_fifth_in_all_are_refused`
+- An open shell holds its connection (the kept connection's idle time starts once its last
+  shell closed), and a shell with no input and no read for ten minutes is closed.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: an_open_shell_holds_its_connection_and_an_idle_one_is_closed`
+- A connection that drops ends its shells: the agent is told at its next call, what it types
+  then is refused, never kept to send later, and nothing reconnects; a new shell is a new login
+  with nothing of the old one in it.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_dropped_connection_ends_its_shells_and_nothing_is_sent_again`
+- A shell whose server the person takes shells away from is refused at its next call and
+  closed.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_shell_whose_access_is_turned_off_is_refused_and_closed`
+- Every call is audited before its result, a refused one too, and no screen is in the audit. A
+  read is marked as data from a remote server, says it is the 40 lines on the screen and nothing
+  else, and that `run_command` gives a command's whole output.
+  - `crates/spelaionssh-mcp/tests/shells.rs: a_client_opens_types_into_reads_and_closes_a_shell_of_its_own`
+
 ## Every call is recorded before its result
 
 - Every call, allowed or refused, is appended to the audit before its result is returned. If
@@ -237,6 +299,12 @@ nothing is written until the person accepts them in the app.
   it cannot make a model ignore it.
 - **The machine the MCP server runs on.** It runs as the person, reads their personal folder
   and their keychain like the app; another program running as them is out of scope.
-- **A persistent shell for agents, and approving each command in the app.** Neither exists;
-  SSH-66 decides whether they will.
+- **Approving each command in the app.** It does not exist; ADR-034 (SSH-217) decides it, for
+  `send_input` too.
+- **Whether a program turned echo off.** It cannot be observed over SSH (the terminal's modes
+  live on the server); the audit judges by the screen, and in doubt leaves the text out. A
+  program that echoes what is typed at it, a secret included, puts it on the screen and so in
+  the audit: give the agent's account what it needs without a password, or not at all.
+- **What scrolled off an agent's shell.** The screen copy keeps no history; `run_command` is the
+  tool for a command's whole output.
 - **A list of allowed commands.** It does not exist, and would be a convenience, not a barrier.

@@ -724,6 +724,11 @@ export type AgentAccessItem = {
 	runCommands: boolean,
 	readFiles: boolean,
 	writeFiles: boolean,
+	/**
+	 *  Shells of the agent's own (ADR-028): a server's alone, never its containers' or a
+	 *  cluster's.
+	 */
+	interactiveShells: boolean,
 };
 
 /**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
@@ -1009,7 +1014,7 @@ export type AuditFilterItem_Serialize = {
 
 export type AuditOutcomeItem = "done" | "failed" | "refused";
 
-export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal";
+export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal" | "openShell" | "sendInput" | "readScreen" | "closeShell";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
@@ -3854,7 +3859,9 @@ export type ReasonItem_Deserialize =
 /**  There is no snippet of that id. */
 { kind: "noSnippet"; id: string } | { kind: "noTool"; server: string; name: string } | { kind: "toolNotSetUp"; name: string } | { kind: "toolNoPort"; name: string } | { kind: "routeNoHops" } | { kind: "kubernetesForward" } | { kind: "unknownServer"; server: string } | 
 /**  No cluster entry of that id (CONT-12). */
-{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment?: EnvironmentNameItem | null } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment?: EnvironmentNameItem | null } | 
+/**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
+{ kind: "shellsOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */
@@ -4049,7 +4056,9 @@ export type ReasonItem_Serialize =
 /**  There is no snippet of that id. */
 { kind: "noSnippet"; id: string } | { kind: "noTool"; server: string; name: string } | { kind: "toolNotSetUp"; name: string } | { kind: "toolNoPort"; name: string } | { kind: "routeNoHops" } | { kind: "kubernetesForward" } | { kind: "unknownServer"; server: string } | 
 /**  No cluster entry of that id (CONT-12). */
-{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment: EnvironmentNameItem | null } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment: EnvironmentNameItem | null } | 
+/**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
+{ kind: "shellsOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */

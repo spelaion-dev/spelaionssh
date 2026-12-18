@@ -12,9 +12,14 @@ import type {
 } from "./bindings";
 
 /** One thing agents may be allowed to do on a server, turned on alone. */
-export type Capability = "runCommands" | "readFiles" | "writeFiles";
+export type Capability = "runCommands" | "readFiles" | "writeFiles" | "interactiveShells";
 
-export const CAPABILITIES: readonly Capability[] = ["runCommands", "readFiles", "writeFiles"];
+/** Every capability, as a server itself has them. */
+export const CAPABILITIES: readonly Capability[] = ["runCommands", "readFiles", "writeFiles", "interactiveShells"];
+
+/** What a server's containers or a cluster's pods may be given: never a shell of the agent's
+ *  own (ADR-028), which the core refuses there. */
+export const INSIDE_CAPABILITIES: readonly Capability[] = ["runCommands", "readFiles", "writeFiles"];
 
 /** `access` with `capability` turned on or off. */
 export function withCapability(access: AgentAccessItem, capability: Capability, on: boolean): AgentAccessItem {
@@ -25,6 +30,8 @@ export function withCapability(access: AgentAccessItem, capability: Capability, 
       return { ...access, readFiles: on };
     case "writeFiles":
       return { ...access, writeFiles: on };
+    case "interactiveShells":
+      return { ...access, interactiveShells: on };
     default: {
       const unknown: never = capability;
       return unknown;
@@ -41,6 +48,8 @@ export function has(access: AgentAccessItem, capability: Capability): boolean {
       return access.readFiles;
     case "writeFiles":
       return access.writeFiles;
+    case "interactiveShells":
+      return access.interactiveShells;
     default: {
       const unknown: never = capability;
       return unknown;

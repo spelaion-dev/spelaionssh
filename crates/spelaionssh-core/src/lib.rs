@@ -22,6 +22,7 @@
 //! - Nothing the person typed or ran is ever sent again by the core.
 
 mod actor;
+pub mod agent_shells;
 pub mod agents;
 mod agents_inside;
 mod answers;
