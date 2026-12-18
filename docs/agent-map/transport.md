@@ -127,7 +127,21 @@ what was changed.
   `mlkem768x25519-sha256` today; a new one offered is added to both. Each hop is a
   connection of its own: `Connection::hop_algorithms()` gives what every hop agreed, first
   hop first, and the connection log's line for a key exchange says whether it is
-  post-quantum. It is about the key exchange only; post-quantum host keys are the next rule.
+  post-quantum. It is about the key exchange only; the host key and the login are
+  `Connection::hop_keys()` (below).
+- **What each hop's keys prove** (AUTH-10, ADR-029, SSH-221): `Connection::hop_keys()` gives,
+  per hop, a `HopKeys { host_key: HostKeyProof, login: Login }`. `hostkeys::verify` returns
+  the `HostKeyProof` of an accepted key (`proof`, from every file read for the host): a
+  certificate counts only when an authority trusted for the host signed it (else it is said
+  as its plain key), it is post-quantum only when its key and its authority's are hybrid, and
+  any classical `@cert-authority` for the host in any file read makes a hybrid key
+  `ClassicalAuthorityTrusted`: conservative, since that authority could vouch for any key.
+  The handler keeps the last proof (a rekey checks the key again). `auth::authenticate`
+  returns the `Login`: each step the server took (`partial_success` included) is kept, and
+  `Login::of_steps` says the first classical key, else the last key, else the last step.
+  `tests/hop_keys.rs` runs a russh server of its own with a hybrid host key for the person's
+  hybrid key and certificates (testing/docker takes no hybrid user key yet), and the hybrid
+  server for host keys and certificates.
 - **Post-quantum hybrid host keys** (ADR-029, SSH-218): russh's `key-mldsa` is on, and
   `hostkeys::is_hybrid` (`ssh-mldsa44-ed25519` alone) and `hostkeys::reads` (every type but
   `ssh-mldsa87-p384`, in no OpenSSH release yet) say which types count. What a hop asks is

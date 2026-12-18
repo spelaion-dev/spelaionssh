@@ -17,8 +17,8 @@ use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey, PublicKeyOrCertifi
 
 use crate::log::Log;
 use crate::{
-    CertificateProblem, HopProblem, HostInfo, HostKeyVerdict, HostLineProblem, Interaction,
-    LogEvent, TransportError,
+    CertificateProblem, HopProblem, HostInfo, HostKeyProof, HostKeyVerdict, HostLineProblem,
+    Interaction, LogEvent, TransportError,
 };
 
 /// Where fingerprints are looked up and stored.
@@ -667,8 +667,8 @@ fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, Tran
         })
 }
 
-/// Checks a hop's key. Returns `true` if it is accepted; otherwise leaves the reason in
-/// `outcome` (russh only accepts a boolean).
+/// Checks a hop's key. Returns what it proved, for the padlock (AUTH-10), if it is accepted;
+/// otherwise `None`, and leaves the reason in `outcome` (russh only accepts a boolean).
 /// Tells `log` what was decided ([`LogEvent::HostKey`]): the key, and the file and line that
 /// trusted or blocked it.
 #[allow(clippy::too_many_arguments)]
@@ -681,7 +681,7 @@ pub(crate) async fn verify(
     key: &PublicKeyOrCertificate,
     outcome: &Mutex<Option<TransportError>>,
     log: &Log,
-) -> bool {
+) -> Option<HostKeyProof> {
     let verdict = Mutex::new(None);
     let accepted = decide_key(known, ui, hop, host, port, key, outcome, &verdict).await;
     log.emit(|| {
@@ -739,7 +739,7 @@ async fn decide_key(
     key: &PublicKeyOrCertificate,
     outcome: &Mutex<Option<TransportError>>,
     verdict: &Mutex<Option<HostKeyVerdict>>,
-) -> bool {
+) -> Option<HostKeyProof> {
     let say = |said: HostKeyVerdict| {
         verdict.lock().expect("lock poisoned").get_or_insert(said);
     };
@@ -765,7 +765,7 @@ async fn decide_key(
             },
         });
         *outcome.lock().expect("lock poisoned") = Some(error);
-        false
+        None
     };
     let presented = Presented::new(key);
 
@@ -801,6 +801,7 @@ async fn decide_key(
         }
     }
 
+    let proved = || Some(proof(&contents, host, port, &presented));
     let decide = |read: &Read| -> Decision {
         let Read { file, content, .. } = read;
         match check_contents(content, host, port, &presented) {
@@ -854,18 +855,18 @@ async fn decide_key(
         match decide(file) {
             Decision::Trusted => pinned_by_a_team = true,
             Decision::Unknown => {}
-            Decision::Stopped => return false,
+            Decision::Stopped => return None,
         }
     }
     if pinned_by_a_team {
-        return true;
+        return proved();
     }
     // Then the user's and the app's: the first that names the host decides.
     for file in contents.iter().filter(|read| !read.team) {
         match decide(file) {
-            Decision::Trusted => return true,
+            Decision::Trusted => return proved(),
             Decision::Unknown => {}
-            Decision::Stopped => return false,
+            Decision::Stopped => return None,
         }
     }
 
@@ -912,7 +913,61 @@ async fn decide_key(
     say(HostKeyVerdict::Accepted {
         stored_in: known.app_file.clone(),
     });
-    true
+    proved()
+}
+
+/// What an accepted key proves (AUTH-10, ADR-029), from every file read for the host. A
+/// certificate counts as one only when an authority trusted for the host signed it; otherwise
+/// it was trusted as its plain key. An authority with a classical key trusted for the host in
+/// any file read takes the post-quantum from a hybrid key: its classical signature could vouch
+/// for any key. That is said even of an authority in a file that did not decide this time,
+/// which errs on the side of not calling a key post-quantum.
+fn proof(contents: &[Read], host: &str, port: u16, presented: &Presented) -> HostKeyProof {
+    let name = host_name(host, port);
+    let authorities: Vec<PublicKey> = contents
+        .iter()
+        .flat_map(|read| {
+            entries(&read.content)
+                .filter(|entry| {
+                    entry.marker == Ok(Marker::CertAuthority)
+                        && host_matches(entry.patterns, &name) == Ok(true)
+                })
+                .filter_map(|entry| entry.key().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let classical_authority = authorities
+        .iter()
+        .any(|authority| !is_hybrid(&authority.algorithm()));
+    let algorithm = presented.key.algorithm();
+    let signed = presented.certificate.as_ref().filter(|cert| {
+        authorities
+            .iter()
+            .any(|authority| authority.key_data() == cert.signature_key())
+    });
+    let (hybrid, certificate) = match signed {
+        Some(cert) => {
+            let authority = cert.signature_key().algorithm();
+            (
+                is_hybrid(&algorithm) && is_hybrid(&authority),
+                Some(authority.to_string()),
+            )
+        }
+        None => (is_hybrid(&algorithm), None),
+    };
+    let algorithm = algorithm.to_string();
+    match (certificate, hybrid && classical_authority) {
+        (_, true) => HostKeyProof::ClassicalAuthorityTrusted { algorithm },
+        (None, false) => HostKeyProof::Key {
+            algorithm,
+            post_quantum: hybrid,
+        },
+        (Some(authority), false) => HostKeyProof::Certificate {
+            algorithm,
+            authority,
+            post_quantum: hybrid,
+        },
+    }
 }
 
 /// Appends `host key-type key` to the app's own file (never another), creating it and its
@@ -1815,6 +1870,17 @@ mod tests {
         presented: &PublicKeyOrCertificate,
         accepts: bool,
     ) -> (Result<(), TransportError>, usize) {
+        let (result, asked) = proof_with(known, presented, accepts).await;
+        (result.map(drop), asked)
+    }
+
+    /// What `verify` says of `presented` for `server` on port 22: what the key proves (AUTH-10),
+    /// or the error; and how many times the person (who answers `accepts`) was asked.
+    async fn proof_with(
+        known: &KnownHosts,
+        presented: &PublicKeyOrCertificate,
+        accepts: bool,
+    ) -> (Result<crate::HostKeyProof, TransportError>, usize) {
         let person = std::sync::Arc::new(Person {
             accepts,
             asked: std::sync::Mutex::new(0),
@@ -1822,12 +1888,9 @@ mod tests {
         let ui: std::sync::Arc<dyn crate::Interaction> = person.clone();
         let outcome = std::sync::Mutex::new(None);
         let log = crate::log::Log::default();
-        let result = if super::verify(known, &ui, 0, "server", 22, presented, &outcome, &log).await
-        {
-            Ok(())
-        } else {
-            Err(outcome.into_inner().unwrap().expect("a refusal says why"))
-        };
+        let result = super::verify(known, &ui, 0, "server", 22, presented, &outcome, &log)
+            .await
+            .ok_or_else(|| outcome.into_inner().unwrap().expect("a refusal says why"));
         let asked = *person.asked.lock().unwrap();
         (result, asked)
     }
@@ -2209,6 +2272,198 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&known.app_file).unwrap(),
             format!("server ssh-ed25519 {ED}\n")
+        );
+    }
+
+    // --- what an accepted key proves (AUTH-10, SSH-221) --------------------------------------
+
+    /// What `verify` says a key proves, with the user's file holding `content`; it must be
+    /// accepted without a question.
+    async fn proves(content: &str, presented: &PublicKeyOrCertificate) -> crate::HostKeyProof {
+        // A folder of its own for each call: the tests run at the same time.
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = Dir::new(&format!("proof-{call}"));
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(dir.write("user", content)),
+            app_file: dir.0.join("missing"),
+        };
+        let (result, asked) = proof_with(&known, presented, false).await;
+        assert_eq!(asked, 0, "{content}");
+        result.unwrap_or_else(|e| panic!("refused with {content}: {e}"))
+    }
+
+    fn as_certificate(cert: &Certificate) -> PublicKeyOrCertificate {
+        PublicKeyOrCertificate::Certificate(cert.clone())
+    }
+
+    fn hybrid_type() -> String {
+        Algorithm::MlDsa44Ed25519.to_string()
+    }
+
+    /// A pinned key is post-quantum when it is a hybrid key, and only then.
+    #[tokio::test]
+    async fn a_pinned_key_is_post_quantum_only_when_hybrid() {
+        assert_eq!(
+            proves(&format!("server ssh-ed25519 {ED}\n"), &ed()).await,
+            crate::HostKeyProof::Key {
+                algorithm: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+        assert_eq!(
+            proves(&hybrid("server"), &hybrid_key_presented()).await,
+            crate::HostKeyProof::Key {
+                algorithm: hybrid_type(),
+                post_quantum: true,
+            }
+        );
+        // OpenSSH 10.6's file, the classical key beside the hybrid one: the hybrid one it is.
+        let both = format!("server ssh-ed25519 {ED}\n{}", hybrid("server"));
+        assert!(proves(&both, &hybrid_key_presented()).await.post_quantum());
+        // A classical authority for another host takes nothing away.
+        let elsewhere = format!(
+            "@cert-authority other {}\n{}",
+            openssh(&keypair(2)),
+            hybrid("server")
+        );
+        assert!(
+            proves(&elsewhere, &hybrid_key_presented())
+                .await
+                .post_quantum()
+        );
+    }
+
+    /// A certificate is post-quantum only when both its key and its authority's are hybrid.
+    #[tokio::test]
+    async fn a_certificate_is_post_quantum_only_with_a_hybrid_authority() {
+        let classical_ca = keypair(2);
+        let hybrid_ca = random(Algorithm::MlDsa44Ed25519);
+        let hybrid_host = random(Algorithm::MlDsa44Ed25519);
+        let trusting = |ca: &PrivateKey| format!("@cert-authority server {}\n", openssh(ca));
+
+        // A hybrid key's certificate from a classical authority (the hybrid test server's).
+        let cert = certificate(&hybrid_host, &classical_ca, VALID);
+        assert_eq!(
+            proves(&trusting(&classical_ca), &as_certificate(&cert)).await,
+            crate::HostKeyProof::Certificate {
+                algorithm: hybrid_type(),
+                authority: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+        // The same key's from a hybrid authority.
+        let cert = certificate(&hybrid_host, &hybrid_ca, VALID);
+        assert_eq!(
+            proves(&trusting(&hybrid_ca), &as_certificate(&cert)).await,
+            crate::HostKeyProof::Certificate {
+                algorithm: hybrid_type(),
+                authority: hybrid_type(),
+                post_quantum: true,
+            }
+        );
+        // A classical key's from a hybrid authority.
+        let cert = certificate(&keypair(1), &hybrid_ca, VALID);
+        assert_eq!(
+            proves(&trusting(&hybrid_ca), &as_certificate(&cert)).await,
+            crate::HostKeyProof::Certificate {
+                algorithm: "ssh-ed25519".into(),
+                authority: hybrid_type(),
+                post_quantum: false,
+            }
+        );
+    }
+
+    /// A classical authority trusted for the host could vouch for any key: a pinned hybrid key,
+    /// or a hybrid certificate from a hybrid authority, is then not post-quantum, wherever the
+    /// authority's line is.
+    #[tokio::test]
+    async fn a_classical_authority_trusted_for_the_host_takes_the_post_quantum_away() {
+        let classical_ca = keypair(2);
+        let hybrid_ca = random(Algorithm::MlDsa44Ed25519);
+        let classical = format!("@cert-authority server {}\n", openssh(&classical_ca));
+        let under = crate::HostKeyProof::ClassicalAuthorityTrusted {
+            algorithm: hybrid_type(),
+        };
+        // The pinned hybrid key, presented, beside the classical authority.
+        let pinned = format!("{classical}{}", hybrid("server"));
+        assert_eq!(proves(&pinned, &hybrid_key_presented()).await, under);
+        // An authority for every host counts too.
+        let any = format!(
+            "@cert-authority * {}\n{}",
+            openssh(&classical_ca),
+            hybrid("server")
+        );
+        assert_eq!(proves(&any, &hybrid_key_presented()).await, under);
+        // A hybrid certificate from a hybrid authority, with a classical one trusted beside it.
+        let hybrid_host = random(Algorithm::MlDsa44Ed25519);
+        let cert = certificate(&hybrid_host, &hybrid_ca, VALID);
+        let both = format!(
+            "@cert-authority server {}\n{classical}",
+            openssh(&hybrid_ca)
+        );
+        assert_eq!(
+            proves(&both, &as_certificate(&cert)).await,
+            crate::HostKeyProof::ClassicalAuthorityTrusted {
+                algorithm: hybrid_type(),
+            }
+        );
+        // In another file than the one that pins the key: a team's that vouches for the host.
+        let dir = Dir::new("proof-team");
+        let known = KnownHosts {
+            team_files: vec![TeamFile {
+                file: dir.0.join("team"),
+                text: classical.clone(),
+            }],
+            user_file: Some(dir.write("user", hybrid("server"))),
+            app_file: dir.0.join("missing"),
+        };
+        let (result, _) = proof_with(&known, &hybrid_key_presented(), false).await;
+        assert_eq!(result.unwrap(), under);
+        // A classical key under the classical authority is said for its own key.
+        let classical_pin = format!("{classical}server ssh-ed25519 {ED}\n");
+        assert_eq!(
+            proves(&classical_pin, &ed()).await,
+            crate::HostKeyProof::Key {
+                algorithm: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+    }
+
+    /// A certificate no trusted authority signed is trusted as its plain key: said as the key,
+    /// not as a certificate.
+    #[tokio::test]
+    async fn a_certificate_trusted_by_its_pinned_key_is_said_as_the_key() {
+        let hybrid_ca = random(Algorithm::MlDsa44Ed25519);
+        let hybrid_host = random(Algorithm::MlDsa44Ed25519);
+        let cert = certificate(&hybrid_host, &hybrid_ca, VALID);
+        let pin = format!("server {}\n", openssh(&hybrid_host));
+        assert_eq!(
+            proves(&pin, &as_certificate(&cert)).await,
+            crate::HostKeyProof::Key {
+                algorithm: hybrid_type(),
+                post_quantum: true,
+            }
+        );
+    }
+
+    /// Nothing is proved by a key that was not accepted.
+    #[tokio::test]
+    async fn a_refused_key_proves_nothing() {
+        let dir = Dir::new("proof-refused");
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(dir.write("user", format!("server ssh-ed25519 {OTHER}\n"))),
+            app_file: dir.0.join("missing"),
+        };
+        assert!(proof_with(&known, &ed(), true).await.0.is_err());
+        assert!(
+            proof_with(&known, &hybrid_key_presented(), true)
+                .await
+                .0
+                .is_err()
         );
     }
 }

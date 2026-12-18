@@ -916,12 +916,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `Algorithms::legacy()` names any; the directory keeps them in the session's summary. It
   comes before the terminal is asked for, so a session that then fails still said it.
 - AUTH-10's key exchanges: at the same moment the actor reads `Connection::hop_algorithms()`
-  and announces `CoreEvent::KeyExchanges` with one `HopKeyExchange { hop, name,
-  post_quantum }` per hop (hops from 1), for every session over SSH, post-quantum or not; the
-  directory keeps them in `SessionSummary::key_exchanges`. Whether a name is post-quantum is
-  the transport's to say (`Algorithms::post_quantum_key_exchange`); the core adds no list of
-  its own. It is information: nothing is refused. `tests/sessions.rs` checks an old server
-  (not post-quantum) and a current one.
+  and `Connection::hop_keys()` and announces `CoreEvent::KeyExchanges` with one
+  `HopKeyExchange { hop, name, post_quantum, host_key, login }` per hop (hops from 1), for
+  every session over SSH, post-quantum or not; the directory keeps them in
+  `SessionSummary::key_exchanges`. `host_key` is a `HostKeyPart` (a key, a certificate, or
+  `ClassicalAuthorityTrusted`) and `login` a `LoginPart` (a key, a certificate, a password,
+  keyboard-interactive), each carrying the transport's verdict (ADR-029);
+  `HopKeyExchange::post_quantum_throughout` is the one rule for "post-quantum throughout"
+  (every part of every hop, a login with no key counting neither way), which the desktop's
+  adapter sends beside the hops. Whether a name or key is post-quantum is the transport's to
+  say; the core adds no list of its own. It is information: nothing is refused.
+  `tests/sessions.rs` checks an old server (not post-quantum) and a current one;
+  `tests/padlock.rs` the hybrid server's key and certificate, a password, three hops and the
+  throughout rule.
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.

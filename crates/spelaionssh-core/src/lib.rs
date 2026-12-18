@@ -83,10 +83,11 @@ pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompt
 pub use session::{
     AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,
     ConnectFailure, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
-    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostLineFailure, KeyFailure,
-    KeychainFailure, LegacySwitchFailure, LoginTried, ProgramHow, ProxyProblem, RouteFailure,
-    SavedContainerBy, SavedContainerProblem, SecretFailure, SecretProgram, SecretWhose, SessionId,
-    SessionKind, SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
+    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostKeyPart, HostLineFailure,
+    KeyFailure, KeychainFailure, LegacySwitchFailure, LoginPart, LoginTried, ProgramHow,
+    ProxyProblem, RouteFailure, SavedContainerBy, SavedContainerProblem, SecretFailure,
+    SecretProgram, SecretWhose, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
+    TerminalSize, ViewId,
 };
 pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;

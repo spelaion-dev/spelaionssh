@@ -1,17 +1,18 @@
 //! Authentication of a hop with the configured methods, in order.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 
+use crate::hostkeys::is_hybrid;
 use crate::log::Log;
 use crate::route::HopHandler;
 use crate::{
-    AuthAttempt, AuthMethod, HopProblem, HopSpec, Interaction, KeyProblem, PasswordHop,
+    AuthAttempt, AuthMethod, HopProblem, HopSpec, Interaction, KeyProblem, Login, PasswordHop,
     SecretRequest, TransportError,
 };
 use crate::{AuthOutcome, LogEvent};
@@ -21,15 +22,20 @@ use russh::keys::HashAlg;
 /// key last, as OpenSSH 10.6 tries it (ADR-029).
 const DEFAULT_KEYS: &[&str] = &["id_ed25519", "id_ecdsa", "id_rsa", "id_mldsa44_ed25519"];
 
+/// Logs the person in at the hop with its methods, in order, and says how (AUTH-10).
 pub(crate) async fn authenticate(
     session: &mut Handle<HopHandler>,
     hop: usize,
     spec: &HopSpec,
     ui: &Arc<dyn Interaction>,
     log: &Log,
-) -> Result<(), TransportError> {
+) -> Result<Login, TransportError> {
     let mut tried = Vec::new();
-    let said = Said { hop, log };
+    let said = Said {
+        hop,
+        log,
+        steps: Mutex::new(Vec::new()),
+    };
     for method in &spec.auth {
         let ok = match method {
             AuthMethod::Agent => with_agent(session, hop, spec, &mut tried, &said).await?,
@@ -44,7 +50,10 @@ pub(crate) async fn authenticate(
             }
         };
         if ok {
-            return Ok(());
+            // Every method that returns `true` kept the step that logged in: never empty.
+            let steps = said.steps.into_inner().expect("lock poisoned");
+            return Login::of_steps(steps)
+                .ok_or_else(|| ssh_said(hop, spec, "logged in, but by no method this app tried"));
         }
     }
     Err(TransportError::Auth {
@@ -78,6 +87,39 @@ fn accepted(result: &AuthResult) -> bool {
     result.success()
 }
 
+/// Whether the server took the method, alone (it logged in) or as one of several it asks for
+/// (`partial_success`: it then asks for another).
+fn took(result: &AuthResult) -> bool {
+    match result {
+        AuthResult::Success => true,
+        AuthResult::Failure {
+            partial_success, ..
+        } => *partial_success,
+    }
+}
+
+/// A login with `key` (ADR-029): post-quantum when it is a hybrid key.
+pub(crate) fn key_login(key: &PublicKey) -> Login {
+    let algorithm = key.algorithm();
+    Login::Key {
+        post_quantum: is_hybrid(&algorithm),
+        algorithm: algorithm.to_string(),
+    }
+}
+
+/// A login with `cert`: post-quantum only when its key and its authority's are hybrid keys.
+pub(crate) fn certificate_login(cert: &russh::keys::Certificate) -> Login {
+    let (algorithm, authority) = (
+        cert.public_key().algorithm(),
+        cert.signature_key().algorithm(),
+    );
+    Login::Certificate {
+        post_quantum: is_hybrid(&algorithm) && is_hybrid(&authority),
+        algorithm: algorithm.to_string(),
+        authority: authority.to_string(),
+    }
+}
+
 /// What the server offers to go on with, after it refused a method.
 fn offers(methods: &russh::MethodSet) -> Vec<String> {
     methods
@@ -91,9 +133,18 @@ fn offers(methods: &russh::MethodSet) -> Vec<String> {
 struct Said<'a> {
     hop: usize,
     log: &'a Log,
+    /// The steps of the login the server took, in order: usually one (AUTH-10).
+    steps: Mutex<Vec<Login>>,
 }
 
 impl Said<'_> {
+    /// Keeps `login` as a step of the login when the server took it.
+    fn step(&self, login: impl FnOnce() -> Login, taken: bool) {
+        if taken {
+            self.steps.lock().expect("lock poisoned").push(login());
+        }
+    }
+
     fn result(&self, method: impl Fn() -> String, result: &AuthResult) {
         self.outcome(
             method,
@@ -254,7 +305,7 @@ async fn with_agent(
     #[cfg(unix)]
     {
         let outcome = match AgentClient::connect_env().await {
-            Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
+            Ok(agent) => agent_identities(session, hop, spec, agent, only, said).await?,
             Err(russh::keys::Error::EnvVar(_)) => {
                 AgentOutcome::Nothing("SSH_AUTH_SOCK is not set".into())
             }
@@ -270,7 +321,7 @@ async fn with_agent(
     {
         // First the Windows OpenSSH agent, then Pageant.
         let outcome = match AgentClient::connect_named_pipe(OPENSSH_AGENT_PIPE).await {
-            Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
+            Ok(agent) => agent_identities(session, hop, spec, agent, only, said).await?,
             Err(_) => AgentOutcome::Nothing("not running".into()),
         };
         log_agent(said, "OpenSSH agent", &outcome);
@@ -279,7 +330,7 @@ async fn with_agent(
             other => described.push(describe("OpenSSH agent", other)),
         }
         let outcome = match AgentClient::connect_pageant().await {
-            Ok(agent) => agent_identities(session, hop, spec, agent, only).await?,
+            Ok(agent) => agent_identities(session, hop, spec, agent, only, said).await?,
             Err(_) => AgentOutcome::Nothing("not running".into()),
         };
         log_agent(said, "Pageant", &outcome);
@@ -326,6 +377,7 @@ async fn agent_identities<S>(
     spec: &HopSpec,
     mut agent: AgentClient<S>,
     only: Option<(&Path, &PublicKey)>,
+    said: &Said<'_>,
 ) -> Result<AgentOutcome, TransportError>
 where
     S: AgentStream + Unpin + Send + 'static,
@@ -361,14 +413,24 @@ where
     for identity in offered {
         let result = match identity {
             AgentIdentity::PublicKey { key, .. } => {
-                session
+                let login = key_login(&key);
+                let result = session
                     .authenticate_publickey_with(&spec.user, key, hash, &mut agent)
-                    .await
+                    .await;
+                if let Ok(result) = &result {
+                    said.step(|| login, took(result));
+                }
+                result
             }
             AgentIdentity::Certificate { certificate, .. } => {
-                session
+                let login = certificate_login(&certificate);
+                let result = session
                     .authenticate_certificate_with(&spec.user, certificate, hash, &mut agent)
-                    .await
+                    .await;
+                if let Ok(result) = &result {
+                    said.step(|| login, took(result));
+                }
+                result
             }
         };
         match result {
@@ -558,6 +620,7 @@ async fn with_key(
             certificate_for(spec, &path, &key).map_err(|problem| hop_error(hop, spec, problem))?
         {
             let (cert, cert_path) = cert;
+            let login = certificate_login(&cert);
             let result = session
                 .authenticate_openssh_cert(
                     &spec.user,
@@ -570,16 +633,19 @@ async fn with_key(
                 || format!("certificate {} of key {named}", cert_path.display()),
                 &result,
             );
+            said.step(|| login, took(&result));
             if accepted(&result) {
                 return Ok(true);
             }
         }
 
+        let login = key_login(key.public_key());
         let result = session
             .authenticate_publickey(&spec.user, PrivateKeyWithHashAlg::new(key, hash))
             .await
             .map_err(|e| ssh_said(hop, spec, e))?;
         said.result(|| format!("key {named}"), &result);
+        said.step(|| login, took(&result));
         if accepted(&result) {
             return Ok(true);
         }
@@ -642,6 +708,7 @@ async fn with_password(
             .await
             .map_err(|e| ssh_said(hop, spec, e))?;
         said.result(|| "password".into(), &result);
+        said.step(|| Login::Password, took(&result));
         return Ok(accepted(&result));
     }
     let typed = PasswordHop {
@@ -657,6 +724,7 @@ async fn with_password(
             .await
             .map_err(|e| ssh_said(hop, spec, e))?;
         said.result(|| "password (typed for another connection)".into(), &result);
+        said.step(|| Login::Password, took(&result));
         if accepted(&result) {
             ui.typed_password_accepted(&typed, &kept).await;
             return Ok(true);
@@ -681,6 +749,7 @@ async fn with_password(
         .await
         .map_err(|e| ssh_said(hop, spec, e))?;
     said.result(|| "password".into(), &result);
+    said.step(|| Login::Password, took(&result));
     let ok = accepted(&result);
     if ok {
         if remember {
@@ -709,11 +778,14 @@ async fn with_challenge(
         match response {
             KeyboardInteractiveAuthResponse::Success => {
                 said.outcome(|| "keyboard-interactive".into(), AuthOutcome::Accepted);
+                said.step(|| Login::KeyboardInteractive, true);
                 return Ok(true);
             }
             KeyboardInteractiveAuthResponse::Failure {
-                remaining_methods, ..
+                remaining_methods,
+                partial_success,
             } => {
+                said.step(|| Login::KeyboardInteractive, partial_success);
                 said.outcome(
                     || "keyboard-interactive".into(),
                     AuthOutcome::Refused {
@@ -1264,5 +1336,118 @@ mod tests {
             let key = public_key_of(&fixture(name)).unwrap_or_else(|| panic!("{name}"));
             assert_eq!(key.key_data(), exported(algorithm).key_data(), "{name}");
         }
+    }
+
+    // --- how the person logged in (AUTH-10, SSH-221) ----------------------------------------
+
+    fn random(algorithm: russh::keys::Algorithm) -> PrivateKey {
+        PrivateKey::random(&mut russh::keys::key::safe_rng(), algorithm).unwrap()
+    }
+
+    /// A user certificate of `key`, signed by `authority`.
+    fn user_certificate(key: &PrivateKey, authority: &PrivateKey) -> russh::keys::Certificate {
+        use russh::keys::ssh_key::certificate::{Builder, CertType};
+        let mut builder =
+            Builder::new([3u8; 16], key.public_key().key_data().clone(), 0, u64::MAX).unwrap();
+        builder.cert_type(CertType::User).unwrap();
+        builder.key_id("person").unwrap();
+        builder.valid_principal("spelaion").unwrap();
+        builder.sign(authority).unwrap()
+    }
+
+    const HYBRID: russh::keys::Algorithm = russh::keys::Algorithm::MlDsa44Ed25519;
+    const ED25519: russh::keys::Algorithm = russh::keys::Algorithm::Ed25519;
+
+    #[test]
+    fn a_key_logs_in_post_quantum_only_when_hybrid() {
+        assert_eq!(
+            key_login(random(ED25519).public_key()),
+            Login::Key {
+                algorithm: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+        assert_eq!(
+            key_login(random(HYBRID).public_key()),
+            Login::Key {
+                algorithm: HYBRID.to_string(),
+                post_quantum: true,
+            }
+        );
+        // ECDSA and RSA are classical too.
+        let ecdsa = random(russh::keys::Algorithm::Ecdsa {
+            curve: russh::keys::EcdsaCurve::NistP256,
+        });
+        assert_eq!(key_login(ecdsa.public_key()).post_quantum(), Some(false));
+    }
+
+    #[test]
+    fn a_certificate_logs_in_post_quantum_only_with_a_hybrid_key_and_authority() {
+        let (hybrid, classical) = (random(HYBRID), random(ED25519));
+        let (hybrid_ca, classical_ca) = (random(HYBRID), random(ED25519));
+        let said =
+            |key: &PrivateKey, ca: &PrivateKey| certificate_login(&user_certificate(key, ca));
+        assert_eq!(
+            said(&hybrid, &hybrid_ca),
+            Login::Certificate {
+                algorithm: HYBRID.to_string(),
+                authority: HYBRID.to_string(),
+                post_quantum: true,
+            }
+        );
+        assert_eq!(
+            said(&hybrid, &classical_ca),
+            Login::Certificate {
+                algorithm: HYBRID.to_string(),
+                authority: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+        assert_eq!(said(&classical, &hybrid_ca).post_quantum(), Some(false));
+        assert_eq!(said(&classical, &classical_ca).post_quantum(), Some(false));
+    }
+
+    #[test]
+    fn a_password_or_a_challenge_has_no_key_of_the_persons() {
+        assert_eq!(Login::Password.post_quantum(), None);
+        assert_eq!(Login::KeyboardInteractive.post_quantum(), None);
+    }
+
+    /// A login of several steps is said by its weakest key, whatever else was asked with it.
+    #[test]
+    fn a_login_of_several_steps_is_said_by_its_weakest_key() {
+        let hybrid = Login::Key {
+            algorithm: HYBRID.to_string(),
+            post_quantum: true,
+        };
+        let classical = Login::Key {
+            algorithm: "ssh-ed25519".into(),
+            post_quantum: false,
+        };
+        assert_eq!(Login::of_steps(Vec::new()), None);
+        assert_eq!(
+            Login::of_steps(vec![Login::Password]),
+            Some(Login::Password)
+        );
+        // A key, then a password: the key.
+        for key in [&hybrid, &classical] {
+            assert_eq!(
+                Login::of_steps(vec![key.clone(), Login::KeyboardInteractive]).as_ref(),
+                Some(key)
+            );
+        }
+        // A classical key anywhere decides; with none, the last key.
+        assert_eq!(
+            Login::of_steps(vec![hybrid.clone(), classical.clone()]),
+            Some(classical.clone())
+        );
+        assert_eq!(
+            Login::of_steps(vec![Login::Password, hybrid.clone()]),
+            Some(hybrid)
+        );
+        assert_eq!(
+            Login::of_steps(vec![Login::Password, Login::KeyboardInteractive]),
+            Some(Login::KeyboardInteractive)
+        );
     }
 }

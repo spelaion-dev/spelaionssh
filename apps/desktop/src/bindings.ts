@@ -2377,6 +2377,15 @@ export type HostContainersItem = { kind: "listed"; engine: ContainerEngineItem; 
 /**  The engine refused this account, in its own words. */
 { kind: "notAllowed"; engine: ContainerEngineItem; message: string };
 
+/**  The host key a hop's server proved itself with (ADR-029), as the core decided it. */
+export type HostKeyItem = 
+/**  A key pinned for the host, or accepted on first use. */
+{ kind: "key"; algorithm: string; postQuantum: boolean } | 
+/**  A host certificate an authority trusted for the host signed. */
+{ kind: "certificate"; algorithm: string; authority: string; postQuantum: boolean } | 
+/**  What would be post-quantum, but a classical authority is trusted for the host. */
+{ kind: "classicalAuthorityTrusted"; algorithm: string };
+
 /**  Why a `known_hosts` line that names the host cannot be used. */
 export type HostLineFailureItem = { kind: "invalidEntry" } | { kind: "invalidKey" } | { kind: "invalidHashedHost" } | { kind: "unknownMarker" } | { kind: "certificate"; problem: CertificateFailureItem };
 
@@ -2752,12 +2761,17 @@ export type KeyDescriptionItem = {
 	comment: string,
 };
 
-/**  What one hop agreed for its key exchange, and whether that is post-quantum (AUTH-10). */
+/**
+ *  What one hop agreed for its key exchange, which host key its server proved itself with and
+ *  how the person logged in there, each post-quantum or not (AUTH-10, ADR-029).
+ */
 export type KeyExchangeItem = {
 	/**  The hop, counted from 1; the last one is the server. */
 	hop: number,
 	name: string,
 	postQuantum: boolean,
+	hostKey: HostKeyItem,
+	login: LoginItem,
 };
 
 /**  Why a key file gave no key. */
@@ -2912,6 +2926,13 @@ export type LockedItem = {
 };
 
 export type LogFormatItem = "text" | "raw";
+
+/**  How the person logged in at a hop (ADR-029), as the core decided it. */
+export type LoginItem = { kind: "key"; algorithm: string; postQuantum: boolean } | { kind: "certificate"; algorithm: string; authority: string; postQuantum: boolean } | 
+/**  A password: no key of the person's. */
+{ kind: "password" } | 
+/**  Keyboard-interactive: no key of the person's. */
+{ kind: "keyboardInteractive" };
 
 export type LoginTriedItem = LoginTriedItem_Serialize | LoginTriedItem_Deserialize;
 
@@ -4679,8 +4700,11 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
-/**  The key exchange each hop of the session's route agreed (AUTH-10). */
-{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[] } | 
+/**
+ *  The key exchange each hop of the session's route agreed, its host key and the person's
+ *  login (AUTH-10), and whether every part of every hop is post-quantum.
+ */
+{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Deserialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -4704,8 +4728,11 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
-/**  The key exchange each hop of the session's route agreed (AUTH-10). */
-{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[] } | 
+/**
+ *  The key exchange each hop of the session's route agreed, its host key and the person's
+ *  login (AUTH-10), and whether every part of every hop is post-quantum.
+ */
+{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Serialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -4746,10 +4773,12 @@ export type SessionItem_Deserialize = {
 	/**  What its options did (SSH-71); empty when they said nothing. */
 	notices: SessionNoticeItem_Deserialize[],
 	/**
-	 *  The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
-	 *  up, and for a session with no SSH connection.
+	 *  The key exchange each hop of its route agreed, its host key and the person's login
+	 *  (AUTH-10); empty until its connection is up, and for a session with no SSH connection.
 	 */
 	keyExchanges: KeyExchangeItem[],
+	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
+	postQuantumThroughout: boolean,
 };
 
 /**  A session as the core lists it. */
@@ -4769,10 +4798,12 @@ export type SessionItem_Serialize = {
 	/**  What its options did (SSH-71); empty when they said nothing. */
 	notices: SessionNoticeItem_Serialize[],
 	/**
-	 *  The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
-	 *  up, and for a session with no SSH connection.
+	 *  The key exchange each hop of its route agreed, its host key and the person's login
+	 *  (AUTH-10); empty until its connection is up, and for a session with no SSH connection.
 	 */
 	keyExchanges: KeyExchangeItem[],
+	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
+	postQuantumThroughout: boolean,
 };
 
 export type SessionKindItem = "ssh" | "telnet" | 

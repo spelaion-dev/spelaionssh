@@ -1,8 +1,8 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WaitingProposalItem, WorkloadItem } from "./bindings";
-import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
+import type { FileProblemItem, ImportSourceItem, InputGroupItem, WaitingProposalItem, WorkloadItem } from "./bindings";
+import { type Agreed, type ExchangeTone, NOTHING_AGREED, exchangeIndicator } from "./keyExchange";
 import type { IconName } from "./components/Icons";
 
 /** The padlock of each thing a session can have agreed (AUTH-10). */
@@ -166,7 +166,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   };
   // The key exchange each hop of each session agreed (AUTH-10), as the core announced it: the
   // indicator beside a session's status says whether it is post-quantum.
-  const [exchanges, setExchanges] = useState<ReadonlyMap<number, readonly KeyExchangeItem[]>>(new Map());
+  const [exchanges, setExchanges] = useState<ReadonlyMap<number, Agreed>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -411,7 +411,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       }
       if (payload.event === "keyExchanges") {
-        setExchanges((current) => new Map(current).set(payload.session, payload.exchanges));
+        setExchanges((current) =>
+          new Map(current).set(payload.session, { hops: payload.exchanges, throughout: payload.postQuantumThroughout }),
+        );
         return;
       }
       if (payload.event === "secretNotSaved") {
@@ -530,7 +532,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           const next = new Map(current);
           for (const session of result.data) {
             if (session.keyExchanges.length > 0 && !next.has(session.session)) {
-              next.set(session.session, session.keyExchanges);
+              next.set(session.session, { hops: session.keyExchanges, throughout: session.postQuantumThroughout });
             }
           }
           return next;
@@ -2112,7 +2114,7 @@ function TabContent({
   /** What each session's options did (SSH-71). */
   notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
   /** The key exchange each hop of each session agreed (AUTH-10). */
-  exchanges: ReadonlyMap<number, readonly KeyExchangeItem[]>;
+  exchanges: ReadonlyMap<number, Agreed>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -2179,8 +2181,9 @@ function TabContent({
       const unlogged = logFailed.get(session.session) ?? null;
       // What the session agreed (AUTH-10): a padlock beside its status. Closed and green with a
       // post-quantum key exchange, closed and amber with an exclamation mark without one, open
-      // and red on a legacy algorithm; pointed at, it says which and what it means.
-      const exchange = exchangeIndicator(t, exchanges.get(session.session) ?? [], weak);
+      // and red on a legacy algorithm; pointed at, it says what that means and each hop's key
+      // exchange, host key and login, each post-quantum or not (ADR-029).
+      const exchange = exchangeIndicator(t, exchanges.get(session.session) ?? NOTHING_AGREED, weak);
       return (
         <>
           {tab.quick && (

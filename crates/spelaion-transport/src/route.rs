@@ -19,9 +19,10 @@ use crate::auth::authenticate;
 use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
 use crate::log::Log;
 use crate::{
-    AlgorithmKind, Algorithms, CommandProblem, ConnectProblem, ConnectionState, HopProblem,
-    HopSpec, HostInfo, Interaction, KnockSequence, LegacySwitch, LogEvent, NoCommonAlgorithm,
-    ProxySpec, RouteProblem, RouteSpec, RouteStage, SecretRequest, Target, TransportError, Via,
+    AlgorithmKind, Algorithms, CommandProblem, ConnectProblem, ConnectionState, HopKeys,
+    HopProblem, HopSpec, HostInfo, HostKeyProof, Interaction, KnockSequence, LegacySwitch,
+    LogEvent, Login, NoCommonAlgorithm, ProxySpec, RouteProblem, RouteSpec, RouteStage,
+    SecretRequest, Target, TransportError, Via,
 };
 
 /// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
@@ -364,6 +365,8 @@ pub(crate) struct HopHandler {
     lifecycle: Lifecycle,
     /// What the last key exchange agreed on (a rekey updates it).
     algorithms: Arc<Mutex<Option<Algorithms>>>,
+    /// What the host key it accepted proves (AUTH-10, ADR-029); a rekey checks it again.
+    host_key: Arc<Mutex<Option<HostKeyProof>>>,
     log: Log,
 }
 
@@ -484,7 +487,7 @@ impl client::Handler for HopHandler {
         // gives the question up (its dialog closes): the opening has failed, and the key is
         // not accepted. The check itself does not change.
         tokio::select! {
-            trusted = hostkeys::verify(
+            proved = hostkeys::verify(
                 &self.known,
                 &self.ui,
                 self.hop,
@@ -493,7 +496,13 @@ impl client::Handler for HopHandler {
                 key,
                 &self.outcome,
                 &self.log,
-            ) => Ok(trusted),
+            ) => {
+                let trusted = proved.is_some();
+                if let Some(proved) = proved {
+                    *self.host_key.lock().expect("lock poisoned") = Some(proved);
+                }
+                Ok(trusted)
+            }
             _ = self.lifecycle.wait_lost_before(self.hop) => Ok(false),
         }
     }
@@ -594,6 +603,10 @@ pub struct Route {
     algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
     /// What every hop's key exchange agreed on, from the first hop to the server (AUTH-10).
     hop_algorithms: Vec<Arc<Mutex<Option<Algorithms>>>>,
+    /// What every hop's host key proved and how the person logged in there, from the first hop
+    /// to the server (AUTH-10, ADR-029).
+    hop_host_keys: Vec<Arc<Mutex<Option<HostKeyProof>>>>,
+    hop_logins: Vec<Login>,
     /// Where the channels of remote forwards go (SSH-67).
     forwarded: Forwarded,
     /// Whether the last hop may use the person's agent (SSH-71).
@@ -686,6 +699,8 @@ impl Route {
             })
         };
         let mut negotiated = Vec::new();
+        let mut host_keys = Vec::new();
+        let mut logins = Vec::new();
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
         let forwarded: Forwarded = Arc::new(Mutex::new(std::collections::HashMap::new()));
@@ -703,6 +718,8 @@ impl Route {
             let config = hop_config(hop, &types);
             let algorithms = Arc::new(Mutex::new(None));
             negotiated.push(algorithms.clone());
+            let host_key = Arc::new(Mutex::new(None));
+            host_keys.push(host_key.clone());
             let outcome = Arc::new(Mutex::new(None));
             // The questions of this hop's handshake (the unknown-host one) wait for the person:
             // their time is not counted against the connect timeout (SpelaionDB's ADR-007).
@@ -724,6 +741,7 @@ impl Route {
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
                 algorithms,
+                host_key,
                 log: log.clone(),
             };
             log.emit(|| LogEvent::Reaching {
@@ -856,13 +874,16 @@ impl Route {
                         }));
                     }
                 };
-                authenticate(&mut session, hop, hop_spec, &ui, &log).await?;
-                Ok(session)
+                let login = authenticate(&mut session, hop, hop_spec, &ui, &log).await?;
+                Ok((session, login))
             };
             // Boxed: the handshake is a large future, and callers that wait on a route deep in
             // their own futures overflowed the stack of a debug build.
             let session = match lifecycle.unless_lost(hop, Box::pin(open_hop)).await {
-                Ok(session) => session,
+                Ok((session, login)) => {
+                    logins.push(login);
+                    session
+                }
                 Err(error) => {
                     // A changed or revoked key the handler found is never hidden behind
                     // another reason.
@@ -906,6 +927,8 @@ impl Route {
         );
         route.algorithms = negotiated.last().cloned();
         route.hop_algorithms = negotiated;
+        route.hop_host_keys = host_keys;
+        route.hop_logins = logins;
         route.forwarded = forwarded;
         route.agent_forwarding = agent_forwarding;
         route.x11 = x11;
@@ -919,6 +942,8 @@ impl Route {
             child: Mutex::new(child),
             algorithms: None,
             hop_algorithms: Vec::new(),
+            hop_host_keys: Vec::new(),
+            hop_logins: Vec::new(),
             forwarded: Arc::new(Mutex::new(std::collections::HashMap::new())),
             agent_forwarding: AgentForwarding::default(),
             x11: X11Slot::default(),
@@ -967,6 +992,23 @@ impl Route {
         self.hop_algorithms
             .iter()
             .map(|algorithms| algorithms.lock().expect("lock poisoned").clone())
+            .collect()
+    }
+
+    /// What each hop's host key proved and how the person logged in there, from the first hop
+    /// to the server (AUTH-10, ADR-029). Empty for a route that is only a proxy; a hop whose
+    /// host key is not known yet is `None`.
+    pub fn hop_keys(&self) -> Vec<Option<HopKeys>> {
+        self.hop_host_keys
+            .iter()
+            .zip(&self.hop_logins)
+            .map(|(host_key, login)| {
+                let host_key = host_key.lock().expect("lock poisoned").clone()?;
+                Some(HopKeys {
+                    host_key,
+                    login: login.clone(),
+                })
+            })
             .collect()
     }
 

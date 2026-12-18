@@ -647,8 +647,9 @@ pub struct SessionSummary {
     pub key_exchanges: Vec<HopKeyExchange>,
 }
 
-/// What one hop of a session's route agreed for its key exchange (AUTH-10). Each hop is an SSH
-/// connection of its own, so each has its own.
+/// What one hop of a session's route agreed for its key exchange, which host key its server
+/// proved itself with, and how the person logged in there, each post-quantum or not (AUTH-10,
+/// ADR-029). Each hop is an SSH connection of its own, so each has its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HopKeyExchange {
     /// The hop, counted from 1; the last one is the server.
@@ -657,8 +658,155 @@ pub struct HopKeyExchange {
     pub name: String,
     /// Whether it is post-quantum: a recording of the session cannot be opened later by
     /// breaking classical cryptography alone. It says nothing of the host's key or the
-    /// person's, which are classical: never show it as "safe against quantum computers".
+    /// person's, which are `host_key` and `login`. The padlock's colour is this alone.
     pub post_quantum: bool,
+    pub host_key: HostKeyPart,
+    pub login: LoginPart,
+}
+
+impl HopKeyExchange {
+    /// Whether the session is post-quantum throughout (AUTH-10): every hop's key exchange,
+    /// host key and the person's key is. A login with no key of the person's (a password)
+    /// counts neither for nor against. `false` with no hop. Even then it is never "safe against
+    /// quantum computers".
+    pub fn post_quantum_throughout(hops: &[HopKeyExchange]) -> bool {
+        !hops.is_empty()
+            && hops.iter().all(|hop| {
+                hop.post_quantum
+                    && hop.host_key.post_quantum()
+                    && hop.login.post_quantum() != Some(false)
+            })
+    }
+}
+
+/// The host key a hop's server proved itself with (ADR-029, point 1), as the core decides it:
+/// a hybrid key is post-quantum, a certificate only when its authority's key is hybrid too, and
+/// nothing is while a classical authority is trusted for the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostKeyPart {
+    /// A key pinned for the host, or accepted on first use.
+    Key {
+        /// Its type (`ssh-ed25519`, `ssh-mldsa44-ed25519`).
+        algorithm: String,
+        post_quantum: bool,
+    },
+    /// A host certificate an authority trusted for the host signed.
+    Certificate {
+        /// The type of the key it certifies.
+        algorithm: String,
+        /// The type of the authority's key.
+        authority: String,
+        post_quantum: bool,
+    },
+    /// What would be post-quantum, but an authority with a classical key is trusted for the
+    /// host: it could vouch for any key, so it is not.
+    ClassicalAuthorityTrusted {
+        /// The type of the key the server proved it holds.
+        algorithm: String,
+    },
+}
+
+impl HostKeyPart {
+    pub fn post_quantum(&self) -> bool {
+        match self {
+            Self::Key { post_quantum, .. } | Self::Certificate { post_quantum, .. } => {
+                *post_quantum
+            }
+            Self::ClassicalAuthorityTrusted { .. } => false,
+        }
+    }
+}
+
+impl From<spelaion_transport::HostKeyProof> for HostKeyPart {
+    fn from(proof: spelaion_transport::HostKeyProof) -> Self {
+        use spelaion_transport::HostKeyProof;
+        match proof {
+            HostKeyProof::Key {
+                algorithm,
+                post_quantum,
+            } => Self::Key {
+                algorithm,
+                post_quantum,
+            },
+            HostKeyProof::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            } => Self::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            },
+            HostKeyProof::ClassicalAuthorityTrusted { algorithm } => {
+                Self::ClassicalAuthorityTrusted { algorithm }
+            }
+        }
+    }
+}
+
+/// How the person logged in at a hop (ADR-029, point 3): a hybrid key is post-quantum, a
+/// certificate only when its authority's key is hybrid too. A login in several steps is said by
+/// its weakest key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LoginPart {
+    /// A key, from a file or an agent.
+    Key {
+        algorithm: String,
+        post_quantum: bool,
+    },
+    /// A user certificate.
+    Certificate {
+        /// The type of the key it certifies.
+        algorithm: String,
+        /// The type of the authority's key.
+        authority: String,
+        post_quantum: bool,
+    },
+    /// A password: no key of the person's.
+    Password,
+    /// Keyboard-interactive (a password, a one-time code): no key of the person's.
+    KeyboardInteractive,
+}
+
+impl LoginPart {
+    /// Whether the person's key is post-quantum; `None` with no key of theirs, which counts
+    /// neither for nor against.
+    pub fn post_quantum(&self) -> Option<bool> {
+        match self {
+            Self::Key { post_quantum, .. } | Self::Certificate { post_quantum, .. } => {
+                Some(*post_quantum)
+            }
+            Self::Password | Self::KeyboardInteractive => None,
+        }
+    }
+}
+
+impl From<spelaion_transport::Login> for LoginPart {
+    fn from(login: spelaion_transport::Login) -> Self {
+        use spelaion_transport::Login;
+        match login {
+            Login::Key {
+                algorithm,
+                post_quantum,
+            } => Self::Key {
+                algorithm,
+                post_quantum,
+            },
+            Login::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            } => Self::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            },
+            Login::Password => Self::Password,
+            Login::KeyboardInteractive => Self::KeyboardInteractive,
+        }
+    }
 }
 
 /// The life of a session. One enum, owned by the core; the transitions are

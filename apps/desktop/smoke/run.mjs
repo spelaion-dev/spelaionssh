@@ -70,6 +70,8 @@
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
 //   SMOKE_SHELL           the server's shell, sh or cmd (default: cmd when SMOKE_COMMAND is
 //                         written for it, with `^`; else sh)
+//   SMOKE_HYBRID          testing/docker's hybrid server, whose post-quantum host key the padlock
+//                         names (default 127.0.0.1:24270; skipped where none answers)
 //   SMOKE_LOCAL_CONTAINER this machine's container whose shell opens from the side panel
 //                         (default: testing/docker's target, of compose project
 //                         SMOKE_COMPOSE_PROJECT, spelaionssh-testing by default, when it runs)
@@ -1875,6 +1877,53 @@ function listening(host, port) {
   });
 }
 
+/** SSH-221: the padlock of a session to testing/docker's hybrid server (SMOKE_HYBRID,
+ *  127.0.0.1:24270 by default), whose post-quantum hybrid host key the app's own `known_hosts`
+ *  pins: green (OpenSSH 10.6 agrees a post-quantum exchange), and pointed at, it names the host
+ *  key as post-quantum and testing/docker's classical key as not, so the session is not
+ *  post-quantum throughout. Where no such server answers (the Windows runner) it says it was
+ *  skipped. */
+async function hybridHostKeyPadlock(page) {
+  const [host, port] = (process.env.SMOKE_HYBRID ?? "127.0.0.1:24270").split(":");
+  const pub = join(root, "testing", "docker", "keys", "hostkeys", "hybrid", "ssh_host_mldsa44_ed25519_key.pub");
+  if (!(await listening(host, port)) || !existsSync(pub)) {
+    log(`SKIPPED: no hybrid host key server answers at ${host}:${port} with its key in testing/docker/keys (SMOKE_HYBRID)`);
+    return;
+  }
+  const hybridKey = readFileSync(pub, "utf8").split(/\s+/).slice(0, 2).join(" ");
+  const knownHosts = join(dirs.personal, "known_hosts");
+  writeFileSync(knownHosts, `${readFileSync(knownHosts, "utf8")}${hostName(host, port)} ${hybridKey}\n`);
+  const key = join(root, "testing", "docker", "keys", "id_ed25519");
+  writeFileSync(
+    join(dirs.personal, "servers", "hybrid.toml"),
+    `schema_version = 1\nname = "Smoke hybrid"\nhost = "${host}"\nport = ${port}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${key}'\n`,
+  );
+  await page.waitFor("the hybrid server in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke hybrid'))`);
+  // Its key is pinned: no question, connected at once.
+  await page.open("Smoke hybrid");
+  await page.waitForStatus("Connected");
+  const indicator = `document.querySelector('.tab-panel:not([hidden]) .session-status .session-exchange')`;
+  await page.waitFor("the hybrid session's padlock", `!!${indicator}`);
+  const exchange = await driver.evaluate(`(() => {
+    const indicator = ${indicator};
+    return { tone: indicator.dataset.tone, label: indicator.getAttribute('aria-label'), title: indicator.title };
+  })()`);
+  const [said, hop, ...more] = exchange.title.split("\n");
+  if (
+    exchange.tone !== "postQuantum" || exchange.label !== "Post-quantum key exchange" ||
+    !said.startsWith("Every key exchange is post-quantum: ") ||
+    !hop?.includes(". Host key: ssh-mldsa44-ed25519, post-quantum. ") ||
+    !hop.endsWith(". Your login: key ssh-ed25519, not post-quantum.") ||
+    // A classical key of the person's: not post-quantum throughout, and never said to be.
+    more.length > 0
+  ) {
+    throw new Error(`the hybrid host key's padlock says something else: ${JSON.stringify(exchange)}`);
+  }
+  log(`hybrid host key: ${hop}`);
+  await page.shot("17a-hybrid-host-key");
+  await page.closeTab("Smoke hybrid");
+}
+
 /** SSH-95: a host's containers in the panel beside its session, and a container's shell opened
  *  from it with the keyboard, in a pane beside the host's. Against testing/docker's dockerhost
  *  (SMOKE_DOCKER, 127.0.0.1:24250 by default); where none answers (the Windows runner) it says
@@ -3140,10 +3189,18 @@ function steps() {
         // The smoke test's server has no legacy algorithm on: the padlock is closed, green or amber.
         const label = { postQuantum: "Post-quantum key exchange", classical: "Key exchange not post-quantum" }[exchange.tone];
         const icon = { postQuantum: "lucide-lock", classical: "lucide-lock-alert" }[exchange.tone];
-        if (label === undefined || exchange.label !== label || !exchange.title.startsWith("Key exchange: ") || exchange.icon !== icon) {
+        const meaning = { postQuantum: "Every key exchange is post-quantum: ", classical: "A key exchange is not post-quantum: " }[exchange.tone];
+        // Pointed at (SSH-221): what the colour means, then the hop's three parts. This session
+        // logs in with a password, which has no key of the person's.
+        const [said, hop, ...more] = exchange.title.split("\n");
+        if (
+          label === undefined || exchange.label !== label || exchange.icon !== icon || !said.startsWith(meaning) ||
+          !hop?.startsWith("Key exchange: ") || !hop.includes(". Host key: ") ||
+          !hop.endsWith(". Your login: a password, with no key of yours.") || more.length > 0
+        ) {
           throw new Error(`the key exchange's indicator says something else: ${JSON.stringify(exchange)}`);
         }
-        log(`key exchange: ${exchange.tone} (${exchange.title.split(".")[0]})`);
+        log(`key exchange: ${exchange.tone} (${hop})`);
         await page.shot("05a-key-exchange");
       },
     },
@@ -3898,6 +3955,12 @@ function steps() {
       name: "a server opens in a tool of the person's, with Enter, and the palette offers it (SSH-128)",
       run: async (page) => {
         await externalTool(page);
+      },
+    },
+    {
+      name: "the padlock names a post-quantum hybrid host key as post-quantum (SSH-221)",
+      run: async (page) => {
+        await hybridHostKeyPadlock(page);
       },
     },
     {

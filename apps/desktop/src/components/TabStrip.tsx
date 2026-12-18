@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { KeyExchangeItem, SessionStateItem, WindowItem } from "../bindings";
-import { exchangesLine } from "../keyExchange";
+import type { SessionStateItem, WindowItem } from "../bindings";
+import { type Agreed, exchangesLine } from "../keyExchange";
 import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
 import { badgeClass, environmentName } from "../environment";
 import { canReconnect, isTrouble, sayText, sessionDot, shortState, stateText } from "../sessionState";
@@ -54,7 +54,7 @@ export function TabStrip({
   states: ReadonlyMap<number, SessionStateItem>;
   /** The settings let a server's title name its tab. */
   /** The key exchange each hop of each session agreed (AUTH-10). */
-  exchanges: ReadonlyMap<number, readonly KeyExchangeItem[]>;
+  exchanges: ReadonlyMap<number, Agreed>;
   remoteTitles: boolean;
   onActivate: (id: number) => void;
   onClose: (id: number) => void;
@@ -215,7 +215,7 @@ export function TabStrip({
         const inGroup = groupOfTab(tab.id);
         const stated = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
         // The key exchange of each hop, and whether it is post-quantum (AUTH-10).
-        const agreed = session === null ? null : exchangesLine(t, exchanges.get(session) ?? []);
+        const agreed = session === null ? null : exchangesLine(t, exchanges.get(session)?.hops ?? []);
         const title = agreed === null ? stated : t("tabs.withKeyExchange", { title: stated, exchanges: agreed });
         const dropBefore = drag?.moving && drag.to === index;
         const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
