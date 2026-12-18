@@ -14,7 +14,7 @@ import {
   withPage,
 } from "../src/agentActivity.ts";
 
-const none = { runCommands: false, readFiles: false, writeFiles: false };
+const none = { runCommands: false, readFiles: false, writeFiles: false, interactiveShells: false };
 const server = (id, folder = null, access = none, containers = none) => ({
   folder,
   id,
@@ -109,10 +109,11 @@ test("the status line counts servers and clusters with anything turned on, conta
       server("a", null, { ...none, runCommands: true }),
       server("b", null, none, { ...none, readFiles: true }),
       server("c"),
+      server("d", null, { ...none, interactiveShells: true }),
     ],
     clusters: [cluster("x", null, { ...none, writeFiles: true }), cluster("y")],
   });
-  assert.deepEqual(counted, { servers: 2, clusters: 1 });
+  assert.deepEqual(counted, { servers: 3, clusters: 1 });
   assert.deepEqual(openToAgents({ servers: [], clusters: [] }), { servers: 0, clusters: 0 });
 });
 

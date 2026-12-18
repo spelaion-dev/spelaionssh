@@ -1119,6 +1119,22 @@ app records a session the person opened (`open_session`), and a server's move an
   words as a list of arguments. A failure is audited in the core's words only
   (`agents::Failure`): what an engine, `kubectl` or the container printed goes to the agent,
   never to the audit.
+- **Agents' shells of their own** (SSH-216, ADR-028, `agent_shells.rs`):
+  `Core::agent_open_shell(audit, client, key)` (a `ShellOpened` with its `ShellId`, `shell-N`),
+  `agent_send_input(audit, client, shell, text, keys)` (`InputSent`), `agent_read_screen(audit,
+  client, shell, WaitFor, timeout)` (`ScreenRead`: the 40 lines, the cursor, the alternate
+  screen and how the wait ended, `Waited`) and `agent_close_shell(audit, client, shell)`, each
+  audited through `Core::agent_audited` under `Capability::InteractiveShells` (closing needs
+  none). The shells live in the core's own `AgentShells`, never in the directory of sessions:
+  no `SessionId`, no view, no input group. A shell is a channel of the agent's kept connection
+  (`agent_channel`) with `request_pty(TERMINAL, COLUMNS, ROWS)` and `shell()`, nothing else; its
+  driver holds the route's lease, so the connection's idle time starts once its last shell has
+  closed. `ShellLimits` bounds them (2 per server, 4 in all, 10 minutes idle,
+  `Core::set_agent_shell_limits`). Input is checked by the core (`Key`, no control character in
+  text but a newline or a tab) before anything is sent, and the audit keeps a line of text only
+  when it came back on the screen where it was typed. `AgentAccess::interactive_shells` is a
+  server's alone: `Core::set_agent_target_access` refuses it for containers and clusters
+  (`AgentAccessError::ShellsOnAServerOnly`), and the config's writer never writes it there.
 - **Agents propose connections; only the person adds them** (SSH-275, ADR-035, MCP-9):
   `Core::agent_propose_connections(store, client, items)` gives a `ProposalReceipt` or an
   `AgentError` (`ProposingOff`, `TooManyProposed`, `TooManyWaiting`), audited with the proposal

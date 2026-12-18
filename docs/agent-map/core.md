@@ -302,6 +302,22 @@ the resolved `agent_access` checked again. `agent_call` appends the entry to the
 after the call and before returning it, refusals included; a log that fails drops the result.
 The config lock is held only inside `agent_check`, never across the call.
 
+`src/agent_shells.rs` (SSH-216, ADR-028): agents' shells of their own. `AgentShells` (in
+`Shared`, never in `Directory`) counts slots per server (`Reservation`, taken under
+`agent_check` before the channel opens and given back if it does not) and keeps the last 64
+ended shells' reasons. Each open shell is a task (`drive`) that owns its `SessionChannel` and
+the route's `Lease`: output goes into a `vt100::Parser<Answers>` of 120 by 40 with no history,
+and `Answers` replies to `CSI 6n`, `CSI 5n` and `CSI c` from the screen (BusyBox `ash` asks
+where the cursor is at each prompt and waits). The agent's input reaches the channel only as
+`Command::Write` from `type_into`, after `checked`. Echo is judged per line (`before`,
+`came_back`): the line's row up to the cursor and every other row unchanged, the line at the
+cursor, the cursor right after it, no alternate screen, no tab, no wrap; the wait is
+`ShellLimits::quiet` at most. The driver ends on the shell's exit, its channel's or
+connection's close (`next()` gives `None`), `Command::Close` or the idle time; it then marks the
+slot ended, closes the channel and drops the lease, in that order. `tests/agent_shells.rs`
+needs the target (its own `Relay` cuts a connection); a test that waits for output must wait for
+text the typed line does not hold (`$((6*7))` and its result).
+
 `src/proposals.rs` (SSH-275, ADR-035): agents propose connections; only the person adds them.
 `agent_propose_connections` refuses while `Config::agents_may_propose` is off and a call of
 more than 100 items whole (each audited), checks the items with the config crate, and stores

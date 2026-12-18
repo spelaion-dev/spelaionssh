@@ -252,10 +252,12 @@ into several of them, and move files between their machines and the servers.
 - **MCP-1** `spelaionssh mcp` serves the Model Context Protocol over standard input and
   output, so any MCP client can start it. It uses the connections configured in the app.
 - **MCP-2** A connection is invisible to agents until the user turns agent access on for it.
-  Access is granted per capability: run commands, read files, write files.
+  Access is granted per capability: run commands, read files, write files, and interactive
+  shells (ADR-028), each turned on alone.
 - **MCP-3** Tools: list the connections it may use; run a command and get its output, error
-  output and exit status; list a directory; read a file; write a file; propose new connections
-  (MCP-9).
+  output and exit status; list a directory; read a file; write a file; open a shell of the
+  agent's own on an SSH server, type into it, read its screen and close it (ADR-028); propose
+  new connections (MCP-9).
 - **MCP-4** It never prompts. A host key it does not know, or an authentication that needs the
   user, is a refusal that says what to do in the app.
 - **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
@@ -267,7 +269,7 @@ into several of them, and move files between their machines and the servers.
 - **MCP-7** Output is bounded (size and time) and returned as data from the server, marked as
   such, never as instructions.
 - **MCP-8** A connection of a guarded environment type (production) needs a second, explicit
-  confirmation to enable agent access.
+  confirmation to enable agent access, each capability interactive shells included.
 - **MCP-9** When the person turns it on, off by default, an agent may propose new SSH and
   Telnet servers for the personal folder: name, host, port, user, authentication methods,
   folder, tags, description, environment type, and a network profile and a key by name only.

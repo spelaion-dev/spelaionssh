@@ -478,12 +478,17 @@ pub struct AgentAccess {
     pub run_commands: bool,
     pub read_files: bool,
     pub write_files: bool,
+    /// Shells of the agent's own on the server, typed into and read as a screen (ADR-028): SSH
+    /// servers only, never a server's containers or a cluster's pods. Run commands does not
+    /// imply it, and it does not imply run commands.
+    #[serde(default)]
+    pub interactive_shells: bool,
 }
 
 impl AgentAccess {
     /// Whether agents see the connection at all.
     pub fn any(self) -> bool {
-        self.run_commands || self.read_files || self.write_files
+        self.run_commands || self.read_files || self.write_files || self.interactive_shells
     }
 }
 

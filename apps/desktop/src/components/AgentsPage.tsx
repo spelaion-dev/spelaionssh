@@ -15,6 +15,7 @@ import {
   asksTwice,
   CAPABILITIES,
   type Capability,
+  INSIDE_CAPABILITIES,
   CLIENTS,
   type Client,
   capabilitiesOf,
@@ -123,6 +124,8 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
         return t("agents.readFiles");
       case "writeFiles":
         return t("agents.writeFiles");
+      case "interactiveShells":
+        return t("agents.interactiveShells");
       default: {
         const unknown: never = capability;
         return unknown;
@@ -177,10 +180,25 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
   };
   const guardedLine = (environment: EnvironmentNameItem | null | undefined) =>
     environment == null ? t("agents.guardedUnknown") : t("agents.guarded", { environment: environmentName(t, environment) });
-  /** The three boxes of one thing agents may be allowed in. */
+  /** The boxes a switch shows: a server itself has its own shells; its containers and a
+   *  cluster's pods never (ADR-028). */
+  const boxesOf = (about: About): readonly Capability[] => {
+    switch (about.kind) {
+      case "server":
+        return CAPABILITIES;
+      case "containers":
+      case "cluster":
+        return INSIDE_CAPABILITIES;
+      default: {
+        const unknown: never = about;
+        return unknown;
+      }
+    }
+  };
+  /** The boxes of one thing agents may be allowed in. */
   const boxes = (about: About, access: AgentAccessItem, key: string) => (
     <div className="agents-capabilities">
-      {CAPABILITIES.map((capability) => {
+      {boxesOf(about).map((capability) => {
         const box = `${id}-${key}-${capability}`;
         return (
           <div key={capability} className="check-field">

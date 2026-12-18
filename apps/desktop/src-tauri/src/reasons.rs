@@ -524,6 +524,10 @@ pub enum ReasonItem {
         server: String,
         environment: Option<EnvironmentNameItem>,
     },
+    /// Interactive shells asked for a server's containers or a cluster's pods (ADR-028).
+    ShellsOnAServerOnly {
+        target: String,
+    },
 
     // Values a connection asks for.
     NotAsked {
@@ -1296,6 +1300,9 @@ pub fn agent_access(error: AgentAccessError) -> ReasonItem {
             server,
             environment: environment.map(Into::into),
         },
+        AgentAccessError::ShellsOnAServerOnly { target } => {
+            ReasonItem::ShellsOnAServerOnly { target }
+        }
         AgentAccessError::Write(error) => agents_write(error),
     }
 }

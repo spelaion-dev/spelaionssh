@@ -23,6 +23,15 @@ pub enum AuditAction {
     ProposeConnections,
     /// The person accepted or refused a proposal, in the app (ADR-035).
     AnswerProposal,
+    /// An agent opened a shell of its own on a server (ADR-028).
+    OpenShell,
+    /// An agent typed into its shell (ADR-028): the size and keys, its text only when it came
+    /// back on the screen.
+    SendInput,
+    /// An agent read its shell's screen (ADR-028).
+    ReadScreen,
+    /// An agent closed its shell (ADR-028).
+    CloseShell,
 }
 
 impl AuditAction {
@@ -37,6 +46,10 @@ impl AuditAction {
             AuditAction::ListPods => "list_pods",
             AuditAction::ProposeConnections => "propose_connections",
             AuditAction::AnswerProposal => "answer_proposal",
+            AuditAction::OpenShell => "open_shell",
+            AuditAction::SendInput => "send_input",
+            AuditAction::ReadScreen => "read_screen",
+            AuditAction::CloseShell => "close_shell",
         }
     }
 
@@ -51,6 +64,10 @@ impl AuditAction {
             AuditAction::ListPods,
             AuditAction::ProposeConnections,
             AuditAction::AnswerProposal,
+            AuditAction::OpenShell,
+            AuditAction::SendInput,
+            AuditAction::ReadScreen,
+            AuditAction::CloseShell,
         ]
         .into_iter()
         .find(|action| action.as_text() == text)

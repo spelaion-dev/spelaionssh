@@ -45,6 +45,18 @@ has. The MCP server and the CLI never review, accept or refuse a proposal: that 
 (SSH-276), through the core's `proposal_review`, `accept_proposal` and `refuse_proposal`. Its
 end-to-end test is `apps/cli/tests/proposals.rs`, against this binary, with no SSH server.
 
+Agents' shells (SSH-216, ADR-028): `open_shell`, `send_input`, `read_screen` and `close_shell`
+are thin calls of the core's `agent_open_shell`, `agent_send_input`, `agent_read_screen` and
+`agent_close_shell` (`spelaionssh_core::agent_shells`); `list_connections` adds
+`interactive_shells` to `can`, never to `containers_can`. Keys arrive as names (strings) and
+the core refuses one off the list, so the refusal is audited with its shell; `read_screen`'s
+result is headed by `SCREEN_NOTE`, says `waited` (`text_found`, `quiet`, `timed_out`,
+`not_asked`), and its description says it reads the 40 lines and nothing else. The shells are
+per `spelaionssh mcp` process (its own `Core`), so the limits of 2 per server and 4 in all are
+per client. Their end-to-end test is `tests/shells.rs`. The agents page shows the fourth box on
+a server itself only (`INSIDE_CAPABILITIES` for containers and clusters); approval in the app
+is ADR-034 (SSH-217), not here.
+
 Containers and pods (SSH-106, CONT-12): `list_containers`, `run_in_container`,
 `read_container_file` and `write_container_file` take a connection (the host) and a container
 (and `engine`, else the host's `docker`, else its `podman`); `list_clusters`, `list_pods`,
@@ -104,7 +116,8 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   passphrase that is not in the keychain, a team server that changed since it was trusted or
   a missing variable is a refusal that says what to do in the app. It never prompts.
 - A server is invisible to agents unless the person's `ssh/agents.toml` turns a capability on
-  for it: run commands, read files, write files. Each is checked alone, in the core.
+  for it: run commands, read files, write files, interactive shells. Each is checked alone, in
+  the core.
 - A command an agent runs has its own channel, no PTY and no view. Its input is
   `InputOrigin::Agent`: it never reaches an input group.
 - A server that refuses one more session (`MaxSessions`) gives the agent a refusal at once

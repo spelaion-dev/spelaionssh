@@ -433,6 +433,17 @@ thing: a server itself (`server`), the containers of a server's Docker or Podman
 theirs the server. An entry that names both a server and a cluster, or neither, or puts
 `containers` beside a cluster, makes the whole file not load, and then no agent gets anything.
 
+The capabilities are `run_commands`, `read_files`, `write_files` and `interactive_shells`, each
+`false` unless the entry says `true`. `interactive_shells` (ADR-028) gives agents shells of
+their own on an SSH server: a terminal of 120 by 40 they type into and whose screen they read,
+at most two on a server and four in all, closed after ten minutes with no input and no read.
+None of the server's `[session]` settings reach such a shell (no agent or X11 forwarding, no
+login commands, no forward with the session, no `command`, `env` or `start_directory`), and no
+secret of yours is ever typed into it: a program that asks for a password there gets what the
+agent types, so give the agent's account what it needs without a password, or not at all. Run
+commands does not imply it, nor it run commands. It goes beside a server itself only: put
+beside `containers = true` or a `cluster`, it makes the whole file not load.
+
 At its top, `propose_connections` (default `false`) lets agents propose new connections for
 your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in Settings → MCP
 agents. A proposal writes nothing: it waits in the local store until you review it in the app,
@@ -454,6 +465,7 @@ server = "lab/sandbox"          # no folder: a personal server
 run_commands = true
 read_files = true
 write_files = true
+interactive_shells = true       # shells of the agent's own (ADR-028)
 
 [[access]]
 server = "lab/sandbox"
