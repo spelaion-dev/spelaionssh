@@ -205,6 +205,7 @@ const reasons = [
   [{ kind: "keyKdfOutOfRange", setting: "argon2Memory", value: 4, min: 8, max: 1048576 }, ["4", "8", "1048576"]],
   [{ kind: "keyKdfOutOfRange", setting: "bcryptRounds", value: 0, min: 1, max: 1024 }, ["0", "1", "1024"]],
   [{ kind: "keyNoComment", path: "/h/.ssh/id.pem" }, ["/h/.ssh/id.pem"]],
+  [{ kind: "keyNotForPutty", algorithm: "ssh-mldsa44-ed25519" }, ["ssh-mldsa44-ed25519"]],
   [
     { kind: "keyUnreadable", problem: { kind: "wrongPassphrase", path: "/h/.ssh/id_rsa", asked: 3 } },
     ["/h/.ssh/id_rsa", "3"],
@@ -216,6 +217,7 @@ const reasons = [
   [{ kind: "agentNotRunning", agent: "openSsh", detail: SYSTEM }, [SYSTEM]],
   [{ kind: "agentRefused", agent: "pageant", detail: "agent refused operation" }, ["Pageant", "agent refused operation"]],
   [{ kind: "agentNotHere", agent: "sshAgent" }, ["ssh-agent"]],
+  [{ kind: "agentCannotHoldHybrid", agent: "pageant", algorithm: "ssh-mldsa44-ed25519" }, ["Pageant", "ssh-mldsa44-ed25519"]],
   [{ kind: "hostLineGone", file: "/p/known_hosts", line: 7 }, ["/p/known_hosts", "7"]],
   ...["empty", "space", "notPatterns"].map((why) => [{ kind: "invalidHosts", problem: why }, []]),
   ...["notAKeyLine", "certificate", "typeMismatch", "unreadable"].map((why) => [{ kind: "invalidAuthorityKey", problem: why }, []]),

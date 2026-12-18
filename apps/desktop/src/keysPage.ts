@@ -86,13 +86,24 @@ export function keyUseText(key: KeyItem): Text {
 }
 
 /** The agents a key may be loaded into: those that answer and do not hold it already. A key
- *  whose file is missing is loaded into none. */
+ *  whose file is missing is loaded into none, and a post-quantum hybrid key never into Pageant,
+ *  which cannot hold one (ADR-029). */
 export function loadableInto(key: KeyItem, agents: readonly AgentItem[]): AgentKindItem[] {
   if (key.file.kind === "missing") return [];
+  const hybrid = isHybrid(key);
   return agents
     .filter((agent) => agent.state.state === "answering" && !key.inAgents.includes(agent.kind))
+    .filter((agent) => !(hybrid && agent.kind === "pageant"))
     .map((agent) => agent.kind);
 }
+
+/** A post-quantum hybrid key (ADR-029), as the core says once its file reads. */
+export function isHybrid(key: KeyItem): boolean {
+  return key.file.kind === "read" && key.file.hybrid;
+}
+
+/** Why a post-quantum hybrid key is not offered to Pageant or KeePassXC, said beside one. */
+export const HYBRID_AGENTS: Text = text("hybridAgents");
 
 /** When no agent answers, how to start the system's own: the app starts and installs none. */
 export function noAgentHelp(agents: readonly AgentItem[]): Text | null {
@@ -171,9 +182,9 @@ export function installQuestions(
 
 // ------------------------------------------------------------------- the key generator (SSH-265)
 
-/** The key types offered, in order: Ed25519 first, the default and the one recommended.
- *  Post-quantum hybrid keys (ADR-029) are a type to come. */
-export const KEY_TYPES = ["ed25519", "ecdsa", "rsa"] as const;
+/** The key types offered, in order: Ed25519 first, the default and the one recommended; the
+ *  post-quantum hybrid key beside it (ADR-029), offered and never the default. */
+export const KEY_TYPES = ["ed25519", "mldsa44Ed25519", "ecdsa", "rsa"] as const;
 export type KeyTypeChoice = (typeof KEY_TYPES)[number];
 
 /** An ECDSA key's curves, in order. */
@@ -192,11 +203,36 @@ export function keyKindOf(choice: KeyChoice): KeyKindItem {
       return { kind: "ecdsa", curve: choice.curve };
     case "rsa":
       return { kind: "rsa", bits: choice.bits };
+    case "mldsa44Ed25519":
+      return { kind: "mldsa44Ed25519" };
     default: {
       const unknown: never = choice.type;
       return unknown;
     }
   }
+}
+
+/** Whether a type's key can be saved as PuTTY's `.ppk`: a post-quantum hybrid key cannot, as
+ *  PuTTY has no such key. */
+export function offersPpk(type: KeyTypeChoice): boolean {
+  switch (type) {
+    case "ed25519":
+    case "ecdsa":
+    case "rsa":
+      return true;
+    case "mldsa44Ed25519":
+      return false;
+    default: {
+      const unknown: never = type;
+      return unknown;
+    }
+  }
+}
+
+/** The formats a key of `type` is saved as: those chosen, without `.ppk` where it is not
+ *  offered. */
+export function formatsFor(type: KeyTypeChoice, formats: KeyFormatsItem): KeyFormatsItem {
+  return offersPpk(type) ? formats : { ...formats, ppk: false };
 }
 
 /** A type's name and its one-line explanation. */
@@ -229,6 +265,8 @@ export function keyFileStem(type: KeyTypeChoice): string {
       return "id_ecdsa";
     case "rsa":
       return "id_rsa";
+    case "mldsa44Ed25519":
+      return "id_mldsa44_ed25519";
     default: {
       const unknown: never = type;
       return unknown;
@@ -306,17 +344,17 @@ export function publicPathFor(path: string, format: PublicFormatItem): string {
 /** What a loaded key offers, by its format: an OpenSSH or PuTTY key changes its comment and its
  *  passphrase in its own format; a PEM or PKCS#8 key holds no comment, and a new passphrase
  *  would rewrite it as OpenSSH, which "Save as OpenSSH…" does without touching it; each is
- *  saved in the formats it is not in. */
+ *  saved in the formats it is not in, but a post-quantum hybrid key never as PuTTY's. */
 export type LoadedActions = { readonly changeComment: boolean; readonly changePassphrase: boolean; readonly saveAsOpenSsh: boolean; readonly saveAsPpk: boolean };
 
-export function loadedActions(format: KeyFileFormatItem): LoadedActions {
+export function loadedActions(format: KeyFileFormatItem, hybrid: boolean): LoadedActions {
   switch (format) {
     case "openSsh":
-      return { changeComment: true, changePassphrase: true, saveAsOpenSsh: false, saveAsPpk: true };
+      return { changeComment: true, changePassphrase: true, saveAsOpenSsh: false, saveAsPpk: !hybrid };
     case "ppk":
       return { changeComment: true, changePassphrase: true, saveAsOpenSsh: true, saveAsPpk: false };
     case "other":
-      return { changeComment: false, changePassphrase: false, saveAsOpenSsh: true, saveAsPpk: true };
+      return { changeComment: false, changePassphrase: false, saveAsOpenSsh: true, saveAsPpk: !hybrid };
     default: {
       const unknown: never = format;
       return unknown;

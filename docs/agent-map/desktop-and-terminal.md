@@ -780,7 +780,12 @@ only for the personal folder and hides host, route, session, files and forwards 
   of the person's variables (`set_variable`). The list shows each key's type and size
   (`keyFile.keyType`). The generator's choices, defaults, proposed names and checks are
   `src/keysPage.ts`, tested in `scripts/keys.test.mjs`; the smoke test makes an ECDSA P-384 key
-  with a passphrase and loads it back. Passphrases cross as `SecretText` and an empty one is none. Their fields
+  with a passphrase and loads it back, and a post-quantum hybrid key (SSH-220).
+  The hybrid key (ADR-029, `KeyKindItem::Mldsa44Ed25519`) is offered beside Ed25519, never the
+  default; its help says where it works. Its type has no `.ppk` (`offersPpk`, `formatsFor`), a
+  loaded one is not saved as PuTTY's (`loadedActions`), and a key whose file reads as hybrid
+  (`KeyFileItem::Read::hybrid`, `KeyDescriptionItem::hybrid`) is never offered to Pageant
+  (`loadableInto`) and says why, with KeePassXC (`HYBRID_AGENTS`). Passphrases cross as `SecretText` and an empty one is none. Their fields
   are not controlled: read when the dialog is submitted and emptied (`takeField`), never in
   React state, whether the dialog is confirmed or cancelled; `scripts/keys.test.mjs` fails if
   any password field of the page has a `value` (SSH-223).

@@ -259,6 +259,7 @@
       "keyNoPrivateFormat": "choose a format for the private key: without one the key would be lost.",
       "keyKdfOutOfRange": "{{setting}} must be from {{min}} to {{max}}, not {{value}}.",
       "keyNoComment": "{{path}}: a key in this format holds no comment. Save it as OpenSSH first.",
+      "keyNotForPutty": "PuTTY's format holds no {{algorithm}} key: keep it as OpenSSH.",
       "kdfSetting": {
         "bcryptRounds": "the key-derivation rounds",
         "argon2Memory": "Argon2's memory (KiB)",
@@ -269,6 +270,7 @@
       "agentNotRunning": "{{agent}} is not running: {{detail}}",
       "agentRefused": "{{agent}} refused the key: {{detail}}",
       "agentNotHere": "{{agent}} is not looked for on this system.",
+      "agentCannotHoldHybrid": "{{agent}} cannot hold a post-quantum hybrid key ({{algorithm}}): log in with it from its file.",
       "hostLineGone": "line {{line}} of {{file}} is not the one shown any more. Read the file again.",
       "invalidHosts": "the hosts {{why}}.",
       "invalidAuthorityKey": "the authority's key {{why}}.",
@@ -1330,6 +1332,7 @@
     "default": "Tried when a server names no key.",
     "unused": "No server names it.",
     "inAgent": "In the {{agent}}.",
+    "hybridAgents": "A post-quantum hybrid key: Pageant and KeePassXC cannot hold one, so it is not offered to them. It logs in from its file, or from an OpenSSH agent that holds it.",
     "unlocked": "Unlocked",
     "lock": "Lock",
     "locked": "{{file}} is locked: the next connection that uses it asks for its passphrase.",
@@ -1427,7 +1430,9 @@
       "ecdsa": "ECDSA",
       "ecdsaHelp": "On a NIST curve, P-256, P-384 or P-521, for servers or policies that require one.",
       "rsa": "RSA",
-      "rsaHelp": "For old servers that accept nothing else: 3072 bits unless they need another size."
+      "rsaHelp": "For old servers that accept nothing else: 3072 bits unless they need another size.",
+      "mldsa44Ed25519": "Post-quantum hybrid (ML-DSA-44 + Ed25519)",
+      "mldsa44Ed25519Help": "Signs with ML-DSA-44 and Ed25519 together. Works with OpenSSH 10.6 or later, Bitvise 9.67 or later and Go's SSH; not with older OpenSSH, Dropbear, libssh or PuTTY. It logs in from its file, or from an agent that holds it: never Pageant or KeePassXC, which cannot."
     },
     "curveLabel": "Curve",
     "bitsLabel": "Size",

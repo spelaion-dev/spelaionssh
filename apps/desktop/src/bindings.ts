@@ -431,8 +431,8 @@ export const commands = {
 	 */
 	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
 	/**
-	 *  Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa` or
-	 *  `id_rsa`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
+	 *  Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa`,
+	 *  `id_rsa` or `id_mldsa44_ed25519`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
 	 *  exist, with its `.pub`, `.ppk` and `.rfc4716.pub`, as the person reads it. Another stem is
 	 *  taken as `id_ed25519`.
 	 */
@@ -2735,8 +2735,13 @@ export type KeyDefaultsItem = {
 
 /**  What can be shown of a key: its public parts only. */
 export type KeyDescriptionItem = {
-	/**  "Ed25519", "ECDSA P-384", "RSA 3072". */
+	/**  "Ed25519", "ECDSA P-384", "RSA 3072", "ML-DSA-44 + Ed25519". */
 	keyType: string,
+	/**
+	 *  A post-quantum hybrid key (ADR-029): Pageant and KeePassXC cannot hold it, and PuTTY's
+	 *  format has none.
+	 */
+	hybrid: boolean,
 	sha256: string,
 	md5: string,
 	randomart: string,
@@ -2762,8 +2767,10 @@ export type KeyFileFormatItem = "openSsh" | "ppk" | "other";
 
 /**  A key file's public part, or why the page cannot show it. */
 export type KeyFileItem = { kind: "read"; algorithm: string; 
-/**  "Ed25519", "ECDSA P-384", "RSA 3072". */
-keyType: string; fingerprint: string } | { kind: "missing" } | { kind: "unreadable" };
+/**  "Ed25519", "ECDSA P-384", "RSA 3072", "ML-DSA-44 + Ed25519". */
+keyType: string; fingerprint: string; 
+/**  A post-quantum hybrid key (ADR-029): Pageant and KeePassXC cannot hold it. */
+hybrid: boolean } | { kind: "missing" } | { kind: "unreadable" };
 
 /**  The files to save a new key as. */
 export type KeyFormatsItem = {
@@ -2792,7 +2799,9 @@ export type KeyItem = {
 };
 
 /**  The kind of key to make. */
-export type KeyKindItem = { kind: "ed25519" } | { kind: "ecdsa"; curve: KeyCurveItem } | { kind: "rsa"; bits: number };
+export type KeyKindItem = { kind: "ed25519" } | { kind: "ecdsa"; curve: KeyCurveItem } | { kind: "rsa"; bits: number } | 
+/**  `ssh-mldsa44-ed25519`, the post-quantum hybrid key (ADR-029). */
+{ kind: "mldsa44Ed25519" };
 
 /**  Why the keychain did not give a password. */
 export type KeychainFailureItem = { kind: "unavailable" } | { kind: "failed"; entry: string; detail: string } | { kind: "notKept"; entry: string };
@@ -3795,6 +3804,8 @@ export type ReasonItem_Deserialize =
 { kind: "keyKdfOutOfRange"; setting: KdfSettingItem; value: number; min: number; max: number } | 
 /**  A PEM or PKCS#8 key holds no comment. */
 { kind: "keyNoComment"; path: string } | 
+/**  PuTTY's format holds no key of this type (a post-quantum hybrid key, ADR-029). */
+{ kind: "keyNotForPutty"; algorithm: string } | 
 /**  Only a key the page lists is loaded into an agent. */
 { kind: "keyNotListed"; path: string } | 
 /**  The key file gave no key: why, with its path. */
@@ -3805,6 +3816,8 @@ export type ReasonItem_Deserialize =
 { kind: "agentRefused"; agent: AgentKindItem; detail: string } | 
 /**  The agent is not looked for on this system. */
 { kind: "agentNotHere"; agent: AgentKindItem } | 
+/**  The agent cannot hold a post-quantum hybrid key (ADR-029): it was not sent. */
+{ kind: "agentCannotHoldHybrid"; agent: AgentKindItem; algorithm: string } | 
 /**  The line is not the one shown any more: the file changed. Its line counts from 1. */
 { kind: "hostLineGone"; file: string; line: number } | 
 /**  The hosts given for an authority are not host patterns. */
@@ -3992,6 +4005,8 @@ export type ReasonItem_Serialize =
 { kind: "keyKdfOutOfRange"; setting: KdfSettingItem; value: number; min: number; max: number } | 
 /**  A PEM or PKCS#8 key holds no comment. */
 { kind: "keyNoComment"; path: string } | 
+/**  PuTTY's format holds no key of this type (a post-quantum hybrid key, ADR-029). */
+{ kind: "keyNotForPutty"; algorithm: string } | 
 /**  Only a key the page lists is loaded into an agent. */
 { kind: "keyNotListed"; path: string } | 
 /**  The key file gave no key: why, with its path. */
@@ -4002,6 +4017,8 @@ export type ReasonItem_Serialize =
 { kind: "agentRefused"; agent: AgentKindItem; detail: string } | 
 /**  The agent is not looked for on this system. */
 { kind: "agentNotHere"; agent: AgentKindItem } | 
+/**  The agent cannot hold a post-quantum hybrid key (ADR-029): it was not sent. */
+{ kind: "agentCannotHoldHybrid"; agent: AgentKindItem; algorithm: string } | 
 /**  The line is not the one shown any more: the file changed. Its line counts from 1. */
 { kind: "hostLineGone"; file: string; line: number } | 
 /**  The hosts given for an authority are not host patterns. */

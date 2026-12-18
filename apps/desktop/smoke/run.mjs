@@ -3590,6 +3590,53 @@ function steps() {
       },
     },
     {
+      name: "the keys page generates a post-quantum hybrid key, never as PuTTY's, and says Pageant cannot hold it (SSH-220)",
+      run: async (page) => {
+        await page.clickButton("Settings", { label: true });
+        await page.clickButton("Keys and agents");
+        await page.clickButton("Generate a key…");
+        const top = `[...document.querySelectorAll('dialog[open]')].at(-1)`;
+        const topButton = async (text) => {
+          const selector = await page.mark(
+            `the button "${text}" of the dialog in front`,
+            `[...${top}.querySelectorAll('button')].find((b) => !b.disabled && b.textContent.trim() === ${JSON.stringify(text)})`,
+          );
+          await driver.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+        };
+        await page.waitFor("the generate dialog", `${top}?.innerText.includes('Where to write it')`);
+        await page.waitFor("Ed25519 still chosen first", `${top}.querySelector('input[type=radio][value=ed25519]')?.checked`);
+        await page.waitFor("the PuTTY format offered for Ed25519", `[...${top}.querySelectorAll('input[type=checkbox]')].some((i) => i.closest('.check-field')?.innerText.includes('PuTTY (.ppk)'))`);
+        const hybrid = await page.mark("the type post-quantum hybrid", `${top}?.querySelector('input[type=radio][value=mldsa44Ed25519]')`);
+        await driver.evaluate(`document.querySelector(${JSON.stringify(hybrid)}).click()`);
+        await page.waitFor("the hybrid key's help, naming where it works", `${top}.innerText.includes('OpenSSH 10.6 or later')`);
+        await page.waitFor("the file proposed for the hybrid key", `[...${top}.querySelectorAll('input')].some((i) => i.value.includes('id_mldsa44_ed25519'))`);
+        await page.waitFor("no PuTTY format offered for it", `![...${top}.querySelectorAll('input[type=checkbox]')].some((i) => i.closest('.check-field')?.innerText.includes('PuTTY (.ppk)'))`);
+        await page.shot("14d-generate-hybrid-key");
+        const KEY = join(dirs.top, "id_smoke_mldsa44_ed25519");
+        const PASSPHRASE = "smoke-hybrid-passphrase-9c1e";
+        await page.fill("Where to write it", KEY);
+        await page.fill("Passphrase", PASSPHRASE);
+        await page.fill("Passphrase, again", PASSPHRASE);
+        await topButton("Generate");
+        const made = await page.waitFor("the hybrid key made", `(() => { const t = ${top}?.innerText ?? ''; return t.includes('ML-DSA-44 + Ed25519') && t.includes('SHA256:') && t; })()`, 60_000);
+        // The public line is the text area's value, not the dialog's text.
+        await page.waitFor("the hybrid public line", `${top}.querySelector('textarea')?.value.startsWith('ssh-mldsa44-ed25519 ')`);
+        if (!made.includes("Pageant and KeePassXC cannot hold")) throw new Error(`the key does not say Pageant cannot hold it: ${made}`);
+        if (!existsSync(KEY) || !existsSync(`${KEY}.pub`)) throw new Error("the hybrid key's files were not written");
+        if (existsSync(`${KEY}.ppk`)) throw new Error("a hybrid key was written as PuTTY's .ppk");
+        await page.noSecretInPage(PASSPHRASE);
+        await page.shot("14e-hybrid-key-made");
+        await topButton("Done");
+        await page.waitFor("the generate dialog closed", `document.querySelectorAll('dialog[open]').length === 1`);
+        await page.waitFor(
+          "the hybrid key in the list, with its type and why Pageant is not offered",
+          `[...document.querySelectorAll('.key-item')].some((item) => item.innerText.includes('id_smoke_mldsa44_ed25519') && item.innerText.includes('ML-DSA-44 + Ed25519') && item.innerText.includes('Pageant and KeePassXC cannot hold') && ![...item.querySelectorAll('button')].some((b) => b.textContent.includes('Pageant')))`,
+        );
+        await page.clickButton("Close settings", { label: true });
+        await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+      },
+    },
+    {
       name: "the editor a server's file opens in is chosen in Settings' Files (SSH-170)",
       run: async (page) => {
         await page.clickButton("Settings", { label: true });

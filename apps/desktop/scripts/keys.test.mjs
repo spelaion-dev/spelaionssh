@@ -12,9 +12,12 @@ import {
   curveName,
   DEFAULT_CHOICE,
   DEFAULT_FORMATS,
+  formatsFor,
   formatsProblem,
+  HYBRID_AGENTS,
   installQuestions,
   installTargets,
+  isHybrid,
   isPpk,
   KEY_TYPES,
   keyActions,
@@ -29,6 +32,7 @@ import {
   loadedActions,
   newPassphraseProblem,
   noAgentHelp,
+  offersPpk,
   openSshPathFor,
   passphraseProblem,
   pathAfterTypeChange,
@@ -39,7 +43,8 @@ import {
 } from "../src/keysPage.ts";
 import { PROD_NAME, typeNameIn } from "./texts.mjs";
 
-const read = { kind: "read", algorithm: "ssh-ed25519", fingerprint: "SHA256:abc", keyType: "Ed25519" };
+const read = { kind: "read", algorithm: "ssh-ed25519", fingerprint: "SHA256:abc", keyType: "Ed25519", hybrid: false };
+const hybridRead = { kind: "read", algorithm: "ssh-mldsa44-ed25519", fingerprint: "SHA256:pq", keyType: "ML-DSA-44 + Ed25519", hybrid: true };
 const KEYS = [
   { path: "/k/a", file: read, servers: ["Web", "Db"], default: false, unlocked: true, inAgents: ["openSsh"] },
   { path: "/k/b", file: { kind: "missing" }, servers: [], default: true, unlocked: false, inAgents: [] },
@@ -57,6 +62,7 @@ test("every text of the page exists in English and Spanish, with its placeholder
     ...AGENTS.flatMap((agent) => [agentName(agent.kind), agentStatus(agent)]),
     noAgentHelp([AGENTS[1]]),
     noAgentHelp([AGENTS[2]]),
+    HYBRID_AGENTS,
   ];
   const fixed = ["keysTitle", "none", "inAgent", "unlocked", "lock", "locked", "load", "loadTitle", "loadBody", "loadConfirm", "loaded", "notLoaded", "agentsTitle", "agentKey", "refresh", "couldNotRead"];
   for (const locale of LOCALES) {
@@ -190,8 +196,9 @@ test("no password field of the page keeps its text in React state", () => {
 
 // ------------------------------------------------------------------- the key generator (SSH-265)
 
-test("the generator offers Ed25519 first and by default, ECDSA on three curves, and RSA at 3072 bits by default", () => {
-  assert.deepEqual([...KEY_TYPES], ["ed25519", "ecdsa", "rsa"]);
+test("the generator offers Ed25519 first and by default, the post-quantum hybrid key beside it, ECDSA on three curves, and RSA at 3072 bits by default", () => {
+  assert.deepEqual([...KEY_TYPES], ["ed25519", "mldsa44Ed25519", "ecdsa", "rsa"]);
+  assert.deepEqual(keyKindOf({ ...DEFAULT_CHOICE, type: "mldsa44Ed25519" }), { kind: "mldsa44Ed25519" });
   assert.deepEqual(DEFAULT_CHOICE, { type: "ed25519", curve: "p256", bits: 3072 });
   assert.deepEqual([...CURVES], ["p256", "p384", "p521"]);
   assert.deepEqual(CURVES.map(curveName), ["P-256", "P-384", "P-521"]);
@@ -202,7 +209,7 @@ test("the generator offers Ed25519 first and by default, ECDSA on three curves, 
 });
 
 test("a new key's file is proposed by its type, and proposed again only while the person has not typed one", () => {
-  assert.deepEqual(KEY_TYPES.map(keyFileStem), ["id_ed25519", "id_ecdsa", "id_rsa"]);
+  assert.deepEqual(KEY_TYPES.map(keyFileStem), ["id_ed25519", "id_mldsa44_ed25519", "id_ecdsa", "id_rsa"]);
   assert.equal(pathAfterTypeChange("~/.ssh/id_ed25519", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"), "~/.ssh/id_rsa");
   assert.equal(pathAfterTypeChange("", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"), "~/.ssh/id_rsa", "an emptied field takes the new one");
   assert.equal(pathAfterTypeChange("~/.ssh/deploy", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"), "~/.ssh/deploy", "never over what the person typed");
@@ -241,9 +248,10 @@ test("saving a loaded key proposes a file beside it, by format, and offers what 
   assert.equal(ppkPathFor("C:/keys/work.PPK"), "C:/keys/work_converted.ppk", "never the file itself");
   assert.equal(publicPathFor("~/.ssh/id_rsa", "openSsh"), "~/.ssh/id_rsa.pub");
   assert.equal(publicPathFor("C:/keys/work.ppk", "rfc4716"), "C:/keys/work.rfc4716.pub");
-  assert.deepEqual(loadedActions("openSsh"), { changeComment: true, changePassphrase: true, saveAsOpenSsh: false, saveAsPpk: true });
-  assert.deepEqual(loadedActions("ppk"), { changeComment: true, changePassphrase: true, saveAsOpenSsh: true, saveAsPpk: false });
-  assert.deepEqual(loadedActions("other"), { changeComment: false, changePassphrase: false, saveAsOpenSsh: true, saveAsPpk: true });
+  assert.deepEqual(loadedActions("openSsh", false), { changeComment: true, changePassphrase: true, saveAsOpenSsh: false, saveAsPpk: true });
+  assert.deepEqual(loadedActions("ppk", false), { changeComment: true, changePassphrase: true, saveAsOpenSsh: true, saveAsPpk: false });
+  assert.deepEqual(loadedActions("other", false), { changeComment: false, changePassphrase: false, saveAsOpenSsh: true, saveAsPpk: true });
+  assert.deepEqual(loadedActions("openSsh", true), { changeComment: true, changePassphrase: true, saveAsOpenSsh: false, saveAsPpk: false }, "PuTTY has no hybrid key");
 });
 
 test("the keys list shows each readable key's type and size", () => {
@@ -284,6 +292,37 @@ test("the generator's and the key view's texts exist in both languages, with the
     }
     for (const setting of ["bcryptRounds", "argon2Memory", "argon2Passes", "argon2Parallelism"]) {
       assert.ok(texts[`errors.reason.kdfSetting.${setting}`], `${locale}: errors.reason.kdfSetting.${setting}`);
+    }
+  }
+});
+
+// ---------------------------------------------------------- post-quantum hybrid keys (SSH-220)
+
+test("a hybrid key is never saved as PuTTY's .ppk, whatever was ticked", () => {
+  assert.deepEqual(KEY_TYPES.filter((type) => !offersPpk(type)), ["mldsa44Ed25519"]);
+  const all = { openssh: true, ppk: true, publicOpenssh: true, publicRfc4716: true };
+  assert.deepEqual(formatsFor("mldsa44Ed25519", all), { ...all, ppk: false });
+  assert.deepEqual(formatsFor("ed25519", all), all);
+  assert.equal(formatsProblem(formatsFor("mldsa44Ed25519", { ...all, openssh: false }))?.key, "keys.formatsNoPrivate", "a .ppk alone saves no hybrid key");
+  assert.deepEqual(keyFilesFor("/k/id", formatsFor("mldsa44Ed25519", all)), ["/k/id", "/k/id.pub", "/k/id.rfc4716.pub"]);
+});
+
+test("a hybrid key is never offered to Pageant, and says why", () => {
+  const pageant = { kind: "pageant", state: { state: "answering", keys: [] } };
+  const openSsh = { kind: "openSsh", state: { state: "answering", keys: [] } };
+  const hybrid = { path: "/k/pq", file: hybridRead, servers: [], default: false, unlocked: false, inAgents: [] };
+  assert.equal(isHybrid(hybrid), true);
+  assert.equal(isHybrid(KEYS[0]), false);
+  assert.equal(isHybrid(KEYS[1]), false);
+  assert.deepEqual(loadableInto(hybrid, [openSsh, pageant]), ["openSsh"]);
+  assert.deepEqual(loadableInto(hybrid, [pageant]), []);
+  assert.deepEqual(loadableInto({ ...hybrid, file: read }, [openSsh, pageant]), ["openSsh", "pageant"]);
+  for (const locale of LOCALES) {
+    const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
+    for (const name of ["Pageant", "KeePassXC"]) assert.ok(texts[HYBRID_AGENTS.key].includes(name), `${locale}: ${name}`);
+    const help = texts["keys.type.mldsa44Ed25519Help"];
+    for (const name of ["OpenSSH 10.6", "Bitvise 9.67", "Go", "Dropbear", "libssh", "PuTTY", "Pageant", "KeePassXC"]) {
+      assert.ok(help.includes(name), `${locale}: the hybrid key's help names ${name}`);
     }
   }
 });

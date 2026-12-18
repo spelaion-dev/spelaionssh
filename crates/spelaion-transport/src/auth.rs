@@ -17,8 +17,9 @@ use crate::{
 use crate::{AuthOutcome, LogEvent};
 use russh::keys::HashAlg;
 
-/// Keys tried with `AuthMethod::Key` when none is given, like OpenSSH.
-const DEFAULT_KEYS: &[&str] = &["id_ed25519", "id_ecdsa", "id_rsa"];
+/// Keys tried with `AuthMethod::Key` when none is given, like OpenSSH: the post-quantum hybrid
+/// key last, as OpenSSH 10.6 tries it (ADR-029).
+const DEFAULT_KEYS: &[&str] = &["id_ed25519", "id_ecdsa", "id_rsa", "id_mldsa44_ed25519"];
 
 pub(crate) async fn authenticate(
     session: &mut Handle<HopHandler>,
@@ -402,8 +403,8 @@ fn key_candidates(spec: &HopSpec) -> Vec<PathBuf> {
     default_keys()
 }
 
-/// The key files tried when a hop names none: `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`,
-/// those that exist.
+/// The key files tried when a hop names none: `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa` and
+/// `id_mldsa44_ed25519`, those that exist.
 pub(crate) fn default_keys() -> Vec<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let Some(home) = std::env::var_os(var) else {
