@@ -1619,6 +1619,8 @@
     "toolWriteFile": "Escribir un archivo",
     "toolListContainers": "Listar contenedores",
     "toolListPods": "Listar pods",
+    "toolProposeConnections": "Proponer conexiones",
+    "toolAnswerProposal": "Responder a una propuesta",
     "clusterNamed": "clúster {{id}}",
     "outcomeDone": "Hecho",
     "outcomeFailed": "Falló",

@@ -131,6 +131,8 @@ pub enum AuditToolItem {
     WriteFile,
     ListContainers,
     ListPods,
+    ProposeConnections,
+    AnswerProposal,
 }
 
 impl From<AuditAction> for AuditToolItem {
@@ -143,6 +145,8 @@ impl From<AuditAction> for AuditToolItem {
             AuditAction::WriteFile => Self::WriteFile,
             AuditAction::ListContainers => Self::ListContainers,
             AuditAction::ListPods => Self::ListPods,
+            AuditAction::ProposeConnections => Self::ProposeConnections,
+            AuditAction::AnswerProposal => Self::AnswerProposal,
         }
     }
 }
@@ -157,6 +161,8 @@ impl From<AuditToolItem> for AuditAction {
             AuditToolItem::WriteFile => Self::WriteFile,
             AuditToolItem::ListContainers => Self::ListContainers,
             AuditToolItem::ListPods => Self::ListPods,
+            AuditToolItem::ProposeConnections => Self::ProposeConnections,
+            AuditToolItem::AnswerProposal => Self::AnswerProposal,
         }
     }
 }

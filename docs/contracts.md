@@ -1056,7 +1056,12 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
-`AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`; `Store::audit_query(AuditQuery)`
+`AuditEntry` (with the `proposal` it is about, ADR-035), `AuditRecord`, `AuditAction`,
+`AuditOutcome`; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
+`Store::proposal`, `Store::answer_proposal`, `Store::proposal_origin` and
+`Store::clear_proposal_origin`, with `ProposalId`, `ProposalState`, `NewProposal`,
+`ProposalAdded`, `ProposalAnswer`, `ProposalAnswered`, `StoredProposal`, `ProposalOrigin`;
+`Store::audit_query(AuditQuery)`
 reads the latest entries of one connection, tool or outcome (SSH-64), or whose text holds
 `search` (its wildcards literal), older than the entry `older_than` names (SSH-261: a page's
 cursor, stable while another process appends). The workspace to restore (SSH-46):
@@ -1110,6 +1115,18 @@ app records a session the person opened (`open_session`), and a server's move an
   words as a list of arguments. A failure is audited in the core's words only
   (`agents::Failure`): what an engine, `kubectl` or the container printed goes to the agent,
   never to the audit.
+- **Agents propose connections; only the person adds them** (SSH-275, ADR-035, MCP-9):
+  `Core::agent_propose_connections(store, client, items)` gives a `ProposalReceipt` or an
+  `AgentError` (`ProposingOff`, `TooManyProposed`, `TooManyWaiting`), audited with the proposal
+  in one transaction. The app's side: `Core::waiting_proposals`, `Core::proposal_review(store,
+  id, destination)` (a `ProposalToReview` around the config crate's `ProposalReview`, its
+  `ReviewedConnection`s with `ReviewFlag`s), `Core::accept_proposal(store, id, destination,
+  ticked)` (`ProposalAccepted`, each connection not added with a typed `NotAdded`: kept, or
+  the import's `ImportWriteError`, for the app to word in each language),
+  `Core::refuse_proposal`, `Core::proposal_origin` and
+  `Core::clear_proposal_origin`; `Core::set_propose_connections` writes the switch. The
+  store's `ProposalState` (waiting, accepted, refused) is the lifecycle, changed only by
+  `Store::answer_proposal`.
 - **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
   access, GuardedConfirmation)`, and `Core::set_agent_target_access(AgentTarget, …)` for a
   server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded

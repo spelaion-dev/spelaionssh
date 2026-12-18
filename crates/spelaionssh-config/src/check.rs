@@ -679,6 +679,16 @@ impl Check {
                         "agent access is written only in each person's own `ssh/agents.toml`: a \
                          team folder cannot turn it on",
                     ));
+                    if let Some((text, line)) = proposing_line(&path) {
+                        self.findings.push(Finding::at(
+                            Severity::Error,
+                            &path,
+                            Some(&text),
+                            Some(line),
+                            "agents proposing connections is turned on only in each person's \
+                             own `ssh/agents.toml` (ADR-035): a team folder cannot turn it on",
+                        ));
+                    }
                 }
                 if entry.file_name() == "tools.toml" {
                     self.findings.push(Finding::at(
@@ -850,6 +860,29 @@ fn known_hosts_problem(line: &str) -> Option<String> {
         )),
         None => Some("its key is not an SSH public key".into()),
     }
+}
+
+/// The line of an `agents.toml` that turns on agents proposing connections (ADR-035), and the
+/// file's text: `propose_connections` written at its top, whatever its value.
+fn proposing_line(path: &Path) -> Option<(String, Range<usize>)> {
+    let file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(LARGEST_FILE).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let key = line.trim_start();
+        if key
+            .strip_prefix("propose_connections")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+        {
+            let indent = line.len() - key.len();
+            let span = offset + indent..offset + line.trim_end().len();
+            return Some((text, span));
+        }
+        offset += line.len();
+    }
+    None
 }
 
 #[cfg(test)]

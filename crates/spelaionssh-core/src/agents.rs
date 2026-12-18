@@ -118,6 +118,27 @@ pub enum AgentError {
          person opens in SpelaionSSH does: agents cannot use it"
     )]
     RunsBeforeConnecting { id: String, tool: String },
+    /// The person has not turned on agents proposing connections (ADR-035).
+    #[error(
+        "agents may not propose connections: the person turns on \"Agents may propose new \
+         connections\" in SpelaionSSH → Settings → MCP agents"
+    )]
+    ProposingOff,
+    /// A call proposes more connections than one call may: refused whole.
+    #[error(
+        "a call proposes at most {max} connections, and this one has {count}: send them in calls \
+         of {max} or fewer",
+        max = spelaionssh_config::MAX_PROPOSED_PER_CALL
+    )]
+    TooManyProposed { count: usize },
+    /// The connections waiting for the person's review, with these, would be too many.
+    #[error(
+        "at most {max} proposed connections may wait for the person's review, and these would \
+         be more: proposals wait for review in SpelaionSSH; propose more once the person has \
+         reviewed them",
+        max = spelaionssh_config::MAX_WAITING
+    )]
+    TooManyWaiting,
     /// Allowed, and it failed: the core's own words.
     #[error("{message}")]
     Failed { message: String },
@@ -226,6 +247,7 @@ impl Core {
             connection: None,
             cluster: None,
             inside: None,
+            proposal: None,
             action: AuditAction::ListConnections,
             request: String::new(),
             outcome: AuditOutcome::Done,
@@ -278,6 +300,7 @@ impl Core {
             connection: None,
             cluster: None,
             inside: None,
+            proposal: None,
             action: AuditAction::ListConnections,
             request: String::new(),
             outcome: AuditOutcome::Done,
@@ -312,6 +335,7 @@ impl Core {
                 connection: None,
                 cluster: None,
                 inside: None,
+                proposal: None,
                 request: tool.to_owned(),
                 outcome: AuditOutcome::Refused,
                 message: reason.to_owned(),
@@ -386,6 +410,7 @@ impl Core {
             connection: record.connection,
             cluster: record.cluster,
             inside: record.inside,
+            proposal: None,
             action: record.action,
             request: record.request,
             outcome: audit_outcome,

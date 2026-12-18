@@ -26,6 +26,9 @@ pub const AGENTS_FILE: &str = "ssh/agents.toml";
 #[serde(deny_unknown_fields)]
 struct AgentsFile {
     schema_version: u32,
+    /// Agents may propose new connections, which the person reviews in the app (ADR-035).
+    #[serde(default)]
+    propose_connections: bool,
     #[serde(default)]
     access: Vec<AccessEntry>,
 }
@@ -68,8 +71,12 @@ pub enum AgentTarget {
 /// `ssh/agents.toml` as loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AgentsState {
-    /// Read, or no file (no access anywhere).
-    Loaded(Vec<(AgentTarget, AgentAccess)>),
+    /// Read, or no file (no access anywhere, and no proposing).
+    Loaded {
+        entries: Vec<(AgentTarget, AgentAccess)>,
+        /// `propose_connections` (ADR-035): off when the file does not say it.
+        propose: bool,
+    },
     /// It does not load: no agent gets anything until it does.
     Broken(FileProblem),
 }
@@ -78,7 +85,7 @@ impl AgentsState {
     /// What agents may do on `target`: off unless the person's file turns it on.
     pub(crate) fn access(&self, target: &AgentTarget) -> AgentAccess {
         match self {
-            AgentsState::Loaded(entries) => entries
+            AgentsState::Loaded { entries, .. } => entries
                 .iter()
                 .filter(|(entry, _)| entry == target)
                 .fold(AgentAccess::default(), |all, (_, access)| AgentAccess {
@@ -89,6 +96,15 @@ impl AgentsState {
             AgentsState::Broken(_) => AgentAccess::default(),
         }
     }
+
+    /// Whether agents may propose new connections (ADR-035): only when the person's own file
+    /// loads and turns it on.
+    pub(crate) fn may_propose(&self) -> bool {
+        match self {
+            AgentsState::Loaded { propose, .. } => *propose,
+            AgentsState::Broken(_) => false,
+        }
+    }
 }
 
 pub(crate) fn load_agents(personal: &Path) -> AgentsState {
@@ -96,7 +112,10 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return AgentsState::Loaded(Vec::new());
+            return AgentsState::Loaded {
+                entries: Vec::new(),
+                propose: false,
+            };
         }
         Err(error) => {
             return AgentsState::Broken(FileProblem::unreadable(&file, &error));
@@ -129,7 +148,10 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
         };
         entries.push((target, access));
     }
-    AgentsState::Loaded(entries)
+    AgentsState::Loaded {
+        entries,
+        propose: parsed.propose_connections,
+    }
 }
 
 /// What an entry is about, or why it names nothing it may: exactly one of `server` and
@@ -180,6 +202,59 @@ pub enum AgentsWriteError {
     },
 }
 
+/// Turns on or off whether agents may propose new connections (ADR-035), as
+/// `propose_connections` at the top of the person's `ssh/agents.toml`, created if missing.
+/// Every entry and every comment is kept as written; a file that does not load is refused,
+/// never overwritten. Turning it on writes nothing else and asks nothing: every proposal is
+/// reviewed by the person in the app before any file is written.
+pub fn set_propose_connections(personal: &Path, on: bool) -> Result<(), AgentsWriteError> {
+    let file = personal.join(AGENTS_FILE);
+    let io_error = |source| AgentsWriteError::Io {
+        file: file.clone(),
+        source,
+    };
+    let mut document = editable(personal, &file)?;
+    if on {
+        document["propose_connections"] = toml_edit::value(true);
+    } else {
+        document.remove("propose_connections");
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(io_error)?;
+    }
+    crate::atomic::replace(&file, document.to_string().as_bytes()).map_err(io_error)
+}
+
+/// The person's file as a document to edit, with its `schema_version`: refused when it does not
+/// load, so nothing the person wrote is lost.
+fn editable(personal: &Path, file: &Path) -> Result<toml_edit::DocumentMut, AgentsWriteError> {
+    if let AgentsState::Broken(problem) = load_agents(personal) {
+        return Err(AgentsWriteError::Broken(problem));
+    }
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(source) => {
+            return Err(AgentsWriteError::Io {
+                file: file.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let mut document: toml_edit::DocumentMut =
+        text.parse().map_err(|error: toml_edit::TomlError| {
+            AgentsWriteError::Broken(FileProblem::new(
+                file,
+                ProblemKind::Invalid,
+                error.message().to_owned(),
+            ))
+        })?;
+    if !document.contains_key("schema_version") {
+        document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
+    }
+    Ok(document)
+}
+
 /// Sets what agents may do on the server `key` itself: [`set_agent_target_access`] for
 /// [`AgentTarget::Server`].
 pub fn set_agent_access(
@@ -205,25 +280,7 @@ pub fn set_agent_target_access(
         file: file.clone(),
         source,
     };
-    if let AgentsState::Broken(problem) = load_agents(personal) {
-        return Err(AgentsWriteError::Broken(problem));
-    }
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(io_error(error)),
-    };
-    let mut document: toml_edit::DocumentMut =
-        text.parse().map_err(|error: toml_edit::TomlError| {
-            AgentsWriteError::Broken(FileProblem::new(
-                &file,
-                ProblemKind::Invalid,
-                error.message().to_owned(),
-            ))
-        })?;
-    if !document.contains_key("schema_version") {
-        document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
-    }
+    let mut document = editable(personal, &file)?;
     let same = |table: &toml_edit::Table| {
         let text = |name: &str| {
             table

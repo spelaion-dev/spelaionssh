@@ -980,7 +980,7 @@ export type AuditFilterItem_Serialize = {
 
 export type AuditOutcomeItem = "done" | "failed" | "refused";
 
-export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods";
+export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";

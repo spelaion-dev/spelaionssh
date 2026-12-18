@@ -269,6 +269,7 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         connection: Some(ConnectionRef::personal(id)),
         cluster: None,
         inside: None,
+        proposal: None,
         action,
         request: "uptime".into(),
         outcome,

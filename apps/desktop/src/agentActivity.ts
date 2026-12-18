@@ -24,6 +24,8 @@ export const TOOLS: readonly AuditToolItem[] = [
   "writeFile",
   "listContainers",
   "listPods",
+  "proposeConnections",
+  "answerProposal",
 ];
 
 export const OUTCOMES: readonly AuditOutcomeItem[] = ["done", "failed", "refused"];

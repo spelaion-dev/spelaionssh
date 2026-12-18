@@ -107,6 +107,29 @@ fn an_agents_file_in_the_team_folder_is_an_error() {
     );
 }
 
+/// ADR-035: agents proposing connections is turned on only in each person's own file. A team
+/// folder's `agents.toml` saying it is refused at its line, beside the file itself.
+#[test]
+fn a_team_folder_cannot_turn_on_agents_proposing_connections() {
+    assert_found(
+        &check("agents-propose"),
+        &[
+            (
+                Error,
+                "agents.toml",
+                None,
+                "agent access is written only in each person's own `ssh/agents.toml`",
+            ),
+            (
+                Error,
+                "agents.toml",
+                Some(4),
+                "agents proposing connections is turned on only in each person's own",
+            ),
+        ],
+    );
+}
+
 /// ADR-018: a team folder names tools, never programs. A `tools.toml` in it is an error, and
 /// a server that tries to name a program fails on the unknown field; one that only names a
 /// tool, with its port, is fine and needs no user (it opens in the tool).

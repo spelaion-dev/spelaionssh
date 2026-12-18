@@ -44,6 +44,7 @@ on:
 | Write a file | a whole file, up to a size limit, written under a temporary name and renamed over the file once complete |
 | List containers, run a command, read or write a file in a container | the same, in a container of a server's Docker or Podman, when you turned it on for that server's containers |
 | List clusters and pods, run a command, read or write a file in a pod | the same, in one of the pods a cluster entry means, when you turned it on for that cluster |
+| Propose connections | up to 100 new SSH or Telnet servers for your own folder, which you review and add in the app; only when you turned proposing on |
 
 A server's containers and a cluster's pods are turned on apart from the server itself: on the
 agents page, each server has its switches "On the server" and "In its containers", and the
@@ -69,6 +70,26 @@ it does not know, a password that is not kept, a team folder change to review, a
 before connecting) is refused with what to do in the app. What a server sends back is returned
 as data, marked as such, never as instructions. No secret appears in a result, and passphrases
 you unlocked in the app are not seen by `spelaionssh mcp`, which is another program.
+
+## Agents proposing connections
+
+An agent can bring you new connections, for example every machine of an inventory it read
+through another MCP server, instead of you typing them in. It is off until you turn it on:
+`propose_connections = true` at the top of your own `ssh/agents.toml` ("Agents may propose new
+connections"). A team folder can never turn it on.
+
+A proposal writes nothing. It waits in SpelaionSSH until you review it: each connection with
+the folder and id it would get, what it would reach, and a flag on what it would inherit from
+your folders that sends or runs something (a password, agent or X11 forwarding, login commands,
+a tool), on a duplicate of one of your connections, and on a network profile, environment type
+or variable you do not have. Only what you tick is added, as new files; nothing is overwritten.
+
+An agent may propose only a name, description and tags, the host, port and protocol (SSH or
+Telnet), the user, the authentication methods, a folder, an environment type, a network profile
+by name and a key by a `${user.…}` variable. Never a password or another secret, a command, a
+forward or a tool, and never agent access: an added connection is invisible to agents until you
+turn access on for it, and you accept its host key the first time you open it. Each call, and
+your answer, is in the activity.
 
 ## Adding it to an MCP client
 

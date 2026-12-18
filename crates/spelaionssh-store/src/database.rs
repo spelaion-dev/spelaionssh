@@ -9,6 +9,10 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
 use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
+use crate::proposals::{
+    NewProposal, ProposalAdded, ProposalAnswer, ProposalAnswered, ProposalId, ProposalOrigin,
+    ProposalState, StoredProposal,
+};
 use crate::recent::{ConnectionRef, RecentConnection};
 use crate::workspace::{
     FilesPanel, Node, NodeKind, PreviousRun, SavedPane, SavedTab, SavedWindow, SplitDirection,
@@ -214,8 +218,8 @@ impl Database {
         rows.map_err(|source| self.database_error(source))
     }
 
-    /// `from` is now `to` (its file moved): its pin and its recent row follow it, in one
-    /// transaction. Whatever `to` had is replaced.
+    /// `from` is now `to` (its file moved): its pin, its recent row and its mark of a proposal
+    /// follow it, in one transaction. Whatever `to` had is replaced.
     pub(crate) fn moved(
         &mut self,
         from: &ConnectionRef,
@@ -223,7 +227,7 @@ impl Database {
     ) -> Result<(), StoreError> {
         let (from_folder, to_folder) = (folder_text(from)?, folder_text(to)?);
         self.write(|tx| {
-            for table in ["pinned_connection", "recent_connection"] {
+            for table in ["pinned_connection", "recent_connection", "proposal_origin"] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
                     params![to_folder, to.id],
@@ -239,11 +243,12 @@ impl Database {
         })
     }
 
-    /// `connection` is gone (its file deleted): neither pinned nor recent any more.
+    /// `connection` is gone (its file deleted): neither pinned nor recent any more, and no
+    /// longer marked as added from a proposal.
     pub(crate) fn forget(&mut self, connection: &ConnectionRef) -> Result<(), StoreError> {
         let folder = folder_text(connection)?;
         self.write(|tx| {
-            for table in ["pinned_connection", "recent_connection"] {
+            for table in ["pinned_connection", "recent_connection", "proposal_origin"] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
                     params![folder, connection.id],
@@ -255,42 +260,8 @@ impl Database {
 
     /// Appends `entry` to the audit, in its own committed transaction; its sequence number.
     pub(crate) fn append_audit(&mut self, entry: &AuditEntry) -> Result<u64, StoreError> {
-        let (folder, id) = match &entry.connection {
-            Some(connection) => (
-                Some(folder_text(connection)?.to_owned()),
-                Some(connection.id.clone()),
-            ),
-            None => (None, None),
-        };
-        let (cluster_folder, cluster_id) = match &entry.cluster {
-            Some(cluster) => (
-                Some(folder_text(cluster)?.to_owned()),
-                Some(cluster.id.clone()),
-            ),
-            None => (None, None),
-        };
-        let at = to_millis(entry.at);
-        self.write(|tx| {
-            tx.execute(
-                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
-                     message, cluster_folder, cluster_id, inside)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    at,
-                    entry.client,
-                    folder,
-                    id,
-                    entry.action.as_text(),
-                    entry.request,
-                    entry.outcome.as_text(),
-                    entry.message,
-                    cluster_folder,
-                    cluster_id,
-                    entry.inside
-                ],
-            )?;
-            Ok(u64::try_from(tx.last_insert_rowid()).unwrap_or(0))
-        })
+        let row = AuditRow::of(entry)?;
+        self.write(|tx| row.insert(tx))
     }
 
     /// The latest audit entries `query` keeps, the latest first.
@@ -320,7 +291,7 @@ impl Database {
             .conn
             .prepare(
                 "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message,
-                     cluster_folder, cluster_id, inside
+                     cluster_folder, cluster_id, inside, proposal
                  FROM audit_entry
                  WHERE (?1 IS NULL OR (folder = ?1 AND id = ?2))
                    AND (?3 IS NULL OR action = ?3)
@@ -383,6 +354,10 @@ impl Database {
                                         id,
                                     }),
                                     inside: row.get(11)?,
+                                    proposal: row
+                                        .get::<_, Option<i64>>(12)?
+                                        .and_then(|id| u64::try_from(id).ok())
+                                        .map(ProposalId),
                                 },
                             })
                         },
@@ -390,6 +365,244 @@ impl Database {
                     .collect::<rusqlite::Result<Vec<_>>>()
             });
         rows.map_err(|source| self.database_error(source))
+    }
+
+    /// Records an agent's proposal and its audit entry together (ADR-035): when the waiting
+    /// connections and `new`'s would be more than `max_waiting`, nothing is stored but the entry
+    /// `audit` builds for the refusal. The entry is about the proposal stored, if any; if it
+    /// cannot be written, nothing is.
+    pub(crate) fn add_proposal(
+        &mut self,
+        new: &NewProposal,
+        max_waiting: usize,
+        audit: impl FnOnce(&ProposalAdded) -> AuditEntry,
+    ) -> Result<(ProposalAdded, u64), StoreError> {
+        let received = to_millis(new.received_at);
+        let client = new.client.clone();
+        let items = new.items.clone();
+        let mut failed = None;
+        let result = self.write(|tx| {
+            let waiting: i64 = tx.query_row(
+                "SELECT count(*) FROM proposal_item
+                 JOIN proposal ON proposal.id = proposal_item.proposal
+                 WHERE proposal.state = 'waiting'",
+                [],
+                |row| row.get(0),
+            )?;
+            let waiting = usize::try_from(waiting).unwrap_or(usize::MAX);
+            let added = if items.is_empty() {
+                ProposalAdded::Nothing
+            } else if waiting.saturating_add(items.len()) > max_waiting {
+                ProposalAdded::TooManyWaiting { waiting }
+            } else {
+                tx.execute(
+                    "INSERT INTO proposal (received_ms, client, state, answered_ms)
+                     VALUES (?1, ?2, 'waiting', NULL)",
+                    params![received, client],
+                )?;
+                let id = tx.last_insert_rowid();
+                for (item, body) in &items {
+                    tx.execute(
+                        "INSERT INTO proposal_item (proposal, item, body) VALUES (?1, ?2, ?3)",
+                        params![id, i64::try_from(*item).unwrap_or(i64::MAX), body],
+                    )?;
+                }
+                ProposalAdded::Added(ProposalId(u64::try_from(id).unwrap_or(0)))
+            };
+            let mut entry = audit(&added);
+            entry.proposal = match added {
+                ProposalAdded::Added(id) => Some(id),
+                ProposalAdded::Nothing | ProposalAdded::TooManyWaiting { .. } => None,
+            };
+            let row = match AuditRow::of(&entry) {
+                Ok(row) => row,
+                Err(error) => {
+                    failed = Some(error);
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+            };
+            let sequence = row.insert(tx)?;
+            Ok((added, sequence))
+        });
+        match failed {
+            Some(error) => Err(error),
+            None => result,
+        }
+    }
+
+    /// The proposals in `state`, the oldest first, each with its items.
+    pub(crate) fn proposals(
+        &mut self,
+        state: ProposalState,
+    ) -> Result<Vec<StoredProposal>, StoreError> {
+        let ids: Vec<i64> = self
+            .conn
+            .prepare("SELECT id FROM proposal WHERE state = ?1 ORDER BY id")
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![state.as_text()], |row| row.get(0))?
+                    .collect()
+            })
+            .map_err(|source| self.database_error(source))?;
+        let mut found = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(proposal) = self.proposal(ProposalId(u64::try_from(id).unwrap_or(0)))? {
+                found.push(proposal);
+            }
+        }
+        Ok(found)
+    }
+
+    /// One proposal with its items, in the order of the agent's call.
+    pub(crate) fn proposal(
+        &mut self,
+        id: ProposalId,
+    ) -> Result<Option<StoredProposal>, StoreError> {
+        use rusqlite::OptionalExtension;
+        let key = i64::try_from(id.0).unwrap_or(i64::MAX);
+        let row = self
+            .conn
+            .query_row(
+                "SELECT received_ms, client, state, answered_ms FROM proposal WHERE id = ?1",
+                params![key],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|source| self.database_error(source))?;
+        let Some((received, client, state, answered)) = row else {
+            return Ok(None);
+        };
+        let state = ProposalState::from_text(&state).ok_or_else(|| {
+            self.database_error(rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                format!("unknown proposal state `{state}`").into(),
+            ))
+        })?;
+        let items = self
+            .conn
+            .prepare("SELECT item, body FROM proposal_item WHERE proposal = ?1 ORDER BY item")
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![key], |row| {
+                        Ok((
+                            usize::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+                            row.get::<_, String>(1)?,
+                        ))
+                    })?
+                    .collect()
+            })
+            .map_err(|source| self.database_error(source))?;
+        Ok(Some(StoredProposal {
+            id,
+            received_at: from_millis(received),
+            client,
+            state,
+            answered_at: answered.map(from_millis),
+            items,
+        }))
+    }
+
+    /// The person's answer to a waiting proposal, its connections' marks and its audit entry,
+    /// together: a proposal answered already, or not there, changes nothing.
+    pub(crate) fn answer_proposal(
+        &mut self,
+        id: ProposalId,
+        answer: &ProposalAnswer,
+        at: SystemTime,
+        audit: &AuditEntry,
+    ) -> Result<ProposalAnswered, StoreError> {
+        let key = i64::try_from(id.0).unwrap_or(i64::MAX);
+        let at_ms = to_millis(at);
+        let (state, added) = match answer {
+            ProposalAnswer::Accepted { added } => (ProposalState::Accepted, added.as_slice()),
+            ProposalAnswer::Refused => (ProposalState::Refused, &[][..]),
+        };
+        let mut origins = Vec::with_capacity(added.len());
+        for connection in added {
+            origins.push((folder_text(connection)?.to_owned(), connection.id.clone()));
+        }
+        let mut entry = audit.clone();
+        entry.proposal = Some(id);
+        let row = AuditRow::of(&entry)?;
+        self.write(|tx| {
+            use rusqlite::OptionalExtension;
+            let now: Option<String> = tx
+                .query_row(
+                    "SELECT state FROM proposal WHERE id = ?1",
+                    params![key],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match now.as_deref().map(ProposalState::from_text) {
+                None => return Ok(ProposalAnswered::NotFound),
+                Some(Some(ProposalState::Waiting)) => {}
+                Some(Some(state @ (ProposalState::Accepted | ProposalState::Refused))) => {
+                    return Ok(ProposalAnswered::AlreadyAnswered(state));
+                }
+                Some(None) => return Err(rusqlite::Error::InvalidQuery),
+            }
+            tx.execute(
+                "UPDATE proposal SET state = ?2, answered_ms = ?3 WHERE id = ?1",
+                params![key, state.as_text(), at_ms],
+            )?;
+            for (folder, connection) in &origins {
+                tx.execute(
+                    "INSERT INTO proposal_origin (folder, id, proposal, added_ms)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (folder, id) DO UPDATE SET
+                         proposal = excluded.proposal, added_ms = excluded.added_ms",
+                    params![folder, connection, key, at_ms],
+                )?;
+            }
+            let sequence = row.insert(tx)?;
+            Ok(ProposalAnswered::Answered { sequence })
+        })
+    }
+
+    /// The proposal `connection` was added from, if the person has not cleared the mark.
+    pub(crate) fn proposal_origin(
+        &mut self,
+        connection: &ConnectionRef,
+    ) -> Result<Option<ProposalOrigin>, StoreError> {
+        use rusqlite::OptionalExtension;
+        let folder = folder_text(connection)?;
+        self.conn
+            .query_row(
+                "SELECT proposal, added_ms FROM proposal_origin WHERE folder = ?1 AND id = ?2",
+                params![folder, connection.id],
+                |row| {
+                    Ok(ProposalOrigin {
+                        proposal: ProposalId(u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0)),
+                        added_at: from_millis(row.get(1)?),
+                    })
+                },
+            )
+            .optional()
+            .map_err(|source| self.database_error(source))
+    }
+
+    /// Clears the mark of the proposal `connection` was added from. Nothing happens if it has
+    /// none.
+    pub(crate) fn clear_proposal_origin(
+        &mut self,
+        connection: &ConnectionRef,
+    ) -> Result<(), StoreError> {
+        let folder = folder_text(connection)?;
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM proposal_origin WHERE folder = ?1 AND id = ?2",
+                params![folder, connection.id],
+            )
+            .map(drop)
+        })
     }
 
     /// How many times a connection was opened, or `None` if it is not among the recent ones.
@@ -638,6 +851,81 @@ pub(crate) fn retry_while_busy<T>(
             }
             other => return other,
         }
+    }
+}
+
+/// An audit entry as its row is written.
+struct AuditRow {
+    at: i64,
+    client: String,
+    folder: Option<String>,
+    id: Option<String>,
+    action: &'static str,
+    request: String,
+    outcome: &'static str,
+    message: String,
+    cluster_folder: Option<String>,
+    cluster_id: Option<String>,
+    inside: Option<String>,
+    proposal: Option<i64>,
+}
+
+impl AuditRow {
+    fn of(entry: &AuditEntry) -> Result<Self, StoreError> {
+        let (folder, id) = match &entry.connection {
+            Some(connection) => (
+                Some(folder_text(connection)?.to_owned()),
+                Some(connection.id.clone()),
+            ),
+            None => (None, None),
+        };
+        let (cluster_folder, cluster_id) = match &entry.cluster {
+            Some(cluster) => (
+                Some(folder_text(cluster)?.to_owned()),
+                Some(cluster.id.clone()),
+            ),
+            None => (None, None),
+        };
+        Ok(Self {
+            at: to_millis(entry.at),
+            client: entry.client.clone(),
+            folder,
+            id,
+            action: entry.action.as_text(),
+            request: entry.request.clone(),
+            outcome: entry.outcome.as_text(),
+            message: entry.message.clone(),
+            cluster_folder,
+            cluster_id,
+            inside: entry.inside.clone(),
+            proposal: entry
+                .proposal
+                .map(|proposal| i64::try_from(proposal.0).unwrap_or(i64::MAX)),
+        })
+    }
+
+    /// Inserts the row in `tx`; its sequence number.
+    fn insert(&self, tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<u64> {
+        tx.execute(
+            "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
+                 message, cluster_folder, cluster_id, inside, proposal)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                self.at,
+                self.client,
+                self.folder,
+                self.id,
+                self.action,
+                self.request,
+                self.outcome,
+                self.message,
+                self.cluster_folder,
+                self.cluster_id,
+                self.inside,
+                self.proposal
+            ],
+        )?;
+        Ok(u64::try_from(tx.last_insert_rowid()).unwrap_or(0))
     }
 }
 

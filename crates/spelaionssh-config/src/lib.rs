@@ -59,6 +59,7 @@ mod naming;
 mod open_folders;
 mod problem;
 mod profiles;
+mod proposals;
 mod quick;
 mod references;
 mod save;
@@ -78,6 +79,7 @@ pub use added_keys::{
 };
 pub use agents::{
     AGENTS_FILE, AgentTarget, AgentsWriteError, set_agent_access, set_agent_target_access,
+    set_propose_connections,
 };
 pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
@@ -133,6 +135,13 @@ pub use problem::{FileProblem, ProblemKind, ProblemReason};
 pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
+};
+pub use proposals::{
+    DestinationProblem, Inherited, ItemProblem, ItemRefusal, MAX_DESCRIPTION, MAX_FOLDER_DEPTH,
+    MAX_HOST, MAX_NAME, MAX_PROPOSED_PER_CALL, MAX_TAG, MAX_TAGS, MAX_WAITING, MAX_WORD,
+    PROPOSABLE_FIELDS, ProposalCheck, ProposalReview, ProposalRule, ProposedConnection,
+    ProposedUser, ReviewEnvironment, ReviewFlag, ReviewedConnection, check_destination,
+    check_proposal, check_proposed, default_destination,
 };
 pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};

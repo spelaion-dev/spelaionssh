@@ -35,6 +35,16 @@ base64 both ways (`encoding`). A transfer goes through a scratch file in the sys
 folder, removed when it ends. The threat model is `docs/mcp-security.md` (SSH-65): every claim names its test, so a
 change that breaks one breaks its test; a new tool or rule adds its claim and its test there.
 
+Proposing connections (SSH-275, ADR-035, MCP-9): `propose_connections` takes
+`connections`, a list of JSON objects (the schema documents the allowed fields as
+`ProposedConnectionDoc`, but each item arrives as a JSON value so that a field off the list is
+refused by name, item by item, by the core). It is always listed and is a thin call of
+`Core::agent_propose_connections`; its result is the count proposed, the refusals and
+`PROPOSAL_NOTE`, and never the proposal's number, so a probe reads the same whatever the person
+has. The MCP server and the CLI never review, accept or refuse a proposal: that is the app's
+(SSH-276), through the core's `proposal_review`, `accept_proposal` and `refuse_proposal`. Its
+end-to-end test is `apps/cli/tests/proposals.rs`, against this binary, with no SSH server.
+
 Containers and pods (SSH-106, CONT-12): `list_containers`, `run_in_container`,
 `read_container_file` and `write_container_file` take a connection (the host) and a container
 (and `engine`, else the host's `docker`, else its `podman`); `list_clusters`, `list_pods`,

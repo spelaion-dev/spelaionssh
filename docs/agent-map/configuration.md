@@ -183,7 +183,23 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   the root the app names a team folder by. A file that does not load turns access off for
   every server and is a problem. `Config::agent_access` (off for a server that is not
   there), `Config::agent_connections`, and `resolve_with` sets `ResolvedConnection::
-  agent_access`. Nothing in a team folder is read for it.
+  agent_access`. Nothing in a team folder is read for it. Its top-level `propose_connections`
+  (ADR-035, SSH-275) is `Config::agents_may_propose` (off when the file does not load) and is
+  written by `set_propose_connections`, which keeps the rest as written; `check` refuses it in
+  a team folder's `agents.toml` at its line (`proposing_line`).
+- `proposals.rs` (SSH-275, ADR-035): what an agent may propose, and the person's review.
+  `check_proposal` checks each JSON item alone (`check_proposed`) against the allowlist
+  (`PROPOSABLE_FIELDS`, every other field refused by name with a `ProposalRule`), the bounds,
+  host, user, key-variable, profile, type and folder-path rules, and refuses a duplicate of
+  an earlier item; nothing of the person's configuration is read there.
+  `ProposedConnection::server_file` writes `$` as `$$` in every text that reads variables;
+  `to_item` is what the store keeps, checked again whenever it is read back.
+  `Config::review_proposal(destination, items, environment)` chooses free ids under the
+  destination (`free_id`), puts the servers into a copy of the configuration
+  (`with_personal_servers`) and flags each: inherited values that send or run something (with
+  their folder file), duplicates of the person's connections, unknown profile, type or
+  variable, no type. `ProposalReview::import` gives `save_import` the ticked ones. Its tests,
+  `tests/proposals.rs`, try to get around each rule.
 - `transfer.rs` (SSH-74): `Config::personal_items` (the chosen personal servers' texts, the
   personal folder files above them, the personal profiles they name), `check_item` (a text
   checked as its file would load, at its place) and `write_item` (atomic). Paths go through
