@@ -227,6 +227,14 @@ impl Store {
         self.call(move |db| db.proposal_origin(&connection)).await
     }
 
+    /// Every connection marked as added from a proposal, with its mark: what the app's tree
+    /// shows.
+    pub async fn proposal_origins(
+        &self,
+    ) -> Result<Vec<(ConnectionRef, ProposalOrigin)>, StoreError> {
+        self.call(|db| db.proposal_origins()).await
+    }
+
     /// Clears the mark of the proposal `connection` was added from.
     pub async fn clear_proposal_origin(&self, connection: ConnectionRef) -> Result<(), StoreError> {
         self.call(move |db| db.clear_proposal_origin(&connection))

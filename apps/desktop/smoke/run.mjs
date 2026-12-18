@@ -30,7 +30,10 @@
 // in the test's own folder). And "Add to my startup file" (SSH-279): on a login with no snippet,
 // the explorer adds it to `~/.profile` over its file channel once confirmed, and a new shell's
 // `cd` is followed. And a clean exit (SSH-263): `exit` in one pane of two closes that
-// pane, the other still answering, and in the last pane closes its tab.
+// pane, the other still answering, and in the last pane closes its tab. And agents' proposals
+// (SSH-276): turned on in the settings, two batches proposed through `spelaionssh mcp` are marked
+// and listed; the review flags a duplicate and an inherited password, the destination moves, the
+// ticked are added with their mark and no agent access, and the other proposal is refused.
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
 //
@@ -83,6 +86,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
+import { proposeAsAnAgent } from "./agent.mjs";
 import { cdp, webdriver } from "./drivers.mjs";
 import { Page } from "./page.mjs";
 import { StepError, listText, numberSteps, parseStepArguments, planText, selectSteps, usage } from "./steps.mjs";
@@ -96,6 +100,8 @@ const plan = choose(process.argv.slice(2));
 
 const config = {
   app: process.env.SMOKE_APP ?? join(root, "target", "debug", windows ? "spelaionssh-desktop.exe" : "spelaionssh-desktop"),
+  // The command line, whose `spelaionssh mcp` proposes connections as an agent (SSH-276).
+  cli: process.env.SMOKE_CLI ?? join(root, "target", "debug", windows ? "spelaionssh.exe" : "spelaionssh"),
   driver: process.env.SMOKE_DRIVER ?? (windows ? "cdp" : "webdriver"),
   tauriDriver: process.env.SMOKE_TAURI_DRIVER ?? "tauri-driver",
   nativeDriver: process.env.SMOKE_NATIVE_DRIVER,
@@ -2795,6 +2801,124 @@ async function agentsActivity(page) {
   await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
 }
 
+/** SSH-276, ADR-035 §6: an agent's proposal of connections, which only the person adds. The
+ *  switch in Settings → MCP agents turns proposing on (written to `ssh/agents.toml`); then
+ *  `spelaionssh mcp` proposes two batches, and the activity bar's MCP agents marks them and its
+ *  view lists them. The review shows a duplicate of the person's own server and, the
+ *  destination changed to a folder of theirs whose `_folder.toml` sends a password, that
+ *  password inherited; the ticked ones are added there, marked in the tree, with agent access
+ *  off; the other proposal is refused. */
+async function agentProposals(page) {
+  // The person's folder the review is moved to: its `vault` sends a named password.
+  mkdirSync(join(dirs.personal, "servers", "agents-dest", "vault"), { recursive: true });
+  writeFileSync(join(dirs.personal, "servers", "agents-dest", "vault", "_folder.toml"), 'schema_version = 1\npassword = { secret = "keychain:directory" }\n');
+
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("MCP agents");
+  const propose = await page.mark(
+    "the switch Agents may propose new connections",
+    `[...document.querySelectorAll('dialog[open] label.agents-propose')].find((l) => l.textContent.includes('Agents may propose new connections'))?.querySelector('input[type=checkbox]')`,
+  );
+  if (await driver.evaluate(`document.querySelector(${JSON.stringify(propose)}).checked`)) throw new Error("proposing was on before the person turned it on");
+  await driver.evaluate(`document.querySelector(${JSON.stringify(propose)}).click()`);
+  await page.waitFor("the switch on", `document.querySelector(${JSON.stringify(propose)})?.checked || undefined`);
+  const agentsFile = join(dirs.personal, "ssh", "agents.toml");
+  const on = () => existsSync(agentsFile) && /propose_connections = true/.test(readFileSync(agentsFile, "utf8"));
+  for (let waited = 0; !on() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+  if (!on()) throw new Error(`the switch did not write propose_connections to ssh/agents.toml: ${readFileSync(agentsFile, "utf8")}`);
+  await page.shot("17-agents-propose");
+  await page.clickButton("Close settings", { label: true });
+
+  const results = await proposeAsAnAgent({ cli: config.cli, env }, [
+    [
+      { name: "agent-web-1", host: "10.9.0.1", user: "deploy", env: "dev" },
+      { name: "agent-vault", host: "10.9.0.2", user: "deploy", env: "dev", folder: "vault" },
+      // The person's `changed`: the same host and port.
+      { name: "agent-dup", host: config.alias, port: config.port, user: config.user, env: "dev" },
+    ],
+    [{ name: "agent-other", host: "10.9.0.9", user: "deploy", env: "dev" }],
+  ]);
+  if (results[0].proposed !== 3 || results[1].proposed !== 1) throw new Error(`proposed: ${JSON.stringify(results)}`);
+  if (existsSync(join(dirs.personal, "servers", "from-agents"))) throw new Error("a proposal wrote a file");
+
+  // The activity bar marks them, and its view lists them.
+  const button = `document.querySelector('.activity-button[aria-controls="agents-panel"]')`;
+  await page.waitFor(
+    "the activity bar's MCP agents marked with two proposals",
+    `${button}?.querySelector('.activity-count')?.textContent.trim() === '2' && ${button}.getAttribute('aria-label').includes('2 proposals waiting')`,
+  );
+  await driver.evaluate(`${button}.click()`);
+  const first = await page.mark(
+    "the proposal of three connections in the MCP agents view",
+    `[...document.querySelectorAll('#agents-panel .agents-proposal button')].find((b) => b.getAttribute('aria-label') === 'Review the connections smoke-agent 1 proposed (3)')`,
+  );
+  await page.waitFor("both proposals listed", `document.querySelectorAll('#agents-panel .agents-proposal').length === 2`);
+  await page.shot("17-agents-proposals");
+  await page.accessible("the MCP agents view with proposals");
+
+  // The review: the duplicate is flagged and not ticked.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(first)}).click()`);
+  await page.waitForDialog("Review proposed connections");
+  await page.waitFor("three connections in the review", `document.querySelectorAll('dialog[open] .proposal-row').length === 3`);
+  const row = (name) => `[...document.querySelectorAll('dialog[open] .proposal-row')].find((r) => r.querySelector('.proposal-name')?.textContent.trim() === ${JSON.stringify(name)})`;
+  const box = (name) => `${row(name)}?.querySelector('input[type=checkbox]')`;
+  await page.waitFor(
+    "the duplicate of changed, flagged and left unticked",
+    `${row("agent-dup")}?.innerText.includes('The same host and port as changed') && ${box("agent-dup")}.checked === false && ${box("agent-web-1")}.checked === true &&
+      ${row("agent-web-1")}.innerText.includes('deploy@10.9.0.1:22')`,
+  );
+  await page.waitForDialog("Connections with the same host and port as one of yours: 1");
+
+  // Moved to the person's folder: the vault's inherited password is flagged too.
+  await page.fill("Destination folder", "agents-dest");
+  await page.waitFor(
+    "the inherited password, flagged on the vault's connection and at the top",
+    `(() => { const t = document.querySelector('dialog[open]')?.innerText ?? '';
+              return t.includes('Connections that would send the password keychain:directory: 1') &&
+                ${row("agent-vault")}?.innerText.includes('Would send the password keychain:directory, set in servers/agents-dest/vault/_folder.toml') &&
+                ${box("agent-vault")}.checked === false && t; })()`,
+  );
+  await page.shot("17-agents-review");
+  await page.accessible("the review of a proposal");
+  await page.clickButton("Add the ticked (1)");
+  await page.waitForDialog("Connections added under agents-dest: 1.");
+  await page.clickButton("Close");
+  await page.waitFor("the review closed", `!document.querySelector('dialog[open]')`);
+  if (!existsSync(join(dirs.personal, "servers", "agents-dest", "agent-web-1.toml"))) throw new Error("agent-web-1 was not written under agents-dest");
+  if (existsSync(join(dirs.personal, "servers", "agents-dest", "agent-dup.toml"))) throw new Error("the unticked duplicate was written");
+  if (readFileSync(agentsFile, "utf8").includes("agent-web-1")) throw new Error("an added connection got agent access");
+
+  // The other proposal is refused.
+  await page.waitFor("one proposal left", `document.querySelectorAll('#agents-panel .agents-proposal').length === 1`);
+  await driver.evaluate(`document.querySelector('#agents-panel .agents-proposal button').click()`);
+  await page.waitForDialog("agent-other");
+  await page.clickButton("Refuse");
+  await page.waitFor("no proposal left, the mark gone", `!document.querySelector('dialog[open]') && !document.querySelector('#agents-panel .agents-proposal') && !${button}.querySelector('.activity-count')`);
+  log("an agent's proposal is reviewed: the duplicate and the inherited password flagged, the destination moved, the ticked added, the other refused");
+
+  // In the tree, with the mark.
+  await page.clickButton("Connections", { label: true });
+  await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+  const folder = await page.mark(
+    "the folder agents-dest in the tree",
+    `[...document.querySelectorAll('#connections-panel .tree-folder')].find((r) => r.querySelector('.connection-name')?.textContent.trim() === 'agents-dest')`,
+  );
+  if ((await driver.evaluate(`document.querySelector(${JSON.stringify(folder)}).getAttribute('aria-expanded')`)) !== "true") {
+    await driver.evaluate(`document.querySelector(${JSON.stringify(folder)}).click()`);
+  }
+  await page.waitFor(
+    "agent-web-1 in the tree, marked as added from a proposal, and the person's own server not",
+    `(() => { const rows = [...document.querySelectorAll('#connections-panel [role=treeitem]')];
+              const added = rows.find((r) => r.querySelector('.connection-name')?.textContent.trim() === 'agent-web-1');
+              const own = rows.find((r) => r.querySelector('.connection-name')?.textContent.trim() === 'Smoke changed');
+              return added?.querySelector('.connection-mark')?.getAttribute('title') === "Added from an agent's proposal" && !!own && !own.querySelector('.connection-mark'); })()`,
+  );
+  await page.shot("17-agents-proposal-mark");
+  // The folder closed again, as the steps after this one found the tree.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(folder)}).click()`);
+  await page.waitFor("agents-dest closed", `document.querySelector(${JSON.stringify(folder)})?.getAttribute('aria-expanded') === 'false'`);
+}
+
 function steps() {
   return [
     {
@@ -3628,6 +3752,12 @@ function steps() {
         await page.shot("17-agents");
         await page.accessible("Settings' agents");
         await agentsActivity(page);
+      },
+    },
+    {
+      name: "an agent's proposal of connections is reviewed, and only the ticked are added",
+      run: async (page) => {
+        await agentProposals(page);
       },
     },
     {

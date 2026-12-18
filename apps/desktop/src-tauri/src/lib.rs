@@ -31,6 +31,7 @@ mod panics;
 mod problems;
 mod profiles;
 mod prompts;
+mod proposals;
 mod reasons;
 mod refusals;
 mod runner;
@@ -81,6 +82,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             agents::set_agent_access,
             agents::agent_audit,
             agents::mcp_setup,
+            proposals::waiting_proposals,
+            proposals::proposal_review,
+            proposals::accept_proposal,
+            proposals::refuse_proposal,
+            proposals::proposal_marks,
+            proposals::clear_proposal_mark,
+            agents::set_propose_connections,
             at_hand::at_hand,
             at_hand::pin_connection,
             at_hand::unpin_connection,
@@ -248,6 +256,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
             at_hand::AtHandChanged,
+            proposals::ProposalsChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
             prompts::PromptEvent,
@@ -330,6 +339,9 @@ pub fn run() {
             // The pinned and recent servers (SSH-137).
             app.manage(at_hand::AtHandState::start());
             connections::watch(app.handle().clone());
+            // The connections agents propose (SSH-276), noticed while the app runs.
+            app.manage(proposals::ProposalsState::start());
+            proposals::watch(app.handle().clone());
             // The first window, at the interface size of the settings, as every other.
             windows::build_window(app.handle(), "main")?;
             Ok(())

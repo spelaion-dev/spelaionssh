@@ -17,6 +17,7 @@ import {
   type Switch,
   type ToolRow,
   type TunnelChoice,
+  keyText,
 } from "../connections";
 import { setupText, takesWebPage, toolName } from "../tools";
 import { errorText } from "../errorText";
@@ -64,7 +65,7 @@ export function ConnectionDialog({
   onSaved: (key: ConnectionKeyItem_Serialize) => void;
   onChanged: (key: ConnectionKeyItem_Serialize) => void;
 }) {
-  const { t } = useTranslation("shell");
+  const { t, i18n } = useTranslation("shell");
   const [form, setForm] = useState<Form>(initial);
   const [saved, setSaved] = useState<Form>(initial);
   const [key, setKey] = useState<ConnectionKeyItem_Serialize | null>(mode.kind === "add" ? null : mode.key);
@@ -81,6 +82,26 @@ export function ConnectionDialog({
   const [profiles, setProfiles] = useState<readonly string[]>([]);
   const [editingProfiles, setEditingProfiles] = useState(false);
   const [schemes, setSchemes] = useState<readonly SchemeItem[]>([]);
+  // When it was added from an agent's proposal (ADR-035 §8), until the person clears the mark.
+  const [addedFromProposal, setAddedFromProposal] = useState<number | null>(null);
+  const [markFailure, setMarkFailure] = useState<string | null>(null);
+  const markedKey = mode.kind === "add" ? null : keyText(mode.key);
+  useEffect(() => {
+    if (markedKey === null) return;
+    void commands.proposalMarks().then((result) => {
+      if (result.status !== "ok") return;
+      const mark = result.data.find((each) => keyText(each.key) === markedKey);
+      setAddedFromProposal(mark === undefined ? null : (mark.addedAtMs ?? 0));
+    });
+  }, [markedKey]);
+  const clearMark = async () => {
+    if (mode.kind === "add") return;
+    const result = await commands.clearProposalMark(mode.key);
+    if (result.status === "ok") {
+      setAddedFromProposal(null);
+      setMarkFailure(null);
+    } else setMarkFailure(errorText(t, "clearMark", result.error));
+  };
   useEffect(() => {
     void commands.colorSchemes().then((result) => {
       if (result.status === "ok") setSchemes(result.data.schemes);
@@ -345,6 +366,25 @@ export function ConnectionDialog({
           ))}
         </div>
         <div className="editor-scroll">
+        {addedFromProposal !== null && (
+          <p className="dialog-note editor-mark" role="note">
+            <Icon name="fromAgent" />
+            <span>
+              {t("editor.fromProposal", {
+                date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(new Date(addedFromProposal)),
+              })}
+            </span>
+            <button type="button" className="button" onClick={() => void clearMark()}>
+              {t("editor.clearMark")}
+            </button>
+          </p>
+        )}
+        {markFailure !== null && (
+          <p className="dialog-error" role="alert">
+            <Icon name="error" />
+            <span>{markFailure}</span>
+          </p>
+        )}
         {viewing && (
           <p className="dialog-note" role="status">
             {t("connectionDialog.readOnlyNote")}

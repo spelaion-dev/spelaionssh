@@ -8,7 +8,8 @@
     "forwardsRunning": "Reenvíos ({{count}} activos)",
     "localContainers": "Contenedores de este equipo",
     "kubernetes": "Kubernetes",
-    "agents": "Agentes MCP"
+    "agents": "Agentes MCP",
+    "agentsProposals": "Agentes MCP ({{count}} propuestas en espera)"
   },
   "sidePanel": {
     "hide": "Ocultar el panel lateral"
@@ -174,7 +175,13 @@
       "send": "enviar la línea",
       "readCluster": "leer la entrada del clúster",
       "saveCluster": "guardar la entrada del clúster",
-      "openCluster": "abrir la entrada del clúster"
+      "openCluster": "abrir la entrada del clúster",
+      "readProposals": "leer las conexiones propuestas",
+      "readProposal": "leer la propuesta",
+      "acceptProposal": "añadir las conexiones",
+      "refuseProposal": "rechazar la propuesta",
+      "saveProposing": "cambiar si los agentes pueden proponer conexiones",
+      "clearMark": "quitar la marca"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -372,7 +379,10 @@
         "notOnHost": "el host no tiene kubectl en su PATH",
         "didNotStart": "{{program}} no pudo arrancar: {{detail}}"
       },
-      "itemNotWritten": "un elemento no se pudo escribir como archivo: {{detail}}"
+      "itemNotWritten": "un elemento no se pudo escribir como archivo: {{detail}}",
+      "noProposal": "esa propuesta ya no existe.",
+      "proposalAnswered": "la propuesta ya tenía respuesta: {{state}}.",
+      "proposalDestination": "{{destination}} no puede contenerlas: {{rule}}"
     },
     "settingProblem": {
       "interfaceSize": "{{found}} no es un tamaño de interfaz: usa 90, 100, 110, 125 o 150",
@@ -824,7 +834,8 @@
     "connected": "Conectada",
     "notConnected": "No conectada",
     "serverTitle": "{{name}} ({{host}}): {{state}}",
-    "openSessions": "Sesiones abiertas: {{count}}"
+    "openSessions": "Sesiones abiertas: {{count}}",
+    "fromProposal": "Añadida desde la propuesta de un agente"
   },
   "moveConnection": {
     "title": "Mover {{name}}",
@@ -1234,7 +1245,9 @@
     "startDirectory": "Directorio de inicio",
     "startDirectoryHelp": "Donde empieza la shell y se abre el explorador de archivos: absoluto, o dentro del directorio personal (~/proyectos). Vacío, el directorio personal. Un comando se ejecuta donde lo arranca el servidor.",
     "loginCommands": "Comandos al iniciar sesión",
-    "loginCommandsHelp": "Uno por línea, enviados tras cada inicio de sesión que haces tú: al abrir el servidor o al reconectarlo. Nunca se envían solos, y nunca una contraseña."
+    "loginCommandsHelp": "Uno por línea, enviados tras cada inicio de sesión que haces tú: al abrir el servidor o al reconectarlo. Nunca se envían solos, y nunca una contraseña.",
+    "fromProposal": "Añadida desde la propuesta de un agente el {{date}}.",
+    "clearMark": "Quitar la marca"
   },
   "check": {
     "test": "Probar conexión",
@@ -1626,7 +1639,9 @@
     "outcomeFailed": "Falló",
     "outcomeRefused": "Rechazado",
     "activityMoved": "Cada llamada de un agente, permitida o rechazada, está en la vista Agentes MCP de la barra de actividad.",
-    "showActivity": "Ver la actividad"
+    "showActivity": "Ver la actividad",
+    "proposeConnections": "Los agentes pueden proponer conexiones nuevas",
+    "proposeConnectionsHelp": "Desactivado por defecto. Una propuesta no escribe nada: espera en la vista Agentes MCP hasta que la revises y añadas las conexiones que marques, sin acceso para los agentes."
   },
   "agentsView": {
     "loading": "Leyendo la actividad de los agentes…",
@@ -1640,7 +1655,11 @@
     "empty": "Ningún agente ha hecho aún una llamada.",
     "client": "Cliente: {{client}}",
     "message": "{{outcome}}: {{message}}",
-    "loadMore": "Cargar más"
+    "loadMore": "Cargar más",
+    "proposals": "Conexiones propuestas",
+    "reviewProposal": "Revisar las conexiones que propuso {{client}} ({{count}})",
+    "proposedCount": "Conexiones: {{count}}",
+    "toReview": "Por revisar"
   },
   "panes": {
     "splitRight": "Dividir a la derecha",
@@ -2599,6 +2618,90 @@
       "invalid": "No válido",
       "unreachable": "Inaccesible",
       "gone": "No encontrado"
+    }
+  },
+  "proposals": {
+    "state": {
+      "waiting": "en espera",
+      "accepted": "aceptada",
+      "refused": "rechazada"
+    },
+    "destinationRule": {
+      "absolute": "empieza por «/»: escribe una carpeta dentro de tus servidores",
+      "underscore": "una parte empieza por «_», que es el archivo propio de una carpeta",
+      "tooDeep": "tiene más de 8 carpetas de profundidad"
+    },
+    "reviewTitle": "Revisar las conexiones propuestas",
+    "reviewDescription": "Propuestas por {{client}} el {{when}}, conexiones: {{count}}. No se escribe nada hasta que las añadas.",
+    "reading": "Leyendo la propuesta…",
+    "destination": "Carpeta de destino",
+    "destinationHelp": "Una carpeta de tus servidores. Cámbiale el nombre o elige una que tengas: la revisión se vuelve a calcular para ella.",
+    "destinationProblem": "No sirve como destino: {{detail}}",
+    "summaryLabel": "Lo que señala la revisión",
+    "add": "Añadir",
+    "connection": "Conexión",
+    "reachesHeading": "Llega a",
+    "type": "Tipo",
+    "sortByType": "Ordenar por tipo",
+    "tick": "Añadir {{name}}",
+    "profile": "Perfil de red: {{name}}",
+    "noType": "Sin tipo",
+    "typeCannotBeTold": "No se puede saber",
+    "accessOff": "Los agentes no tienen acceso a lo que añadas: actívalo para cada servidor en Ajustes → Agentes MCP. Su clave de host se te pregunta la primera vez que lo abras.",
+    "refuse": "Rechazar",
+    "close": "Cerrar",
+    "addTicked": "Añadir las marcadas ({{count}})",
+    "reaches": "{{target}}",
+    "reachesVia": "{{target}} a través de {{route}}",
+    "notResolved": "No se resuelve ahí: {{why}}",
+    "added": "Conexiones añadidas en {{destination}}: {{count}}.",
+    "notAdded": {
+      "kept": "El elemento {{item}} no se añadió: entretanto apareció un archivo con su nombre, que se conserva.",
+      "notWritten": "El elemento {{item}} no se añadió: {{why}}",
+      "missing": "El elemento {{item}} no se añadió: no se escribió."
+    },
+    "unreadable": "Los elementos {{items}} quedan fuera: tal como están guardados ya no cumplen las reglas, así que nunca se escriben.",
+    "flag": {
+      "password": "Enviaría la contraseña {{reference}}",
+      "passwordFrom": "Enviaría la contraseña {{reference}}, puesta en {{from}}",
+      "agentForwarding": "Reenviaría tu agente SSH",
+      "agentForwardingFrom": "Reenviaría tu agente SSH, puesto en {{from}}",
+      "x11": "Reenviaría X11",
+      "x11From": "Reenviaría X11, puesto en {{from}}",
+      "loginCommands": "Escribiría {{count}} comandos al iniciar sesión",
+      "loginCommandsFrom": "Escribiría {{count}} comandos al iniciar sesión, puestos en {{from}}",
+      "command": "Ejecutaría un comando al abrirse",
+      "commandFrom": "Ejecutaría un comando al abrirse, puesto en {{from}}",
+      "beforeConnect": "Ejecutaría tu herramienta {{tool}} antes de conectar",
+      "beforeConnectFrom": "Ejecutaría tu herramienta {{tool}} antes de conectar, puesta en {{from}}",
+      "forwardsWithSession": "Iniciaría redirecciones en los puertos {{ports}}",
+      "forwardsWithSessionFrom": "Iniciaría redirecciones en los puertos {{ports}}, puestas en {{from}}",
+      "toolOpens": "Abriría tu herramienta {{tool}}",
+      "toolOpensFrom": "Abriría tu herramienta {{tool}}, puesta en {{from}}",
+      "sameHostAndPort": "El mismo host y puerto que {{connection}}",
+      "sameName": "El mismo nombre que {{connection}}, en otro host",
+      "unknownProfile": "Nombra el perfil de red {{name}}, que no tienes",
+      "unknownType": "Nombra el tipo de entorno {{id}}, que no tienes",
+      "noType": "Sin tipo de entorno",
+      "typeCannotBeTold": "No se puede saber su tipo de entorno: un archivo de tipos no carga",
+      "missingVariable": "Necesita tu valor {{name}}, que no has dado"
+    },
+    "summary": {
+      "password": "Conexiones que enviarían la contraseña {{reference}}: {{count}}",
+      "agentForwarding": "Conexiones que reenviarían tu agente SSH: {{count}}",
+      "x11": "Conexiones que reenviarían X11: {{count}}",
+      "loginCommands": "Conexiones que escribirían comandos al iniciar sesión: {{count}}",
+      "command": "Conexiones que ejecutarían un comando al abrirse: {{count}}",
+      "beforeConnect": "Conexiones que ejecutarían tu herramienta {{tool}} antes de conectar: {{count}}",
+      "forwardsWithSession": "Conexiones que iniciarían redirecciones: {{count}}",
+      "toolOpens": "Conexiones que abrirían tu herramienta {{tool}}: {{count}}",
+      "sameHostAndPort": "Conexiones con el mismo host y puerto que una tuya: {{count}}",
+      "sameName": "Conexiones con el mismo nombre que una tuya: {{count}}",
+      "unknownProfile": "Conexiones que nombran el perfil de red {{name}}, que no tienes: {{count}}",
+      "unknownType": "Conexiones que nombran el tipo de entorno {{id}}, que no tienes: {{count}}",
+      "noType": "Conexiones sin tipo de entorno: {{count}}",
+      "typeCannotBeTold": "Conexiones cuyo tipo de entorno no se puede saber: {{count}}",
+      "missingVariable": "Conexiones que necesitan tu valor {{name}}: {{count}}"
     }
   }
 }

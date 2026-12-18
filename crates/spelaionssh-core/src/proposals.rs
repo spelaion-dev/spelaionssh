@@ -28,8 +28,9 @@ use spelaionssh_config::{
 };
 use spelaionssh_store::{
     AuditAction, AuditEntry, AuditOutcome, NewProposal, ProposalAdded, ProposalAnswer,
-    ProposalAnswered, ProposalId, ProposalOrigin, ProposalState, Store, StoreError,
+    ProposalAnswered, Store, StoreError,
 };
+pub use spelaionssh_store::{ProposalId, ProposalOrigin, ProposalState};
 
 use crate::Core;
 use crate::agents::{AgentError, connection_ref};
@@ -560,4 +561,78 @@ fn server_file(servers: &std::path::Path, key: &ConnectionKey) -> std::path::Pat
         }
     }
     path
+}
+
+/// The app's hold on the proposals (ADR-035 §6, §8): the store's file in the personal folder,
+/// so the app reaches the proposals and the marks without depending on the store. Every rule is
+/// the [`Core`]'s methods above; this only carries the store to them.
+#[derive(Debug, Clone)]
+pub struct Proposals {
+    store: Store,
+}
+
+impl Proposals {
+    /// Opens `ssh/state.db` in the personal folder `personal`.
+    pub async fn open(personal: &std::path::Path) -> Result<Self, StoreError> {
+        Ok(Self {
+            store: Store::open(personal.join("ssh").join(spelaionssh_store::FILE_NAME)).await?,
+        })
+    }
+
+    /// The proposals waiting for the person's review, the oldest first.
+    pub async fn waiting(&self, core: &Core) -> Result<Vec<WaitingProposal>, ProposalError> {
+        core.waiting_proposals(&self.store).await
+    }
+
+    /// A waiting proposal's review for `destination` (its default one when `None`).
+    pub async fn review(
+        &self,
+        core: &Core,
+        id: ProposalId,
+        destination: Option<&str>,
+    ) -> Result<ProposalToReview, ProposalError> {
+        core.proposal_review(&self.store, id, destination).await
+    }
+
+    /// The person accepts a waiting proposal into `destination`, adding the items `ticked`.
+    pub async fn accept(
+        &self,
+        core: &Core,
+        id: ProposalId,
+        destination: &str,
+        ticked: &BTreeSet<usize>,
+    ) -> Result<ProposalAccepted, ProposalError> {
+        core.accept_proposal(&self.store, id, destination, ticked)
+            .await
+    }
+
+    /// The person refuses a waiting proposal whole.
+    pub async fn refuse(&self, core: &Core, id: ProposalId) -> Result<(), ProposalError> {
+        core.refuse_proposal(&self.store, id).await
+    }
+
+    /// Every connection marked as added from a proposal, with its mark (ADR-035 §8).
+    pub async fn marks(&self) -> Result<Vec<(ConnectionKey, ProposalOrigin)>, StoreError> {
+        Ok(self
+            .store
+            .proposal_origins()
+            .await?
+            .iter()
+            .map(|(connection, origin)| (crate::workspace::connection_key(connection), *origin))
+            .collect())
+    }
+
+    /// The proposal a connection was added from, unless the person cleared the mark.
+    pub async fn mark(
+        &self,
+        core: &Core,
+        key: &ConnectionKey,
+    ) -> Result<Option<ProposalOrigin>, StoreError> {
+        core.proposal_origin(&self.store, key).await
+    }
+
+    /// Clears the mark of the proposal a connection was added from.
+    pub async fn clear_mark(&self, core: &Core, key: &ConnectionKey) -> Result<(), StoreError> {
+        core.clear_proposal_origin(&self.store, key).await
+    }
 }

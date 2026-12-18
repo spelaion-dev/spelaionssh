@@ -589,6 +589,37 @@ impl Database {
             .map_err(|source| self.database_error(source))
     }
 
+    /// Every connection marked as added from a proposal, with its mark, in the order of their
+    /// keys.
+    pub(crate) fn proposal_origins(
+        &mut self,
+    ) -> Result<Vec<(ConnectionRef, ProposalOrigin)>, StoreError> {
+        self.conn
+            .prepare(
+                "SELECT folder, id, proposal, added_ms FROM proposal_origin ORDER BY folder, id",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        let folder: String = row.get(0)?;
+                        Ok((
+                            ConnectionRef {
+                                folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
+                                id: row.get(1)?,
+                            },
+                            ProposalOrigin {
+                                proposal: ProposalId(
+                                    u64::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
+                                ),
+                                added_at: from_millis(row.get(3)?),
+                            },
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|source| self.database_error(source))
+    }
+
     /// Clears the mark of the proposal `connection` was added from. Nothing happens if it has
     /// none.
     pub(crate) fn clear_proposal_origin(

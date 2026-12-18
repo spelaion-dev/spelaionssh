@@ -478,6 +478,17 @@ pub enum ReasonItem {
     ImportProfileNotWritten {
         profile: String,
     },
+    /// There is no such proposal of agents (ADR-035).
+    NoProposal,
+    /// The proposal was answered before: how.
+    ProposalAnswered {
+        state: crate::proposals::ProposalStateItem,
+    },
+    /// The destination typed in a proposal's review cannot hold its connections: which, and why.
+    ProposalDestination {
+        destination: String,
+        rule: crate::proposals::DestinationRuleItem,
+    },
     /// A snippet, or a file of snippets, is not one the app takes.
     InvalidSnippet {
         problem: SnippetProblemItem,
@@ -1285,10 +1296,15 @@ pub fn agent_access(error: AgentAccessError) -> ReasonItem {
             server,
             environment: environment.map(Into::into),
         },
-        AgentAccessError::Write(error) => match error {
-            spelaionssh_config::AgentsWriteError::Broken(problem) => file_does_not_load(&problem),
-            spelaionssh_config::AgentsWriteError::Io { file, source } => io(&file, &source),
-        },
+        AgentAccessError::Write(error) => agents_write(error),
+    }
+}
+
+/// The person's `ssh/agents.toml` was not written: it does not load, or the system refused it.
+pub fn agents_write(error: spelaionssh_config::AgentsWriteError) -> ReasonItem {
+    match error {
+        spelaionssh_config::AgentsWriteError::Broken(problem) => file_does_not_load(&problem),
+        spelaionssh_config::AgentsWriteError::Io { file, source } => io(&file, &source),
     }
 }
 
