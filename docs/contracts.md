@@ -115,7 +115,9 @@ Rules:
   `putty_sessions_from_dir`) and `import_winsshterm(text, folder)` return a
   `ConnectionImport { servers, profiles, notes }` and write nothing; `save_import` writes into
   the personal folder and never replaces a file already there. Everything of the source it
-  does not import is an `ImportNote`, and no note, error or file holds a stored password. The
+  does not import is an `ImportNote`, whose `reason` is a `NoteReason` with the source's
+  words as written (SSH-248), and no note, error or file holds a stored password. A file
+  `save_import` did not write says why in an `ImportWriteError`. The
   registry is never read: on Windows PuTTY's sessions come from a `.reg` export. A file that is
   not the source's is a `PuttySessionsError` (a line's `RegistryExportProblem`) or a
   `WinSshTermError`, whose `Display` is the command line's English.
@@ -1171,6 +1173,8 @@ app records a session the person opened (`open_session`), and a server's move an
   The command runner's and a snippet's line (SSH-246) are values too: `NotReached`,
   `SnippetError::Invalid(SnippetProblem)` and `ControlCharacter`, `PlanError::Unknown`'s
   `ResolveError`.
+  An import's report (SSH-248) is too: each `ImportNote`'s `NoteReason`, and `save_import`'s
+  `ImportWriteError`.
   Still English on purpose: the snippet import messages (`SnippetImport::Refused`), `ProblemReason::Other`, a forward's or an
   external tool's `Failed { message }`, `ConnectionState::Down`, `DisconnectReason::Lost`, and
   the agent-only `Unreached::for_agent`; none of them reaches a `ReasonItem`.

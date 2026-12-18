@@ -273,6 +273,7 @@ const reasons = [
   [{ kind: "notImportable", file: "C:/Users/ana/connections.xml", problem: { kind: "notXml", detail: "unexpected end of stream" } }, ["unexpected end of stream"]],
   [{ kind: "notImportable", file: "C:/Users/ana/connections.xml", problem: { kind: "notWinSshTerm", root: "mrng:Connections" } }, ["<mrng:Connections>", "<WinSSHTerm>"]],
   [{ kind: "puttyNeedsExport" }, []],
+  [{ kind: "importProfileNotWritten", profile: "putty/via-socks-gw" }, ["putty/via-socks-gw"]],
   [{ kind: "kubernetesForward" }, []],
   [{ kind: "unknownServer", server: "web" }, ["web"]],
   [{ kind: "unknownCluster", cluster: "shop" }, ["shop"]],

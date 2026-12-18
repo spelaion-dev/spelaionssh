@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, ResolvedEndpoint, USER_FILE, import_openssh,
-    save_import,
+    AuthMethod, Config, ConnectionId, ConnectionKey, IdProblem, JumpProblem, NoteReason,
+    OpensshBlock, PathProblem, ResolvedEndpoint, USER_FILE, import_openssh, save_import,
 };
 
 const CONFIG: &str = include_str!("fixtures/openssh/config");
@@ -275,5 +275,80 @@ fn jumps_in_a_circle_and_hostile_names_are_reported_not_imported() {
         Path::new(dir.path())
             .join("servers/openssh/escape.toml")
             .is_file()
+    );
+}
+
+#[test]
+fn the_report_s_reasons_are_values_with_the_file_s_words_as_written() {
+    let import = import_openssh(
+        "Compression yes\n\
+         Host web\n  ProxyCommand nc %h %p\n\
+         Host db\n  IdentityFile ${HOME}/k\n  ProxyJump a,b@\n\
+         Host con\n\
+         Host *.x !y.x\n  LocalCommand echo hi\n",
+        "openssh",
+    );
+    let reasons: Vec<(Option<usize>, Option<&str>, &NoteReason)> = import
+        .notes
+        .iter()
+        .map(|note| (note.line, note.host.as_deref(), &note.reason))
+        .collect();
+    let has = |line: usize, host: Option<&str>, reason: NoteReason| {
+        assert!(
+            reasons.contains(&(Some(line), host, &reason)),
+            "{reason:?} at line {line}: {reasons:#?}"
+        );
+    };
+    has(
+        1,
+        None,
+        NoteReason::NoField {
+            written: "Compression yes".into(),
+            block: OpensshBlock::Global,
+        },
+    );
+    has(
+        3,
+        Some("web"),
+        NoteReason::ProxyCommand {
+            command: "nc %h %p".into(),
+        },
+    );
+    has(
+        5,
+        Some("db"),
+        NoteReason::Path {
+            keyword: "IdentityFile".into(),
+            value: "${HOME}/k".into(),
+            problem: PathProblem::EnvironmentVariable,
+        },
+    );
+    has(
+        6,
+        Some("db"),
+        NoteReason::ProxyJump {
+            value: "a,b@".into(),
+            problem: JumpProblem::NotAJump { spec: "b@".into() },
+        },
+    );
+    has(
+        7,
+        Some("con"),
+        NoteReason::InvalidId {
+            id: "openssh/con".into(),
+            problem: IdProblem::Reserved,
+        },
+    );
+    has(
+        8,
+        None,
+        NoteReason::NoHostMatched {
+            patterns: "*.x !y.x".into(),
+        },
+    );
+    // The command line keeps its English.
+    assert_eq!(
+        import.notes[0].to_string(),
+        "line 1: `Compression yes` (before any Host) is not imported: the app has no field for it"
     );
 }

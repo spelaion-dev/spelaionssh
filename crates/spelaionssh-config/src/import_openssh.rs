@@ -18,10 +18,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::folder::invalid_id_reason;
+use crate::folder::invalid_id;
 use crate::import::{
-    ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, file_name, note,
-    profile_name,
+    ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, JumpProblem,
+    NoteReason, OpensshBlock, PathProblem, file_name, note, profile_name,
 };
 use crate::model::{SCHEMA_VERSION, ServerFile, SessionSection};
 use crate::profiles::{ProfileFile, ProfileHop};
@@ -101,26 +101,21 @@ impl Block {
             }
         }
     }
+}
 
-    fn label(&self) -> String {
-        match &self.kind {
-            Kind::Global => "before any Host".into(),
-            Kind::Match => "Match".into(),
-            Kind::Host(patterns) => {
-                let words: Vec<String> = patterns
-                    .iter()
-                    .map(|(pattern, negated)| {
-                        if *negated {
-                            format!("!{pattern}")
-                        } else {
-                            pattern.clone()
-                        }
-                    })
-                    .collect();
-                format!("Host {}", words.join(" "))
+/// A `Host` line's patterns as written: `!` before a negated one, spaces between them.
+fn patterns_written(patterns: &[(String, bool)]) -> String {
+    patterns
+        .iter()
+        .map(|(pattern, negated)| {
+            if *negated {
+                format!("!{pattern}")
+            } else {
+                pattern.clone()
             }
-        }
-    }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `*` and `?` as `ssh` reads them in a host pattern, without case.
@@ -212,11 +207,7 @@ fn parse(text: &str, notes: &mut Vec<ImportNote>) -> Vec<Block> {
             continue;
         }
         let Some(mut words) = words(trimmed) else {
-            notes.push(note(
-                Some(line),
-                None,
-                "a quote is not closed: the line is skipped",
-            ));
+            notes.push(note(Some(line), None, NoteReason::QuoteNotClosed));
             continue;
         };
         if words.is_empty() {
@@ -240,12 +231,7 @@ fn parse(text: &str, notes: &mut Vec<ImportNote>) -> Vec<Block> {
                 });
             }
             "match" => {
-                notes.push(note(
-                    Some(line),
-                    None,
-                    "a Match block is not imported: its conditions are evaluated by ssh when it \
-                     connects; nothing up to the next Host or Match is used",
-                ));
+                notes.push(note(Some(line), None, NoteReason::MatchBlock));
                 blocks.push(Block {
                     line,
                     kind: Kind::Match,
@@ -255,10 +241,9 @@ fn parse(text: &str, notes: &mut Vec<ImportNote>) -> Vec<Block> {
             "include" => notes.push(note(
                 Some(line),
                 None,
-                &format!(
-                    "`Include {}` is not followed: import that file on its own",
-                    words.join(" ")
-                ),
+                NoteReason::Include {
+                    files: words.join(" "),
+                },
             )),
             _ => {
                 let block = blocks.last_mut().expect("the first block is always there");
@@ -325,13 +310,11 @@ fn literal(text: &str) -> String {
 
 /// A path of the file (`IdentityFile`, `CertificateFile`): `~` and `%d` become `~/…`; an
 /// environment variable or another token is refused with why.
-fn path_of(value: &str, host: &str) -> Result<String, &'static str> {
+fn path_of(value: &str, host: &str) -> Result<String, PathProblem> {
     if value.contains("${") {
-        return Err("environment variables in a path are not imported");
+        return Err(PathProblem::EnvironmentVariable);
     }
-    let replaced =
-        tokens(value, host).ok_or("a % token other than %h, %d or %% is not imported")?;
-    Ok(replaced)
+    tokens(value, host).ok_or(PathProblem::Token)
 }
 
 /// The ways an imported server or hop tries, as `ssh` does by default: the agent, its key,
@@ -371,10 +354,9 @@ fn login(
                 notes.push(note(
                     Some(directive.line),
                     Some(name),
-                    &format!(
-                        "`HostName {value}`: a % token other than %h or %% is not imported; the \
-                         host's name is used"
-                    ),
+                    NoteReason::HostNameToken {
+                        value: value.to_owned(),
+                    },
                 ));
                 name.to_owned()
             }
@@ -387,7 +369,9 @@ fn login(
             notes.push(note(
                 Some(directive.line),
                 Some(name),
-                &format!("`Port {value}` is not a port: 22 is used"),
+                NoteReason::NotAPort {
+                    value: value.to_owned(),
+                },
             ));
             None
         }
@@ -397,7 +381,9 @@ fn login(
             notes.push(note(
                 Some(directive.line),
                 Some(name),
-                &format!("`User {value}`: a % token is not imported; {DEFAULT_USER} is used"),
+                NoteReason::UserToken {
+                    value: value.to_owned(),
+                },
             ));
             None
         } else {
@@ -418,7 +404,10 @@ fn login(
             notes.push(note(
                 Some(directive.line),
                 Some(name),
-                &format!("`IdentityFile {value}`: only the first IdentityFile is imported"),
+                NoteReason::OnlyFirst {
+                    keyword: "IdentityFile".to_owned(),
+                    value: value.clone(),
+                },
             ));
             continue;
         }
@@ -427,10 +416,14 @@ fn login(
         }
         match path_of(value, name) {
             Ok(path) => identity_file = Some(path),
-            Err(why) => notes.push(note(
+            Err(problem) => notes.push(note(
                 Some(directive.line),
                 Some(name),
-                &format!("`IdentityFile {value}`: {why}"),
+                NoteReason::Path {
+                    keyword: "IdentityFile".to_owned(),
+                    value: value.clone(),
+                    problem,
+                },
             )),
         }
     }
@@ -442,10 +435,9 @@ fn login(
             notes.push(note(
                 Some(directive.line),
                 Some(name),
-                &format!(
-                    "`IdentityAgent {value}` is not imported: the app uses the system's agent \
-                     (Settings → Keys and agents)"
-                ),
+                NoteReason::IdentityAgent {
+                    value: value.to_owned(),
+                },
             ));
             true
         }
@@ -494,15 +486,16 @@ fn hops_of(
     value: &str,
     seen: &mut Vec<String>,
     notes: &mut Vec<ImportNote>,
-) -> Result<Vec<ProfileHop>, String> {
+) -> Result<Vec<ProfileHop>, JumpProblem> {
     let mut hops = Vec::new();
     for spec in value.split(',') {
         let spec = spec.trim();
-        let (user, name, port) =
-            jump_of(spec).ok_or_else(|| format!("`{spec}` is not a jump ssh reads"))?;
+        let (user, name, port) = jump_of(spec).ok_or_else(|| JumpProblem::NotAJump {
+            spec: spec.to_owned(),
+        })?;
         let key = name.to_ascii_lowercase();
         if seen.contains(&key) || seen.len() >= MAX_JUMPS {
-            return Err(format!("the jumps through `{name}` go round in a circle"));
+            return Err(JumpProblem::Circle { name });
         }
         let options = effective(blocks, &name);
         if let Some((_, inner)) = first(&options, "proxyjump")
@@ -513,9 +506,7 @@ fn hops_of(
             seen.pop();
         }
         if first(&options, "proxycommand").is_some() {
-            return Err(format!(
-                "the jump `{name}` is reached with a ProxyCommand, which is not imported"
-            ));
+            return Err(JumpProblem::ProxyCommand { name });
         }
         let login = login(&options, &name, notes);
         hops.push(ProfileHop {
@@ -562,7 +553,7 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
             .filter(|(alias, _)| block.applies_to(alias))
             .map(|(alias, _)| alias.as_str())
             .collect();
-        match &block.kind {
+        let place = match &block.kind {
             Kind::Match => continue,
             Kind::Host(patterns) => {
                 let pattern_block = patterns
@@ -572,42 +563,39 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
                     notes.push(note(
                         Some(block.line),
                         None,
-                        &format!(
-                            "`{}` matches none of the hosts the file names: nothing of it is \
-                             imported",
-                            block.label()
-                        ),
+                        NoteReason::NoHostMatched {
+                            patterns: patterns_written(patterns),
+                        },
                     ));
                     continue;
+                }
+                OpensshBlock::Host {
+                    patterns: patterns_written(patterns),
                 }
             }
             Kind::Global => {
                 if served.is_empty() {
                     continue;
                 }
+                OpensshBlock::Global
             }
-        }
+        };
         for directive in &block.directives {
             let keyword = directive.keyword.as_str();
             // A host reached through a ProxyCommand is not imported at all: said per host.
             if IMPORTED.contains(&keyword) || keyword == "proxycommand" {
                 continue;
             }
-            let written = format!("{} {}", directive.written, directive.args.join(" "));
-            let why = if RUNS_A_PROGRAM.contains(&keyword) {
-                "it runs a program, and an imported file never chooses one"
+            let written = format!("{} {}", directive.written, directive.args.join(" "))
+                .trim()
+                .to_owned();
+            let block = place.clone();
+            let reason = if RUNS_A_PROGRAM.contains(&keyword) {
+                NoteReason::RunsAProgram { written, block }
             } else {
-                "the app has no field for it"
+                NoteReason::NoField { written, block }
             };
-            notes.push(note(
-                Some(directive.line),
-                None,
-                &format!(
-                    "`{}` ({}) is not imported: {why}",
-                    written.trim(),
-                    block.label()
-                ),
-            ));
+            notes.push(note(Some(directive.line), None, reason));
         }
     }
 
@@ -618,11 +606,11 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
         let options = effective(&blocks, alias);
         let id_name = file_name(alias);
         let id = format!("{folder}/{id_name}");
-        if let Some(reason) = invalid_id_reason(&id) {
+        if let Some(problem) = invalid_id(&id) {
             notes.push(note(
                 Some(*line),
                 Some(alias),
-                &format!("not imported: `{id}` cannot be a server's id ({reason})"),
+                NoteReason::InvalidId { id, problem },
             ));
             continue;
         }
@@ -630,7 +618,7 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
             notes.push(note(
                 Some(*line),
                 Some(alias),
-                &format!("not imported: another host of the file is already `{id}`"),
+                NoteReason::HostIdTaken { id },
             ));
             continue;
         }
@@ -638,7 +626,7 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
             notes.push(note(
                 Some(*line),
                 Some(alias),
-                &format!("imported as `{id}`: its name has characters a file's cannot"),
+                NoteReason::Renamed { id: id.clone() },
             ));
         }
         // Reaching it directly would go around the way its file says to reach it.
@@ -648,11 +636,9 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
             notes.push(note(
                 Some(directive.line),
                 Some(alias),
-                &format!(
-                    "not imported: it is reached through `ProxyCommand {}`, and an imported \
-                     file never chooses a program to run; give it a network profile instead",
-                    directive.args.join(" ")
-                ),
+                NoteReason::ProxyCommand {
+                    command: directive.args.join(" "),
+                },
             ));
             continue;
         }
@@ -683,19 +669,24 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
                 notes.push(note(
                     Some(directive.line),
                     Some(alias),
-                    &format!(
-                        "`CertificateFile {value}`: only the first CertificateFile is imported"
-                    ),
+                    NoteReason::OnlyFirst {
+                        keyword: "CertificateFile".to_owned(),
+                        value: value.clone(),
+                    },
                 ));
                 continue;
             }
             match path_of(value, alias) {
                 // The certificate's field takes no variables: written as it is.
                 Ok(path) => server.certificate = Some(path),
-                Err(why) => notes.push(note(
+                Err(problem) => notes.push(note(
                     Some(directive.line),
                     Some(alias),
-                    &format!("`CertificateFile {value}`: {why}"),
+                    NoteReason::Path {
+                        keyword: "CertificateFile".to_owned(),
+                        value: value.clone(),
+                        problem,
+                    },
                 )),
             }
         }
@@ -708,7 +699,10 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
                     notes.push(note(
                         Some(directive.line),
                         Some(alias),
-                        &format!("`{written} {value}` is not a number the app takes"),
+                        NoteReason::NotANumber {
+                            keyword: written.to_owned(),
+                            value: value.to_owned(),
+                        },
                     ));
                     None
                 }
@@ -727,7 +721,10 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
                     notes.push(note(
                         Some(directive.line),
                         Some(alias),
-                        &format!("`{written} {value}` is not imported: only yes or no"),
+                        NoteReason::NotYesOrNo {
+                            keyword: written.to_owned(),
+                            value: value.to_owned(),
+                        },
                     ));
                     None
                 }
@@ -763,11 +760,14 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
                             profile,
                         ));
                     }
-                    Err(why) => {
+                    Err(problem) => {
                         notes.push(note(
                             Some(directive.line),
                             Some(alias),
-                            &format!("not imported: `ProxyJump {value}` cannot be ({why})"),
+                            NoteReason::ProxyJump {
+                                value: value.to_owned(),
+                                problem,
+                            },
                         ));
                         continue;
                     }

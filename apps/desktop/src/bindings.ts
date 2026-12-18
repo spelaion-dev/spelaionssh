@@ -481,7 +481,7 @@ export const commands = {
 	 *  under `servers/<source>/`, the profiles under `tunnels/<source>/`. A file already there is
 	 *  kept.
 	 */
-	importWrite: (source: ImportSourceItem, path: string) => typedError<ImportWrittenItem, CommandError_Serialize>(__TAURI_INVOKE("import_write", { source, path })),
+	importWrite: (source: ImportSourceItem, path: string) => typedError<ImportWrittenItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("import_write", { source, path })),
 	/**  Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder). */
 	addKey: (path: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("add_key", { path })),
 	/**  Removes a key file the person added from the page's list; the file itself is not touched. */
@@ -2380,10 +2380,22 @@ export type HostsProblemItem = "empty" | "space" | "notPatterns";
 /**  Why an id cannot be a connection's. */
 export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore";
 
-export type ImportFailedItem = {
+export type ImportFailedItem = ImportFailedItem_Serialize | ImportFailedItem_Deserialize;
+
+export type ImportFailedItem_Deserialize = {
 	path: string,
-	message: string,
+	/**  Why it was not written, as a command's error says it (SSH-248). */
+	error: CommandError_Deserialize,
 };
+
+export type ImportFailedItem_Serialize = {
+	path: string,
+	/**  Why it was not written, as a command's error says it (SSH-248). */
+	error: CommandError_Serialize,
+};
+
+/**  Why a forward of PuTTY's `PortForwardings` is not imported. */
+export type ImportForwardProblemItem = { kind: "notAForward" } | { kind: "listensOn"; address: string } | { kind: "notAPort"; port: string } | { kind: "notHostPort"; destination: string } | { kind: "noHost"; destination: string };
 
 /**  Something not imported, with its line when it has one. */
 export type ImportNoteItem = ImportNoteItem_Serialize | ImportNoteItem_Deserialize;
@@ -2392,17 +2404,22 @@ export type ImportNoteItem = ImportNoteItem_Serialize | ImportNoteItem_Deseriali
 export type ImportNoteItem_Deserialize = {
 	line?: number | null,
 	host?: string | null,
-	message: string,
+	/**  Why, for the window to say in its language (SSH-248). */
+	reason: NoteReasonItem,
 };
 
 /**  Something not imported, with its line when it has one. */
 export type ImportNoteItem_Serialize = {
 	line: number | null,
 	host: string | null,
-	message: string,
+	/**  Why, for the window to say in its language (SSH-248). */
+	reason: NoteReasonItem,
 };
 
 export type ImportOutcomeItem = { kind: "imported" } | { kind: "replaced" } | { kind: "skipped" } | { kind: "refused"; reason: string } | { kind: "failed"; reason: string };
+
+/**  Why a path of an OpenSSH `config` is not imported. */
+export type ImportPathProblemItem = "environmentVariable" | "token";
 
 /**  What an import would write, before anything is. */
 export type ImportPreviewItem = ImportPreviewItem_Serialize | ImportPreviewItem_Deserialize;
@@ -2452,6 +2469,14 @@ export type ImportProfileItem = {
 	hops: string[],
 };
 
+/**
+ *  Why the way through a PuTTY session's or a WinSSHTerm connection's proxy cannot be
+ *  imported.
+ */
+export type ImportProxyProblemItem = { kind: "socks4" } | { kind: "telnet" } | { kind: "localCommand"; command: string } | { kind: "sshCommand" } | { kind: "unknownMethod"; number: number } | 
+/**  WinSSHTerm's proxy type, as written (`kind` is the tag). */
+{ kind: "unknownType"; written: string } | { kind: "noHost" } | { kind: "sshProxyNoHost" } | { kind: "sessionNoHost"; session: string } | { kind: "jumpServerNoHost" };
+
 /**  A server the source gives. */
 export type ImportServerItem = ImportServerItem_Serialize | ImportServerItem_Deserialize;
 
@@ -2498,13 +2523,26 @@ export type ImportSourceItem =
 "winsshterm";
 
 /**  What an import wrote. */
-export type ImportWrittenItem = {
+export type ImportWrittenItem = ImportWrittenItem_Serialize | ImportWrittenItem_Deserialize;
+
+/**  What an import wrote. */
+export type ImportWrittenItem_Deserialize = {
 	/**  The folder they were written under, in `servers/` and `tunnels/`. */
 	folder: string,
 	written: string[],
 	/**  Already there: kept, never replaced. */
 	kept: string[],
-	failed: ImportFailedItem[],
+	failed: ImportFailedItem_Deserialize[],
+};
+
+/**  What an import wrote. */
+export type ImportWrittenItem_Serialize = {
+	/**  The folder they were written under, in `servers/` and `tunnels/`. */
+	folder: string,
+	written: string[],
+	/**  Already there: kept, never replaced. */
+	kept: string[],
+	failed: ImportFailedItem_Serialize[],
 };
 
 export type ImportedItemView = {
@@ -2603,6 +2641,9 @@ export type ItemRef = {
 	kind: ItemKindItem,
 	name: string,
 };
+
+/**  Why a `ProxyJump` cannot be imported. */
+export type JumpProblemItem = { kind: "notAJump"; spec: string } | { kind: "circle"; name: string } | { kind: "proxyCommand"; name: string };
 
 /**  A setting of a key's derivation from its passphrase. */
 export type KdfSettingItem = "bcryptRounds" | "argon2Memory" | "argon2Passes" | "argon2Parallelism";
@@ -3013,6 +3054,18 @@ export type NotReachedItem_Serialize =
 /**  The command did not start on its channel. */
 { kind: "notStarted"; failure: FailureKindItem_Serialize };
 
+/**
+ *  Why something of a source is not imported, or is imported differently (SSH-248): the
+ *  configuration's [`NoteReason`]. Every value is the source's as it wrote it.
+ */
+export type NoteReasonItem = { kind: "quoteNotClosed" } | { kind: "matchBlock" } | { kind: "include"; files: string } | { kind: "hostNameToken"; value: string } | { kind: "userToken"; value: string } | { kind: "identityAgent"; value: string } | 
+/**  A second `IdentityFile` or `CertificateFile` (`keyword`). */
+{ kind: "onlyFirst"; keyword: string; value: string } | { kind: "path"; keyword: string; value: string; problem: ImportPathProblemItem } | { kind: "noHostMatched"; patterns: string } | 
+/**  A keyword, with its values as written. */
+{ kind: "runsAProgram"; written: string; block: OpensshBlockItem } | { kind: "noField"; written: string; block: OpensshBlockItem } | { kind: "proxyCommand"; command: string } | { kind: "notANumber"; keyword: string; value: string } | { kind: "notYesOrNo"; keyword: string; value: string } | { kind: "proxyJump"; value: string; problem: JumpProblemItem } | { kind: "notAPort"; value: string } | { kind: "invalidId"; id: string; problem: IdProblemItem } | { kind: "hostIdTaken"; id: string } | { kind: "sessionIdTaken"; id: string } | { kind: "connectionIdTaken"; id: string } | { kind: "renamed"; id: string } | { kind: "noHost" } | { kind: "proxy"; problem: ImportProxyProblemItem } | { kind: "deletesKey"; key: string } | { kind: "insideSession"; key: string } | { kind: "notASession"; key: string } | { kind: "defaultSettings" } | { kind: "otherProtocol"; protocol: string } | { kind: "proxyPassword" } | { kind: "sshProxyPassword" } | { kind: "telnetUser" } | { kind: "codePage"; page: string } | { kind: "sessionLog"; file: string } | { kind: "packetLog" } | { kind: "forward"; key: string; value: string; problem: ImportForwardProblemItem } | { kind: "setting"; setting: PuttySettingItem } | { kind: "otherSettings"; count: number } | { kind: "notANode"; tag: string } | 
+/**  A node's `Type`, as written (`kind` is the tag). */
+{ kind: "nodeType"; written: string } | { kind: "launchTool"; tool: string } | { kind: "storedPassword" } | { kind: "x11"; value: string } | { kind: "filesProtocol"; protocol: string } | { kind: "unknownAttributes"; names: string[] } | { kind: "nodeContents" } | { kind: "version"; version: string };
+
 /**  An offset in a session's output stream, counted from 0. Exact up to 2^53 bytes (8 PiB). */
 export type OffsetItem = number;
 
@@ -3084,6 +3137,13 @@ export type OpenedWorkloadItem_Serialize = {
 	group: number,
 	pods: OpenedPodItem_Serialize[],
 };
+
+/**  Where a keyword of an OpenSSH `config` is. */
+export type OpensshBlockItem = 
+/**  Before the first `Host`: for every host. */
+{ kind: "global" } | 
+/**  Under a `Host` line: its patterns as written. */
+{ kind: "host"; patterns: string };
 
 /**  One of the person's own tools, as Settings' Tools edits it (`OwnTool`). */
 export type OwnToolItem = OwnToolItem_Serialize | OwnToolItem_Deserialize;
@@ -3384,6 +3444,9 @@ export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout"
 /**  A public key's format. */
 export type PublicFormatItem = "openSsh" | "rfc4716";
 
+/**  A PuTTY session's setting, about the connection, that is not imported. */
+export type PuttySettingItem = "remoteCommand" | "compression" | "tcpKeepalives" | "localUserName" | "userNameFromEnvironment" | "manualHostKeys" | "proxyExcludeList" | "proxyLocalhost" | "noShell" | "noPty" | "gssapi" | "sshVersion";
+
 /**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
 export type QuestionItem = 
 /**
@@ -3599,6 +3662,11 @@ export type ReasonItem_Deserialize =
  *  export of it (`.reg`).
  */
 { kind: "puttyNeedsExport" } | 
+/**
+ *  An imported server goes through the network profile `profile`, which was not written:
+ *  the server is not written either.
+ */
+{ kind: "importProfileNotWritten"; profile: string } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */
@@ -3783,6 +3851,11 @@ export type ReasonItem_Serialize =
  *  export of it (`.reg`).
  */
 { kind: "puttyNeedsExport" } | 
+/**
+ *  An imported server goes through the network profile `profile`, which was not written:
+ *  the server is not written either.
+ */
+{ kind: "importProfileNotWritten"; profile: string } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */

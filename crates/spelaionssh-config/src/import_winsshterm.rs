@@ -22,10 +22,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::folder::invalid_id_reason;
+use crate::folder::invalid_id;
 use crate::import::{
-    ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, file_name, note,
-    profile_name,
+    ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, NoteReason,
+    ProxyProblem, file_name, note, profile_name,
 };
 use crate::model::{
     FilesProtocol, FilesSection, SCHEMA_VERSION, ServerFile, SessionSection, ToolUse,
@@ -98,7 +98,7 @@ fn auth_for(has_key: bool) -> Vec<AuthMethod> {
 enum Route {
     Direct,
     Profile(Box<ProfileFile>, String),
-    Refused(String),
+    Refused(ProxyProblem),
 }
 
 fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
@@ -113,7 +113,7 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
     let user = said(node, "pUser");
     let lower = kind.to_ascii_lowercase();
     let proxy = |kind: ProfileProxyKind, default_port: u16, label: &str| match host {
-        None => Route::Refused("its proxy names no host".into()),
+        None => Route::Refused(ProxyProblem::NoHost),
         Some(host) => Route::Profile(
             Box::new(ProfileFile {
                 schema_version: SCHEMA_VERSION,
@@ -137,16 +137,12 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
     match lower.as_str() {
         "socks5" => proxy(ProfileProxyKind::Socks5, 1080, "socks"),
         "http" => proxy(ProfileProxyKind::Http, 80, "http"),
-        "socks4" => Route::Refused(
-            "it goes through a SOCKS 4 proxy, which the app does not have yet".into(),
-        ),
-        "local" => Route::Refused(format!(
-            "it is reached through the local command `{}`, and an imported file never chooses a \
-             program to run; give it a network profile instead",
-            said(node, "pTelnetCmd").unwrap_or_default()
-        )),
+        "socks4" => Route::Refused(ProxyProblem::Socks4),
+        "local" => Route::Refused(ProxyProblem::LocalCommand {
+            command: said(node, "pTelnetCmd").unwrap_or_default().to_owned(),
+        }),
         _ if lower.contains("jump") => match host {
-            None => Route::Refused("its jump server names no host".into()),
+            None => Route::Refused(ProxyProblem::JumpServerNoHost),
             Some(host) => {
                 let hop = ProfileHop {
                     host: literal(host),
@@ -172,25 +168,24 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
                 )
             }
         },
-        _ => Route::Refused(format!(
-            "its proxy is of a kind this import does not know (`{kind}`)"
-        )),
+        _ => Route::Refused(ProxyProblem::UnknownType {
+            kind: kind.to_owned(),
+        }),
     }
 }
 
 /// What a launch tool becomes: the server's tool of that name, which opens instead of a
 /// terminal, or why it is not imported.
-fn tool_of(name: &str, port: Option<u16>) -> Result<Option<ToolUse>, String> {
+fn tool_of(name: &str, port: Option<u16>) -> Result<Option<ToolUse>, NoteReason> {
     let (tool, default_port) = match name.to_ascii_lowercase().as_str() {
         "" => return Ok(None),
         "rdp client" => ("rdp", 3389),
         "vnc client" => ("vnc", 5900),
         "http client" => ("browser", 80),
         _ => {
-            return Err(format!(
-                "its launch tool `{name}` is not imported: a tool of your own is a program, and \
-                 an imported file never chooses one to run"
-            ));
+            return Err(NoteReason::LaunchTool {
+                tool: name.to_owned(),
+            });
         }
     };
     Ok(Some(ToolUse {
@@ -225,10 +220,9 @@ impl Walk<'_> {
                 self.notes.push(note(
                     Some(line),
                     None,
-                    &format!(
-                        "<{}> is not a folder or a connection: not read",
-                        node.tag_name().name()
-                    ),
+                    NoteReason::NotANode {
+                        tag: node.tag_name().name().to_owned(),
+                    },
                 ));
                 continue;
             }
@@ -243,9 +237,9 @@ impl Walk<'_> {
                 other => self.notes.push(note(
                     Some(line),
                     Some(&name),
-                    &format!(
-                        "not imported: a node of type `{other}` is not a folder or a connection"
-                    ),
+                    NoteReason::NodeType {
+                        kind: other.to_owned(),
+                    },
                 )),
             }
         }
@@ -259,9 +253,9 @@ impl Walk<'_> {
         folders: &[String],
     ) {
         let mut notes = Vec::new();
-        let mut say = |message: &str| notes.push(note(Some(line), Some(name), message));
+        let mut say = |reason: NoteReason| notes.push(note(Some(line), Some(name), reason));
         let Some(host) = said(node, "Hostname") else {
-            say("not imported: it names no host");
+            say(NoteReason::NoHost);
             self.notes.append(&mut notes);
             return;
         };
@@ -270,25 +264,24 @@ impl Walk<'_> {
         parts.extend(folders.iter().cloned());
         parts.push(id_name.clone());
         let id = parts.join("/");
-        let refused = if let Some(reason) = invalid_id_reason(&id) {
-            Some(format!(
-                "not imported: `{id}` cannot be a server's id ({reason})"
-            ))
+        let refused = if let Some(problem) = invalid_id(&id) {
+            Some(NoteReason::InvalidId {
+                id: id.clone(),
+                problem,
+            })
         } else if self.ids.contains(&id.to_ascii_lowercase()) {
-            Some(format!(
-                "not imported: another connection of its folder is already `{id}`"
-            ))
+            Some(NoteReason::ConnectionIdTaken { id: id.clone() })
         } else {
             None
         };
-        if let Some(why) = refused {
-            say(&why);
+        if let Some(reason) = refused {
+            say(reason);
             self.notes.append(&mut notes);
             return;
         }
         let tunnel = match route_of(node) {
-            Route::Refused(why) => {
-                say(&format!("not imported: {why}"));
+            Route::Refused(problem) => {
+                say(NoteReason::Proxy { problem });
                 self.notes.append(&mut notes);
                 return;
             }
@@ -300,16 +293,16 @@ impl Walk<'_> {
             )),
         };
         if id_name != name {
-            say(&format!(
-                "imported as `{id}`: its name has characters a file's cannot"
-            ));
+            say(NoteReason::Renamed { id: id.clone() });
         }
 
         let port = said(node, "Port").and_then(port_of);
         if let Some(written) = said(node, "Port")
             && port.is_none()
         {
-            say(&format!("`Port {written}` is not a port: 22 is used"));
+            say(NoteReason::NotAPort {
+                value: written.to_owned(),
+            });
         }
         let mut server = ServerFile::new(literal(host));
         server.name = Some(name.to_owned());
@@ -319,8 +312,8 @@ impl Walk<'_> {
             // The port is the tool's: the server's SSH port is its own default.
             Ok(Some(tool)) => server.tools = Some(vec![tool]),
             Ok(None) => server.port = port.filter(|port| *port != 22),
-            Err(why) => {
-                say(&why);
+            Err(reason) => {
+                say(reason);
                 server.port = port.filter(|port| *port != 22);
             }
         }
@@ -335,11 +328,7 @@ impl Walk<'_> {
         server.identity_file = key.map(literal);
         server.certificate = said(node, "Certificate").map(str::to_owned);
         if said(node, "Password").is_some() {
-            say(
-                "its stored password is not imported: WinSSHTerm keeps it encrypted with its own \
-                 key file, which this import never reads; it is asked the first time, and the \
-                 keychain can keep it then",
-            );
+            say(NoteReason::StoredPassword);
         }
 
         let mut session = SessionSection::default();
@@ -347,7 +336,9 @@ impl Walk<'_> {
             match x11.to_ascii_lowercase().as_str() {
                 "don't forward" | "dont forward" | "no" | "false" | "disabled" => {}
                 "forward" | "yes" | "true" | "enabled" => session.x11 = Some(true),
-                _ => say(&format!("its X11 setting `{x11}` is not imported")),
+                _ => say(NoteReason::X11 {
+                    value: x11.to_owned(),
+                }),
             }
         }
         server.session = (session != SessionSection::default()).then_some(session);
@@ -356,10 +347,9 @@ impl Walk<'_> {
                 "sftp" => Some(FilesProtocol::Sftp),
                 "scp" => Some(FilesProtocol::Scp),
                 _ => {
-                    say(&format!(
-                        "its protocol for copying files `{protocol}` is not imported: SFTP, and \
-                         SCP where there is none"
-                    ));
+                    say(NoteReason::FilesProtocol {
+                        protocol: protocol.to_owned(),
+                    });
                     None
                 }
             };
@@ -375,17 +365,12 @@ impl Walk<'_> {
             .filter(|name| !KNOWN.contains(name))
             .collect();
         if !unknown.is_empty() {
-            say(&format!(
-                "not imported, as this import does not know them yet: {}",
-                unknown
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            say(NoteReason::UnknownAttributes {
+                names: unknown.iter().map(|name| (*name).to_owned()).collect(),
+            });
         }
         if node.children().any(|child| child.is_element()) {
-            say("what is inside a connection's node is not read");
+            say(NoteReason::NodeContents);
         }
 
         self.ids.insert(id.to_ascii_lowercase());
@@ -427,10 +412,9 @@ pub fn import_winsshterm(text: &str, folder: &str) -> Result<ConnectionImport, W
         walk.notes.push(note(
             Some(1),
             None,
-            &format!(
-                "the file is of WinSSHTerm's version {version}, and this import reads version 1: \
-                 check what it gives"
-            ),
+            NoteReason::Version {
+                version: version.to_owned(),
+            },
         ));
     }
     walk.walk(root, &[]);

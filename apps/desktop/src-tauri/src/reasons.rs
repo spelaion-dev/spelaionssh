@@ -473,6 +473,11 @@ pub enum ReasonItem {
     /// On Windows PuTTY keeps its sessions in the registry, which is imported only through an
     /// export of it (`.reg`).
     PuttyNeedsExport,
+    /// An imported server goes through the network profile `profile`, which was not written:
+    /// the server is not written either.
+    ImportProfileNotWritten {
+        profile: String,
+    },
     /// A snippet, or a file of snippets, is not one the app takes.
     InvalidSnippet {
         problem: SnippetProblemItem,
