@@ -126,14 +126,22 @@ into several of them, and move files between their machines and the servers.
   made (Ed25519, ECDSA or RSA, saved as OpenSSH or PuTTY), inspected (type, size,
   fingerprint), loaded into the agent, given a new passphrase or comment, converted, and its
   public half installed on a server.
-- **AUTH-10** A session says which key exchange each hop of its route agreed, and whether it
-  is post-quantum: a padlock beside its status, closed and green when every hop's exchange
-  is, closed and amber with an exclamation mark when one is not, open and red when the session
-  uses a legacy algorithm
-  (AUTH-6); pointed at, it says what was agreed and what it means. It never blocks and takes
-  no room from the terminal. The app offers every post-quantum key exchange it can speak
-  before the classical ones. It never calls a connection safe against quantum computers:
-  host keys and user keys are still classical.
+- **AUTH-10** A session says, for each hop of its route, which key exchange it agreed, which
+  host key the server proved itself with and how the person logged in, each post-quantum or
+  not. A padlock beside its status takes its colour from the key exchanges alone: closed and
+  green when every hop's exchange is post-quantum, closed and amber with an exclamation mark
+  when one is not, open and red when the session uses a legacy algorithm (AUTH-6). Pointed
+  at, it lists each hop's three parts:
+  - a host key or the person's key is post-quantum when it is a hybrid key (ADR-029);
+  - a certificate is post-quantum only when the key of the authority that signed it is one
+    too, and a host key is not post-quantum while a classical authority is trusted for the
+    host;
+  - a login by password or keyboard-interactive has no key of the person's, and says so.
+
+  Only when every part of every hop is post-quantum does it add that the session is
+  post-quantum throughout; a password counts neither for nor against. It never blocks and
+  takes no room from the terminal. The app offers every post-quantum key exchange it can speak
+  before the classical ones. It never calls a connection safe against quantum computers.
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode

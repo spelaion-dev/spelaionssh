@@ -211,10 +211,19 @@ connected session's status, a padlock says what the route agreed:
   equipment);
 - open and red: the session uses a legacy algorithm.
 
-Pointing at it names each hop's exchange and says what it means; the tab's tooltip and the
-connection log say it too. It never blocks anything. The green padlock is about the key
-exchange only: host keys and your own keys are still classical, so it does not mean a
-connection is safe against a quantum computer.
+Pointing at it says what the colour means, then, for each hop, its key exchange, the host key
+the server proved itself with and how you logged in, each post-quantum or not:
+
+- a host key or a key of yours is post-quantum when it is a hybrid key (`ssh-mldsa44-ed25519`);
+- a certificate is post-quantum only when the authority that signed it has a hybrid key too,
+  and a host key is not post-quantum while a classical certificate authority is trusted for
+  that host, since that authority could vouch for any key;
+- a password, or the server's questions, has no key of yours, and says so.
+
+Only when every part of every hop is post-quantum does it add that the session is post-quantum
+throughout; a password counts neither for nor against. The colour is the key exchanges' alone,
+and the tab's tooltip and the connection log name them too. It never blocks anything, and it
+never means a connection is safe against a quantum computer.
 
 ## The connection log
 

@@ -428,9 +428,12 @@ Rules:
   up and before its terminal opens, and `SessionSummary::legacy_algorithms` keeps them for an
   adapter that comes later. A session that uses none announces nothing.
 - **Every session over SSH says its key exchanges** (AUTH-10): `CoreEvent::KeyExchanges`
-  gives, once and before the terminal opens, each hop's key exchange and whether it is
-  post-quantum, and `SessionSummary::key_exchanges` keeps them. An adapter shows it; it
-  never refuses, and never calls a connection safe against quantum computers.
+  gives, once and before the terminal opens, each hop's key exchange, the host key its server
+  proved itself with (`HostKeyPart`) and how the person logged in (`LoginPart`), each
+  post-quantum or not as ADR-029 decides it, and `SessionSummary::key_exchanges` keeps them.
+  `HopKeyExchange::post_quantum_throughout` says whether every part of every hop is. An
+  adapter shows it; it never refuses, and never calls a connection safe against quantum
+  computers.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
   name, program, args, env }, size)` (`env`: variables set for it over this process's) gives a `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting

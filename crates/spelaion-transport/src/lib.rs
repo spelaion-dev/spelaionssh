@@ -125,7 +125,7 @@ pub struct Algorithms {
 
 impl Algorithms {
     /// Whether the key exchange is post-quantum (AUTH-10). Only the key exchange: the host's
-    /// key and the person's are classical, so this never means the connection is safe
+    /// key and the person's are [`HopKeys`], so this never means the connection is safe
     /// against a quantum computer.
     pub fn post_quantum_key_exchange(&self) -> bool {
         route::is_post_quantum(&self.kex)
@@ -142,6 +142,104 @@ impl Algorithms {
             }
         }
         legacy
+    }
+}
+
+/// What a hop's server proved itself with and how the person logged in there, each
+/// post-quantum or not (AUTH-10, ADR-029). Its key exchange is [`Algorithms`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopKeys {
+    pub host_key: HostKeyProof,
+    pub login: Login,
+}
+
+/// The host key a hop's server proved itself with, once it was accepted (ADR-029, point 1).
+/// Post-quantum only when it is a hybrid key, a certificate's only when its authority's key is
+/// one too, and never while a classical authority is trusted for the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostKeyProof {
+    /// A key pinned for the host, or accepted on first use. Post-quantum when it is a hybrid
+    /// key (`ssh-mldsa44-ed25519`).
+    Key {
+        /// Its type (`ssh-ed25519`).
+        algorithm: String,
+        post_quantum: bool,
+    },
+    /// A host certificate that an authority trusted for the host signed. Post-quantum only when
+    /// the key it certifies and the authority's key are both hybrid keys.
+    Certificate {
+        /// The type of the key it certifies.
+        algorithm: String,
+        /// The type of the authority's key.
+        authority: String,
+        post_quantum: bool,
+    },
+    /// What would be post-quantum (a hybrid key, or a hybrid certificate from a hybrid
+    /// authority), but a file read for the host trusts an authority with a classical key for
+    /// it: that authority's classical signature could vouch for any key, so it is not.
+    ClassicalAuthorityTrusted {
+        /// The type of the key the server proved it holds.
+        algorithm: String,
+    },
+}
+
+impl HostKeyProof {
+    pub fn post_quantum(&self) -> bool {
+        match self {
+            Self::Key { post_quantum, .. } | Self::Certificate { post_quantum, .. } => {
+                *post_quantum
+            }
+            Self::ClassicalAuthorityTrusted { .. } => false,
+        }
+    }
+}
+
+/// How the person logged in at a hop (ADR-029, point 3). A login the server accepted in
+/// several steps (a key, then a password) is said by its weakest key: see [`Login::of_steps`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Login {
+    /// A key, from a file or an agent. Post-quantum when it is a hybrid key.
+    Key {
+        algorithm: String,
+        post_quantum: bool,
+    },
+    /// A user certificate. Post-quantum only when the key it certifies and its authority's key
+    /// are both hybrid keys.
+    Certificate {
+        /// The type of the key it certifies.
+        algorithm: String,
+        /// The type of the authority's key.
+        authority: String,
+        post_quantum: bool,
+    },
+    /// A password: no key of the person's, so it counts neither for nor against.
+    Password,
+    /// Keyboard-interactive (a password, a one-time code): no key of the person's either.
+    KeyboardInteractive,
+}
+
+impl Login {
+    /// Whether the person's key is post-quantum; `None` for a login with no key of theirs.
+    pub fn post_quantum(&self) -> Option<bool> {
+        match self {
+            Self::Key { post_quantum, .. } | Self::Certificate { post_quantum, .. } => {
+                Some(*post_quantum)
+            }
+            Self::Password | Self::KeyboardInteractive => None,
+        }
+    }
+
+    /// A login of several steps the server accepted in turn, said as one: the first key that
+    /// is not post-quantum, else the last key, else the last step (a password or
+    /// keyboard-interactive). A key that could be forged is what matters, whatever else was
+    /// asked with it. `None` when there was no step.
+    pub fn of_steps(steps: Vec<Login>) -> Option<Login> {
+        let weak = steps
+            .iter()
+            .position(|step| step.post_quantum() == Some(false));
+        let keyed = steps.iter().rposition(|step| step.post_quantum().is_some());
+        let chosen = weak.or(keyed).or(steps.len().checked_sub(1))?;
+        steps.into_iter().nth(chosen)
     }
 }
 

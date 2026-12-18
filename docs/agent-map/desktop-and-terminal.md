@@ -374,8 +374,11 @@ Beside a session's status a padlock says what it agreed (AUTH-10, the owner's de
 2026-12-08), from `SessionEvent::KeyExchanges`, the legacy algorithms and the listing: closed
 and green when every hop's key exchange is post-quantum, closed and amber with an exclamation
 mark when one is not (`lockedWarning`, drawn in `Icons.tsx` over Lucide's lock, so the two
-closed padlocks differ in shape too), open and red when the session uses a legacy algorithm; its `title` names what was agreed and
-says what it means. It is the icon alone, as the owner asked: no text beside it; its name is
+closed padlocks differ in shape too), open and red when the session uses a legacy algorithm; its `title` says what the
+colour means, then a line per hop with its key exchange, host key and the person's login, each
+post-quantum or not as the core said it (`KeyExchangeItem.hostKey`, `.login`, SSH-221), and,
+when the core's `postQuantumThroughout` says so, that the session is post-quantum throughout.
+The colour stays the key exchanges' alone (ADR-029). It is the icon alone, as the owner asked: no text beside it; its name is
 its `aria-label`. It takes no room from the terminal: a banner per pane was
 tried first and failed the smoke test's pane sizes on the Windows runner, whose OpenSSH
 agrees a classical exchange. Nothing dismisses or configures it. A legacy algorithm keeps
