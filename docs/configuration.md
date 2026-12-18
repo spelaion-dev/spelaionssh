@@ -42,6 +42,8 @@ infra/                          a git repository
     │   └── bastion-eu.toml
     ├── clusters/               Kubernetes entries: a context, a namespace, which pods
     │   └── payments.toml
+    ├── snippets/               the team's saved lines, reviewed as servers are (ADR-031)
+    │   └── restart-app.toml
     ├── known_hosts             the team's reviewed server keys (shared)
     ├── connection-types.toml   the team's environment types (shared)
     └── connections/            SpelaionDB's database connections; SpelaionSSH does not read them
@@ -533,20 +535,22 @@ and the command line never do.
 
 Written by the app. For each team folder you trust, a snapshot of every server and folder
 file (every field but the display name and the description), every network profile, every
-cluster (the same), of `known_hosts` entry by entry and of the environment types' safeguards (not their names or
+cluster (the same), every snippet (every field but the description: **its name is pinned**,
+ADR-031), of `known_hosts` entry by entry and of the environment types' safeguards (not their names or
 tones). After a `git pull`, a server whose file, a `_folder.toml` above it, its network
 profile in the folder, the environment types or the folder's `known_hosts` differ from their
 snapshots is not used: what changed is shown to you field by field (`servers/prod/web.toml:
 host`, before and after, as written: no variable replaced; `known_hosts: bastion` for each
 entry gone or new), and accepting it records the new snapshots of that server's items only
 (and of the folder's `known_hosts`). A cluster is held back the same way when its own file or
-the environment types differ. A new server, folder file, profile or cluster is a change too. A
+the environment types differ, and a snippet when its own file does. A new server, folder file,
+profile, cluster or snippet is a change too. A
 repository cannot write
 this file, and a folder trusted in SpelaionDB is asked about again here. A file of the folder
 that does not load is not recorded: once it loads, it is new.
 
-The app also reviews a whole folder at once (SSH-84): every server, folder file, profile and
-cluster that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
+The app also reviews a whole folder at once (SSH-84): every server, folder file, profile,
+cluster and snippet that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
 item you accept on its own or all together. Accepting an item records that item's snapshot
 and nothing else, and only as you were shown it: if its file changed again while you read
 it, nothing is accepted and you read it again. A file that does not load is not an item: it
@@ -912,7 +916,44 @@ button = true                 # optional: a button above the terminal
 - Settings' Snippets adds, changes and deletes them, exports every one to a file and imports
   one: an export is `schema_version = 1` and a `[[snippet]]` per snippet, with its `id` and its
   fields. Importing adds the ones whose ids are free and leaves the rest as they are.
-- A team folder's snippets wait for ADR-031.
+
+### A team folder's snippets
+
+A team shares its routine lines in the team folder's `snippets/` (ADR-031), one file per
+snippet, its id its path there without `.toml`:
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/team-snippet.schema.json
+schema_version = 1
+name = "Restart the app"      # shown and searched; the file's name when absent. Pinned
+description = "On the server in front."   # optional; not pinned
+line = "sudo systemctl restart app # on ${server.host}"
+```
+
+- Its fields are those four and no other. **No `keys` and no `button`**: a team cannot take over
+  a key the person presses for something else, and such a field is an error at its line. To put
+  a team's line on a key, copy it into your own snippets (the copy does not follow later
+  changes to the team's file).
+- Its `line` has the same variables, and the same set for a value someone else wrote, as a
+  person's own snippet, and **no control character at all, not even a tab**: at a shell's
+  prompt a tab asks for completion, so what runs could differ from the line reviewed.
+- **Reviewed as servers are.** Trusting the folder pins every snippet's fields but its
+  description, its name included: what the person reads when choosing what to send, so
+  swapping the names of a harmless snippet and a destructive one is a change to review. A
+  snippet that is new or changed is shown field by field in the folder's review, and is neither
+  listed nor sent until it is accepted. A file that does not load is listed with its problem.
+  Nothing of an untrusted folder, or one out of reach, is offered.
+- A trusted team snippet is listed in Settings' Snippets (read only, with its folder) and in the
+  palette ("Send team snippet: …"), and sent as the person's own are: to the session in front,
+  every member of its input group or the sessions ticked, after the window shows each one's
+  line, a production server asked about first. The app sends it by its folder and id, never by
+  its text: the core reads the line from the files at that moment and sends it only while the
+  snippet is as it was trusted. It is not offered in the command runner.
+- An agent never gets a snippet, a team's or the person's: no MCP tool lists, reads or sends
+  one.
+- `spelaionssh check` fails a snippet that does not load: an unknown field (`keys`, `button`, a
+  program, agent access), an unknown `${…}`, or a control character in its line, naming the file
+  and its line.
 
 ## Session log
 

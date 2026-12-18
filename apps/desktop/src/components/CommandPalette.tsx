@@ -4,7 +4,7 @@ import type { AtHand } from "../atHand";
 import { type ConnectionItem_Serialize, type ConnectionKeyItem_Serialize, commands } from "../bindings";
 import { type Connection, displayName, keyText } from "../connections";
 import { type CommandId, filtered, keysText, needsTab, onMac, shownKeys } from "../keymap";
-import { matching, type Snippet } from "../snippets";
+import { matchingOffered, type Offered, offeredKey } from "../snippets";
 import { paletteEntries, setupText, toolName } from "../tools";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -22,7 +22,7 @@ type Entry =
       readonly tool: string;
       readonly missing: string | null;
     }
-  | { readonly kind: "snippet"; readonly id: string; readonly snippet: Snippet };
+  | { readonly kind: "snippet"; readonly id: string; readonly snippet: Offered };
 
 /** The command palette (SSH-47, WORK-7): every command of the app this machine can run, found
  *  by the words typed, each with its keys. Before anything is typed, the pinned and recent
@@ -51,10 +51,10 @@ export function CommandPalette({
   onRun: (id: CommandId) => void;
   onTool: (key: ConnectionKeyItem_Serialize, tool: string) => void;
   onOpenServer: (connection: Connection) => void;
-  /** The person's snippets (SSH-73): once something is typed, those whose names match follow,
-   *  each opening its dialog to choose where it goes. */
-  snippets: readonly Snippet[];
-  onSnippet: (snippet: Snippet) => void;
+  /** The person's snippets (SSH-73), then the trusted team folders' (ADR-031): once something
+   *  is typed, those whose names match follow, each opening its dialog to choose where it goes. */
+  snippets: readonly Offered[];
+  onSnippet: (snippet: Offered) => void;
 }) {
   const { t } = useTranslation("shell");
   const id = useId();
@@ -97,7 +97,7 @@ export function CommandPalette({
         missing: missing === null ? null : t(missing.key, { ...missing.values }),
       };
     }),
-    ...(query.trim() === "" ? [] : matching(snippets, query)).map((snippet): Entry => ({ kind: "snippet", id: snippet.id, snippet })),
+    ...(query.trim() === "" ? [] : matchingOffered(snippets, query)).map((snippet): Entry => ({ kind: "snippet", id: offeredKey(snippet), snippet })),
   ];
   const found = [...servers, ...rest];
   const index = Math.min(selected, Math.max(found.length - 1, 0));
@@ -189,8 +189,12 @@ export function CommandPalette({
       case "snippet":
         return (
           <li key={`${entry.kind}-${entry.id}`} {...common}>
-            <span className="palette-title">{t("snippets.paletteEntry", { name: entry.snippet.name })}</span>
-            <span className="palette-keys">{entry.snippet.keys ? keysText(entry.snippet.keys, onMac()) : ""}</span>
+            <span className="palette-title">
+              {entry.snippet.kind === "own"
+                ? t("snippets.paletteEntry", { name: entry.snippet.snippet.name })
+                : t("snippets.paletteTeamEntry", { name: entry.snippet.snippet.name, folder: entry.snippet.snippet.folderName })}
+            </span>
+            <span className="palette-keys">{entry.snippet.kind === "own" && entry.snippet.snippet.keys ? keysText(entry.snippet.snippet.keys, onMac()) : ""}</span>
           </li>
         );
       default: {

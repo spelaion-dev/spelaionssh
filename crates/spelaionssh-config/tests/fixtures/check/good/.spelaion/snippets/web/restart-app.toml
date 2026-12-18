@@ -1,0 +1,5 @@
+#:schema https://spelaion.dev/schema/ssh/team-snippet.schema.json
+schema_version = 1
+name = "Restart the app"
+description = "Restarts the app's service on the server in front."
+line = "sudo systemctl restart app # on ${server.host}, as $${USER}"

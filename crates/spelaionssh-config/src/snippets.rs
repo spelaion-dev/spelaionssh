@@ -16,7 +16,8 @@
 //! variable and why, and the core sends it to none of the chosen sessions. A personal server's
 //! values are the person's own and go as written.
 //!
-//! A team folder's snippets wait for ADR-031.
+//! A team folder's snippets are `team_snippets.rs`'s (ADR-031): the same lines and values, with
+//! no tab, no keys and no button, and pinned by trust.
 
 use std::fmt;
 use std::fs;

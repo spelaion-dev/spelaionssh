@@ -1,12 +1,15 @@
-//! The snippets' commands (WORK-9, SSH-73): the person's library under `ssh/snippets/`, and a
-//! snippet previewed and sent to the chosen sessions. The config crate reads and writes the
-//! files and the core makes and sends each session's line; this only carries the answers.
+//! The snippets' commands (WORK-9, SSH-73): the person's library under `ssh/snippets/`, the
+//! snippets of the trusted team folders (ADR-031), and a snippet previewed and sent to the
+//! chosen sessions. The config crate reads and writes the files and decides which team snippets
+//! may be used, and the core makes and sends each session's line; this only carries the
+//! answers. A team snippet is sent by its key, never by a line the page gives: the core reads
+//! the line the person reviewed.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    SCHEMA_VERSION, SNIPPETS_DIR, ServerField, SnippetFile, SnippetFileError, SnippetImport,
-    ValueRefusal, personal_folder,
+    FolderRoot, SCHEMA_VERSION, SNIPPETS_DIR, ServerField, SnippetFile, SnippetFileError,
+    SnippetImport, TeamSnippetError, TeamSnippetKey, ValueRefusal, personal_folder,
 };
 use spelaionssh_core::snippets::{RefusedValue, SnippetSendError};
 use spelaionssh_core::{LineSent, Sending, SessionId};
@@ -34,11 +37,31 @@ pub struct SnippetItem {
     pub button: bool,
 }
 
+/// A trusted team folder's snippet, as it was reviewed (ADR-031): no keys and no button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSnippetItem {
+    /// Its team folder's root, as connections' keys name it.
+    pub folder: String,
+    /// Its team folder's directory name.
+    pub folder_name: String,
+    /// Its path under the folder's `snippets/` without the extension.
+    pub id: String,
+    /// Its name, or its id when it has none.
+    pub name: String,
+    pub description: Option<String>,
+    pub line: String,
+}
+
 /// The library, and the files of it that do not load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetLibrary {
     pub snippets: Vec<SnippetItem>,
+    /// The snippets of the trusted team folders that are as they were trusted, by folder and
+    /// id. One that is new or changed is in its folder's review, not here.
+    pub team: Vec<TeamSnippetItem>,
+    /// The person's files and the open team folders' that do not load.
     pub problems: Vec<FileProblemItem>,
     /// Where the files are, for the page to say.
     pub folder: String,
@@ -54,6 +77,65 @@ pub struct SnippetDraft {
     /// `""` for none.
     pub keys: String,
     pub button: bool,
+}
+
+/// Which snippet to preview or send: the person's own line, or a team folder's snippet by its
+/// key, whose line the core reads itself.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SnippetSourceItem {
+    Own { line: String },
+    Team { folder: String, id: String },
+}
+
+/// Why a team folder's snippet may not be used now (ADR-031).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TeamSnippetRefusalItem {
+    /// It is not there any more.
+    NotFound,
+    Unreachable {
+        folder: String,
+    },
+    Untrusted {
+        folder: String,
+    },
+    /// It changed since it was trusted: the folder's review shows how.
+    NeedsReview {
+        folder: String,
+    },
+    DoesNotLoad {
+        problem: FileProblemItem,
+    },
+}
+
+impl From<TeamSnippetError> for TeamSnippetRefusalItem {
+    fn from(error: TeamSnippetError) -> Self {
+        let folder = |root: &FolderRoot| crate::connections::root_text(root);
+        match error {
+            TeamSnippetError::NotFound { .. } => Self::NotFound,
+            TeamSnippetError::Unreachable { folder: root } => Self::Unreachable {
+                folder: folder(&root),
+            },
+            TeamSnippetError::Untrusted { folder: root } => Self::Untrusted {
+                folder: folder(&root),
+            },
+            TeamSnippetError::NeedsReview { key, .. } => Self::NeedsReview {
+                folder: folder(&key.folder),
+            },
+            TeamSnippetError::DoesNotLoad(problem) => Self::DoesNotLoad {
+                problem: FileProblemItem::from(&*problem),
+            },
+        }
+    }
 }
 
 /// A value of a session's server that a snippet uses.
@@ -159,6 +241,8 @@ pub enum SnippetRefusal {
     NoSession { session: SessionIdItem },
     /// Values someone else wrote cannot go into a line (SSH-245): every such session.
     Refused { refused: Vec<RefusedValueItem> },
+    /// A team folder's snippet that may not be used now (ADR-031).
+    Team { reason: TeamSnippetRefusalItem },
 }
 
 /// The lines a snippet would send, or why it cannot be sent.
@@ -234,6 +318,9 @@ fn refusal(error: SnippetSendError) -> Result<SnippetRefusal, Vec<String>> {
             refused: refused.into_iter().map(RefusedValueItem::from).collect(),
         }),
         SnippetSendError::MustAsk { names } => Err(names),
+        SnippetSendError::Team(error) => Ok(SnippetRefusal::Team {
+            reason: error.into(),
+        }),
     }
 }
 
@@ -251,12 +338,29 @@ fn file_error(
     }
 }
 
-/// The person's snippets, sorted by id, and the files that do not load.
+/// The person's snippets, sorted by id, the trusted team folders' that are as they were
+/// trusted, and the files that do not load.
 #[command]
 pub async fn list_snippets() -> CmdResult<SnippetLibrary> {
     let personal = personal()?;
-    let (snippets, problems) = spelaionssh_config::load_snippets(&personal);
+    let (snippets, mut problems) = spelaionssh_config::load_snippets(&personal);
+    let (team, team_problems) = crate::connections::load()?.team_snippets();
+    problems.extend(team_problems);
     Ok(SnippetLibrary {
+        team: team
+            .into_iter()
+            .map(|snippet| TeamSnippetItem {
+                folder: crate::connections::root_text(&snippet.key.folder),
+                folder_name: snippet.key.folder.as_path().file_name().map_or_else(
+                    || crate::connections::root_text(&snippet.key.folder),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+                id: snippet.key.id,
+                name: snippet.name,
+                description: snippet.description,
+                line: snippet.line,
+            })
+            .collect(),
         snippets: snippets
             .into_iter()
             .map(|snippet| SnippetItem {
@@ -299,42 +403,71 @@ pub async fn delete_snippet(id: String) -> CmdResult<()> {
         .map_err(|error| file_error(error, crate::reasons::not_deleted))
 }
 
-/// The line each of `sessions` would get from `line`. Nothing is sent.
+/// A team snippet's key, as the page names it.
+fn team_key(folder: String, id: String) -> TeamSnippetKey {
+    TeamSnippetKey {
+        folder: FolderRoot::new(folder),
+        id,
+    }
+}
+
+/// The core, with the files read again first for a team snippet: its folder's trust and the
+/// snippet are checked as they are now.
+fn core_for(
+    source: &SnippetSourceItem,
+    state: &State<'_, Option<Sessions>>,
+) -> CmdResult<spelaionssh_core::Core> {
+    match source {
+        SnippetSourceItem::Own { .. } => core(state),
+        SnippetSourceItem::Team { .. } => state
+            .as_ref()
+            .ok_or(CommandError::NoPersonalFolder)?
+            .reloaded_core(),
+    }
+}
+
+/// The line each of `sessions` would get from the snippet `source`. Nothing is sent.
 #[command]
 pub async fn preview_snippet(
     sessions: Vec<SessionIdItem>,
-    line: String,
+    source: SnippetSourceItem,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<SnippetPreview> {
-    Ok(
-        match core(&state)?.preview_snippet(&sessions_of(&sessions), &line) {
-            Ok(lines) => SnippetPreview::Lines {
-                lines: lines
-                    .into_iter()
-                    .map(|one| SnippetLineItem {
-                        session: SessionIdItem(one.session.0),
-                        name: one.name,
-                        line: one.line,
-                        connected: one.connected,
-                    })
-                    .collect(),
-            },
-            Err(error) => match refusal(error) {
-                Ok(refusal) => SnippetPreview::Refused { refusal },
-                // A preview asks no one: only sending does.
-                Err(_) => SnippetPreview::Lines { lines: Vec::new() },
-            },
+    let core = core_for(&source, &state)?;
+    let sessions = sessions_of(&sessions);
+    let previewed = match source {
+        SnippetSourceItem::Own { line } => core.preview_snippet(&sessions, &line),
+        SnippetSourceItem::Team { folder, id } => {
+            core.preview_team_snippet(&sessions, &team_key(folder, id))
+        }
+    };
+    Ok(match previewed {
+        Ok(lines) => SnippetPreview::Lines {
+            lines: lines
+                .into_iter()
+                .map(|one| SnippetLineItem {
+                    session: SessionIdItem(one.session.0),
+                    name: one.name,
+                    line: one.line,
+                    connected: one.connected,
+                })
+                .collect(),
         },
-    )
+        Err(error) => match refusal(error) {
+            Ok(refusal) => SnippetPreview::Refused { refusal },
+            // A preview asks no one: only sending does.
+            Err(_) => SnippetPreview::Lines { lines: Vec::new() },
+        },
+    })
 }
 
-/// Sends `line` to `sessions`, each with its own values, as the command bar sends (never to
-/// their input groups). `agreed`: the person was asked, naming every session whose connection
-/// asks first, and said yes.
+/// Sends the snippet `source` to `sessions`, each with its own values, as the command bar sends
+/// (never to their input groups). `agreed`: the person was asked, naming every session whose
+/// connection asks first, and said yes.
 #[command]
 pub async fn send_snippet(
     sessions: Vec<SessionIdItem>,
-    line: String,
+    source: SnippetSourceItem,
     agreed: bool,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<SnippetOutcome> {
@@ -343,25 +476,31 @@ pub async fn send_snippet(
     } else {
         Sending::NotAsked
     };
-    Ok(
-        match core(&state)?.send_snippet(&sessions_of(&sessions), &line, sending) {
-            Ok(LineSent {
-                sent,
-                not_connected,
-            }) => SnippetOutcome::Line {
-                outcome: LineOutcome::Sent {
-                    sent: items(sent),
-                    not_connected: items(not_connected),
-                },
-            },
-            Err(error) => match refusal(error) {
-                Ok(refusal) => SnippetOutcome::Refused { refusal },
-                Err(names) => SnippetOutcome::Line {
-                    outcome: LineOutcome::MustAsk { names },
-                },
+    let core = core_for(&source, &state)?;
+    let sessions = sessions_of(&sessions);
+    let sent = match source {
+        SnippetSourceItem::Own { line } => core.send_snippet(&sessions, &line, sending),
+        SnippetSourceItem::Team { folder, id } => {
+            core.send_team_snippet(&sessions, &team_key(folder, id), sending)
+        }
+    };
+    Ok(match sent {
+        Ok(LineSent {
+            sent,
+            not_connected,
+        }) => SnippetOutcome::Line {
+            outcome: LineOutcome::Sent {
+                sent: items(sent),
+                not_connected: items(not_connected),
             },
         },
-    )
+        Err(error) => match refusal(error) {
+            Ok(refusal) => SnippetOutcome::Refused { refusal },
+            Err(names) => SnippetOutcome::Line {
+                outcome: LineOutcome::MustAsk { names },
+            },
+        },
+    })
 }
 
 /// What became of one snippet of an import.

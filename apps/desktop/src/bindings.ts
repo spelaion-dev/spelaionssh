@@ -307,20 +307,23 @@ export const commands = {
 	sendLine: (sessions: SessionIdItem[], line: string, agreed: boolean) => typedError<LineOutcome, CommandError_Serialize>(__TAURI_INVOKE("send_line", { sessions, line, agreed })),
 	/**  The command bar's lines, the newest last: offered again, never sent on their own. */
 	commandHistory: () => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("command_history")),
-	/**  The person's snippets, sorted by id, and the files that do not load. */
+	/**
+	 *  The person's snippets, sorted by id, the trusted team folders' that are as they were
+	 *  trusted, and the files that do not load.
+	 */
 	listSnippets: () => typedError<SnippetLibrary_Serialize, CommandError_Serialize>(__TAURI_INVOKE("list_snippets")),
 	/**  Saves `draft` as the snippet `id`, or as a new one when `id` is `None`; returns its id. */
 	saveSnippet: (id: string | null, draft: SnippetDraft) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("save_snippet", { id, draft })),
 	/**  Deletes the snippet `id`'s file. */
 	deleteSnippet: (id: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_snippet", { id })),
-	/**  The line each of `sessions` would get from `line`. Nothing is sent. */
-	previewSnippet: (sessions: SessionIdItem[], line: string) => typedError<SnippetPreview, CommandError_Serialize>(__TAURI_INVOKE("preview_snippet", { sessions, line })),
+	/**  The line each of `sessions` would get from the snippet `source`. Nothing is sent. */
+	previewSnippet: (sessions: SessionIdItem[], source: SnippetSourceItem) => typedError<SnippetPreview_Serialize, CommandError_Serialize>(__TAURI_INVOKE("preview_snippet", { sessions, source })),
 	/**
-	 *  Sends `line` to `sessions`, each with its own values, as the command bar sends (never to
-	 *  their input groups). `agreed`: the person was asked, naming every session whose connection
-	 *  asks first, and said yes.
+	 *  Sends the snippet `source` to `sessions`, each with its own values, as the command bar sends
+	 *  (never to their input groups). `agreed`: the person was asked, naming every session whose
+	 *  connection asks first, and said yes.
 	 */
-	sendSnippet: (sessions: SessionIdItem[], line: string, agreed: boolean) => typedError<SnippetOutcome, CommandError_Serialize>(__TAURI_INVOKE("send_snippet", { sessions, line, agreed })),
+	sendSnippet: (sessions: SessionIdItem[], source: SnippetSourceItem, agreed: boolean) => typedError<SnippetOutcome_Serialize, CommandError_Serialize>(__TAURI_INVOKE("send_snippet", { sessions, source, agreed })),
 	/**  Writes every snippet to the file at `path`; returns how many. */
 	exportSnippets: (path: string) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("export_snippets", { path })),
 	/**  Imports the snippets of the file at `path` whose ids are free. */
@@ -4310,7 +4313,9 @@ export type ReviewFlagItem_Serialize =
 { kind: "missingVariable"; name: string };
 
 /**  What of a team folder an item of the review is. */
-export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
+export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | 
+/**  A snippet of `snippets/` (ADR-031). */
+{ kind: "snippet"; id: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
 
 /**
  *  An item of a team folder that is not as it was when trusted, field by field. The page
@@ -5120,6 +5125,12 @@ export type SnippetLibrary = SnippetLibrary_Serialize | SnippetLibrary_Deseriali
 /**  The library, and the files of it that do not load. */
 export type SnippetLibrary_Deserialize = {
 	snippets: SnippetItem_Deserialize[],
+	/**
+	 *  The snippets of the trusted team folders that are as they were trusted, by folder and
+	 *  id. One that is new or changed is in its folder's review, not here.
+	 */
+	team: TeamSnippetItem_Deserialize[],
+	/**  The person's files and the open team folders' that do not load. */
 	problems: FileProblemItem_Deserialize[],
 	/**  Where the files are, for the page to say. */
 	folder: string,
@@ -5128,6 +5139,12 @@ export type SnippetLibrary_Deserialize = {
 /**  The library, and the files of it that do not load. */
 export type SnippetLibrary_Serialize = {
 	snippets: SnippetItem_Serialize[],
+	/**
+	 *  The snippets of the trusted team folders that are as they were trusted, by folder and
+	 *  id. One that is new or changed is in its folder's review, not here.
+	 */
+	team: TeamSnippetItem_Serialize[],
+	/**  The person's files and the open team folders' that do not load. */
 	problems: FileProblemItem_Serialize[],
 	/**  Where the files are, for the page to say. */
 	folder: string,
@@ -5143,12 +5160,26 @@ export type SnippetLineItem = {
 };
 
 /**  What became of a snippet sent. */
-export type SnippetOutcome = 
+export type SnippetOutcome = SnippetOutcome_Serialize | SnippetOutcome_Deserialize;
+
+/**  What became of a snippet sent. */
+export type SnippetOutcome_Deserialize = 
 /**  As the command bar's line: sent, or the names of the sessions that ask first. */
-{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal };
+{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal_Deserialize };
+
+/**  What became of a snippet sent. */
+export type SnippetOutcome_Serialize = 
+/**  As the command bar's line: sent, or the names of the sessions that ask first. */
+{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal_Serialize };
 
 /**  The lines a snippet would send, or why it cannot be sent. */
-export type SnippetPreview = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal };
+export type SnippetPreview = SnippetPreview_Serialize | SnippetPreview_Deserialize;
+
+/**  The lines a snippet would send, or why it cannot be sent. */
+export type SnippetPreview_Deserialize = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal_Deserialize };
+
+/**  The lines a snippet would send, or why it cannot be sent. */
+export type SnippetPreview_Serialize = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal_Serialize };
 
 /**  Why a snippet is not one the app takes. */
 export type SnippetProblemItem = { kind: "lineEmpty" } | { kind: "lineControlCharacter" } | { kind: "lineUnclosed" } | { kind: "lineNotAVariable"; name: string } | { kind: "keysEmpty" } | { kind: "keys"; problem: ShortcutProblemItem } | { kind: "invalidId"; id: string; problem: IdProblemItem } | 
@@ -5156,7 +5187,10 @@ export type SnippetProblemItem = { kind: "lineEmpty" } | { kind: "lineControlCha
 { kind: "wouldNotWrite"; detail: string };
 
 /**  Why a snippet goes to none of the chosen sessions. */
-export type SnippetRefusal = 
+export type SnippetRefusal = SnippetRefusal_Serialize | SnippetRefusal_Deserialize;
+
+/**  Why a snippet goes to none of the chosen sessions. */
+export type SnippetRefusal_Deserialize = 
 /**  The line is not a snippet's: why. */
 { kind: "invalid"; problem: SnippetProblemItem } | 
 /**  A value of this session's server would put a control character in the line. */
@@ -5166,10 +5200,33 @@ export type SnippetRefusal =
 /**  A chosen session is not there any more. */
 { kind: "noSession"; session: SessionIdItem } | 
 /**  Values someone else wrote cannot go into a line (SSH-245): every such session. */
-{ kind: "refused"; refused: RefusedValueItem[] };
+{ kind: "refused"; refused: RefusedValueItem[] } | 
+/**  A team folder's snippet that may not be used now (ADR-031). */
+{ kind: "team"; reason: TeamSnippetRefusalItem_Deserialize };
+
+/**  Why a snippet goes to none of the chosen sessions. */
+export type SnippetRefusal_Serialize = 
+/**  The line is not a snippet's: why. */
+{ kind: "invalid"; problem: SnippetProblemItem } | 
+/**  A value of this session's server would put a control character in the line. */
+{ kind: "controlCharacter"; session: string } | 
+/**  This session's server has no value the line uses (a local shell has no host). */
+{ kind: "noValue"; session: string; field: ServerFieldItem } | 
+/**  A chosen session is not there any more. */
+{ kind: "noSession"; session: SessionIdItem } | 
+/**  Values someone else wrote cannot go into a line (SSH-245): every such session. */
+{ kind: "refused"; refused: RefusedValueItem[] } | 
+/**  A team folder's snippet that may not be used now (ADR-031). */
+{ kind: "team"; reason: TeamSnippetRefusalItem_Serialize };
 
 /**  A shell the follow-the-terminal snippet is given for (SSH-58, SSH-279). */
 export type SnippetShellItem = "bash" | "zsh" | "sh";
+
+/**
+ *  Which snippet to preview or send: the person's own line, or a team folder's snippet by its
+ *  key, whose line the core reads itself.
+ */
+export type SnippetSourceItem = { kind: "own"; line: string } | { kind: "team"; folder: string; id: string };
 
 /**  Why a shell did not start in its start directory (SSH-120). */
 export type StartDirectoryProblemItem = 
@@ -5243,6 +5300,54 @@ export type TeamFolderItem = {
 	name: string,
 	trust: TeamTrustItem,
 };
+
+/**  A trusted team folder's snippet, as it was reviewed (ADR-031): no keys and no button. */
+export type TeamSnippetItem = TeamSnippetItem_Serialize | TeamSnippetItem_Deserialize;
+
+/**  A trusted team folder's snippet, as it was reviewed (ADR-031): no keys and no button. */
+export type TeamSnippetItem_Deserialize = {
+	/**  Its team folder's root, as connections' keys name it. */
+	folder: string,
+	/**  Its team folder's directory name. */
+	folderName: string,
+	/**  Its path under the folder's `snippets/` without the extension. */
+	id: string,
+	/**  Its name, or its id when it has none. */
+	name: string,
+	description?: string | null,
+	line: string,
+};
+
+/**  A trusted team folder's snippet, as it was reviewed (ADR-031): no keys and no button. */
+export type TeamSnippetItem_Serialize = {
+	/**  Its team folder's root, as connections' keys name it. */
+	folder: string,
+	/**  Its team folder's directory name. */
+	folderName: string,
+	/**  Its path under the folder's `snippets/` without the extension. */
+	id: string,
+	/**  Its name, or its id when it has none. */
+	name: string,
+	description: string | null,
+	line: string,
+};
+
+/**  Why a team folder's snippet may not be used now (ADR-031). */
+export type TeamSnippetRefusalItem = TeamSnippetRefusalItem_Serialize | TeamSnippetRefusalItem_Deserialize;
+
+/**  Why a team folder's snippet may not be used now (ADR-031). */
+export type TeamSnippetRefusalItem_Deserialize = 
+/**  It is not there any more. */
+{ kind: "notFound" } | { kind: "unreachable"; folder: string } | { kind: "untrusted"; folder: string } | 
+/**  It changed since it was trusted: the folder's review shows how. */
+{ kind: "needsReview"; folder: string } | { kind: "doesNotLoad"; problem: FileProblemItem_Deserialize };
+
+/**  Why a team folder's snippet may not be used now (ADR-031). */
+export type TeamSnippetRefusalItem_Serialize = 
+/**  It is not there any more. */
+{ kind: "notFound" } | { kind: "unreachable"; folder: string } | { kind: "untrusted"; folder: string } | 
+/**  It changed since it was trusted: the folder's review shows how. */
+{ kind: "needsReview"; folder: string } | { kind: "doesNotLoad"; problem: FileProblemItem_Serialize };
 
 /**  Where a team folder's trust stands (ADR-014): the configuration's, read as it is. */
 export type TeamTrustItem = 

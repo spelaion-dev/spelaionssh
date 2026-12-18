@@ -1,0 +1,4 @@
+schema_version = 1
+name = "Restart"
+line = "sudo systemctl restart app"
+keys = "Ctrl+Alt+R"

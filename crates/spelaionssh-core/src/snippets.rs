@@ -14,6 +14,10 @@
 //! session's value is refused, no session gets the snippet: every refused one is named, with the
 //! variable and why, before anything is sent. A personal server's values, a quick connection's
 //! and a local shell's own name are the person's.
+//!
+//! A team folder's snippet (ADR-031) is sent by its key, never by a line the window gives: its
+//! line is read from the configuration, and used only while its folder is trusted and the
+//! snippet is as it was trusted. Then it goes as any snippet does, its values checked the same.
 
 use spelaionssh_config::{
     Config, ConnectionKey, Listing, ResolvedConnection, ResolvedEndpoint, ServerField,
@@ -84,6 +88,10 @@ pub enum SnippetSendError {
     /// agreed: their names, in the order they were chosen.
     #[error("{} ask before a line is sent to them: the person must agree first", names.join(", "))]
     MustAsk { names: Vec<String> },
+    /// A team folder's snippet that may not be used (ADR-031): its folder is not trusted or
+    /// cannot be reached, it is new or changed since it was trusted, or its file does not load.
+    #[error("{0}")]
+    Team(spelaionssh_config::TeamSnippetError),
 }
 
 /// What one session gets of `line`, or why no session gets it.

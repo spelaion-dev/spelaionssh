@@ -11,7 +11,9 @@
 // Then a team folder (SSH-84): opened, refused until trusted, trusted; its connection's host
 // changed in the files while the app is open, the folder says so without a restart, the
 // connection is refused, the change is reviewed (the legacy algorithms it turns on marked as
-// weakening the connection) and accepted, and it connects. And a newcomer's
+// weakening the connection) and accepted, and it connects. A snippet the team folder gets
+// (ADR-031) is offered only once its review is accepted, then goes to the team server's session
+// from the palette after its preview, and is offered no more once a pull changes it. And a newcomer's
 // values (SSH-85): a team connection that names a user variable and a named secret asks for
 // both in one dialog, a second that names the same asks nothing, and the secret is removed
 // from the keychain in the settings (where the system has a keychain; elsewhere only the
@@ -2531,6 +2533,78 @@ async function teamClusterEntry(page) {
   await showGroup();
 }
 
+/** ADR-031: a team folder's snippet that a pull adds is not offered until its folder's review is
+ *  accepted; then the palette offers it, and its dialog shows the line a team server's session
+ *  gets (its `${server.host}` that server's) before Send. Changed by another pull, it is offered
+ *  no more; changed back to what was reviewed, nothing is left to review for the next steps. */
+async function teamSnippet(page) {
+  const file = join(dirs.team, ".spelaion", "snippets", "smoke.toml");
+  const reviewed = 'schema_version = 1\nname = "Smoke team snip"\nline = "echo team-snip-${server.host}-$$((40 + 7))"\n';
+  const PALETTE_ENTRY = `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith('Send team snippet: Smoke team snip'))`;
+  const openPalette = async () => {
+    await driver.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+    );
+    await page.waitForDialog("Show all commands");
+    await driver.typeInto(await page.mark("the palette's field", `document.querySelector('dialog[open] .palette-search')`), "smoke team snip");
+  };
+  const notOffered = async (why) => {
+    await openPalette();
+    // The palette lists what it has at once: a moment for a list read again to arrive.
+    await new Promise((done) => setTimeout(done, 1_000));
+    if (await driver.evaluate(`!!(${PALETTE_ENTRY})`)) throw new Error(`the team snippet is offered ${why}`);
+    await driver.evaluate(`document.querySelector('dialog[open] .dialog-close').click()`);
+    await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
+  };
+
+  mkdirSync(join(dirs.team, ".spelaion", "snippets"), { recursive: true });
+  writeFileSync(file, reviewed);
+  await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
+  await notOffered("before its review is accepted");
+  await page.clickButton("Review changes…");
+  const review = await page.waitForDialog("Smoke team snip");
+  if (!review.startsWith("Changes in smoke-team") || !review.includes("team-snip-")) {
+    throw new Error(`the review does not show the new snippet's name and line: ${review}`);
+  }
+  await page.shot("11f-team-snippet-review");
+  await page.clickButton("Accept all (1)");
+  await page.waitForDialog("Nothing changed since you trusted this folder.");
+  await page.clickButton("Close");
+  await page.waitFor("nothing left to review", `!document.querySelector('dialog[open]') && !(${groupSays("Changes to review")})`);
+
+  await page.open("Team web");
+  await page.waitForDialog("Password");
+  await page.answerSecret(config.password, "Log in");
+  await page.waitForStatus("Connected");
+  await openPalette();
+  const entry = await page.mark("the palette's team snippet", PALETTE_ENTRY);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(entry)}).click()`);
+  const line = `echo team-snip-${config.host}-$((40 + 7))`;
+  await page.waitFor(
+    "the team snippet's dialog, with the line the team server's session gets",
+    `[...document.querySelectorAll('dialog[open] .snippet-preview-line')].map((e) => e.textContent).join('|') === ${JSON.stringify(line)}`,
+  );
+  await page.shot("11g-team-snippet-dialog");
+  const send = await page.mark("the dialog's Send", `[...document.querySelectorAll('dialog[open] .button-primary')].find((e) => e.textContent === 'Send')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(send)}).click()`);
+  await page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
+  const answer = `team-snip-${config.host}-47`;
+  await page.waitFor(
+    `"${answer}" in the terminal`,
+    `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host .xterm-rows > div')].some((r) => r.textContent.trim() === ${JSON.stringify(answer)})`,
+  );
+  log("the team snippet was offered once its review was accepted, and reached the team server's session");
+
+  // Another pull changes its line: it is offered no more until that is reviewed.
+  writeFileSync(file, 'schema_version = 1\nname = "Smoke team snip"\nline = "echo changed-$$((40 + 8))"\n');
+  await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
+  await notOffered("after its line changed");
+  log("the changed team snippet was not offered");
+  writeFileSync(file, reviewed);
+  await page.waitFor("nothing left to review", `!(${groupSays("Changes to review")})`);
+  await page.closeTab("Team web", { asks: true });
+}
+
 /** SSH-101: the person's own clusters, a view of the side panel through the settings' kubectl,
  *  driven from the keyboard. The palette shows it; the tree (SSH-262) is expanded with clicks,
  *  the left and right arrows close and open a level; trio's pods are filtered down to one, the
@@ -3433,6 +3507,13 @@ function steps() {
       needs: ["trust the team folder"],
       run: async (page) => {
         await teamClusterEntry(page);
+      },
+    },
+    {
+      name: "a team folder's snippet is offered once its review is accepted, and goes to a team server's session (ADR-031)",
+      needs: ["the reviewed connection opens"],
+      run: async (page) => {
+        await teamSnippet(page);
       },
     },
     {

@@ -99,6 +99,11 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   names something missing").
 - No message repeats a value that may be a secret (`FileProblem` and `secret_reference`
   already hold to it); the tests look for the fixtures' passwords in the output.
+- A team snippet (ADR-031) that does not load is an error: keys, a button or another unknown
+  field, an unknown `${…}`, a control character (a tab included). The servers' values are not
+  checked against ADR-031's set here: they are when a line is sent. The summary counts
+  snippets.
+- No MCP tool lists, reads or sends a snippet, a team's or the person's (ADR-031).
 
 ## `spelaionssh import openssh|putty|winsshterm`
 - `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`),

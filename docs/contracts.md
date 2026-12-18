@@ -145,6 +145,16 @@ Rules:
   folder's review has a `ReviewItem::Cluster(id)` per entry that changed, is new or is gone.
   `Config::save_cluster(key, file)` writes one in its layer under `save_server`'s gates and
   records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
+- **Team snippets** (ADR-031): `Config::team_snippets()` gives the `TeamSnippet { key:
+  TeamSnippetKey { folder, id }, name, description, line, file }`s that may be offered (their
+  folder open, reachable and trusted; each as it was trusted) and a `FileProblem` per snippet
+  file of an open folder that does not load. `Config::team_snippet(key)` gives one or a
+  `TeamSnippetError` (`NotFound`, `Unreachable`, `Untrusted`, `NeedsReview { key, changes }`,
+  `DoesNotLoad`). A team snippet file (`TeamSnippetFile`: `schema_version`, `name`,
+  `description`, `line`) has no keys, no button and no other field; its line has no control
+  character, a tab included. Trust pins every field but the description; a folder's review has
+  a `ReviewItem::Snippet(id)` per snippet that changed, is new or is gone. `check_team_folder`
+  counts them (`CheckReport::snippets`) and fails each one that does not load.
 
 ## Transport → core
 
@@ -385,6 +395,16 @@ impl Core {
     // (SSH-238, SSH-245: a value someone else wrote fails the allowlist; no session gets it)
     // SnippetSendError: Invalid(SnippetProblem) | ControlCharacter { session }
     //                   | NoValue { session, field } | NoSession | MustAsk { names }
+    //                   | Team(TeamSnippetError)
+    /// A team folder's snippet (ADR-031), by its key: the line is the configuration's, never
+    /// the window's, and only while the folder is trusted and the snippet as it was trusted.
+    pub fn preview_team_snippet(&self, sessions: &[SessionId], key: &TeamSnippetKey)
+        -> Result<Vec<SnippetLine>, SnippetSendError>;
+    pub fn send_team_snippet(&self, sessions: &[SessionId], key: &TeamSnippetKey, sending: Sending)
+        -> Result<LineSent, SnippetSendError>;
+    // TeamSnippetKey { folder: FolderRoot, id }
+    // TeamSnippetError: NotFound { key } | Unreachable { folder } | Untrusted { folder }
+    //                   | NeedsReview { key, changes } | DoesNotLoad(Box<FileProblem>)
     /// The command runner (WORK-11, SSH-139, `runner`): the line each server gets, then the
     /// run, refused whole unless confirmed (and confirmed apart for a guarded server).
     pub fn plan_run(&self, servers: &[ConnectionKey], line: &str)
@@ -571,7 +591,11 @@ Rules:
     the connection it last opened with; `$$` is a `$`). Every line is made, and every session
     checked, before anything is sent: a line that is not a snippet's, a session without a value
     the line uses (`NoValue`, naming it), a session that is not there, or one that asks first
-    without `PersonAgreed`, and none gets it. Not kept in the command bar's history.
+    without `PersonAgreed`, and none gets it. Not kept in the command bar's history. A team
+    folder's snippet (ADR-031) is sent by `send_team_snippet`, by its key: the core reads its
+    line from its own configuration (`Config::team_snippet`), which refuses it unless its folder
+    is open, reachable and trusted and the snippet is as it was trusted (`TeamSnippetError`),
+    and then sends it exactly as `send_snippet` does. No agent's call reaches either.
   - **Login commands** (TERM-11, SSH-73): `ResolvedConnection::session.login_commands`, sent by
     the session's actor once per SSH login (opening, or `reconnect`), once the shell's output
     has settled and no cursor answer is awaited; never on an attach, a move or by the core on

@@ -157,6 +157,19 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `save_snippet`, `delete_snippet`, `export_snippets` and `import_snippets` (free ids only) write
   whole files atomically. Schemas: `snippet.schema.json`, `snippets-export.schema.json`.
   `tests/snippets.rs`.
+- `team_snippets.rs` (ADR-031): a team folder's `snippets/`, walked as `servers/` is, into
+  `Config::team_snippets` (`TeamSnippetEntry`, sorted by key; none for a folder out of reach).
+  A security barrier. `TeamSnippetFile` has no `keys` nor `button`: `parse_team_snippet` names
+  either at its line (as `UnknownField`) before serde's own refusal, then refuses a tab and
+  whatever `check_snippet_line` refuses. Trust: `TrustedFolder::snippets`, a snapshot of every
+  field but the description (the name is pinned, unlike a server's); `ReviewItem::Snippet(id)`
+  in `folder_review_snapshot`, `trust_folder` and `accept_items` (never in `accept_review`, a
+  server's). `Config::team_snippet(key)` is the gate the core's send goes through:
+  `Unreachable`, `DoesNotLoad`, `Untrusted`, `NeedsReview` in that order. `check.rs` counts and
+  fails them (`CheckReport::snippets`). Schema: `team-snippet.schema.json`.
+  `tests/team_snippets.rs` tries the ways round it (an untrusted, unreachable or forged-trust
+  folder, a changed line, swapped names, a change after the review was shown, keys, a button,
+  a tab, a program, agent access), and `tests/check.rs`'s `snippets` fixture the check.
 - `[session] login_commands` (SSH-73, TERM-11): `Field::SessionLoginCommands`, inherited as a
   whole list, SSH only, variables replaced (`texts_mut`), each line checked in resolution.
   `tests/login_commands.rs`.

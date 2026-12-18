@@ -67,6 +67,7 @@ mod schema;
 mod schemes;
 mod settings;
 mod snippets;
+mod team_snippets;
 mod tools;
 mod transfer;
 mod tree;
@@ -169,6 +170,10 @@ pub use snippets::{
     SnippetsExport, ValueRefusal, ValuesFrom, check_snippet_line, delete_snippet, expand_snippet,
     export_snippets, import_snippets, load_snippets, parse_snippet, save_snippet, snippet_fields,
     snippet_schema, snippets_export_schema, value_refusal,
+};
+pub use team_snippets::{
+    TEAM_SNIPPET_SCHEMA_URL, TEAM_SNIPPETS_DIR, TeamSnippet, TeamSnippetError, TeamSnippetFile,
+    TeamSnippetKey, parse_team_snippet, team_snippet_schema,
 };
 pub use tools::{
     DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, OwnTool, PLACEHOLDERS, TOOLS_FILE, ToolDefinition,

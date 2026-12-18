@@ -1,12 +1,64 @@
 // The snippets' logic that needs no window (SSH-73, WORK-9): the library searched by name, the
 // keys a snippet may have, the sessions it goes to, and the form that edits one. The
-// configuration reads and writes the files and checks every line; the core makes each
-// session's line and sends it. Nothing here sends anything.
+// configuration reads and writes the files and checks every line, and decides which team
+// folders' snippets may be offered (ADR-031); the core makes each session's line and sends it.
+// Nothing here sends anything.
 import type { TFunction } from "i18next";
-import type { RefusedValueItem, ServerFieldItem, SnippetDraft, SnippetItem, ValueRefusalItem } from "./bindings";
+import type {
+  RefusedValueItem,
+  ServerFieldItem,
+  SnippetDraft,
+  SnippetItem,
+  SnippetSourceItem,
+  TeamSnippetItem,
+  ValueRefusalItem,
+} from "./bindings";
 import { type CommandId, isShortcut, RESERVED } from "./keymap.ts";
 
 export type Snippet = SnippetItem;
+
+/** A trusted team folder's snippet, as it was reviewed (ADR-031): it has no keys and no button. */
+export type TeamSnippet = TeamSnippetItem;
+
+/** A snippet offered to send: the person's own, or a team folder's. */
+export type Offered = { readonly kind: "own"; readonly snippet: Snippet } | { readonly kind: "team"; readonly snippet: TeamSnippet };
+
+/** What the core is told to send: the person's own line, or a team snippet by its key, whose
+ *  line the core reads itself (the page never gives it a team's line). */
+export function sourceOf(offered: Offered): SnippetSourceItem {
+  switch (offered.kind) {
+    case "own":
+      return { kind: "own", line: offered.snippet.line };
+    case "team":
+      return { kind: "team", folder: offered.snippet.folder, id: offered.snippet.id };
+    default: {
+      const unknown: never = offered;
+      return unknown;
+    }
+  }
+}
+
+/** One text that tells two offered snippets apart: their kind, their folder and their id. */
+export function offeredKey(offered: Offered): string {
+  switch (offered.kind) {
+    case "own":
+      return `own:${offered.snippet.id}`;
+    case "team":
+      return `team:${offered.snippet.folder}:${offered.snippet.id}`;
+    default: {
+      const unknown: never = offered;
+      return unknown;
+    }
+  }
+}
+
+/** The person's snippets, then the team folders', each as offered. */
+export function offeredAll(own: readonly Snippet[], team: readonly TeamSnippet[]): Offered[] {
+  return [
+    ...own.map((snippet): Offered => ({ kind: "own", snippet })),
+    ...team.map((snippet): Offered => ({ kind: "team", snippet })),
+  ];
+}
 
 /** Why `session`'s `field`, which the person did not write (a team folder's, a container's),
  *  cannot go into a line (SSH-238, SSH-245). The core decided it; this only words it. */
@@ -47,12 +99,18 @@ export function refusedSnippetText(t: TFunction<"shell">, refused: readonly Refu
 }
 
 /** The snippets whose names hold every word typed, in the library's order. */
-export function matching(snippets: readonly Snippet[], query: string): Snippet[] {
+export function matching<T extends { readonly name: string }>(snippets: readonly T[], query: string): T[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter((word) => word !== "");
   return snippets.filter((snippet) => {
     const name = snippet.name.toLocaleLowerCase();
     return words.every((word) => name.includes(word));
   });
+}
+
+/** The offered snippets whose names hold every word typed, in order. */
+export function matchingOffered(offered: readonly Offered[], query: string): Offered[] {
+  const names = offered.map((one) => ({ name: one.snippet.name, one }));
+  return matching(names, query).map(({ one }) => one);
 }
 
 /** Why a snippet cannot have `keys`: not a shortcut, the panes' or the search's, a command's,

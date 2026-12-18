@@ -23,6 +23,10 @@ use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
 use crate::save::{self, DeleteError, SaveError};
+use crate::team_snippets::{
+    TEAM_SNIPPETS_DIR, TeamSnippetEntry, find_team_snippets, snapshot_of_team_snippet,
+    team_snippet_label,
+};
 use crate::tools::{ToolsState, load_tools};
 use crate::tree::{MoveError, move_personal_server};
 use crate::trust::{
@@ -79,6 +83,8 @@ pub struct Config {
     clusters: Vec<ClusterEntry>,
     /// The settings' `[local_shell]` (SSH-108).
     local_shell: LocalShellSettings,
+    /// Every snippet file of every reachable team folder, sorted by key (ADR-031).
+    team_snippets: Vec<TeamSnippetEntry>,
 }
 
 /// A network profile of `tunnels/`, read or not.
@@ -262,6 +268,8 @@ pub enum ReviewItem {
     Profile(String),
     /// A cluster entry of `clusters/`, by id (SSH-102).
     Cluster(String),
+    /// A snippet of `snippets/`, by id (ADR-031).
+    Snippet(String),
     /// The safeguards of `connection-types.toml`.
     ConnectionTypes,
     /// The reviewed `known_hosts`.
@@ -277,6 +285,7 @@ impl ReviewItem {
             ReviewItem::FolderFile(path) => format!("servers/{path}/_folder.toml"),
             ReviewItem::Profile(name) => format!("tunnels/{name}.toml"),
             ReviewItem::Cluster(id) => cluster_label(id),
+            ReviewItem::Snippet(id) => team_snippet_label(id),
             ReviewItem::ConnectionTypes => "connection-types.toml".to_owned(),
             ReviewItem::KnownHosts => "known_hosts".to_owned(),
         }
@@ -306,6 +315,7 @@ impl Config {
             tools: load_tools(personal),
             clusters: Vec::new(),
             local_shell: LocalShellSettings::default(),
+            team_snippets: Vec::new(),
         };
         config.load_layer(None, &personal.join(SERVERS_DIR));
         config.load_profiles(None, &personal.join(TUNNELS_DIR));
@@ -319,6 +329,9 @@ impl Config {
             config.load_layer(Some(root.clone()), &team.join(SERVERS_DIR));
             config.load_profiles(Some(root.clone()), &team.join(TUNNELS_DIR));
             config.load_clusters(Some(root.clone()), &team.join(CLUSTERS_DIR));
+            let (snippets, problems) = find_team_snippets(root, &team.join(TEAM_SNIPPETS_DIR));
+            config.team_snippets.extend(snippets);
+            config.problems.extend(problems);
             config
                 .team_types
                 .push((root.clone(), load_types(&team, true)));
@@ -328,6 +341,7 @@ impl Config {
             .sort_by(|a, b| (&a.layer, &a.name).cmp(&(&b.layer, &b.name)));
         config.servers.sort_by(|a, b| a.key.cmp(&b.key));
         config.clusters.sort_by(|a, b| a.key.cmp(&b.key));
+        config.team_snippets.sort_by(|a, b| a.key.cmp(&b.key));
         config
             .folders
             .sort_by(|a, b| (&a.layer, &a.path).cmp(&(&b.layer, &b.path)));
@@ -383,6 +397,11 @@ impl Config {
     /// Every cluster entry, sorted by key.
     pub(crate) fn cluster_entries(&self) -> &[ClusterEntry] {
         &self.clusters
+    }
+
+    /// Every snippet file of every reachable team folder, sorted by key.
+    pub(crate) fn team_snippet_entries(&self) -> &[TeamSnippetEntry] {
+        &self.team_snippets
     }
 
     /// `ssh/trusted-folders.toml`, as loaded.
@@ -1256,6 +1275,7 @@ impl Config {
             }
         }
         folder.clusters = self.cluster_snapshots(root);
+        folder.snippets = self.team_snippet_snapshots(root);
         folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
         folder.known_hosts = team_known_hosts_entries(root);
         trust.folders.retain(|trusted| trusted.root != folder.root);
@@ -1442,6 +1462,23 @@ impl Config {
             );
             push_review(&mut review, item, found);
         }
+        let mut ids: Vec<String> = trusted.snippets.keys().cloned().collect();
+        let snippet_now = self.team_snippet_snapshots(root);
+        ids.extend(snippet_now.keys().cloned());
+        // A file that does not load is shown with its problem, not reviewed (as a server).
+        let broken = self.broken_team_snippet_ids(root);
+        ids.retain(|id| !broken.contains(id));
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let item = ReviewItem::Snippet(id.clone());
+            let found = changes(
+                &item.label(),
+                trusted.snippets.get(&id),
+                snippet_now.get(&id),
+            );
+            push_review(&mut review, item, found);
+        }
         let types_now = self.team_types(root).and_then(safeguards_snapshot);
         let item = ReviewItem::ConnectionTypes;
         let found = changes(
@@ -1530,6 +1567,15 @@ impl Config {
                             ClusterState::Broken(_) | ClusterState::Unreachable => None,
                         });
                     set_snapshot(&mut folder.clusters, id.clone(), now);
+                }
+                ReviewItem::Snippet(id) => {
+                    let now = self
+                        .team_snippet_entries()
+                        .iter()
+                        .find(|entry| entry.key.folder == *root && entry.key.id == *id)
+                        .and_then(|entry| entry.state.as_ref().ok())
+                        .map(snapshot_of_team_snippet);
+                    set_snapshot(&mut folder.snippets, id.clone(), now);
                 }
                 ReviewItem::ConnectionTypes => {
                     folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);

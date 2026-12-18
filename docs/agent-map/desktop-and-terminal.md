@@ -440,8 +440,14 @@ the production servers, and only its yes sends with `agreed`. ↑ ↓ walk `comm
 output passes through it.
 
 Snippets (SSH-73, `src/snippets.ts`, `components/SnippetDialog.tsx`,
-`components/SnippetsPage.tsx`, `src-tauri/src/snippets.rs`): App loads `list_snippets` and
-again when Settings' Snippets changes them. The palette lists the snippets whose names match
+`components/SnippetsPage.tsx`, `src-tauri/src/snippets.rs`): App loads `list_snippets` at the
+start, again on `connectionsChanged` (a pull, trusting a folder, accepting its review) and when
+Settings' Snippets changes them. `SnippetLibrary::team` holds the trusted team folders'
+snippets (ADR-031): read only in Settings, offered in the palette as "Send team snippet: …"
+(an `Offered` of kind `team`), never bound to keys, pinned or given to the runner.
+`preview_snippet` and `send_snippet` take a `SnippetSourceItem`: `own` carries the person's
+line, `team` only the folder and id, so the page never hands the core a team's line;
+`SnippetRefusal::Team` says why one may not be used now. The palette lists the snippets whose names match
 once something is typed; choosing one opens `SnippetDialog` (the session in front, its input
 group from `input_group_of`, or ticked sessions, with `preview_snippet`'s line for each before
 Send). A snippet's button (`.snippet-bar`, above the workspace) or keys send it to the session
