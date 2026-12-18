@@ -15,6 +15,9 @@
 #   host ──24281──► proxy (HTTP CONNECT) ──► the same
 #   host ──24282, 24283──► the same two proxies without authentication
 #   host ──24284──► SOCKS4/SOCKS4a (OpenSSH's dynamic forward, through target)
+#   host ──24270──► hybrid           (OpenSSH 10.6: only a post-quantum hybrid host key, ADR-029)
+#   host ──24271──► hybrid:2222      (the same server with its hybrid and a classical host key)
+#   host ──24272──► hybrid:2223      (the same server with only its classical host key)
 #   host ──24250──► dockerhost       (a host of containers: Docker in Docker, Podman real and stand-in)
 #   host ──24251──► dockerhost's Docker daemon (TLS, client certificate only; SSH-98)
 #   host ──24260──► k3s              (a one-node Kubernetes cluster; only with --profile kube)
@@ -116,6 +119,38 @@ services:
     healthcheck:
       <<: *ssh-healthcheck
       test: ["CMD-SHELL", "nc -z 127.0.0.1 22 && ! /usr/sbin/sshd -T | grep -qi '^subsystem'"]
+
+  # The hybrid server's host keys (hybrid/gen-keys.sh), made by OpenSSH 10.6's ssh-keygen after
+  # `keys` has made the host authority that signs its certificate. Changes nothing else.
+  hybrid-keys:
+    build: ./hybrid
+    network_mode: none
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+    volumes:
+      - .:/work
+    command: ["/bin/sh", "/etc/spelaion/gen-keys.sh"]
+
+  # OpenSSH 10.6 with a post-quantum hybrid host key, ssh-mldsa44-ed25519 (ADR-029): on 22 only
+  # that key, on 2222 that key and a classical one, on 2223 only the classical one. Its host
+  # certificate (classical authority) is shown only to a client that asks for one.
+  hybrid:
+    build: ./hybrid
+    mem_limit: 128m
+    depends_on:
+      hybrid-keys:
+        condition: service_completed_successfully
+    volumes:
+      - ./keys:/keys:ro
+    ports:
+      - "127.0.0.1:24270:22"
+      - "127.0.0.1:24271:2222"
+      - "127.0.0.1:24272:2223"
+    networks: [direct]
+    healthcheck:
+      <<: *ssh-healthcheck
+      test: ["CMD-SHELL", "for p in 22 2222 2223; do nc -z 127.0.0.1 $$p || exit 1; done"]
 
   # BusyBox telnetd with a login prompt (user "spelaion", password "spelaion-test").
   telnet:

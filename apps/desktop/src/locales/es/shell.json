@@ -865,6 +865,13 @@
       "where": "Clave guardada: {{file}}, línea {{line}}",
       "todo": "Comprueba la clave nueva con quien administra el servidor. Solo entonces borra tú esa línea y vuelve a abrir la sesión."
     },
+    "hybridHostKeyMissing": {
+      "status": "No conectada: el servidor ya no muestra su clave post-cuántica.",
+      "title": "{{host}} ya no muestra su clave post-cuántica",
+      "body": "Hay guardada una clave híbrida post-cuántica para el servidor del salto {{hop}}, y no la ha mostrado: solo ofrecía otras claves. Puede ser un ataque que oculta la clave, o que quien lo administra la haya quitado. No se le ha enviado nada, y sus otras claves no se aceptan en su lugar.",
+      "where": "Clave post-cuántica guardada: {{file}}, línea {{line}}",
+      "todo": "Pregunta a quien administra el servidor si ha quitado su clave post-cuántica. Solo entonces borra tú esa línea y vuelve a abrir la sesión: usará la clave clásica del servidor."
+    },
     "hostKeyRevoked": {
       "status": "No conectada: la clave del servidor está revocada.",
       "title": "La clave de {{host}} está revocada",
@@ -1096,6 +1103,7 @@
       "title": "¿Confiar en la clave de este servidor?",
       "body": "{{connection}}: {{host}}, puerto {{port}} (salto {{hop}}), no se había visto antes. Compara su huella con la que te dé quien lo administra antes de confiar en ella.",
       "fingerprint": "{{algorithm}} {{fingerprint}}",
+      "fingerprintPostQuantum": "{{algorithm}} (híbrida post-cuántica) {{fingerprint}}",
       "accept": "Confiar y conectar"
     },
     "keyPassphrase": {

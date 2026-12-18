@@ -102,6 +102,8 @@ export function failureText(kind: FailureKindItem): StateText {
       return { key: "session.hostKeyChanged.status", values: {} };
     case "hostKeyRevoked":
       return { key: "session.hostKeyRevoked.status", values: {} };
+    case "hybridHostKeyMissing":
+      return { key: "session.hybridHostKeyMissing.status", values: {} };
     // The person said no in a dialog, or closed the session while it connected.
     case "cancelled":
       return { key: "session.cancelled", values: {} };
@@ -292,6 +294,8 @@ export function refusedKey(state: SessionStateItem): {
       return texts("session.hostKeyChanged", failure.kind.stored);
     case "hostKeyRevoked":
       return texts("session.hostKeyRevoked", failure.kind.stored);
+    case "hybridHostKeyMissing":
+      return texts("session.hybridHostKeyMissing", failure.kind.stored);
     case "hostKeyRejected":
     case "authentication":
     case "unreachable":

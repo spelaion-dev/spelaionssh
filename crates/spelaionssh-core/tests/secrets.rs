@@ -695,6 +695,7 @@ async fn the_keychain_wrapper_hands_on_every_other_question() {
         port: 22,
         algorithm: "ssh-ed25519".into(),
         fingerprint: "SHA256:x".into(),
+        post_quantum: false,
     };
     assert!(wrapper.confirm_unknown_host(&host).await);
     let request = SecretRequest::Password {

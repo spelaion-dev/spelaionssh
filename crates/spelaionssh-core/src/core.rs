@@ -54,9 +54,9 @@ impl PersonAction {
         match error {
             TransportError::HostKeyRejected { .. } => Some(Self::AcceptKey),
             TransportError::Auth { .. } | TransportError::Cancelled => Some(Self::GiveSecret),
-            TransportError::HostKeyChanged { .. } | TransportError::HostKeyRevoked { .. } => {
-                Some(Self::CheckKey)
-            }
+            TransportError::HostKeyChanged { .. }
+            | TransportError::HostKeyRevoked { .. }
+            | TransportError::HybridHostKeyMissing { .. } => Some(Self::CheckKey),
             TransportError::Connect { .. }
             | TransportError::Timeout { .. }
             | TransportError::Proxy { .. }

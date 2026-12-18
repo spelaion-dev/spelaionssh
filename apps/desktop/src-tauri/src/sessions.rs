@@ -219,6 +219,10 @@ pub enum FailureKindItem {
     HostKeyRevoked {
         stored: StoredKeyItem,
     },
+    /// Never offered for acceptance either: the pinned post-quantum key was not presented.
+    HybridHostKeyMissing {
+        stored: StoredKeyItem,
+    },
     HostKeyRejected {
         hop: FailedHopItem,
     },
@@ -497,6 +501,9 @@ impl From<FailureKind> for FailureKindItem {
                 stored: stored.into(),
             },
             FailureKind::HostKeyRevoked { stored } => Self::HostKeyRevoked {
+                stored: stored.into(),
+            },
+            FailureKind::HybridHostKeyMissing { stored } => Self::HybridHostKeyMissing {
                 stored: stored.into(),
             },
             FailureKind::HostKeyRejected { hop } => Self::HostKeyRejected { hop: hop.into() },

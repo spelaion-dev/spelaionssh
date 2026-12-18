@@ -127,19 +127,37 @@ what was changed.
   `mlkem768x25519-sha256` today; a new one offered is added to both. Each hop is a
   connection of its own: `Connection::hop_algorithms()` gives what every hop agreed, first
   hop first, and the connection log's line for a key exchange says whether it is
-  post-quantum. It is about the key exchange only: no post-quantum host or user key exists
-  here.
-- **A `known_hosts` line of a key type this build does not read** (SSH-240): an OpenSSH 10.6
-  client writes a server's `ssh-mldsa44-ed25519` key beside its classical one on its own,
-  and russh 0.66 without `key-mldsa` cannot parse it. `Entry::of_unread_type` tells such a
-  line, written well, from a broken one: the type it names is none `Algorithm` knows, and
-  its key decodes to that name followed by SSH strings that end with it. As a pin it pins
-  the host and never trusts the key presented (no server can present a type this build
-  does not read), so beside the pinned classical key the host connects, and alone it is a
+  post-quantum. It is about the key exchange only; post-quantum host keys are the next rule.
+- **Post-quantum hybrid host keys** (ADR-029, SSH-218): russh's `key-mldsa` is on, and
+  `hostkeys::is_hybrid` (`ssh-mldsa44-ed25519` alone) and `hostkeys::reads` (every type but
+  `ssh-mldsa87-p384`, in no OpenSSH release yet) say which types count. What a hop asks is
+  `route::host_key_order`:
+  - **the deciding file pins a hybrid key** (`HostKeyTypes::hybrid`, its first hybrid line):
+    that type alone, and its `-cert` form when a file trusts an authority. A server without
+    it finds no type in common, which is `TransportError::HybridHostKeyMissing` (the hybrid
+    line's file and line, blocking like a changed key, `FailureKind::HybridHostKeyMissing` in
+    the core). `check_contents` refuses a non-hybrid key (`HostFile::HybridMissing`) from a
+    file that pins a hybrid one even when a classical line there pins it, or a classical
+    authority signed its certificate: the negotiation is not the only barrier. The pin may
+    be OpenSSH's, in the user's file;
+  - **a known classical host**: the classical types, pinned first, exactly as before;
+  - **a new host**: the classical types. Not the hybrid one first until
+    `hostkeys::HYBRID_LINES_WRITTEN` (ADR-029 point 2: SpelaionDB reads the app's file and is
+    cut off a host by a hybrid line until a release of it verifies one); a hybrid key an
+    unknown host presents anyway is refused before the person is asked, never stored. When
+    SpelaionDB's item ships, turn the constant on and `a_new_host_*` in
+    `tests/hybrid_host_keys.rs` change with it.
+  `HostInfo::post_quantum` tells the first-use question to say "post-quantum hybrid".
+  `tests/hybrid_host_keys.rs` runs against testing/docker's `hybrid` server (OpenSSH 10.6).
+- **A `known_hosts` line of a key type this build does not read** (SSH-240): `ssh-mldsa87-p384`
+  today, or a future type. `Entry::of_unread_type` tells such a line, written well, from a
+  broken one: the type it names is none this build reads, and its key decodes to that name
+  followed by SSH strings that end with it. As a pin it pins the host and never trusts the
+  key presented, so beside the pinned classical key the host connects, and alone it is a
   changed key. As `@revoked` or `@cert-authority` it checks nothing. Every other line that
-  does not parse still refuses. The tests use ssh-key's fixture
-  `tests/fixtures/openssh/mldsa44_ed25519_1.pub`. When ADR-029 is accepted and this build
-  reads hybrid keys, these lines are read as keys instead.
+  does not parse still refuses. Before SSH-218 it is how OpenSSH 10.6's `ssh-mldsa44-ed25519`
+  lines were read; they are read as keys now (ssh-key's fixture
+  `tests/fixtures/openssh/mldsa44_ed25519_1.pub`).
 - A hop's command never runs through a shell (SSH-30): `command_words` splits it,
   `substitute` puts `%h`/`%p` into each argument on its own, a host beginning with `-` is
   refused, and `HopProcess` kills it with everything it started (process group / job object).

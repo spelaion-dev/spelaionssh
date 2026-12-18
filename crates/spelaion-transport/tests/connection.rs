@@ -335,6 +335,7 @@ async fn a_new_host_accepted_is_learned_into_our_file_only() {
             port: server.port,
             algorithm: "ssh-ed25519".into(),
             fingerprint: server.fingerprint(),
+            post_quantum: false,
         }]
     );
     connection.close().await;
@@ -506,12 +507,14 @@ async fn a_changed_key_cannot_be_got_around() {
 }
 
 /// A post-quantum hybrid host key that an OpenSSH 10.6 client wrote beside the server's
-/// classical one, a type this build does not read: the classical key still trusts the host,
-/// with nothing asked or learned. Alone, or beside another key, the hybrid line blocks the
-/// host as a changed key, in the user's file and in a team's, and the person (who would
-/// accept anything) is never asked.
+/// classical one (ADR-029): the host is asked for that key alone, and this server (OpenSSH 10.0,
+/// which has none) is blocked, naming the hybrid line. The classical key beside it, though it
+/// pins the very key the server shows, does not let it through: that would be the downgrade the
+/// hybrid key is there to stop. Alone, beside another key, or in a team's file that the user's
+/// and the app's files do not outvote: the same. The person (who would accept anything) is never
+/// asked, and nothing is learned. testing/docker's hybrid server is `tests/hybrid_host_keys.rs`.
 #[tokio::test]
-async fn a_hybrid_key_line_neither_blocks_the_pinned_key_nor_lets_another_through() {
+async fn a_hybrid_key_line_pins_its_host_to_that_key_alone() {
     let Some(server) = direct_nosftp() else {
         return;
     };
@@ -524,51 +527,34 @@ async fn a_hybrid_key_line_neither_blocks_the_pinned_key_nor_lets_another_throug
     let person = Person::accepting();
     let blocked_in =
         |result: Result<Connection, TransportError>, path: &Path, at: usize| match result {
-            Err(TransportError::HostKeyChanged { file, line, .. }) => {
+            Err(TransportError::HybridHostKeyMissing { file, line, .. }) => {
                 assert_eq!((file.as_path(), line), (path, at));
             }
             other => panic!(
-                "expected a changed key in {}:{at}, got {other:?}",
+                "expected the missing hybrid key of {}:{at} to block, got {other:?}",
                 path.display()
             ),
         };
 
-    for (name, user) in [
-        ("hybrid-before", format!("{hybrid}{}", server.right())),
-        ("hybrid-after", format!("{}{hybrid}", server.right())),
+    for (name, user, at) in [
+        ("hybrid-before", format!("{hybrid}{}", server.right()), 1),
+        ("hybrid-after", format!("{}{hybrid}", server.right()), 2),
+        ("hybrid-alone", hybrid.clone(), 1),
+        ("hybrid-and-wrong", format!("{hybrid}{}", server.wrong()), 1),
     ] {
         let files = Files::new(name);
         files.write(&files.user(), &user);
-        open(&server, &files.known(), person.clone())
-            .await
-            .expect("the classical key pins the host")
-            .close()
-            .await;
+        blocked_in(
+            open(&server, &files.known(), person.clone()).await,
+            &files.user(),
+            at,
+        );
         assert_eq!(Files::read(&files.user()).as_deref(), Some(user.as_str()));
-        assert_eq!(Files::read(&files.app()), None, "nothing to learn");
+        assert_eq!(Files::read(&files.app()), None, "nothing learned");
     }
 
-    // The hybrid key alone: the host is pinned, to a key it cannot present here.
-    let files = Files::new("hybrid-alone");
-    files.write(&files.user(), &hybrid);
-    blocked_in(
-        open(&server, &files.known(), person.clone()).await,
-        &files.user(),
-        1,
-    );
-    assert_eq!(Files::read(&files.app()), None, "nothing learned");
-
-    // Beside another classical key: still the changed key it was.
-    let files = Files::new("hybrid-and-wrong");
-    files.write(&files.user(), &format!("{hybrid}{}", server.wrong()));
-    blocked_in(
-        open(&server, &files.known(), person.clone()).await,
-        &files.user(),
-        1,
-    );
-
     // A team's file that names only the hybrid key: the user's and our files pinning the
-    // right one do not outvote it.
+    // classical one do not outvote it.
     let files = Files::new("hybrid-team");
     files.write(&files.team(), &hybrid);
     files.write(&files.user(), &server.right());

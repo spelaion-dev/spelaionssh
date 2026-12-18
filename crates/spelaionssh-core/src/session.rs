@@ -83,6 +83,10 @@ pub enum FailureKind {
     /// A server's key, or the authority that signed its certificate, is marked `@revoked` in a
     /// `known_hosts`. Refused like a changed key: never offered for acceptance.
     HostKeyRevoked { stored: StoredKey },
+    /// A `known_hosts` pins a post-quantum hybrid key for the server, and it did not present
+    /// it (ADR-029). Refused like a changed key: the person removes the hybrid line from
+    /// `stored` deliberately, which returns the host to its classical key.
+    HybridHostKeyMissing { stored: StoredKey },
     /// An unknown server's key was not confirmed.
     HostKeyRejected { hop: FailedHop },
     /// The hop did not take any way of logging in that was tried.

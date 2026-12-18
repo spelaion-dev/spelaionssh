@@ -26,7 +26,8 @@
 //!
 //! - Only `direct-tcpip` is asked of a hop that is not the last one, never a shell.
 //! - A changed host key is a blocking error ([`TransportError::HostKeyChanged`]), and so is a
-//!   revoked one ([`TransportError::HostKeyRevoked`]).
+//!   revoked one ([`TransportError::HostKeyRevoked`]) and a pinned post-quantum hybrid key the
+//!   server does not present ([`TransportError::HybridHostKeyMissing`], ADR-029).
 //! - A [`SessionChannel`] is closed on the server, explicitly or when it is dropped. A server
 //!   that refuses one more is [`TransportError::SessionRefused`], and the connection stays up.
 //! - A [`ConnectionState`] only moves forward. Nothing is ever reopened or re-run on its own.
@@ -250,6 +251,9 @@ pub struct HostInfo {
     pub algorithm: String,
     /// `SHA256:…` fingerprint, the same one OpenSSH shows.
     pub fingerprint: String,
+    /// The key is a post-quantum hybrid one (`ssh-mldsa44-ed25519`, ADR-029), which the
+    /// first-use question says beside its type.
+    pub post_quantum: bool,
 }
 
 /// What the person is asked before the core opens a second connection of a route, because the
@@ -553,6 +557,22 @@ pub enum TransportError {
         file.display()
     )]
     HostKeyRevoked {
+        hop: usize,
+        host: String,
+        file: PathBuf,
+        line: usize,
+    },
+
+    /// A `known_hosts` pins a post-quantum hybrid key for the host, and its server did not
+    /// present it: it offered only other key types, or presented another (ADR-029). Blocking
+    /// like a changed key: the classical lines beside it no longer authenticate the host, and
+    /// only removing the hybrid line returns the host to its classical key.
+    #[error(
+        "hop {} ({host}): THE SERVER NO LONGER SHOWS ITS POST-QUANTUM HOST KEY. This could be an attack. The key pinned for it is in {}:{line}",
+        hop + 1,
+        file.display()
+    )]
+    HybridHostKeyMissing {
         hop: usize,
         host: String,
         file: PathBuf,

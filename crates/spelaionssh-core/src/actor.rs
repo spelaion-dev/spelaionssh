@@ -1637,6 +1637,15 @@ pub(crate) fn failure_kind(error: &TransportError) -> FailureKind {
                 line: *line,
             },
         },
+        TransportError::HybridHostKeyMissing {
+            host, file, line, ..
+        } => FailureKind::HybridHostKeyMissing {
+            stored: StoredKey {
+                host: host.clone(),
+                file: file.clone(),
+                line: *line,
+            },
+        },
         TransportError::HostKeyRejected { hop, host } => FailureKind::HostKeyRejected {
             hop: FailedHop::at(*hop, host),
         },

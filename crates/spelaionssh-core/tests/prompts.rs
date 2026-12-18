@@ -383,7 +383,9 @@ async fn an_unknown_host_is_shown_with_its_fingerprint_and_trusted_only_when_acc
             port,
             algorithm,
             fingerprint,
+            post_quantum,
         } => {
+            assert!(!post_quantum, "a classical key is not called post-quantum");
             assert_eq!(*hop, 0);
             assert_eq!(host, unknown_host);
             assert_eq!(port, unknown_port);
