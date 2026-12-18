@@ -239,6 +239,14 @@ before joining.
   get nothing) and one renamed after trust, and a container and pods on a personal server
   (`web-0/app` refused for its `/`, the server's own `My box/x` not); `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
   `${server.host}` to a group's two members and each gets its own host.
+- Team snippets (ADR-031): `Core::preview_team_snippet` and `send_team_snippet` take a
+  `TeamSnippetKey`, read the line from `shared.config()` through `Config::team_snippet` (the
+  trust gate) and then go through `preview_snippet` / `send_snippet` unchanged, so values are
+  checked the same way. A refused gate is `SnippetSendError::Team`. The adapter reloads the
+  configuration first (`reloaded_core`), so the file is compared with trust as it is at send
+  time. `tests/team_snippets.rs`: the gate without a server, and against testing/docker's
+  target as a team server, a trusted snippet's line arrives, a renamed team server's name is
+  refused for every chosen session, and a snippet changed after trust reaches none.
 - The command runner (SSH-139, `src/runner.rs`, ADR-011's code): `Runs` (in `Shared`, every
   window's) keeps each run's `RunSummary`, outputs and a `watch` stop; `Runs::set` is the one
   place a row's `ServerState` changes, and a run is `Ended` once every row is done (a stop or

@@ -165,6 +165,7 @@ export function SnippetsPage({
   };
 
   const shown = matching(library.snippets, query);
+  const shownTeam = matching(library.team, query);
   return (
     <div className="agents">
       <p className="field-help">{t("snippets.intro", { folder: library.folder })}</p>
@@ -287,6 +288,29 @@ export function SnippetsPage({
           ))}
         </ul>
       </section>
+      {library.team.length > 0 && (
+        <section className="host-group" aria-labelledby={`${id}-team`}>
+          <h4 id={`${id}-team`} className="host-group-title">
+            {t("snippets.teamTitle")}
+          </h4>
+          <p className="field-help">{t("snippets.teamIntro")}</p>
+          {shownTeam.length === 0 && <p className="field-help">{t("snippets.noneFound")}</p>}
+          <ul className="host-list">
+            {shownTeam.map((snippet) => (
+              <li key={`${snippet.folder}:${snippet.id}`} className="host-row">
+                <span className="host-text">
+                  <span className="tool-title snippet-title">
+                    {snippet.name}
+                    <span className="host-where">{snippet.folderName}</span>
+                  </span>
+                  <code className="host-key">{snippet.line}</code>
+                  {snippet.description && <span className="host-where">{snippet.description}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="host-group" aria-labelledby={`${id}-file`}>
         <h4 id={`${id}-file`} className="host-group-title">
           {t("snippets.fileTitle")}

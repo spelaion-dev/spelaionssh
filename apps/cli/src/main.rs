@@ -380,10 +380,11 @@ fn summary(report: &CheckReport, strict: bool) -> String {
     let counted =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let what = format!(
-        "{}, {} and {} in {}",
+        "{}, {}, {} and {} in {}",
         counted(report.servers, "server", "servers"),
         counted(report.profiles, "network profile", "network profiles"),
         counted(report.clusters, "cluster", "clusters"),
+        counted(report.snippets, "snippet", "snippets"),
         report.folder.display()
     );
     match (report.errors(), report.warnings()) {

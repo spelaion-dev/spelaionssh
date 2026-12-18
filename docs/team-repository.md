@@ -20,6 +20,7 @@ our-connections/
     │   │   └── web-1.toml
     │   └── staging/db.toml
     ├── tunnels/bastion.toml    a network profile: proxy and jump servers, in order
+    ├── snippets/restart.toml   a saved line the team sends, reviewed as a server is
     ├── connection-types.toml   the environment types and what each asks first
     └── known_hosts             the reviewed host keys
 ```
@@ -95,7 +96,8 @@ any CI. The template's workflow runs it on every pull request; run it before you
 spelaionssh check --strict .
 ```
 
-It fails on a file that does not load, a route that names a profile the folder does not have,
+It fails on a file that does not load (a snippet with keys, a button or a tab among them), a
+route that names a profile the folder does not have,
 a malformed variable, an invalid secret reference, a password in a file or a command, a private
 key anywhere in the repository, and agent access; `--strict` fails on its warnings too (a
 production server with agent forwarding, a broken `known_hosts` line). Each finding names the
@@ -109,7 +111,8 @@ and a teammate's review.
 1. In SpelaionSSH, the side panel's folder button, "Open team folder…", and the folder you
    cloned the repository into. Its connections are listed as a group, marked "Not trusted".
 2. **Trust** it, once you have read what it holds and trust who can change the repository.
-   Trusting records what every server, folder file, profile, type and host key looks like now.
+   Trusting records what every server, folder file, profile, snippet, type and host key looks
+   like now.
 3. Open a connection. One dialog asks for every value you have not given: your variables, and
    the named secrets not yet in your keychain. Then it connects.
 
@@ -123,7 +126,8 @@ second connection that names the same values asks nothing.
 
 When someone changes the repository and you pull, or a shared folder changes on disk, the app
 notices within seconds. A server whose file changed, or whose folder file, profile, type or
-host key changed, is not used until you review it: the group says "Changes to review", and the
+host key changed, is not used until you review it, nor is a snippet whose file changed (its
+name included): the group says "Changes to review", and the
 review shows every item field by field, before and after, to accept one by one or all
 together. Nothing of a changed item is resolved, and none of your secrets is sent for it,
 before you accept it. A session already open goes on; the changed server is not reconnected

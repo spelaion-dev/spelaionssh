@@ -65,7 +65,55 @@ fn a_good_team_folder_has_nothing_to_say() {
     let report = check("good");
     assert_found(&report, &[]);
     assert_eq!((report.servers, report.profiles), (3, 1));
+    assert_eq!(report.snippets, 1);
     assert!(!report.fails(true));
+}
+
+#[test]
+fn a_team_snippet_with_keys_a_button_an_unknown_variable_or_a_control_character_fails() {
+    // ADR-031: a team cannot take over a key or pin a button, cannot name a program nor turn
+    // agent access on (unknown fields), and its line is one line with no tab and only the
+    // snippet's own variables. Each is named at its file and line.
+    let report = check("snippets");
+    assert_eq!(report.snippets, 8);
+    assert_found(
+        &report,
+        &[
+            (
+                Error,
+                "snippets/agent-access.toml",
+                Some(3),
+                "unknown field `agents`",
+            ),
+            (
+                Error,
+                "snippets/button.toml",
+                Some(3),
+                "a team folder's snippet cannot have `button`",
+            ),
+            (
+                Error,
+                "snippets/keys.toml",
+                Some(4),
+                "a team folder's snippet cannot have `keys`",
+            ),
+            (Error, "snippets/line-break.toml", Some(2), "line break"),
+            (
+                Error,
+                "snippets/program.toml",
+                Some(3),
+                "unknown field `program`",
+            ),
+            (Error, "snippets/tab.toml", Some(2), "has a tab"),
+            (
+                Error,
+                "snippets/variable.toml",
+                Some(3),
+                "`${HOME}` is not a snippet's variable",
+            ),
+        ],
+    );
+    assert!(report.fails(false));
 }
 
 #[test]

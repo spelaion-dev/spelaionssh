@@ -14,8 +14,12 @@ import {
   keysProblem,
   lineProblem,
   matching,
+  matchingOffered,
+  offeredAll,
+  offeredKey,
   refusedSnippetText,
   sessionsFor,
+  sourceOf,
   valueRefusalText,
 } from "../src/snippets.ts";
 
@@ -131,4 +135,36 @@ test("a value someone else wrote that cannot go into a line names the server, th
     valueRefusalText(translator("en"), "w", "name", { kind: "empty" }),
     valueRefusalText(translator("es"), "w", "name", { kind: "empty" }),
   );
+});
+
+const team = (id, name, line = "uptime", folder = "/repos/ops") => ({ folder, folderName: "ops", id, name, description: null, line });
+
+test("a team folder's snippet is sent by its folder and id, never by a line the page gives (ADR-031)", () => {
+  const own = snippet("restart", "Restart", "systemctl restart app");
+  const theirs = team("restart", "Restart", "systemctl restart app");
+  assert.deepEqual(sourceOf({ kind: "own", snippet: own }), { kind: "own", line: "systemctl restart app" });
+  assert.deepEqual(sourceOf({ kind: "team", snippet: theirs }), { kind: "team", folder: "/repos/ops", id: "restart" });
+  // The same id in the person's folder and a team's, or in two teams', are different snippets.
+  const keys = new Set(
+    offeredAll([own], [theirs, team("restart", "Restart", "x", "/repos/web")]).map((offered) => offeredKey(offered)),
+  );
+  assert.equal(keys.size, 3);
+});
+
+test("the person's snippets come first, then the team folders', all searched by name", () => {
+  const offered = offeredAll([snippet("a", "Disk free")], [team("b", "Free memory"), team("c", "Uptime")]);
+  assert.deepEqual(
+    offered.map((one) => one.kind),
+    ["own", "team", "team"],
+  );
+  assert.deepEqual(
+    matchingOffered(offered, "free").map((one) => one.snippet.id),
+    ["a", "b"],
+  );
+});
+
+test("a team folder's snippet has no keys and no button: none is bound or pinned", () => {
+  const theirs = [team("u", "Uptime")];
+  assert.equal(boundSnippets(theirs, commands).size, 0);
+  assert.deepEqual(buttons(theirs), []);
 });

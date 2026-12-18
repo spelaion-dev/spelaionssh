@@ -2131,6 +2131,44 @@ impl Core {
         })
     }
 
+    /// The line of the team snippet `key` (ADR-031) each of `sessions` would get, as
+    /// [`Core::preview_snippet`] makes it. The line is the configuration's, never the window's:
+    /// the snippet's folder must be trusted and the snippet as it was trusted, or nothing is made
+    /// ([`SnippetSendError::Team`](crate::snippets::SnippetSendError::Team)).
+    pub fn preview_team_snippet(
+        &self,
+        sessions: &[SessionId],
+        key: &spelaionssh_config::TeamSnippetKey,
+    ) -> Result<Vec<crate::snippets::SnippetLine>, crate::snippets::SnippetSendError> {
+        let line = self.team_snippet_line(key)?;
+        self.preview_snippet(sessions, &line)
+    }
+
+    /// Sends the team snippet `key` (ADR-031) as [`Core::send_snippet`] sends a line: its line
+    /// is the one the person reviewed, read from the configuration now, and only while its
+    /// folder is trusted and it is as it was trusted. Otherwise no session gets anything.
+    pub fn send_team_snippet(
+        &self,
+        sessions: &[SessionId],
+        key: &spelaionssh_config::TeamSnippetKey,
+        sending: Sending,
+    ) -> Result<LineSent, crate::snippets::SnippetSendError> {
+        let line = self.team_snippet_line(key)?;
+        self.send_snippet(sessions, &line, sending)
+    }
+
+    /// The reviewed line of the team snippet `key`, or why it may not be used.
+    fn team_snippet_line(
+        &self,
+        key: &spelaionssh_config::TeamSnippetKey,
+    ) -> Result<String, crate::snippets::SnippetSendError> {
+        self.shared
+            .config()
+            .team_snippet(key)
+            .map(|snippet| snippet.line)
+            .map_err(crate::snippets::SnippetSendError::Team)
+    }
+
     /// Each chosen session's line, and the names of those whose connection asks first; or why
     /// none gets one (every session whose value is refused, named).
     fn snippet_lines(

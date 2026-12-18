@@ -109,7 +109,7 @@ import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, nee
 import { moveRegion, rememberFocus } from "./regions";
 import { RunnerDialog } from "./components/RunnerDialog";
 import { SnippetDialog } from "./components/SnippetDialog";
-import { boundSnippets, buttons, type Snippet } from "./snippets";
+import { boundSnippets, buttons, type Offered, offeredAll, type Snippet, type TeamSnippet } from "./snippets";
 import { CommandPalette } from "./components/CommandPalette";
 import { CommandBar } from "./components/CommandBar";
 import { useAtHand } from "./components/AtHand";
@@ -231,16 +231,19 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [renaming, setRenaming] = useState<number | null>(null);
   /** The command palette (SSH-47). */
   const [paletteOpen, setPaletteOpen] = useState(false);
-  /** The person's snippets (SSH-73), and the one whose dialog is open. */
+  /** The person's snippets (SSH-73), the trusted team folders' (ADR-031: no keys, no buttons),
+   *  and the one whose dialog is open. */
   const [snippets, setSnippets] = useState<readonly Snippet[]>([]);
+  const [teamSnippets, setTeamSnippets] = useState<readonly TeamSnippet[]>([]);
   /** The command runner (SSH-139), when it is open, with the folder it opened on. */
   const [runner, setRunner] = useState<{ readonly folder: { readonly team: string | null; readonly path: string } | null } | null>(null);
-  const [sendingSnippet, setSendingSnippet] = useState<Snippet | null>(null);
+  const [sendingSnippet, setSendingSnippet] = useState<Offered | null>(null);
   const reloadSnippets = () =>
     void commands.listSnippets().then((result) => {
-      if (result.status === "ok") setSnippets(result.data.snippets);
+      if (result.status !== "ok") return;
+      setSnippets(result.data.snippets);
+      setTeamSnippets(result.data.team);
     });
-  useEffect(reloadSnippets, []);
   /** The command bar (SSH-44, WORK-5), under the workspace while it is open. */
   const [commandBarOpen, setCommandBarOpen] = useState(false);
   /** A dialog of the connections' panel a command asked for, until the panel takes it; `n` makes
@@ -341,6 +344,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void listening.then((unlisten) => unlisten());
     };
   }, []);
+  // The snippets at the start, and again when the files change: a team folder's snippets follow
+  // a pull, trusting the folder and accepting a review (ADR-031).
+  useEffect(reloadSnippets, [filesChanged]);
   useEffect(() => {
     for (const tab of tabsRef.current.tabs) {
       void commands.connectionScheme(tab.key).then((result) => {
@@ -1436,12 +1442,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const quickSend = (snippet: Snippet) => {
     const front = frontSession();
     if (front === null) {
-      setSendingSnippet(snippet);
+      setSendingSnippet({ kind: "own", snippet });
       return;
     }
-    void commands.sendSnippet([front], snippet.line, false).then((result) => {
+    void commands.sendSnippet([front], { kind: "own", line: snippet.line }, false).then((result) => {
       const sent = result.status === "ok" && result.data.kind === "line" && result.data.outcome.kind === "sent" && result.data.outcome.sent.length > 0;
-      if (!sent) setSendingSnippet(snippet);
+      if (!sent) setSendingSnippet({ kind: "own", snippet });
     });
   };
   const quickSendRef = useRef(quickSend);
@@ -1737,7 +1743,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       <Prompts />
       {sendingSnippet && (
         <SnippetDialog
-          snippet={sendingSnippet}
+          offered={sendingSnippet}
           front={frontSession()}
           sessions={[...states].map(([session, state]) => `${session}:${state.state}`).join(",")}
           onClose={() => setSendingSnippet(null)}
@@ -1746,7 +1752,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       {runner && <RunnerDialog folder={runner.folder} snippets={snippets} onClose={() => setRunner(null)} />}
       {paletteOpen && (
         <CommandPalette
-          snippets={snippets}
+          snippets={offeredAll(snippets, teamSnippets)}
           onSnippet={(snippet) => {
             setPaletteOpen(false);
             requestAnimationFrame(() => setSendingSnippet(snippet));
