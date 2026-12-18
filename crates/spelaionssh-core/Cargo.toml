@@ -63,6 +63,8 @@ dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] 
 
 [dev-dependencies]
 async-trait.workspace = true
+# A proposal's item written into the state file by hand, to see it checked again (SSH-275).
+rusqlite.workspace = true
 spelaionssh-config.workspace = true
 # tests/secrets.rs: every log line of a real login (russh logs through `log`), captured to
 # check that none holds the password.

@@ -125,6 +125,10 @@ export function AgentsPanel({ onHide, onSettings }: { onHide: () => void; onSett
         return t("agents.toolListContainers");
       case "listPods":
         return t("agents.toolListPods");
+      case "proposeConnections":
+        return t("agents.toolProposeConnections");
+      case "answerProposal":
+        return t("agents.toolAnswerProposal");
       default: {
         const unknown: never = which;
         return unknown;

@@ -302,6 +302,18 @@ the resolved `agent_access` checked again. `agent_call` appends the entry to the
 after the call and before returning it, refusals included; a log that fails drops the result.
 The config lock is held only inside `agent_check`, never across the call.
 
+`src/proposals.rs` (SSH-275, ADR-035): agents propose connections; only the person adds them.
+`agent_propose_connections` refuses while `Config::agents_may_propose` is off and a call of
+more than 100 items whole (each audited), checks the items with the config crate, and stores
+the proposal with its audit entry in one transaction (`Store::add_proposal`, which also
+refuses past 500 waiting). The audit keeps the items as sent (`audited_items`: a `password`
+as `***`, 8 KiB per item). The person's side, for the app only: `waiting_proposals`,
+`proposal_review` (items checked again; a stored one that no longer passes is `unreadable`,
+never written), `accept_proposal` (the review rebuilt now, then `save_import`, then the
+answer, the marks and its audit entry in one transaction) and `refuse_proposal`;
+`proposal_origin` and `clear_proposal_origin` read and clear the mark. No adapter but the
+app may call the answers: the MCP crate has no tool for them and the CLI no command.
+
 `src/transfer/` (SSH-74, ADR-023): `sealed.rs` seals and opens the file (bytes only: Argon2id
 with the cost in the header, bounded on open before any work; AES-256-GCM with the header as
 associated data). `mod.rs` builds the JSON document from `Config::personal_items` and the

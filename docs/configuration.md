@@ -433,8 +433,16 @@ thing: a server itself (`server`), the containers of a server's Docker or Podman
 theirs the server. An entry that names both a server and a cluster, or neither, or puts
 `containers` beside a cluster, makes the whole file not load, and then no agent gets anything.
 
+At its top, `propose_connections` (default `false`) lets agents propose new connections for
+your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in Settings → MCP
+agents. A proposal writes nothing: it waits in the local store until you review it in the app,
+where each connection is shown with what it would inherit that sends or runs something, and
+only the ones you tick are written, with agent access off. A team folder's `agents.toml` is
+never read, so it cannot turn this on either.
+
 ```toml
 schema_version = 1
+propose_connections = true
 
 [[access]]
 folder = "/home/ana/work/infra"

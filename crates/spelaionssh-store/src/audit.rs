@@ -19,6 +19,10 @@ pub enum AuditAction {
     ListContainers,
     /// The pods of a cluster entry (CONT-12).
     ListPods,
+    /// An agent proposed new connections (ADR-035).
+    ProposeConnections,
+    /// The person accepted or refused a proposal, in the app (ADR-035).
+    AnswerProposal,
 }
 
 impl AuditAction {
@@ -31,6 +35,8 @@ impl AuditAction {
             AuditAction::WriteFile => "write_file",
             AuditAction::ListContainers => "list_containers",
             AuditAction::ListPods => "list_pods",
+            AuditAction::ProposeConnections => "propose_connections",
+            AuditAction::AnswerProposal => "answer_proposal",
         }
     }
 
@@ -43,6 +49,8 @@ impl AuditAction {
             AuditAction::WriteFile,
             AuditAction::ListContainers,
             AuditAction::ListPods,
+            AuditAction::ProposeConnections,
+            AuditAction::AnswerProposal,
         ]
         .into_iter()
         .find(|action| action.as_text() == text)
@@ -96,6 +104,9 @@ pub struct AuditEntry {
     /// The container or pod it ran in, in the core's words (`container web-1`); none for a
     /// call on a server itself, or a listing.
     pub inside: Option<String>,
+    /// The proposal of connections it was about (ADR-035): the agent's call that made it, or
+    /// the person's answer to it. Set by the store when it records the proposal.
+    pub proposal: Option<crate::ProposalId>,
     pub action: AuditAction,
     /// What it asked: the command line, the path. As the agent sent it.
     pub request: String,

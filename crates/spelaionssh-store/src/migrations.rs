@@ -107,6 +107,45 @@ const MIGRATIONS: &[&str] = &[
         CHECK (files_width IS NULL OR files_width > 0);
     ALTER TABLE workspace_window ADD COLUMN files_local_share REAL
         CHECK (files_local_share IS NULL OR (files_local_share > 0 AND files_local_share < 1));",
+    // 7: connections agents propose (SSH-275, ADR-035). A proposal waits for the person, then is
+    // accepted or refused once, never changed after: the triggers refuse any other change from
+    // any process. Each item is kept as the agent sent it once checked (JSON of the allowed
+    // fields only), in the call's order counted from 1. `proposal_origin` marks a connection
+    // added from one, keyed as `recent_connection` is: information, not a barrier. And an
+    // audit entry may be about a proposal: the agent's call and the person's answer.
+    "CREATE TABLE proposal (
+        id          INTEGER PRIMARY KEY,
+        received_ms INTEGER NOT NULL,
+        client      TEXT    NOT NULL,
+        state       TEXT    NOT NULL CHECK (state IN ('waiting', 'accepted', 'refused')),
+        answered_ms INTEGER,
+        CHECK ((state = 'waiting') = (answered_ms IS NULL))
+    ) STRICT;
+    CREATE INDEX proposal_by_state ON proposal (state);
+    CREATE TABLE proposal_item (
+        proposal INTEGER NOT NULL REFERENCES proposal (id),
+        item     INTEGER NOT NULL CHECK (item > 0),
+        body     TEXT    NOT NULL,
+        PRIMARY KEY (proposal, item)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER proposal_answered_once BEFORE UPDATE ON proposal
+    WHEN OLD.state <> 'waiting' OR NEW.state = 'waiting' OR NEW.id <> OLD.id
+        OR NEW.received_ms <> OLD.received_ms OR NEW.client <> OLD.client
+    BEGIN SELECT RAISE(ABORT, 'a proposal is answered once, and never changed after'); END;
+    CREATE TRIGGER proposal_never_deleted BEFORE DELETE ON proposal
+    BEGIN SELECT RAISE(ABORT, 'proposals are never deleted'); END;
+    CREATE TRIGGER proposal_item_never_changed BEFORE UPDATE ON proposal_item
+    BEGIN SELECT RAISE(ABORT, 'a proposal''s items are never changed'); END;
+    CREATE TRIGGER proposal_item_never_deleted BEFORE DELETE ON proposal_item
+    BEGIN SELECT RAISE(ABORT, 'a proposal''s items are never deleted'); END;
+    CREATE TABLE proposal_origin (
+        folder   TEXT    NOT NULL,
+        id       TEXT    NOT NULL,
+        proposal INTEGER NOT NULL REFERENCES proposal (id),
+        added_ms INTEGER NOT NULL,
+        PRIMARY KEY (folder, id)
+    ) STRICT, WITHOUT ROWID;
+    ALTER TABLE audit_entry ADD COLUMN proposal INTEGER;",
 ];
 
 /// The schema version this build writes, and the newest it reads.
@@ -198,6 +237,17 @@ mod tests {
             )
             .unwrap();
         }
+        if version >= 7 {
+            conn.execute_batch(
+                "INSERT INTO proposal (id, received_ms, client, state, answered_ms)
+                 VALUES (1, 4000, 'codex', 'waiting', NULL), (2, 4100, 'codex', 'accepted', 4200);
+                 INSERT INTO proposal_item (proposal, item, body)
+                 VALUES (1, 1, '{\"host\":\"web-9\"}'), (2, 1, '{\"host\":\"db-1\"}');
+                 INSERT INTO proposal_origin (folder, id, proposal, added_ms)
+                 VALUES ('', 'from-agents/db-1', 2, 4200);",
+            )
+            .unwrap();
+        }
         if version >= 4 {
             conn.execute(
                 "INSERT INTO pinned_connection (folder, id, pinned_ms)
@@ -237,6 +287,24 @@ mod tests {
         } else {
             assert!(workspace.windows.is_empty(), "{workspace:?}");
             assert_eq!(db.begin_run().unwrap(), crate::PreviousRun::None);
+        }
+        let waiting = db.proposals(crate::ProposalState::Waiting).unwrap();
+        let origin = db
+            .proposal_origin(&ConnectionRef::personal("from-agents/db-1"))
+            .unwrap();
+        if version >= 7 {
+            assert_eq!(waiting.len(), 1, "{waiting:?}");
+            assert_eq!(
+                waiting[0].items,
+                vec![(1, r#"{"host":"web-9"}"#.to_owned())]
+            );
+            assert_eq!(
+                origin.map(|origin| origin.proposal),
+                Some(crate::ProposalId(2))
+            );
+        } else {
+            assert!(waiting.is_empty(), "{waiting:?}");
+            assert_eq!(origin, None);
         }
         let pinned = db.pinned().unwrap();
         if version >= 4 {

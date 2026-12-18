@@ -14,6 +14,7 @@ fn entry(request: &str, outcome: AuditOutcome) -> AuditEntry {
         connection: Some(ConnectionRef::in_folder("/teams/ops", "prod/web-1")),
         cluster: None,
         inside: None,
+        proposal: None,
         action: AuditAction::RunCommand,
         request: request.into(),
         outcome,
@@ -177,12 +178,14 @@ async fn a_call_in_a_container_or_a_pod_says_where_it_ran() {
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let in_container = AuditEntry {
         inside: Some("container web-1".into()),
+        proposal: None,
         ..entry("ls /", AuditOutcome::Done)
     };
     let in_pod = AuditEntry {
         connection: None,
         cluster: Some(ConnectionRef::in_folder("/teams/ops", "shop")),
         inside: Some("pod shop-7d9 (container app)".into()),
+        proposal: None,
         ..entry("uptime", AuditOutcome::Done)
     };
     let pods = AuditEntry {
@@ -336,6 +339,7 @@ async fn search_finds_the_request_the_message_and_the_server_and_its_wildcards_a
         connection: None,
         cluster: Some(ConnectionRef::personal("shop")),
         inside: Some("pod shop-7d9".into()),
+        proposal: None,
         ..entry("hostname", AuditOutcome::Done)
     };
     for each in [

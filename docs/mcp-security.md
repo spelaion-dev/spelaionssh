@@ -90,6 +90,67 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-core/tests/agents.rs: a_team_server_the_person_names_is_still_used_only_once_trusted`
   - `crates/spelaionssh-mcp/tests/policy.rs: what_needs_a_person_is_refused_with_what_to_do_never_asked`
 
+## An agent proposes connections; only the person adds them
+
+ADR-035, MCP-9. An agent may propose new SSH and Telnet servers for the person's own folder;
+nothing is written until the person accepts them in the app.
+
+- Proposing is off until the person turns it on in their own `ssh/agents.toml`
+  (`propose_connections`); a repository's file cannot turn it on, and `spelaionssh check`
+  refuses it in a team folder. While it is off every call is refused with what to do, and
+  audited.
+  - `crates/spelaionssh-config/tests/proposals.rs: proposing_is_off_until_the_persons_own_file_turns_it_on_and_a_repository_cannot`
+  - `crates/spelaionssh-config/tests/check.rs: a_team_folder_cannot_turn_on_agents_proposing_connections`
+  - `crates/spelaionssh-core/tests/proposals.rs: a_call_while_proposing_is_off_is_refused_with_what_to_do_and_audited`
+- A proposal writes no file: nothing reaches the configuration until the person accepts it in
+  the app, and neither the CLI nor `spelaionssh mcp` can accept one (no tool and no command
+  answers a proposal).
+  - `apps/cli/tests/proposals.rs: a_client_proposes_connections_and_only_the_person_can_add_them`
+- Only the allowed fields are proposed; a field that runs a program, holds or names a secret,
+  weakens an algorithm or touches agent access is refused with its name, and so is any field
+  not on the list, `protocol = "local"`, and a `password` of every reference kind. Each item is
+  checked alone, by its number in the call; no refusal repeats a value the agent sent.
+  - `crates/spelaionssh-config/tests/proposals.rs: a_field_off_the_list_is_refused_with_its_name`
+  - `crates/spelaionssh-config/tests/proposals.rs: a_password_of_each_reference_kind_is_refused`
+  - `crates/spelaionssh-config/tests/proposals.rs: each_item_is_checked_alone_and_a_duplicate_in_the_call_is_refused`
+  - `crates/spelaionssh-config/tests/proposals.rs: each_value_is_bounded_and_of_its_kind`
+- Nothing an agent writes reads a variable it was not allowed: no `${env:…}`, and `${user.…}`
+  only in `user` and `identity_file`; every other `$` is written as `$$`. The key is only ever
+  one `${user.<name>}` variable, never a path; a folder path never climbs out (`..`), names a
+  folder file (`_`) or starts at the root.
+  - `crates/spelaionssh-config/tests/proposals.rs: no_text_an_agent_writes_reads_a_variable_it_was_not_allowed`
+  - `crates/spelaionssh-config/tests/proposals.rs: identity_file_is_a_variable_naming_a_key_never_a_path`
+  - `crates/spelaionssh-config/tests/proposals.rs: a_folder_path_that_climbs_or_names_a_folder_file_is_refused`
+- A call's result says nothing of the person's configuration: proposing a host they have, a
+  name they use or a profile they lack gets the same words as any other.
+  - `crates/spelaionssh-core/tests/proposals.rs: a_probe_for_what_the_person_has_reads_like_any_other`
+  - `apps/cli/tests/proposals.rs: a_client_proposes_connections_and_only_the_person_can_add_them`
+- The review shows every inherited value that sends or runs something before anything is
+  written (a password reference, agent or X11 forwarding, login commands, a command, a tool
+  before connecting, forwards with the session, a tool that opens), each with its folder file,
+  and flags a duplicate of the person's connections and a profile, type or variable they lack.
+  - `crates/spelaionssh-config/tests/proposals.rs: the_review_shows_every_inherited_value_that_sends_or_runs_something`
+  - `crates/spelaionssh-config/tests/proposals.rs: the_review_flags_duplicates_and_what_the_person_lacks`
+- Accepting writes only new files, with ids the core chose, and never replaces one. An
+  accepted connection is invisible to agents until the person turns access on; its host key is
+  asked of the person in the app like any other's. An item put in the store by hand is checked
+  again and never written.
+  - `crates/spelaionssh-config/tests/proposals.rs: ids_are_the_cores_and_accepting_writes_only_new_files_with_no_agent_access`
+  - `crates/spelaionssh-core/tests/proposals.rs: only_the_person_accepts_and_an_accepted_connection_is_invisible_to_agents`
+  - `crates/spelaionssh-core/tests/proposals.rs: an_item_added_to_the_store_by_hand_is_checked_again_and_never_written`
+- Each call and each answer is audited, the call in the same transaction as its proposal (a
+  `password` an agent wrote is kept as `***`); each limit (100 per call, 500 waiting) refuses
+  with a clear result. A proposal is answered once and no program changes it after.
+  - `crates/spelaionssh-core/tests/proposals.rs: each_call_is_audited_with_its_items_and_what_was_refused_and_no_password_is_kept`
+  - `crates/spelaionssh-core/tests/proposals.rs: the_101st_item_refuses_the_call_whole_and_the_501st_waiting_is_refused`
+  - `crates/spelaionssh-core/tests/proposals.rs: a_refused_proposal_writes_nothing_and_its_answer_is_audited`
+  - `crates/spelaionssh-store/tests/proposals.rs: a_proposal_is_recorded_with_its_call_and_the_501st_waiting_is_refused`
+  - `crates/spelaionssh-store/tests/proposals.rs: a_proposal_is_answered_once_and_no_program_changes_it_after`
+- A connection added from a proposal is marked in the store, not in any file: the mark follows
+  a move made in the app and goes with the connection. It is information, not a barrier; the
+  audit is the record.
+  - `crates/spelaionssh-store/tests/proposals.rs: the_mark_of_a_proposal_follows_a_move_and_goes_with_the_connection`
+
 ## It never asks, and never asks through the client
 
 - What needs the person is refused with what to do in SpelaionSSH, at once: an unknown host

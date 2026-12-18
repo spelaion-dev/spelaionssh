@@ -48,6 +48,7 @@ pub mod onboarding;
 mod output;
 mod pacing;
 pub mod prompt;
+pub mod proposals;
 pub mod route;
 mod routes;
 pub mod runner;

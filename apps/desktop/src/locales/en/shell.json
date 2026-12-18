@@ -1619,6 +1619,8 @@
     "toolWriteFile": "Write a file",
     "toolListContainers": "List containers",
     "toolListPods": "List pods",
+    "toolProposeConnections": "Propose connections",
+    "toolAnswerProposal": "Answer a proposal",
     "clusterNamed": "cluster {{id}}",
     "outcomeDone": "Done",
     "outcomeFailed": "Failed",

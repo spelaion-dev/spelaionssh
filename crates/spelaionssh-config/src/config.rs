@@ -395,6 +395,31 @@ impl Config {
         &self.user
     }
 
+    /// This configuration with `servers` put in the personal folder as if their files were
+    /// there (ADR-035's review): nothing is written. A server already there under one of those
+    /// ids is replaced in the copy only.
+    pub(crate) fn with_personal_servers(&self, servers: Vec<(ConnectionId, ServerFile)>) -> Config {
+        let mut config = self.clone();
+        let dir = self.personal.join(SERVERS_DIR);
+        for (id, server) in servers {
+            let key = ConnectionKey::personal(id);
+            config.servers.retain(|entry| entry.key != key);
+            config.servers.push(Entry {
+                file: crate::folder::server_path(&dir, &key.id),
+                key,
+                state: EntryState::Loaded(Box::new(server)),
+            });
+        }
+        config.servers.sort_by(|a, b| a.key.cmp(&b.key));
+        config
+    }
+
+    /// Whether a personal server naming the network profile `name` finds one: the person's, or
+    /// the only open team folder's with that name.
+    pub(crate) fn profile_found(&self, name: &str) -> bool {
+        self.find_profile(None, name).is_ok()
+    }
+
     /// Whether there is a server of `key`, its file loaded or not.
     pub(crate) fn has_server(&self, key: &ConnectionKey) -> bool {
         self.entry(key)
@@ -548,7 +573,7 @@ impl Config {
         };
         let agents = match &self.agents {
             AgentsState::Broken(problem) => Some(problem.clone()),
-            AgentsState::Loaded(_) => None,
+            AgentsState::Loaded { .. } => None,
         };
         let tools = self.tools.problem().cloned();
         let clusters = self.clusters.iter().filter_map(|entry| match &entry.state {
@@ -1740,11 +1765,18 @@ impl Config {
             .collect()
     }
 
+    /// Whether agents may propose new connections (ADR-035): `propose_connections` in the
+    /// person's own `ssh/agents.toml`, which must load. Never from a team folder: its
+    /// `agents.toml` is not read.
+    pub fn agents_may_propose(&self) -> bool {
+        self.agents.may_propose()
+    }
+
     /// Why the person's `ssh/agents.toml` does not load, when it does not: then no agent gets
     /// anything, and it is not written until fixed.
     pub fn agents_problem(&self) -> Option<&FileProblem> {
         match &self.agents {
-            AgentsState::Loaded(_) => None,
+            AgentsState::Loaded { .. } => None,
             AgentsState::Broken(problem) => Some(problem),
         }
     }

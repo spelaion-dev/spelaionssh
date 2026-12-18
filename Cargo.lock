@@ -5065,6 +5065,7 @@ dependencies = [
  "keyring-core",
  "log",
  "portable-pty",
+ "rusqlite",
  "russh",
  "russh-sftp",
  "serde",
