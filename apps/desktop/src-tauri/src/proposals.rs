@@ -762,11 +762,21 @@ mod tests {
             DestinationRuleItem::from(rule),
             DestinationRuleItem::Absolute
         );
+        // A folder inside it that starts with `_`: the proposals' own rule.
+        let DestinationProblem::NotAFolder { rule, .. } =
+            spelaionssh_config::check_destination("_x/agents").unwrap_err();
+        assert_eq!(
+            DestinationRuleItem::from(rule),
+            DestinationRuleItem::Underscore
+        );
+        // The last folder starting with `_` breaks the rules of an id first, and says which.
         let DestinationProblem::NotAFolder { rule, .. } =
             spelaionssh_config::check_destination("agents/_x").unwrap_err();
         assert_eq!(
             DestinationRuleItem::from(rule),
-            DestinationRuleItem::Underscore
+            DestinationRuleItem::NotAFolder {
+                problem: IdProblemItem::Underscore
+            }
         );
     }
 
