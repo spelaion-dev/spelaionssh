@@ -116,6 +116,8 @@ impl From<AgentCluster> for AgentClusterItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentServersItem {
+    /// Agents may propose new connections (ADR-035): the person's `propose_connections`.
+    pub propose_connections: bool,
     pub servers: Vec<AgentServerItem>,
     pub clusters: Vec<AgentClusterItem>,
     pub problem: Option<String>,
@@ -324,8 +326,10 @@ fn sessions<'a>(state: &'a State<'_, Option<Sessions>>) -> CmdResult<&'a Session
 /// Every server and what agents may do on it, with the files read again first.
 #[command]
 pub async fn agent_servers(state: State<'_, Option<Sessions>>) -> CmdResult<AgentServersItem> {
-    let servers = sessions(&state)?.reloaded_core()?.agent_servers();
+    let core = sessions(&state)?.reloaded_core()?;
+    let servers = core.agent_servers();
     Ok(AgentServersItem {
+        propose_connections: core.agents_may_propose(),
         servers: servers.servers.into_iter().map(Into::into).collect(),
         clusters: servers.clusters.into_iter().map(Into::into).collect(),
         problem: servers.problem,
@@ -355,6 +359,20 @@ pub async fn set_agent_access(
     );
     sessions.reloaded_core()?;
     result.map_err(|error| crate::reasons::not_saved(crate::reasons::agent_access(error)))
+}
+
+/// Turns on or off whether agents may propose new connections (ADR-035 §3), in the person's
+/// `ssh/agents.toml`, at once and asking nothing: turning it on writes nothing else, and every
+/// proposal is reviewed in the app.
+#[command]
+pub async fn set_propose_connections(
+    on: bool,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    let sessions = sessions(&state)?;
+    let result = sessions.reloaded_core()?.set_propose_connections(on);
+    sessions.reloaded_core()?;
+    result.map_err(|error| crate::reasons::not_saved(crate::reasons::agents_write(error)))
 }
 
 /// The latest audit entries the filter keeps, the latest first, from before `older_than`.

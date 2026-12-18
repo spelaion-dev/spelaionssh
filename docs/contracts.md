@@ -1058,7 +1058,8 @@ In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
 `AuditEntry` (with the `proposal` it is about, ADR-035), `AuditRecord`, `AuditAction`,
 `AuditOutcome`; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
-`Store::proposal`, `Store::answer_proposal`, `Store::proposal_origin` and
+`Store::proposal`, `Store::answer_proposal`, `Store::proposal_origin`,
+`Store::proposal_origins` (every mark, for the tree, SSH-276) and
 `Store::clear_proposal_origin`, with `ProposalId`, `ProposalState`, `NewProposal`,
 `ProposalAdded`, `ProposalAnswer`, `ProposalAnswered`, `StoredProposal`, `ProposalOrigin`;
 `Store::audit_query(AuditQuery)`
@@ -1126,7 +1127,10 @@ app records a session the person opened (`open_session`), and a server's move an
   `Core::refuse_proposal`, `Core::proposal_origin` and
   `Core::clear_proposal_origin`; `Core::set_propose_connections` writes the switch. The
   store's `ProposalState` (waiting, accepted, refused) is the lifecycle, changed only by
-  `Store::answer_proposal`.
+  `Store::answer_proposal`. The app reaches them through `spelaionssh_core::proposals::Proposals`
+  (SSH-276), the core's handle on the person's `ssh/state.db` as `AtHand` is, so the app never
+  depends on the store: `waiting`, `review`, `accept`, `refuse`, `marks` (every connection's
+  mark, by `ConnectionKey`), `mark` and `clear_mark`.
 - **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
   access, GuardedConfirmation)`, and `Core::set_agent_target_access(AgentTarget, …)` for a
   server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded

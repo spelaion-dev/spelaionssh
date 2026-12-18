@@ -58,7 +58,8 @@ type Confirming = {
 /** The agents page (SSH-64, SSH-232, MCP-2, MCP-5, MCP-6, MCP-8, CONT-12), a category of
  *  Settings: what agents may do on each server, in its containers and in each cluster entry's
  *  pods, written to the person's `ssh/agents.toml` by the core; and how to add SpelaionSSH's
- *  server to an MCP client. The audit of every call is the MCP agents view of the side panel
+ *  server to an MCP client; and whether agents may propose new connections (ADR-035 §3), off by
+ *  default, which the person reviews in the MCP agents view. The audit of every call is the MCP agents view of the side panel
  *  (SSH-261), which `onShowActivity` opens. A guarded server or cluster is asked about twice
  *  before a capability is turned on, and the core refuses it otherwise. */
 export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
@@ -77,6 +78,15 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // ADR-035 §3: saved at once through the core, asking nothing, since every proposal is
+  // reviewed before anything is written.
+  const setProposing = async (on: boolean) => {
+    const result = await commands.setProposeConnections(on);
+    if (result.status === "ok") setFailure(null);
+    else setFailure(errorText(t, "saveProposing", result.error));
+    await reload();
+  };
 
   const save = async (target: AgentTargetItem, next: AgentAccessItem, confirmedTwice: boolean) => {
     const result = await commands.setAgentAccess(target, next, confirmedTwice);
@@ -223,6 +233,20 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
           <span>{failure}</span>
         </p>
       )}
+
+      <label className="check-field agents-propose">
+        <input
+          type="checkbox"
+          className="checkbox"
+          checked={listing.proposeConnections}
+          disabled={listing.problem !== null}
+          onChange={(event) => void setProposing(event.target.checked)}
+        />
+        <span className="check-text">
+          <span>{t("agents.proposeConnections")}</span>
+          <span className="field-help">{t("agents.proposeConnectionsHelp")}</span>
+        </span>
+      </label>
 
       <section className="host-group" aria-labelledby={`${id}-servers`}>
         <h4 id={`${id}-servers`} className="host-group-title">

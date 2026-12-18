@@ -507,7 +507,7 @@ pub struct ImportFailedItem {
 }
 
 /// Why a file of an import was not written, as the page reads a command's error.
-fn not_written(error: ImportWriteError) -> CommandError {
+pub(crate) fn not_written(error: ImportWriteError) -> CommandError {
     match error {
         ImportWriteError::Profile(error) => {
             crate::reasons::profile(error).into_error(crate::reasons::not_saved)

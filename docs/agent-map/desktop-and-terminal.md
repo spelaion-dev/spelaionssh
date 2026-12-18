@@ -331,6 +331,24 @@ latest question's answer is shown. It reads when it opens and on Refresh: no pol
 watcher, no event. The smoke step appends 450 calls to the person's `ssh/state.db` with
 `node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal),
 filters and opens one; `guide-shots.mjs` pictures the view.
+Agents' proposals of connections (SSH-276, ADR-035 §6): `src-tauri/src/proposals.rs` holds the
+core's `Proposals` (opened once, at setup) and its commands, `waiting_proposals`,
+`proposal_review`, `accept_proposal`, `refuse_proposal`, `proposal_marks` and
+`clear_proposal_mark`; `agents::set_propose_connections` is the switch in Settings' MCP agents
+(`AgentsPage.tsx`, saved at once through the core). A thread compares the waiting proposals'
+ids every 2 s and emits `ProposalsChanged` when they change, since `spelaionssh mcp` is another
+program; it opens nothing. `App.tsx` keeps the waiting list for the activity bar's count and
+`AgentsPanel.tsx`'s list above the calls; `ProposalReview.tsx` is the review, built like the
+importers' preview. Every decision is the core's review: which connections are flagged and
+ticked, the ids, the destination's rules (a bad one is the typed `proposalDestination` reason,
+shown under the field), what is written. `src/proposals.ts` words the flags, the summary at the
+top, what a connection reaches and what adding did (`scripts/proposals.test.mjs`), each
+`NotAdded` in both languages as `importFrom.ts` words the import's report. The tree reads
+`proposal_marks` for its small mark (`Sidebar.tsx`), and the editor shows the line and Clear
+the mark (`ConnectionDialog.tsx`). The smoke step turns the switch on, proposes two batches
+through the built `spelaionssh mcp` (`smoke/agent.mjs`; `smoke/build.mjs` builds the CLI too,
+`SMOKE_CLI` to name another), reviews one (a duplicate of `changed`, a password inherited from
+the destination's `_folder.toml`), adds the ticked and refuses the other.
 Cluster entries in the tree (SSH-199, CONT-11): `ConnectionTree::clusters` lists each layer's
 entries with a state the configuration answers (`ClusterStateItem`: ready, untrusted, to review,
 missing values, invalid with its typed `InvalidClusterItem` (SSH-250, worded by

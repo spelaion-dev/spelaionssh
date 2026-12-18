@@ -71,6 +71,8 @@ const LockAlert = createLucideIcon("lock-alert", [
 const ICONS = {
   add: Plus,
   agents: Plug,
+  // A connection added from an agent's proposal (ADR-035 §8): the agents' own icon.
+  fromAgent: Plug,
   download: Download,
   broken: FileWarning,
   chevronClosed: ChevronRight,
@@ -85,6 +87,8 @@ const ICONS = {
   error: CircleAlert,
   file: File,
   folder: Folder,
+  // What a review of agents' proposed connections flags (ADR-035 §6).
+  flagged: TriangleAlert,
   // A passphrase's eye: shows what is typed, or hides it again (SSH-265).
   hide: EyeOff,
   folderOpen: FolderOpen,

@@ -1,7 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
+import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WaitingProposalItem, WorkloadItem } from "./bindings";
 import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
 import type { IconName } from "./components/Icons";
 
@@ -729,6 +729,20 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** Whether the settings' `kubectl` is on this machine (SSH-101): the person's clusters have a
    *  view only then. Asked again when the settings change, since they name it. */
   const [localKubectl, setLocalKubectl] = useState(false);
+  /** The agents' proposals of connections waiting for the person's review (ADR-035, SSH-276):
+   *  read at start and whenever the app hears they changed, which it notices while it runs. */
+  const [proposals, setProposals] = useState<readonly WaitingProposalItem[]>([]);
+  useEffect(() => {
+    const read = () =>
+      void commands.waitingProposals().then((result) => {
+        if (result.status === "ok") setProposals(result.data);
+      });
+    read();
+    const listening = events.proposalsChanged.listen(read);
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, []);
   const kubectlSettings = settings ? JSON.stringify([settings.kubectl, settings.kubeconfig]) : null;
   useEffect(() => {
     if (kubectlSettings === null) return;
@@ -1486,6 +1500,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         runningForwards={runningCount(forwards)}
         localEngine={localEngine}
         localKubectl={localKubectl}
+        waitingProposals={proposals.length}
         onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
@@ -1525,7 +1540,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => setPanel(HIDDEN)}
         />
       )}
-      {panel.kind === "agents" && <AgentsPanel onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
+      {panel.kind === "agents" && <AgentsPanel proposals={proposals} onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
       <main className="main" aria-label={t("sessions.label")}>
         {(() => {
           const offer = offered(update);

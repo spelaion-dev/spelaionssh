@@ -75,14 +75,42 @@ you unlocked in the app are not seen by `spelaionssh mcp`, which is another prog
 
 An agent can bring you new connections, for example every machine of an inventory it read
 through another MCP server, instead of you typing them in. It is off until you turn it on:
-`propose_connections = true` at the top of your own `ssh/agents.toml` ("Agents may propose new
-connections"). A team folder can never turn it on.
+**Agents may propose new connections**, in **Settings → MCP agents**, saved at once as
+`propose_connections = true` at the top of your own `ssh/agents.toml`. A team folder can never
+turn it on.
 
 A proposal writes nothing. It waits in SpelaionSSH until you review it: each connection with
 the folder and id it would get, what it would reach, and a flag on what it would inherit from
 your folders that sends or runs something (a password, agent or X11 forwarding, login commands,
 a tool), on a duplicate of one of your connections, and on a network profile, environment type
 or variable you do not have. Only what you tick is added, as new files; nothing is overwritten.
+
+### Reviewing a proposal
+
+While a proposal waits, **MCP agents** in the activity bar shows how many are waiting, and its
+view lists them above the calls: the client that proposed them, as it named itself, when, and
+how many connections. Nothing opens on its own: click one to review it.
+
+The review is laid out like an import's preview. The connections are grouped by the folder they
+would go in, each with its box, ticked unless the review flagged it. Each shows its name and id,
+what it would reach (the user, host and port, and the way there through a network profile), its
+environment type (click **Type** to sort by it) and its flags. The flags are summed at the top,
+for example "Connections that would send the password keychain:directory: 12".
+
+They go in a new folder of your own, `from-agents-<date>`. Rename it, or pick one of your
+folders, under **Destination folder**: the review is worked out again for it, since what a
+connection inherits depends on where it goes. **Add the ticked** writes the ones ticked and says
+what was added and, for any that was not, why. **Refuse** drops the proposal and writes
+nothing; **Cancel** leaves it waiting.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/agents-review-dark.png">
+  <img src="images/agents-review-light.png" alt="The review of an agent's proposal of connections" width="1280">
+</picture>
+
+A connection added from a proposal has a small plug beside its name in the tree, and its editor
+says "Added from an agent's proposal on …" with **Clear the mark**, which takes the mark away
+once you have checked it. A connection moved to another folder keeps its mark.
 
 An agent may propose only a name, description and tags, the host, port and protocol (SSH or
 Telnet), the user, the authentication methods, a folder, an environment type, a network profile

@@ -223,9 +223,19 @@ async fn the_mark_of_a_proposal_follows_a_move_and_goes_with_the_connection() {
             .map(|o| o.proposal),
         Some(id)
     );
+    // The tree reads every mark at once, by key.
+    let marked: Vec<(ConnectionRef, _)> = store
+        .proposal_origins()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(connection, origin)| (connection, origin.proposal))
+        .collect();
+    assert_eq!(marked, vec![(db.clone(), id), (moved.clone(), id)]);
     // Cleared by the person, or deleted: gone.
     store.clear_proposal_origin(moved.clone()).await.unwrap();
     assert_eq!(store.proposal_origin(moved).await.unwrap(), None);
     store.forget(db.clone()).await.unwrap();
     assert_eq!(store.proposal_origin(db).await.unwrap(), None);
+    assert!(store.proposal_origins().await.unwrap().is_empty());
 }

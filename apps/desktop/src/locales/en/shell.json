@@ -8,7 +8,8 @@
     "forwardsRunning": "Forwards ({{count}} running)",
     "localContainers": "This machine's containers",
     "kubernetes": "Kubernetes",
-    "agents": "MCP agents"
+    "agents": "MCP agents",
+    "agentsProposals": "MCP agents ({{count}} proposals waiting)"
   },
   "sidePanel": {
     "hide": "Hide side panel"
@@ -174,7 +175,13 @@
       "send": "send the line",
       "readCluster": "read the cluster entry",
       "saveCluster": "save the cluster entry",
-      "openCluster": "open the cluster entry"
+      "openCluster": "open the cluster entry",
+      "readProposals": "read the proposed connections",
+      "readProposal": "read the proposal",
+      "acceptProposal": "add the connections",
+      "refuseProposal": "refuse the proposal",
+      "saveProposing": "change whether agents may propose connections",
+      "clearMark": "clear the mark"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -372,7 +379,10 @@
         "notOnHost": "the host has no kubectl on its PATH",
         "didNotStart": "{{program}} could not start: {{detail}}"
       },
-      "itemNotWritten": "an item could not be written as a file: {{detail}}"
+      "itemNotWritten": "an item could not be written as a file: {{detail}}",
+      "noProposal": "there is no such proposal any more.",
+      "proposalAnswered": "the proposal was answered already: {{state}}.",
+      "proposalDestination": "{{destination}} cannot hold them: {{rule}}"
     },
     "settingProblem": {
       "interfaceSize": "{{found}} is not an interface size: use 90, 100, 110, 125 or 150",
@@ -824,7 +834,8 @@
     "connected": "Connected",
     "notConnected": "Not connected",
     "serverTitle": "{{name}} ({{host}}): {{state}}",
-    "openSessions": "Open sessions: {{count}}"
+    "openSessions": "Open sessions: {{count}}",
+    "fromProposal": "Added from an agent's proposal"
   },
   "moveConnection": {
     "title": "Move {{name}}",
@@ -1234,7 +1245,9 @@
     "startDirectory": "Start directory",
     "startDirectoryHelp": "Where the shell starts and the file explorer opens: absolute, or under the home directory (~/projects). Empty, the home directory. A command runs where the server starts it.",
     "loginCommands": "Login commands",
-    "loginCommandsHelp": "One per line, sent after each login you start: opening the server or reconnecting it. Never sent on their own, and never a password."
+    "loginCommandsHelp": "One per line, sent after each login you start: opening the server or reconnecting it. Never sent on their own, and never a password.",
+    "fromProposal": "Added from an agent's proposal on {{date}}.",
+    "clearMark": "Clear the mark"
   },
   "check": {
     "test": "Test connection",
@@ -1626,7 +1639,9 @@
     "outcomeFailed": "Failed",
     "outcomeRefused": "Refused",
     "activityMoved": "Every call of an agent, allowed or refused, is in the MCP agents view of the activity bar.",
-    "showActivity": "Show the activity"
+    "showActivity": "Show the activity",
+    "proposeConnections": "Agents may propose new connections",
+    "proposeConnectionsHelp": "Off by default. A proposal writes nothing: it waits in the MCP agents view until you review it and add the connections you tick, with agent access off."
   },
   "agentsView": {
     "loading": "Reading the agents' activity…",
@@ -1640,7 +1655,11 @@
     "empty": "No agent has made a call yet.",
     "client": "Client: {{client}}",
     "message": "{{outcome}}: {{message}}",
-    "loadMore": "Load more"
+    "loadMore": "Load more",
+    "proposals": "Proposed connections",
+    "reviewProposal": "Review the connections {{client}} proposed ({{count}})",
+    "proposedCount": "Connections: {{count}}",
+    "toReview": "To review"
   },
   "panes": {
     "splitRight": "Split to the right",
@@ -2599,6 +2618,90 @@
       "invalid": "Not valid",
       "unreachable": "Unreachable",
       "gone": "Not found"
+    }
+  },
+  "proposals": {
+    "state": {
+      "waiting": "left waiting",
+      "accepted": "accepted",
+      "refused": "refused"
+    },
+    "destinationRule": {
+      "absolute": "it starts with “/”: write a folder inside your servers",
+      "underscore": "a part starts with “_”, which is a folder's own file",
+      "tooDeep": "it is more than 8 folders deep"
+    },
+    "reviewTitle": "Review proposed connections",
+    "reviewDescription": "Proposed by {{client}} on {{when}}, connections: {{count}}. Nothing is written until you add them.",
+    "reading": "Reading the proposal…",
+    "destination": "Destination folder",
+    "destinationHelp": "A folder of your servers. Rename it or pick one you have: the review is worked out again for it.",
+    "destinationProblem": "Not a destination: {{detail}}",
+    "summaryLabel": "What the review flags",
+    "add": "Add",
+    "connection": "Connection",
+    "reachesHeading": "Reaches",
+    "type": "Type",
+    "sortByType": "Sort by type",
+    "tick": "Add {{name}}",
+    "profile": "Network profile: {{name}}",
+    "noType": "No type",
+    "typeCannotBeTold": "Cannot be told",
+    "accessOff": "Agents get no access to what you add: turn it on for each server in Settings → MCP agents. Its host key is asked of you the first time you open it.",
+    "refuse": "Refuse",
+    "close": "Close",
+    "addTicked": "Add the ticked ({{count}})",
+    "reaches": "{{target}}",
+    "reachesVia": "{{target}} via {{route}}",
+    "notResolved": "Does not resolve there: {{why}}",
+    "added": "Connections added under {{destination}}: {{count}}.",
+    "notAdded": {
+      "kept": "Item {{item}} was not added: a file of its name appeared meanwhile, and is kept.",
+      "notWritten": "Item {{item}} was not added: {{why}}",
+      "missing": "Item {{item}} was not added: it was not written."
+    },
+    "unreadable": "Items {{items}} are left out: as stored they no longer pass the rules, so they are never written.",
+    "flag": {
+      "password": "Would send the password {{reference}}",
+      "passwordFrom": "Would send the password {{reference}}, set in {{from}}",
+      "agentForwarding": "Would forward your SSH agent",
+      "agentForwardingFrom": "Would forward your SSH agent, set in {{from}}",
+      "x11": "Would forward X11",
+      "x11From": "Would forward X11, set in {{from}}",
+      "loginCommands": "Would type {{count}} login commands",
+      "loginCommandsFrom": "Would type {{count}} login commands, set in {{from}}",
+      "command": "Would run a command when it opens",
+      "commandFrom": "Would run a command when it opens, set in {{from}}",
+      "beforeConnect": "Would run your tool {{tool}} before connecting",
+      "beforeConnectFrom": "Would run your tool {{tool}} before connecting, set in {{from}}",
+      "forwardsWithSession": "Would start forwards on ports {{ports}}",
+      "forwardsWithSessionFrom": "Would start forwards on ports {{ports}}, set in {{from}}",
+      "toolOpens": "Would open your tool {{tool}}",
+      "toolOpensFrom": "Would open your tool {{tool}}, set in {{from}}",
+      "sameHostAndPort": "The same host and port as {{connection}}",
+      "sameName": "The same name as {{connection}}, on another host",
+      "unknownProfile": "Names the network profile {{name}}, which you do not have",
+      "unknownType": "Names the environment type {{id}}, which you do not have",
+      "noType": "No environment type",
+      "typeCannotBeTold": "Its environment type cannot be told: a file of types does not load",
+      "missingVariable": "Needs your value {{name}}, which you have not given"
+    },
+    "summary": {
+      "password": "Connections that would send the password {{reference}}: {{count}}",
+      "agentForwarding": "Connections that would forward your SSH agent: {{count}}",
+      "x11": "Connections that would forward X11: {{count}}",
+      "loginCommands": "Connections that would type login commands: {{count}}",
+      "command": "Connections that would run a command when they open: {{count}}",
+      "beforeConnect": "Connections that would run your tool {{tool}} before connecting: {{count}}",
+      "forwardsWithSession": "Connections that would start forwards: {{count}}",
+      "toolOpens": "Connections that would open your tool {{tool}}: {{count}}",
+      "sameHostAndPort": "Connections with the same host and port as one of yours: {{count}}",
+      "sameName": "Connections with the same name as one of yours: {{count}}",
+      "unknownProfile": "Connections that name the network profile {{name}}, which you do not have: {{count}}",
+      "unknownType": "Connections that name the environment type {{id}}, which you do not have: {{count}}",
+      "noType": "Connections with no environment type: {{count}}",
+      "typeCannotBeTold": "Connections whose environment type cannot be told: {{count}}",
+      "missingVariable": "Connections that need your value {{name}}: {{count}}"
     }
   }
 }

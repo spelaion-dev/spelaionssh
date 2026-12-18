@@ -102,6 +102,30 @@ export const commands = {
 	 *  it is there.
 	 */
 	mcpSetup: () => typedError<McpSetupItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_setup")),
+	/**  The proposals waiting for the person's review, the oldest first. */
+	waitingProposals: () => typedError<WaitingProposalItem[], CommandError_Serialize>(__TAURI_INVOKE("waiting_proposals")),
+	/**
+	 *  A waiting proposal's review for `destination`, a folder of the personal `servers/` (its
+	 *  default one when `null`), with the files read again first. Nothing is written.
+	 */
+	proposalReview: (id: number, destination: string | null) => typedError<ProposalReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("proposal_review", { id, destination })),
+	/**
+	 *  Adds the items `ticked` of a waiting proposal into `destination`, as the core decides: new
+	 *  files only, agent access off, each marked as added from it. The proposal is answered.
+	 */
+	acceptProposal: (id: number, destination: string, ticked: number[]) => typedError<ProposalAcceptedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("accept_proposal", { id, destination, ticked })),
+	/**  Refuses a waiting proposal whole: nothing is written. */
+	refuseProposal: (id: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("refuse_proposal", { id })),
+	/**  Every connection marked as added from a proposal. */
+	proposalMarks: () => typedError<ProposalMarkItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("proposal_marks")),
+	/**  Clears a connection's mark of the proposal it was added from. */
+	clearProposalMark: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("clear_proposal_mark", { key })),
+	/**
+	 *  Turns on or off whether agents may propose new connections (ADR-035 §3), in the person's
+	 *  `ssh/agents.toml`, at once and asking nothing: turning it on writes nothing else, and every
+	 *  proposal is reviewed in the app.
+	 */
+	setProposeConnections: (on: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_propose_connections", { on })),
 	/**  The servers at hand. */
 	atHand: () => typedError<AtHandItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("at_hand")),
 	/**  Pins a server: it stays at hand, after the ones pinned before it. */
@@ -680,6 +704,7 @@ export const events = {
 	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
 	forwardsCleared: makeEvent<ForwardsCleared, ForwardsCleared>("forwards-cleared"),
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
+	proposalsChanged: makeEvent<ProposalsChanged, ProposalsChanged>("proposals-changed"),
 	runChanged: makeEvent<RunChanged, RunChanged>("run-changed"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
@@ -784,6 +809,8 @@ export type AgentServersItem = AgentServersItem_Serialize | AgentServersItem_Des
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Deserialize = {
+	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
+	proposeConnections: boolean,
 	servers: AgentServerItem_Deserialize[],
 	clusters: AgentClusterItem_Deserialize[],
 	problem?: string | null,
@@ -791,6 +818,8 @@ export type AgentServersItem_Deserialize = {
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Serialize = {
+	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
+	proposeConnections: boolean,
 	servers: AgentServerItem_Serialize[],
 	clusters: AgentClusterItem_Serialize[],
 	problem: string | null,
@@ -1790,6 +1819,19 @@ export type ContainerStateItem = { state: "created" } | { state: "running" } | {
 { state: "other"; text: string };
 
 export type CursorShapeItem = "block" | "underline" | "bar";
+
+/**  Why a destination typed in the review cannot hold the proposal's connections. */
+export type DestinationRuleItem = 
+/**  It starts with `/`: a folder of `servers/` is written relative to it. */
+{ kind: "absolute" } | 
+/**  It is not a folder's path: why, as an id's problem. */
+{ kind: "notAFolder"; problem: IdProblemItem } | 
+/**  A part starts with `_`, which is a folder's own file. */
+{ kind: "underscore" } | 
+/**  It is more than 8 folders deep. */
+{ kind: "tooDeep" } | 
+/**  Another of the configuration's rules, in its words. */
+{ kind: "other"; rule: string };
 
 /**  Side by side (`row`) or one above the other (`column`). */
 export type DirectionItem = "row" | "column";
@@ -3003,6 +3045,41 @@ export type NewKeyItem_Serialize = {
 	argon2Parallelism: number,
 };
 
+export type NotAddedEntryItem = NotAddedEntryItem_Serialize | NotAddedEntryItem_Deserialize;
+
+export type NotAddedEntryItem_Deserialize = {
+	/**  Its number in the agent's call. */
+	item: number,
+	why: NotAddedItem_Deserialize,
+};
+
+export type NotAddedEntryItem_Serialize = {
+	/**  Its number in the agent's call. */
+	item: number,
+	why: NotAddedItem_Serialize,
+};
+
+/**  Why a connection the person ticked was not added, for the page to word in its language. */
+export type NotAddedItem = NotAddedItem_Serialize | NotAddedItem_Deserialize;
+
+/**  Why a connection the person ticked was not added, for the page to word in its language. */
+export type NotAddedItem_Deserialize = 
+/**  A file of the id the review chose appeared meanwhile: it is kept, never replaced. */
+{ kind: "kept" } | 
+/**  Writing its file failed: why, as a command's error. */
+{ kind: "notWritten"; error: CommandError_Deserialize } | 
+/**  Writing reported nothing of its file: counted as not added. */
+{ kind: "missing" };
+
+/**  Why a connection the person ticked was not added, for the page to word in its language. */
+export type NotAddedItem_Serialize = 
+/**  A file of the id the review chose appeared meanwhile: it is kept, never replaced. */
+{ kind: "kept" } | 
+/**  Writing its file failed: why, as a command's error. */
+{ kind: "notWritten"; error: CommandError_Serialize } | 
+/**  Writing reported nothing of its file: counted as not added. */
+{ kind: "missing" };
+
 /**
  *  Why a server's command never started (`spelaionssh_core::runner::NotReached`, SSH-246):
  *  typed, worded by the page in the person's language. `detail` and `said` are a server's or
@@ -3410,6 +3487,76 @@ export type PromptItem = {
 	question: QuestionItem,
 };
 
+/**  What adding the ticked connections did. */
+export type ProposalAcceptedItem = ProposalAcceptedItem_Serialize | ProposalAcceptedItem_Deserialize;
+
+/**  What adding the ticked connections did. */
+export type ProposalAcceptedItem_Deserialize = {
+	/**  The connections written, each marked as added from the proposal. */
+	added: ConnectionKeyItem_Deserialize[],
+	/**  The ticked items not written, with why. */
+	notAdded: NotAddedEntryItem_Deserialize[],
+};
+
+/**  What adding the ticked connections did. */
+export type ProposalAcceptedItem_Serialize = {
+	/**  The connections written, each marked as added from the proposal. */
+	added: ConnectionKeyItem_Serialize[],
+	/**  The ticked items not written, with why. */
+	notAdded: NotAddedEntryItem_Serialize[],
+};
+
+/**  A connection marked as added from a proposal (ADR-035 §8). */
+export type ProposalMarkItem = ProposalMarkItem_Serialize | ProposalMarkItem_Deserialize;
+
+/**  A connection marked as added from a proposal (ADR-035 §8). */
+export type ProposalMarkItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	/**  When it was added, in milliseconds since the Unix epoch. */
+	addedAtMs: number | null,
+};
+
+/**  A connection marked as added from a proposal (ADR-035 §8). */
+export type ProposalMarkItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	/**  When it was added, in milliseconds since the Unix epoch. */
+	addedAtMs: number | null,
+};
+
+/**  A proposal and its review for a destination of the personal `servers/`. */
+export type ProposalReviewItem = ProposalReviewItem_Serialize | ProposalReviewItem_Deserialize;
+
+/**  A proposal and its review for a destination of the personal `servers/`. */
+export type ProposalReviewItem_Deserialize = {
+	proposal: WaitingProposalItem,
+	/**  The folder of the personal `servers/` the connections would go to. */
+	destination: string,
+	/**  In the order of the agent's call. */
+	connections: ReviewedConnectionItem_Deserialize[],
+	/**  The numbers of the items stored that no longer pass the rules: left out, never written. */
+	unreadable: number[],
+};
+
+/**  A proposal and its review for a destination of the personal `servers/`. */
+export type ProposalReviewItem_Serialize = {
+	proposal: WaitingProposalItem,
+	/**  The folder of the personal `servers/` the connections would go to. */
+	destination: string,
+	/**  In the order of the agent's call. */
+	connections: ReviewedConnectionItem_Serialize[],
+	/**  The numbers of the items stored that no longer pass the rules: left out, never written. */
+	unreadable: number[],
+};
+
+/**  A proposal's state, as a refusal to answer it again says. */
+export type ProposalStateItem = "waiting" | "accepted" | "refused";
+
+/**
+ *  The waiting proposals or a connection's mark changed (an agent proposed, the person
+ *  answered, a mark was cleared): every window reads them again.
+ */
+export type ProposalsChanged = null;
+
 export type ProtocolItem = "ssh" | "telnet" | 
 /**  A shell of this computer (SSH-108): only the personal folder's. */
 "local";
@@ -3530,6 +3677,29 @@ export type QuickOpened_Serialize = {
 	session: SessionIdItem,
 	target: QuickItem_Serialize,
 };
+
+/**  What a proposed connection would reach where it would be written. */
+export type ReachesItem = ReachesItem_Serialize | ReachesItem_Deserialize;
+
+/**  What a proposed connection would reach where it would be written. */
+export type ReachesItem_Deserialize = { kind: "ssh"; host: string; port: number; user: string; 
+/**
+ *  The way there, in order: a proxy's `host:port`, then each jump server's
+ *  `user@host:port`. Empty for a direct connection.
+ */
+route: string[] } | { kind: "telnet"; host: string; port: number; route: string[] } | 
+/**  It does not resolve there: why, as a command's error. */
+{ kind: "notResolved"; error: CommandError_Deserialize };
+
+/**  What a proposed connection would reach where it would be written. */
+export type ReachesItem_Serialize = { kind: "ssh"; host: string; port: number; user: string; 
+/**
+ *  The way there, in order: a proxy's `host:port`, then each jump server's
+ *  `user@host:port`. Empty for a direct connection.
+ */
+route: string[] } | { kind: "telnet"; host: string; port: number; route: string[] } | 
+/**  It does not resolve there: why, as a command's error. */
+{ kind: "notResolved"; error: CommandError_Serialize };
 
 /**
  *  Why something was not saved, deleted, opened, tested, trusted, exported or loaded, with its
@@ -3667,6 +3837,12 @@ export type ReasonItem_Deserialize =
  *  the server is not written either.
  */
 { kind: "importProfileNotWritten"; profile: string } | 
+/**  There is no such proposal of agents (ADR-035). */
+{ kind: "noProposal" } | 
+/**  The proposal was answered before: how. */
+{ kind: "proposalAnswered"; state: ProposalStateItem } | 
+/**  The destination typed in a proposal's review cannot hold its connections: which, and why. */
+{ kind: "proposalDestination"; destination: string; rule: DestinationRuleItem } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */
@@ -3856,6 +4032,12 @@ export type ReasonItem_Serialize =
  *  the server is not written either.
  */
 { kind: "importProfileNotWritten"; profile: string } | 
+/**  There is no such proposal of agents (ADR-035). */
+{ kind: "noProposal" } | 
+/**  The proposal was answered before: how. */
+{ kind: "proposalAnswered"; state: ProposalStateItem } | 
+/**  The destination typed in a proposal's review cannot hold its connections: which, and why. */
+{ kind: "proposalDestination"; destination: string; rule: DestinationRuleItem } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */
@@ -4034,6 +4216,67 @@ export type RestoredWindowItem_Serialize = {
 	connect: boolean,
 };
 
+/**  A proposed connection's environment type where it would be written. */
+export type ReviewEnvironmentItem = { kind: "type"; id: string; name: EnvironmentNameItem; tone: ToneItem; guarded: boolean } | 
+/**  Neither it nor a folder above names one. */
+{ kind: "none" } | 
+/**  It names a type the person does not have: guarded, as everywhere. */
+{ kind: "unknown"; id: string } | 
+/**  A file of types does not load: guarded, as everywhere. */
+{ kind: "cannotBeTold" };
+
+/**
+ *  What the review flags on a connection (ADR-035 §6), each with what the page needs to word
+ *  it. `from` is the folder file a value is inherited from; `null` when the core could not tell.
+ */
+export type ReviewFlagItem = ReviewFlagItem_Serialize | ReviewFlagItem_Deserialize;
+
+/**
+ *  What the review flags on a connection (ADR-035 §6), each with what the page needs to word
+ *  it. `from` is the folder file a value is inherited from; `null` when the core could not tell.
+ */
+export type ReviewFlagItem_Deserialize = 
+/**
+ *  It would send the password this reference names (`keychain:directory`): the reference
+ *  only, never a value.
+ */
+{ kind: "password"; reference: string; from?: string | null } | { kind: "agentForwarding"; from?: string | null } | { kind: "x11"; from?: string | null } | { kind: "loginCommands"; count: number; from?: string | null } | { kind: "command"; from?: string | null } | 
+/**  One of the person's tools runs before it connects. */
+{ kind: "beforeConnect"; tool: string; from?: string | null } | 
+/**  Forwards that start with its sessions, by the port each listens on. */
+{ kind: "forwardsWithSession"; ports: number[]; from?: string | null } | 
+/**  A tool that opens when it is opened. */
+{ kind: "toolOpens"; tool: string; from?: string | null } | 
+/**  The same host and port as one of the person's connections. */
+{ kind: "sameHostAndPort"; connection: ConnectionKeyItem_Deserialize } | 
+/**  The same name as one of the person's connections, on another host. */
+{ kind: "sameName"; connection: ConnectionKeyItem_Deserialize } | { kind: "unknownProfile"; name: string } | { kind: "unknownType"; id: string } | { kind: "noType" } | { kind: "typeCannotBeTold" } | 
+/**  A `${user.…}` variable the person has not given a value. */
+{ kind: "missingVariable"; name: string };
+
+/**
+ *  What the review flags on a connection (ADR-035 §6), each with what the page needs to word
+ *  it. `from` is the folder file a value is inherited from; `null` when the core could not tell.
+ */
+export type ReviewFlagItem_Serialize = 
+/**
+ *  It would send the password this reference names (`keychain:directory`): the reference
+ *  only, never a value.
+ */
+{ kind: "password"; reference: string; from: string | null } | { kind: "agentForwarding"; from: string | null } | { kind: "x11"; from: string | null } | { kind: "loginCommands"; count: number; from: string | null } | { kind: "command"; from: string | null } | 
+/**  One of the person's tools runs before it connects. */
+{ kind: "beforeConnect"; tool: string; from: string | null } | 
+/**  Forwards that start with its sessions, by the port each listens on. */
+{ kind: "forwardsWithSession"; ports: number[]; from: string | null } | 
+/**  A tool that opens when it is opened. */
+{ kind: "toolOpens"; tool: string; from: string | null } | 
+/**  The same host and port as one of the person's connections. */
+{ kind: "sameHostAndPort"; connection: ConnectionKeyItem_Serialize } | 
+/**  The same name as one of the person's connections, on another host. */
+{ kind: "sameName"; connection: ConnectionKeyItem_Serialize } | { kind: "unknownProfile"; name: string } | { kind: "unknownType"; id: string } | { kind: "noType" } | { kind: "typeCannotBeTold" } | 
+/**  A `${user.…}` variable the person has not given a value. */
+{ kind: "missingVariable"; name: string };
+
 /**  What of a team folder an item of the review is. */
 export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
 
@@ -4066,6 +4309,45 @@ export type ReviewItemView_Serialize = {
 	/**  Its file under `.spelaion/`. */
 	file: string,
 	changes: FieldChangeItem_Serialize[],
+};
+
+/**  One proposed connection as the person reviews it, as the core built it. */
+export type ReviewedConnectionItem = ReviewedConnectionItem_Serialize | ReviewedConnectionItem_Deserialize;
+
+/**  One proposed connection as the person reviews it, as the core built it. */
+export type ReviewedConnectionItem_Deserialize = {
+	/**  Its number in the agent's call, counted from 1. */
+	item: number,
+	/**  The id the core chose for it under `servers/`, its folders included. */
+	id: string,
+	/**  Its name as the tree would show it. */
+	name: string,
+	/**  The network profile it names, by name; `null` for none. */
+	profile?: string | null,
+	/**  What it would reach, resolved there, or why it does not resolve. */
+	reaches: ReachesItem_Deserialize,
+	environment: ReviewEnvironmentItem,
+	flags: ReviewFlagItem_Deserialize[],
+	/**  Ticked in the review unless something is flagged. */
+	ticked: boolean,
+};
+
+/**  One proposed connection as the person reviews it, as the core built it. */
+export type ReviewedConnectionItem_Serialize = {
+	/**  Its number in the agent's call, counted from 1. */
+	item: number,
+	/**  The id the core chose for it under `servers/`, its folders included. */
+	id: string,
+	/**  Its name as the tree would show it. */
+	name: string,
+	/**  The network profile it names, by name; `null` for none. */
+	profile: string | null,
+	/**  What it would reach, resolved there, or why it does not resolve. */
+	reaches: ReachesItem_Serialize,
+	environment: ReviewEnvironmentItem,
+	flags: ReviewFlagItem_Serialize[],
+	/**  Ticked in the review unless something is flagged. */
+	ticked: boolean,
 };
 
 export type RightButtonItem = "menu" | "paste";
@@ -5338,6 +5620,19 @@ export type WaitingItem =
 { kind: "inLine" } | 
 /**  The server takes no more sessions on its connection; it starts when one is free. */
 { kind: "noFreeSession"; message: string };
+
+/**  A proposal waiting for the person's review, as the MCP agents view lists it. */
+export type WaitingProposalItem = {
+	id: number,
+	/**  The agent's client, as it named itself. */
+	client: string,
+	/**  When it was received, in milliseconds since the Unix epoch. */
+	receivedAtMs: number | null,
+	/**  How many connections it proposes. */
+	connections: number,
+	/**  Where its connections go unless the person picks another folder. */
+	defaultDestination: string,
+};
 
 /**  Why a tool's page path is not one a web address holds. */
 export type WebPathProblemItem = { kind: "noLeadingSlash"; path: string } | { kind: "tooLong"; max: number } | { kind: "character"; path: string; character: string };

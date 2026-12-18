@@ -2883,6 +2883,107 @@ button {
   align-self: center;
 }
 
+/* Agents' proposals of connections (SSH-276, ADR-035 §6): the waiting list above the calls,
+   the switch in Settings, the review built like the importers' preview, and the mark of a
+   connection added from one. */
+.agents-proposals {
+  flex: none;
+  padding: var(--space-xs) var(--space-md) var(--space-sm);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.agents-proposals .agents-view-list {
+  overflow: visible;
+}
+.agents-propose {
+  padding: var(--space-md) 0;
+}
+.proposal-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+.proposal-summary,
+.proposal-flags,
+.proposal-added {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proposal-summary li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  color: var(--warning-fg);
+}
+.proposal-summary {
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+}
+.proposal-table td {
+  font-family: var(--font-ui);
+}
+.proposal-table td.input-code {
+  font-family: var(--font-code);
+  overflow-wrap: break-word;
+}
+.proposal-table td > span,
+.proposal-table td > label {
+  display: block;
+}
+.proposal-tick {
+  width: var(--control-sm);
+}
+.proposal-folder th {
+  padding-top: var(--space-md);
+  color: var(--fg);
+}
+.proposal-folder th .icon {
+  margin-inline-end: var(--space-xs);
+  vertical-align: middle;
+  color: var(--muted);
+}
+.proposal-name {
+  color: var(--fg);
+}
+.proposal-muted {
+  color: var(--muted);
+}
+.proposal-flags {
+  margin-top: var(--space-xs);
+  color: var(--warning-fg);
+}
+.proposal-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.proposal-sort:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+}
+.connection-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: var(--row-h);
+  color: var(--muted);
+}
+.editor-mark {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
 
 
 /* ---------------------------------------------------------------- transfer */
