@@ -227,7 +227,8 @@ lists it by the fingerprint `key_file` gives.
 
 `src/keygen.rs` (SSH-136, SSH-265, AUTH-9): `generate` makes a `NewKey` — a `KeyKind`
 (Ed25519; ECDSA on `KeyCurve` P-256/P-384/P-521; RSA of `RSA_SIZES` only, 2048/3072/4096, so
-nothing under 2048 and no DSA), a comment (`default_comment` proposes `user@host`), the
+nothing under 2048 and no DSA; `MlDsa44Ed25519`, the post-quantum hybrid key of ADR-029,
+SSH-220), a comment (`default_comment` proposes `user@host`), the
 `KeyFormats` to write (OpenSSH at the path, PuTTY v3 at `<path>.ppk`, `<path>.pub`,
 `<path>.rfc4716.pub`) and their KDF settings (`OpensshKdf` bcrypt rounds, 16 by default;
 `PpkKdf` Argon2id memory/passes/parallelism, PuTTY's defaults, passes `None` timed to 100 ms as
@@ -235,7 +236,18 @@ nothing under 2048 and no DSA), a comment (`default_comment` proposes `user@host
 (`create_new`), reads each back (the key, its comment, its passphrase) and, if one fails,
 removes the files this call wrote. `load_key` reads OpenSSH, PuTTY, PEM or PKCS#8 into a
 `LoadedKey` (`KeyDescription`: `KeyType` "Ed25519"/"ECDSA P-384"/"RSA 3072", SHA-256 and
-`MD5:` fingerprints, randomart titled as `ssh-keygen` titles it, public line, comment).
+`MD5:` fingerprints, randomart titled as `ssh-keygen` titles it, cut as it cuts it to 16
+characters (`[MLDSA44-ED25519`), public line, comment).
+A hybrid key (`is_hybrid_key`, `KeyType::is_hybrid`) is never written as PuTTY's: `generate`
+with `.ppk` and `save_as_ppk` refuse it first (`KeyFileError::NotForPutty`), since PuTTY has no
+such key. `agents::add_key_file` never sends one to Pageant (`AgentKind::holds_hybrid_keys`,
+`AgentError::CannotHoldHybrid`), checked on the file's public part before Pageant is reached or
+a passphrase asked, and on the key once loaded; an OpenSSH agent answers for itself.
+`KeyFile::Read::hybrid` tells the keys page. `auth::DEFAULT_KEYS` ends with
+`id_mldsa44_ed25519`, as OpenSSH 10.6 tries it. `tests/fixtures/mldsa44_ed25519` is a public
+key OpenSSH 10.6 made with what its `ssh-keygen -lv` prints, which the description must match;
+`ssh-keygen -y` checks a hybrid file only where it is 10.6 or later (SKIPPED otherwise: CI's is
+older), and the core's `tests/hybrid_user_key.rs` logs in with one.
 `change_passphrase` and `change_comment` keep the file's format and settings (a `.pub` beside
 it holding the same key gets the new comment); `save_as_openssh` and `save_as_ppk` convert into
 a new file, encrypted only if the source was; `save_public_key` writes a public line as

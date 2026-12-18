@@ -328,6 +328,10 @@ pub enum ReasonItem {
     KeyNoComment {
         path: String,
     },
+    /// PuTTY's format holds no key of this type (a post-quantum hybrid key, ADR-029).
+    KeyNotForPutty {
+        algorithm: String,
+    },
     /// Only a key the page lists is loaded into an agent.
     KeyNotListed {
         path: String,
@@ -349,6 +353,11 @@ pub enum ReasonItem {
     /// The agent is not looked for on this system.
     AgentNotHere {
         agent: AgentKindItem,
+    },
+    /// The agent cannot hold a post-quantum hybrid key (ADR-029): it was not sent.
+    AgentCannotHoldHybrid {
+        agent: AgentKindItem,
+        algorithm: String,
     },
 
     // Known hosts.
@@ -1132,6 +1141,7 @@ pub fn key_file(error: KeyFileError) -> ReasonItem {
             max,
         },
         KeyFileError::NoComment { path } => ReasonItem::KeyNoComment { path },
+        KeyFileError::NotForPutty { algorithm } => ReasonItem::KeyNotForPutty { algorithm },
     }
 }
 
@@ -1165,6 +1175,11 @@ pub fn agent(error: AgentError) -> Reasoned {
         .into(),
         AgentError::NotHere { agent } => ReasonItem::AgentNotHere {
             agent: agent.into(),
+        }
+        .into(),
+        AgentError::CannotHoldHybrid { agent, algorithm } => ReasonItem::AgentCannotHoldHybrid {
+            agent: agent.into(),
+            algorithm,
         }
         .into(),
     }
@@ -2452,6 +2467,14 @@ mod tests {
                 },
             ),
             (
+                key_file(KeyFileError::NotForPutty {
+                    algorithm: "ssh-mldsa44-ed25519".into(),
+                }),
+                ReasonItem::KeyNotForPutty {
+                    algorithm: "ssh-mldsa44-ed25519".into(),
+                },
+            ),
+            (
                 key_file(KeyFileError::WrongPassphrase {
                     path: "/h/.ssh/id_ed25519".into(),
                 }),
@@ -2483,6 +2506,16 @@ mod tests {
                 })),
                 ReasonItem::AgentNotHere {
                     agent: AgentKindItem::Pageant,
+                },
+            ),
+            (
+                reason(agent(AgentError::CannotHoldHybrid {
+                    agent: spelaionssh_core::AgentKind::Pageant,
+                    algorithm: "ssh-mldsa44-ed25519".into(),
+                })),
+                ReasonItem::AgentCannotHoldHybrid {
+                    agent: AgentKindItem::Pageant,
+                    algorithm: "ssh-mldsa44-ed25519".into(),
                 },
             ),
             (

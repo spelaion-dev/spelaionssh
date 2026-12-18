@@ -259,6 +259,7 @@
       "keyNoPrivateFormat": "elige un formato para la clave privada: sin ninguno, la clave se perdería.",
       "keyKdfOutOfRange": "{{setting}} debe ir de {{min}} a {{max}}, no {{value}}.",
       "keyNoComment": "{{path}}: una clave en este formato no guarda comentario. Guárdala antes como OpenSSH.",
+      "keyNotForPutty": "el formato de PuTTY no admite claves {{algorithm}}: guárdala como OpenSSH.",
       "kdfSetting": {
         "bcryptRounds": "las rondas de derivación de la clave",
         "argon2Memory": "la memoria de Argon2 (KiB)",
@@ -269,6 +270,7 @@
       "agentNotRunning": "{{agent}} no está en marcha: {{detail}}",
       "agentRefused": "{{agent}} rechazó la clave: {{detail}}",
       "agentNotHere": "{{agent}} no se busca en este sistema.",
+      "agentCannotHoldHybrid": "{{agent}} no puede guardar una clave híbrida poscuántica ({{algorithm}}): inicia sesión con ella desde su archivo.",
       "hostLineGone": "la línea {{line}} de {{file}} ya no es la que se mostró. Vuelve a leer el archivo.",
       "invalidHosts": "los hosts {{why}}.",
       "invalidAuthorityKey": "la clave de la autoridad {{why}}.",
@@ -1330,6 +1332,7 @@
     "default": "Se prueba cuando un servidor no nombra ninguna clave.",
     "unused": "Ningún servidor la nombra.",
     "inAgent": "En {{agent}}.",
+    "hybridAgents": "Clave híbrida poscuántica: Pageant y KeePassXC no pueden guardarla, así que no se les ofrece. Inicia sesión desde su archivo o desde un agente de OpenSSH que la guarde.",
     "unlocked": "Desbloqueada",
     "lock": "Bloquear",
     "locked": "{{file}} está bloqueada: la próxima conexión que la use pedirá su frase de paso.",
@@ -1427,7 +1430,9 @@
       "ecdsa": "ECDSA",
       "ecdsaHelp": "Sobre una curva NIST, P-256, P-384 o P-521, para servidores o normas que la exijan.",
       "rsa": "RSA",
-      "rsaHelp": "Para servidores antiguos que no aceptan otra cosa: 3072 bits salvo que necesiten otro tamaño."
+      "rsaHelp": "Para servidores antiguos que no aceptan otra cosa: 3072 bits salvo que necesiten otro tamaño.",
+      "mldsa44Ed25519": "Híbrida poscuántica (ML-DSA-44 + Ed25519)",
+      "mldsa44Ed25519Help": "Firma con ML-DSA-44 y Ed25519 a la vez. Funciona con OpenSSH 10.6 o posterior, Bitvise 9.67 o posterior y el SSH de Go; no con OpenSSH anterior, Dropbear, libssh ni PuTTY. Inicia sesión desde su archivo o desde un agente que la guarde: nunca Pageant ni KeePassXC, que no pueden."
     },
     "curveLabel": "Curva",
     "bitsLabel": "Tamaño",

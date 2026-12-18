@@ -415,6 +415,10 @@ input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing
 line with no end, adds the key once, and keeps the file's other lines and permissions.
 `tests/install_key.rs` checks a new key, installed twice, an existing file, a changed passphrase
 and a converted `.ppk`, all logging in; testing/docker's sshd also reads `.ssh/authorized_keys`.
+`tests/hybrid_user_key.rs` (SSH-220, ADR-029) generates a post-quantum hybrid key with and
+without a passphrase, installs it on testing/docker's `hybrid` server (OpenSSH 10.6, which reads
+`.ssh/authorized_keys` too) and logs in with it alone; it clears that account's `~/.ssh` first
+and last.
 
 `src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
 names (each server resolved, so a variable is replaced and a team folder not trusted or changed

@@ -63,9 +63,11 @@ impl From<AgentKindItem> for AgentKind {
 pub enum KeyFileItem {
     Read {
         algorithm: String,
-        /// "Ed25519", "ECDSA P-384", "RSA 3072".
+        /// "Ed25519", "ECDSA P-384", "RSA 3072", "ML-DSA-44 + Ed25519".
         key_type: String,
         fingerprint: String,
+        /// A post-quantum hybrid key (ADR-029): Pageant and KeePassXC cannot hold it.
+        hybrid: bool,
     },
     Missing,
     Unreadable,
@@ -161,10 +163,12 @@ fn page(keys: Vec<KeyEntry>, agents: Vec<(AgentKind, AgentState)>) -> KeysPage {
                     algorithm,
                     key_type,
                     fingerprint,
+                    hybrid,
                 } => KeyFileItem::Read {
                     algorithm,
                     key_type,
                     fingerprint,
+                    hybrid,
                 },
                 KeyFile::Missing => KeyFileItem::Missing,
                 KeyFile::Unreadable => KeyFileItem::Unreadable,
@@ -294,11 +298,11 @@ fn passphrase(text: Option<SecretText>) -> Option<Secret> {
         .filter(|secret| !secret.expose().is_empty())
 }
 
-/// The names "Generate a key…" proposes, by the key's type.
-const KEY_STEMS: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
+/// The names "Generate a key…" proposes, by the key's type, as `ssh-keygen` names them.
+const KEY_STEMS: [&str; 4] = ["id_ed25519", "id_ecdsa", "id_rsa", "id_mldsa44_ed25519"];
 
-/// Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa` or
-/// `id_rsa`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
+/// Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa`,
+/// `id_rsa` or `id_mldsa44_ed25519`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
 /// exist, with its `.pub`, `.ppk` and `.rfc4716.pub`, as the person reads it. Another stem is
 /// taken as `id_ed25519`.
 #[command]
@@ -429,8 +433,14 @@ impl From<KeyCurveItem> for KeyCurve {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum KeyKindItem {
     Ed25519,
-    Ecdsa { curve: KeyCurveItem },
-    Rsa { bits: u32 },
+    Ecdsa {
+        curve: KeyCurveItem,
+    },
+    Rsa {
+        bits: u32,
+    },
+    /// `ssh-mldsa44-ed25519`, the post-quantum hybrid key (ADR-029).
+    Mldsa44Ed25519,
 }
 
 impl From<KeyKindItem> for KeyKind {
@@ -439,6 +449,7 @@ impl From<KeyKindItem> for KeyKind {
             KeyKindItem::Ed25519 => Self::Ed25519,
             KeyKindItem::Ecdsa { curve } => Self::Ecdsa(curve.into()),
             KeyKindItem::Rsa { bits } => Self::Rsa { bits },
+            KeyKindItem::Mldsa44Ed25519 => Self::MlDsa44Ed25519,
         }
     }
 }
@@ -494,8 +505,11 @@ impl From<NewKeyItem> for NewKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyDescriptionItem {
-    /// "Ed25519", "ECDSA P-384", "RSA 3072".
+    /// "Ed25519", "ECDSA P-384", "RSA 3072", "ML-DSA-44 + Ed25519".
     pub key_type: String,
+    /// A post-quantum hybrid key (ADR-029): Pageant and KeePassXC cannot hold it, and PuTTY's
+    /// format has none.
+    pub hybrid: bool,
     pub sha256: String,
     pub md5: String,
     pub randomart: String,
@@ -506,6 +520,7 @@ pub struct KeyDescriptionItem {
 impl From<KeyDescription> for KeyDescriptionItem {
     fn from(description: KeyDescription) -> Self {
         Self {
+            hybrid: description.key_type.is_hybrid(),
             key_type: description.key_type.to_string(),
             sha256: description.sha256,
             md5: description.md5,
@@ -851,7 +866,8 @@ ozonEr+q2q1FpxTK5kLfAAAAB2ZpeHR1cmUBAgMEBQY=
             KeyFileItem::Read {
                 algorithm: "ssh-ed25519".into(),
                 key_type: "Ed25519".into(),
-                fingerprint: FINGERPRINT.into()
+                fingerprint: FINGERPRINT.into(),
+                hybrid: false,
             }
         );
         assert_eq!(item.servers, ["Web"]);
@@ -869,9 +885,13 @@ ozonEr+q2q1FpxTK5kLfAAAAB2ZpeHR1cmUBAgMEBQY=
         assert_eq!(suggested_path("id_ecdsa", none), "~/.ssh/id_ecdsa");
         assert_eq!(suggested_path("id_rsa", none), "~/.ssh/id_rsa");
         assert_eq!(
+            suggested_path("id_mldsa44_ed25519", none),
+            "~/.ssh/id_mldsa44_ed25519"
+        );
+        assert_eq!(
             suggested_path("../../etc/passwd", none),
             "~/.ssh/id_ed25519",
-            "a stem the page sends is one of the three, or Ed25519's"
+            "a stem the page sends is one of the four, or Ed25519's"
         );
         let taken = ["~/.ssh/id_rsa", "~/.ssh/id_rsa_2"];
         assert_eq!(

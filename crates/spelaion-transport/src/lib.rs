@@ -66,8 +66,8 @@ pub use hostkeys::{KnownHosts, TeamFile};
 pub use keygen::{
     KdfSetting, KeyCurve, KeyDescription, KeyFileError, KeyFileFormat, KeyFormats, KeyKind,
     KeyType, LoadedKey, MadeKey, NewKey, OpensshKdf, PpkKdf, PublicFormat, RSA_SIZES,
-    canonical_public_line, change_comment, change_passphrase, default_comment, generate, load_key,
-    public_line, save_as_openssh, save_as_ppk, save_public_key,
+    canonical_public_line, change_comment, change_passphrase, default_comment, generate,
+    is_hybrid_key, load_key, public_line, save_as_openssh, save_as_ppk, save_public_key,
 };
 pub use knock::{Knock, KnockProtocol, KnockSequence, knock};
 pub use known_hosts_page::{

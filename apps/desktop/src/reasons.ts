@@ -406,6 +406,10 @@ export function reasonSaid(reason: ReasonItem): StateText {
       return { key, values: { detail: reason.detail }, lists: { agent: [agentSaid(reason.agent)] } };
     case "agentNotHere":
       return { key, values: {}, lists: { agent: [agentSaid(reason.agent)] } };
+    case "agentCannotHoldHybrid":
+      return { key, values: { algorithm: reason.algorithm }, lists: { agent: [agentSaid(reason.agent)] } };
+    case "keyNotForPutty":
+      return { key, values: { algorithm: reason.algorithm } };
     case "hostLineGone":
       return { key, values: { file: reason.file, line: String(reason.line) } };
     case "invalidHosts":

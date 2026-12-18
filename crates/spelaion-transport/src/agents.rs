@@ -38,6 +38,16 @@ impl AgentKind {
         }
     }
 
+    /// Whether it can hold a post-quantum hybrid key (ADR-029). Pageant cannot (PuTTY 0.85), so
+    /// none is ever sent to it; nor to KeePassXC, which the app never loads keys into. An
+    /// OpenSSH agent answers for itself: 10.6 holds one, an older one refuses it.
+    pub fn holds_hybrid_keys(self) -> bool {
+        match self {
+            AgentKind::SshAgent | AgentKind::OpenSsh => true,
+            AgentKind::Pageant => false,
+        }
+    }
+
     /// Its name, as the person knows it.
     pub fn name(self) -> &'static str {
         match self {
@@ -91,6 +101,12 @@ pub enum AgentError {
     Refused { agent: AgentKind, message: String },
     #[error("the {} is not looked for on this system", agent.name())]
     NotHere { agent: AgentKind },
+    /// A post-quantum hybrid key (ADR-029) for an agent that cannot hold one: it is not sent.
+    #[error(
+        "the {} cannot hold a post-quantum hybrid key ({algorithm}): log in with it from its file",
+        agent.name()
+    )]
+    CannotHoldHybrid { agent: AgentKind, algorithm: String },
 }
 
 type Agent = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
@@ -188,6 +204,8 @@ pub enum KeyFile {
         key_type: String,
         /// `SHA256:…`, as an agent's keys are listed: the same key has the same one.
         fingerprint: String,
+        /// A post-quantum hybrid key (ADR-029), which Pageant cannot hold.
+        hybrid: bool,
     },
     /// The file does not exist.
     Missing,
@@ -206,6 +224,7 @@ pub fn key_file(path: &Path) -> KeyFile {
             algorithm: key.algorithm().to_string(),
             key_type: crate::KeyType::of(&key).to_string(),
             fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+            hybrid: crate::is_hybrid_key(&key),
         },
         None => KeyFile::Unreadable,
     }
@@ -227,6 +246,10 @@ pub async fn add_key_file(
     if !AgentKind::on_this_system().contains(&kind) {
         return Err(AgentError::NotHere { agent: kind });
     }
+    // A hybrid key is refused before anything is asked, by its public part.
+    if let Some(public) = public_key_of(path) {
+        refuse_hybrid(kind, &public)?;
+    }
     // The agent first: no passphrase is asked for one that is not there.
     let mut agent = match reach(kind).await {
         Ok(agent) => agent,
@@ -241,6 +264,7 @@ pub async fn add_key_file(
             KeyLoadError::Cancelled => AgentError::Cancelled,
             KeyLoadError::Problem(problem) => AgentError::Key(problem),
         })?;
+    refuse_hybrid(kind, key.public_key())?;
     agent
         .add_identity(&key, &[])
         .await
@@ -248,6 +272,17 @@ pub async fn add_key_file(
             agent: kind,
             message: e.to_string(),
         })
+}
+
+/// Refuses a post-quantum hybrid key for an agent that cannot hold one.
+fn refuse_hybrid(kind: AgentKind, key: &russh::keys::PublicKey) -> Result<(), AgentError> {
+    if crate::is_hybrid_key(key) && !kind.holds_hybrid_keys() {
+        return Err(AgentError::CannotHoldHybrid {
+            agent: kind,
+            algorithm: key.algorithm().to_string(),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -272,7 +307,8 @@ mod tests {
             KeyFile::Read {
                 algorithm: "ssh-ed25519".into(),
                 key_type: "Ed25519".into(),
-                fingerprint: expected
+                fingerprint: expected,
+                hybrid: false,
             }
         );
         assert_eq!(key_file(&dir.join("absent")), KeyFile::Missing);
@@ -289,5 +325,89 @@ mod tests {
         } else {
             assert_eq!(kinds, [AgentKind::SshAgent]);
         }
+    }
+
+    /// A post-quantum hybrid key (ADR-029) is never sent to Pageant, which cannot hold one; an
+    /// OpenSSH agent is left to answer for itself, and a classical key goes to either.
+    #[test]
+    fn a_hybrid_key_is_never_sent_to_pageant() {
+        let mut rng = russh::keys::key::safe_rng();
+        let hybrid =
+            russh::keys::PrivateKey::random(&mut rng, russh::keys::Algorithm::MlDsa44Ed25519)
+                .unwrap();
+        let classical =
+            russh::keys::PrivateKey::random(&mut rng, russh::keys::Algorithm::Ed25519).unwrap();
+        assert_eq!(
+            refuse_hybrid(AgentKind::Pageant, hybrid.public_key()),
+            Err(AgentError::CannotHoldHybrid {
+                agent: AgentKind::Pageant,
+                algorithm: "ssh-mldsa44-ed25519".into()
+            })
+        );
+        for agent in [AgentKind::OpenSsh, AgentKind::SshAgent] {
+            assert_eq!(refuse_hybrid(agent, hybrid.public_key()), Ok(()));
+        }
+        for agent in [AgentKind::Pageant, AgentKind::OpenSsh, AgentKind::SshAgent] {
+            assert_eq!(refuse_hybrid(agent, classical.public_key()), Ok(()));
+        }
+        let said = refuse_hybrid(AgentKind::Pageant, hybrid.public_key())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.contains("Pageant") && said.contains("from its file"),
+            "{said}"
+        );
+
+        // The keys page is told which keys are hybrid, from the file's public part.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("id_mldsa44_ed25519");
+        let text = hybrid
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .unwrap();
+        std::fs::write(&path, text.as_bytes()).unwrap();
+        assert_eq!(
+            key_file(&path),
+            KeyFile::Read {
+                algorithm: "ssh-mldsa44-ed25519".into(),
+                key_type: "ML-DSA-44 + Ed25519".into(),
+                fingerprint: hybrid.public_key().fingerprint(HashAlg::Sha256).to_string(),
+                hybrid: true,
+            }
+        );
+    }
+
+    /// Asking to load a hybrid key into Pageant refuses it before Pageant is reached or a
+    /// passphrase is asked.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_hybrid_key_file_is_refused_for_pageant_before_anything_is_asked() {
+        struct AsksNothing;
+        #[async_trait::async_trait]
+        impl Interaction for AsksNothing {
+            async fn confirm_unknown_host(&self, _host: &crate::HostInfo) -> bool {
+                panic!("nothing is connected");
+            }
+            async fn ask_secret(&self, _request: &crate::SecretRequest) -> Option<crate::Secret> {
+                panic!("no passphrase is asked");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("id_mldsa44_ed25519");
+        let request = crate::NewKey {
+            kind: crate::KeyKind::MlDsa44Ed25519,
+            comment: "me@here".into(),
+            formats: crate::KeyFormats::default(),
+            openssh_kdf: crate::OpensshKdf { rounds: 2 },
+            ppk_kdf: crate::PpkKdf::default(),
+        };
+        crate::generate(&path, Some(&crate::Secret::new("pass")), &request).unwrap();
+        let ui: Arc<dyn Interaction> = Arc::new(AsksNothing);
+        assert!(matches!(
+            add_key_file(AgentKind::Pageant, &path, &ui).await,
+            Err(AgentError::CannotHoldHybrid {
+                agent: AgentKind::Pageant,
+                ..
+            })
+        ));
     }
 }

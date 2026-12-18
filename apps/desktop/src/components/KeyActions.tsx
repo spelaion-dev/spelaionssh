@@ -29,12 +29,15 @@ import {
   installTargets,
   KEY_TYPES,
   type KeyChoice,
+  formatsFor,
+  HYBRID_AGENTS,
   keyFilesFor,
   keyFileStem,
   keyKindOf,
   keyTypeTexts,
   loadedActions,
   newPassphraseProblem,
+  offersPpk,
   openSshPathFor,
   passphraseProblem,
   pathAfterTypeChange,
@@ -398,7 +401,9 @@ export function GenerateKey({
   const memorySetting = settingOf(memory, 8 * lanesValue, defaults?.maxArgon2MemoryKib ?? 1, false);
   const passesSetting = settingOf(passes, 1, defaults?.maxArgon2Passes ?? 1, true);
   const shownProblem = (setting: Setting) => (tried && !setting.ok ? setting.problem : null);
-  const formatsNow = formatsProblem(formats);
+  // What is saved: a type that has no `.ppk` (a hybrid key) leaves it out, whatever was ticked.
+  const saved = formatsFor(choice.type, formats);
+  const formatsNow = formatsProblem(saved);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -418,7 +423,7 @@ export function GenerateKey({
     const result = await commands.generateKeyFile(path, chosen === "" ? null : chosen, {
       kind: keyKindOf(choice),
       comment: comment ?? "",
-      formats,
+      formats: saved,
       bcryptRounds: roundsSetting.value ?? defaults.bcryptRounds,
       argon2MemoryKib: memorySetting.value ?? defaults.argon2MemoryKib,
       argon2Passes: passesSetting.value,
@@ -569,10 +574,12 @@ export function GenerateKey({
               <input type="checkbox" className="checkbox" checked={formats.openssh} onChange={set("openssh")} />
               <span>{t("keys.formatOpenSsh")}</span>
             </label>
-            <label className="check-field">
-              <input type="checkbox" className="checkbox" checked={formats.ppk} onChange={set("ppk")} />
-              <span>{t("keys.formatPpk")}</span>
-            </label>
+            {offersPpk(choice.type) && (
+              <label className="check-field">
+                <input type="checkbox" className="checkbox" checked={formats.ppk} onChange={set("ppk")} />
+                <span>{t("keys.formatPpk")}</span>
+              </label>
+            )}
             <label className="check-field">
               <input type="checkbox" className="checkbox" checked={formats.publicOpenssh} onChange={set("publicOpenssh")} />
               <span>{t("keys.formatPublicOpenSsh")}</span>
@@ -587,7 +594,7 @@ export function GenerateKey({
                 {tr(formatsNow)}
               </p>
             ) : (
-              <p className="field-help key-path">{t("keys.filesWritten", { files: keyFilesFor(path, formats).join(", ") })}</p>
+              <p className="field-help key-path">{t("keys.filesWritten", { files: keyFilesFor(path, saved).join(", ") })}</p>
             )}
           </div>
         </DialogGroup>
@@ -674,7 +681,8 @@ function KeyView({
     setNotice(text);
   };
   const none = () => setAction({ kind: "none" });
-  const offers = loaded ? loadedActions(loaded.format) : null;
+  const offers = loaded ? loadedActions(loaded.format, description.hybrid) : null;
+
   return (
     <>
       <div className="key-view">
@@ -693,6 +701,7 @@ function KeyView({
           {description.randomart}
         </pre>
       </div>
+      {description.hybrid && <p className="field-help">{t(HYBRID_AGENTS.key)}</p>}
       <div className="field">
         <label htmlFor={`${id}-public`}>{t("keys.publicLine")}</label>
         <textarea id={`${id}-public`} className="input input-code key-public" readOnly rows={3} value={description.publicLine} />

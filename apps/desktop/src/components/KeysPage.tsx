@@ -4,7 +4,19 @@ import type { AgentKindItem, CommandError, KeyItem, KeysPage as Page } from "../
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
 import { sayText } from "../sessionState";
-import { agentName, agentStatus, keyActions, keyFileText, keyTypeOf, keyUseText, loadableInto, noAgentHelp, type Text } from "../keysPage";
+import {
+  agentName,
+  agentStatus,
+  isHybrid,
+  keyActions,
+  keyFileText,
+  keyTypeOf,
+  keyUseText,
+  loadableInto,
+  noAgentHelp,
+  type Text,
+  HYBRID_AGENTS,
+} from "../keysPage";
 import { ChangePassphrase, GenerateKey, InstallKey, LoadKeyFile, SaveAs } from "./KeyActions";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -140,6 +152,7 @@ export function KeysPage() {
                 </span>
                 <span className="key-meta">{tr(keyFileText(key))}</span>
                 <span className="key-meta">{tr(keyUseText(key))}</span>
+                {isHybrid(key) && <span className="key-meta">{tr(HYBRID_AGENTS)}</span>}
                 {key.inAgents.map((agent) => (
                   <span key={agent} className="key-meta">
                     {t("keys.inAgent", { agent: tr(agentName(agent)) })}
