@@ -375,7 +375,7 @@ const reasons = [
   [{ kind: "noProposal" }, []],
   [{ kind: "proposalAnswered", state: "refused" }, []],
   [{ kind: "proposalDestination", destination: "/etc", rule: { kind: "absolute" } }, ["/etc"]],
-  [{ kind: "proposalDestination", destination: "agents/_x", rule: { kind: "underscore" } }, ["agents/_x"]],
+  [{ kind: "proposalDestination", destination: "_x/agents", rule: { kind: "underscore" } }, ["_x/agents"]],
   [{ kind: "proposalDestination", destination: "a/b/c/d/e/f/g/h/i", rule: { kind: "tooDeep" } }, ["a/b/c/d/e/f/g/h/i"]],
   [{ kind: "proposalDestination", destination: "agents/con", rule: { kind: "notAFolder", problem: "reserved" } }, ["agents/con"]],
   [{ kind: "proposalDestination", destination: "x", rule: { kind: "other", rule: "the destination's rule" } }, ["the destination's rule"]],
