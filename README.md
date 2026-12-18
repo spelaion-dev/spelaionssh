@@ -36,8 +36,9 @@ from signed GitHub releases when you choose to. What v0.9 adds to v0.2:
   what was left out in a report; every message in English and Spanish; and the keyboard alone
   moves between the window's regions.
 - Security: every post-quantum key exchange OpenSSH offers, a padlock that says what a
-  session's key exchange is, a host whose `known_hosts` also names its post-quantum key still
-  reached, passwords wiped from memory once used, agents allowed on a server's containers and
+  session's key exchange is, a host whose `known_hosts` pins its post-quantum hybrid host key
+  asked for that key alone and blocked without it (ADR-029; a new host is still pinned by its
+  classical key until SpelaionDB reads hybrid lines), passwords wiped from memory once used, agents allowed on a server's containers and
   a cluster's pods only when each is turned on, and the fixes of an outside security review.
 
 Not in v0.9: approving an agent's commands in the app, agents' own shells, team folder

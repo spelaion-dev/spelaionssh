@@ -40,6 +40,14 @@ pub const SSH_ONE_SESSION: &str = "SPELAION_TEST_SSH_ONE_SESSION";
 pub const SSH_SNTRUP: &str = "SPELAION_TEST_SSH_SNTRUP";
 /// The target's own server offering only the classical key exchange `curve25519-sha256`.
 pub const SSH_CLASSICAL_KEX: &str = "SPELAION_TEST_SSH_CLASSICAL_KEX";
+/// OpenSSH 10.6 with only a post-quantum hybrid host key, `ssh-mldsa44-ed25519` (ADR-029),
+/// and that key's host certificate from testing/docker's classical host authority.
+pub const SSH_HYBRID: &str = "SPELAION_TEST_SSH_HYBRID";
+/// The same server with its hybrid host key and a classical (ed25519) one.
+pub const SSH_HYBRID_BOTH: &str = "SPELAION_TEST_SSH_HYBRID_BOTH";
+/// The same server with only its classical host key: as if its hybrid key were removed, or
+/// hidden by someone who can forge the classical one.
+pub const SSH_HYBRID_CLASSICAL: &str = "SPELAION_TEST_SSH_HYBRID_CLASSICAL";
 /// A Telnet server with a login prompt.
 pub const TELNET: &str = "SPELAION_TEST_TELNET";
 /// An SSH server (the target's key) whose port opens only after [`knock_sequence`] is knocked

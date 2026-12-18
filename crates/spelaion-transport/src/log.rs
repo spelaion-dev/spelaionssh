@@ -82,6 +82,9 @@ pub enum HostKeyVerdict {
     Changed { file: PathBuf, line: usize },
     /// Marked `@revoked` there: blocked.
     Revoked { file: PathBuf, line: usize },
+    /// A post-quantum hybrid key is pinned there, and the key presented is not one (ADR-029):
+    /// blocked.
+    HybridMissing { file: PathBuf, line: usize },
     /// A file could not be read, or a certificate was not valid: the reason.
     Refused { message: String },
 }
@@ -190,6 +193,11 @@ impl fmt::Display for LogEvent {
                     HostKeyVerdict::Revoked { file, line } => {
                         write!(f, "REVOKED at {}:{line}", file.display())
                     }
+                    HostKeyVerdict::HybridMissing { file, line } => write!(
+                        f,
+                        "NOT THE POST-QUANTUM KEY pinned at {}:{line}",
+                        file.display()
+                    ),
                     HostKeyVerdict::Refused { message } => write!(f, "refused: {message}"),
                 }
             }

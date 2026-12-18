@@ -65,6 +65,9 @@ pub enum Question {
         algorithm: String,
         /// `SHA256:…`, as OpenSSH shows it.
         fingerprint: String,
+        /// The key is a post-quantum hybrid one (ADR-029): the question says so beside its
+        /// type.
+        post_quantum: bool,
     },
     /// The passphrase of a private key file; `retry` when the one given before was wrong.
     /// `can_keep`: the window may offer to keep the key unlocked until the app closes (the
@@ -122,6 +125,7 @@ impl Question {
             port: host.port,
             algorithm: host.algorithm.clone(),
             fingerprint: host.fingerprint.clone(),
+            post_quantum: host.post_quantum,
         }
     }
 
@@ -757,6 +761,7 @@ mod tests {
             port: 22,
             algorithm: "ssh-ed25519".into(),
             fingerprint: "SHA256:abc".into(),
+            post_quantum: false,
         }
     }
 

@@ -50,6 +50,8 @@ pub enum QuestionItem {
         port: u16,
         algorithm: String,
         fingerprint: String,
+        /// The key is a post-quantum hybrid one (ADR-029): the question says so.
+        post_quantum: bool,
     },
     KeyPassphrase {
         hop: u32,
@@ -107,12 +109,14 @@ impl From<&Question> for QuestionItem {
                 port,
                 algorithm,
                 fingerprint,
+                post_quantum,
             } => Self::UnknownHost {
                 hop: small(*hop),
                 host: host.clone(),
                 port: *port,
                 algorithm: algorithm.clone(),
                 fingerprint: fingerprint.clone(),
+                post_quantum: *post_quantum,
             },
             Question::KeyPassphrase {
                 hop,

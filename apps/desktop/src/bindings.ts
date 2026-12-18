@@ -1997,7 +1997,9 @@ export type FailureKindItem = FailureKindItem_Serialize | FailureKindItem_Deseri
 
 export type FailureKindItem_Deserialize = 
 /**  Never offered for acceptance: no dialog has a button that accepts it. */
-{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Deserialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
+{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | 
+/**  Never offered for acceptance either: the pinned post-quantum key was not presented. */
+{ kind: "hybridHostKeyMissing"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Deserialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
 /**  What the system said, as it said it. */
 detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
 /**  What the proxy or the system said, as it said it. */
@@ -2032,7 +2034,9 @@ detail: string };
 
 export type FailureKindItem_Serialize = 
 /**  Never offered for acceptance: no dialog has a button that accepts it. */
-{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Serialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
+{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | 
+/**  Never offered for acceptance either: the pinned post-quantum key was not presented. */
+{ kind: "hybridHostKeyMissing"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Serialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
 /**  What the system said, as it said it. */
 detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
 /**  What the proxy or the system said, as it said it. */
@@ -3453,7 +3457,9 @@ export type QuestionItem =
  *  A server whose key no `known_hosts` holds: accepting it stores the key in the app's own
  *  file.
  */
-{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean; 
+{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string; 
+/**  The key is a post-quantum hybrid one (ADR-029): the question says so. */
+postQuantum: boolean } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean; 
 /**
  *  The window offers to keep the key unlocked until the app closes (checked by
  *  default); the answer is then `secretUntilClosed`.

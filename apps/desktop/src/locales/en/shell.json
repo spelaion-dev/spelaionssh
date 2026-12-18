@@ -854,6 +854,13 @@
       "where": "Stored key: {{file}}, line {{line}}",
       "todo": "Check the server's new key with its administrator. Only then remove that line yourself, and open the session again."
     },
+    "hybridHostKeyMissing": {
+      "status": "Not connected: the server no longer shows its post-quantum key.",
+      "title": "{{host}} no longer shows its post-quantum key",
+      "body": "A post-quantum hybrid key is stored for the server at hop {{hop}}, and it did not show it: it offered only other keys. This could be an attack that hides the key, or its administrator removed it. Nothing was sent to it, and its other keys are not accepted in its place.",
+      "where": "Stored post-quantum key: {{file}}, line {{line}}",
+      "todo": "Ask the server's administrator whether its post-quantum key was removed. Only then remove that line yourself, and open the session again: it will use the server's classical key."
+    },
     "hostKeyRevoked": {
       "status": "Not connected: the server's key is revoked.",
       "title": "The key of {{host}} is revoked",
@@ -1085,6 +1092,7 @@
       "title": "Trust this server's key?",
       "body": "{{connection}}: {{host}}, port {{port}} (hop {{hop}}), has not been seen before. Compare its fingerprint with the one its administrator gives you before trusting it.",
       "fingerprint": "{{algorithm}} {{fingerprint}}",
+      "fingerprintPostQuantum": "{{algorithm}} (post-quantum hybrid) {{fingerprint}}",
       "accept": "Trust and connect"
     },
     "keyPassphrase": {

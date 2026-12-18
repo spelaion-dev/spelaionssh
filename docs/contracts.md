@@ -613,9 +613,12 @@ Rules:
   only its owner answers a question; a question nobody can see is cancelled; one whose
   session stops waiting is withdrawn (`Asker::withdraw`); `cancel_owner` cancels a closed
   window's. A changed or revoked key is never a `Question`: it is the session's failure.
-- **A refused key names its file and line**: `FailureKind::HostKeyChanged` and
-  `HostKeyRevoked` carry a `StoredKey` (the host, the `known_hosts` file and its line,
-  counted from 1), for the window's blocking error (AUTH-4).
+- **A refused key names its file and line**: `FailureKind::HostKeyChanged`,
+  `HostKeyRevoked` and `HybridHostKeyMissing` (a pinned post-quantum hybrid key the server did
+  not present, ADR-029) carry a `StoredKey` (the host, the `known_hosts` file and its line,
+  counted from 1), for the window's blocking error (AUTH-4). `Question::UnknownHost` says
+  whether the key is a post-quantum hybrid one (`post_quantum`), as the transport's `HostInfo`
+  does.
 - **Every failure carries its values** (SSH-178), so the window words it in the person's
   language: `HostKeyRejected`, `Authentication` (the user and the ways of logging in tried,
   `LoginTried`, in order), `Timeout` (its seconds) and `SessionRefused` (how many sessions
