@@ -688,7 +688,9 @@ only for the personal folder and hides host, route, session, files and forwards 
   `save_import` under a folder named after the source. A file that is not the source's is
   `ReasonItem::NotImportable` with an `ImportProblemItem` (a registry line's
   `RegistryLineItem`, XML's or the system's words kept as they were said), worded by
-  `importProblemText`. `components/ImportFrom.tsx` is the one dialog, given its
+  `importProblemText`. The report's lines are `NoteReasonItem`s (SSH-248), worded by
+  `noteReasonText`; a file not written carries its `CommandError`, worded by `errorDetail`.
+  `components/ImportFrom.tsx` is the one dialog, given its
   `source`; `src/importFrom.ts` is its logic and each source's texts
   (`scripts/importFrom.test.mjs`). The smoke imports only the config crate's made-up fixtures,
   always by path: an empty path on the owner's machine would read their real files.

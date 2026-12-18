@@ -10,13 +10,16 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    ConnectionImport, PuttySessionsError, RegistryExportProblem, WinSshTermError, import_openssh,
-    import_putty, import_winsshterm, personal_folder, putty_sessions_from_dir,
-    putty_sessions_from_reg, save_import,
+    ConnectionImport, ForwardProblem, ImportWriteError, JumpProblem, LayerError, NoteReason,
+    OpensshBlock, PathProblem, ProxyProblem, PuttySessionsError, PuttySetting,
+    RegistryExportProblem, WinSshTermError, import_openssh, import_putty, import_winsshterm,
+    personal_folder, putty_sessions_from_dir, putty_sessions_from_reg, save_import,
 };
 use spelaionssh_desktop_macros::command;
 
 use crate::error::{CmdResult, CommandError};
+use crate::reasons::ReasonItem;
+use crate::refusals::IdProblemItem;
 
 /// The program whose connections are imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
@@ -85,7 +88,392 @@ pub struct ImportProfileItem {
 pub struct ImportNoteItem {
     pub line: Option<u32>,
     pub host: Option<String>,
-    pub message: String,
+    /// Why, for the window to say in its language (SSH-248).
+    pub reason: NoteReasonItem,
+}
+
+/// Why something of a source is not imported, or is imported differently (SSH-248): the
+/// configuration's [`NoteReason`]. Every value is the source's as it wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum NoteReasonItem {
+    QuoteNotClosed,
+    MatchBlock,
+    Include {
+        files: String,
+    },
+    HostNameToken {
+        value: String,
+    },
+    UserToken {
+        value: String,
+    },
+    IdentityAgent {
+        value: String,
+    },
+    /// A second `IdentityFile` or `CertificateFile` (`keyword`).
+    OnlyFirst {
+        keyword: String,
+        value: String,
+    },
+    Path {
+        keyword: String,
+        value: String,
+        problem: ImportPathProblemItem,
+    },
+    NoHostMatched {
+        patterns: String,
+    },
+    /// A keyword, with its values as written.
+    RunsAProgram {
+        written: String,
+        block: OpensshBlockItem,
+    },
+    NoField {
+        written: String,
+        block: OpensshBlockItem,
+    },
+    ProxyCommand {
+        command: String,
+    },
+    NotANumber {
+        keyword: String,
+        value: String,
+    },
+    NotYesOrNo {
+        keyword: String,
+        value: String,
+    },
+    ProxyJump {
+        value: String,
+        problem: JumpProblemItem,
+    },
+    NotAPort {
+        value: String,
+    },
+    InvalidId {
+        id: String,
+        problem: IdProblemItem,
+    },
+    HostIdTaken {
+        id: String,
+    },
+    SessionIdTaken {
+        id: String,
+    },
+    ConnectionIdTaken {
+        id: String,
+    },
+    Renamed {
+        id: String,
+    },
+    NoHost,
+    Proxy {
+        problem: ImportProxyProblemItem,
+    },
+    DeletesKey {
+        key: String,
+    },
+    InsideSession {
+        key: String,
+    },
+    NotASession {
+        key: String,
+    },
+    DefaultSettings,
+    OtherProtocol {
+        protocol: String,
+    },
+    ProxyPassword,
+    SshProxyPassword,
+    TelnetUser,
+    CodePage {
+        page: String,
+    },
+    SessionLog {
+        file: String,
+    },
+    PacketLog,
+    Forward {
+        key: String,
+        value: String,
+        problem: ImportForwardProblemItem,
+    },
+    Setting {
+        setting: PuttySettingItem,
+    },
+    OtherSettings {
+        count: u32,
+    },
+    NotANode {
+        tag: String,
+    },
+    /// A node's `Type`, as written (`kind` is the tag).
+    NodeType {
+        written: String,
+    },
+    LaunchTool {
+        tool: String,
+    },
+    StoredPassword,
+    X11 {
+        value: String,
+    },
+    FilesProtocol {
+        protocol: String,
+    },
+    UnknownAttributes {
+        names: Vec<String>,
+    },
+    NodeContents,
+    Version {
+        version: String,
+    },
+}
+
+impl From<NoteReason> for NoteReasonItem {
+    fn from(reason: NoteReason) -> Self {
+        match reason {
+            NoteReason::QuoteNotClosed => Self::QuoteNotClosed,
+            NoteReason::MatchBlock => Self::MatchBlock,
+            NoteReason::Include { files } => Self::Include { files },
+            NoteReason::HostNameToken { value } => Self::HostNameToken { value },
+            NoteReason::UserToken { value } => Self::UserToken { value },
+            NoteReason::IdentityAgent { value } => Self::IdentityAgent { value },
+            NoteReason::OnlyFirst { keyword, value } => Self::OnlyFirst { keyword, value },
+            NoteReason::Path {
+                keyword,
+                value,
+                problem,
+            } => Self::Path {
+                keyword,
+                value,
+                problem: problem.into(),
+            },
+            NoteReason::NoHostMatched { patterns } => Self::NoHostMatched { patterns },
+            NoteReason::RunsAProgram { written, block } => Self::RunsAProgram {
+                written,
+                block: block.into(),
+            },
+            NoteReason::NoField { written, block } => Self::NoField {
+                written,
+                block: block.into(),
+            },
+            NoteReason::ProxyCommand { command } => Self::ProxyCommand { command },
+            NoteReason::NotANumber { keyword, value } => Self::NotANumber { keyword, value },
+            NoteReason::NotYesOrNo { keyword, value } => Self::NotYesOrNo { keyword, value },
+            NoteReason::ProxyJump { value, problem } => Self::ProxyJump {
+                value,
+                problem: problem.into(),
+            },
+            NoteReason::NotAPort { value } => Self::NotAPort { value },
+            NoteReason::InvalidId { id, problem } => Self::InvalidId {
+                id,
+                problem: problem.into(),
+            },
+            NoteReason::HostIdTaken { id } => Self::HostIdTaken { id },
+            NoteReason::SessionIdTaken { id } => Self::SessionIdTaken { id },
+            NoteReason::ConnectionIdTaken { id } => Self::ConnectionIdTaken { id },
+            NoteReason::Renamed { id } => Self::Renamed { id },
+            NoteReason::NoHost => Self::NoHost,
+            NoteReason::Proxy { problem } => Self::Proxy {
+                problem: problem.into(),
+            },
+            NoteReason::DeletesKey { key } => Self::DeletesKey { key },
+            NoteReason::InsideSession { key } => Self::InsideSession { key },
+            NoteReason::NotASession { key } => Self::NotASession { key },
+            NoteReason::DefaultSettings => Self::DefaultSettings,
+            NoteReason::OtherProtocol { protocol } => Self::OtherProtocol { protocol },
+            NoteReason::ProxyPassword => Self::ProxyPassword,
+            NoteReason::SshProxyPassword => Self::SshProxyPassword,
+            NoteReason::TelnetUser => Self::TelnetUser,
+            NoteReason::CodePage { page } => Self::CodePage { page },
+            NoteReason::SessionLog { file } => Self::SessionLog { file },
+            NoteReason::PacketLog => Self::PacketLog,
+            NoteReason::Forward {
+                key,
+                value,
+                problem,
+            } => Self::Forward {
+                key,
+                value,
+                problem: problem.into(),
+            },
+            NoteReason::Setting { setting } => Self::Setting {
+                setting: setting.into(),
+            },
+            NoteReason::OtherSettings { count } => Self::OtherSettings {
+                count: u32::try_from(count).unwrap_or(u32::MAX),
+            },
+            NoteReason::NotANode { tag } => Self::NotANode { tag },
+            NoteReason::NodeType { kind } => Self::NodeType { written: kind },
+            NoteReason::LaunchTool { tool } => Self::LaunchTool { tool },
+            NoteReason::StoredPassword => Self::StoredPassword,
+            NoteReason::X11 { value } => Self::X11 { value },
+            NoteReason::FilesProtocol { protocol } => Self::FilesProtocol { protocol },
+            NoteReason::UnknownAttributes { names } => Self::UnknownAttributes { names },
+            NoteReason::NodeContents => Self::NodeContents,
+            NoteReason::Version { version } => Self::Version { version },
+        }
+    }
+}
+
+/// Where a keyword of an OpenSSH `config` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OpensshBlockItem {
+    /// Before the first `Host`: for every host.
+    Global,
+    /// Under a `Host` line: its patterns as written.
+    Host { patterns: String },
+}
+
+impl From<OpensshBlock> for OpensshBlockItem {
+    fn from(block: OpensshBlock) -> Self {
+        match block {
+            OpensshBlock::Global => Self::Global,
+            OpensshBlock::Host { patterns } => Self::Host { patterns },
+        }
+    }
+}
+
+/// Why a path of an OpenSSH `config` is not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportPathProblemItem {
+    EnvironmentVariable,
+    Token,
+}
+
+impl From<PathProblem> for ImportPathProblemItem {
+    fn from(problem: PathProblem) -> Self {
+        match problem {
+            PathProblem::EnvironmentVariable => Self::EnvironmentVariable,
+            PathProblem::Token => Self::Token,
+        }
+    }
+}
+
+/// Why a `ProxyJump` cannot be imported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JumpProblemItem {
+    NotAJump { spec: String },
+    Circle { name: String },
+    ProxyCommand { name: String },
+}
+
+impl From<JumpProblem> for JumpProblemItem {
+    fn from(problem: JumpProblem) -> Self {
+        match problem {
+            JumpProblem::NotAJump { spec } => Self::NotAJump { spec },
+            JumpProblem::Circle { name } => Self::Circle { name },
+            JumpProblem::ProxyCommand { name } => Self::ProxyCommand { name },
+        }
+    }
+}
+
+/// Why the way through a PuTTY session's or a WinSSHTerm connection's proxy cannot be
+/// imported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ImportProxyProblemItem {
+    Socks4,
+    Telnet,
+    LocalCommand {
+        command: String,
+    },
+    SshCommand,
+    UnknownMethod {
+        number: u32,
+    },
+    /// WinSSHTerm's proxy type, as written (`kind` is the tag).
+    UnknownType {
+        written: String,
+    },
+    NoHost,
+    SshProxyNoHost,
+    SessionNoHost {
+        session: String,
+    },
+    JumpServerNoHost,
+}
+
+impl From<ProxyProblem> for ImportProxyProblemItem {
+    fn from(problem: ProxyProblem) -> Self {
+        match problem {
+            ProxyProblem::Socks4 => Self::Socks4,
+            ProxyProblem::Telnet => Self::Telnet,
+            ProxyProblem::LocalCommand { command } => Self::LocalCommand { command },
+            ProxyProblem::SshCommand => Self::SshCommand,
+            ProxyProblem::UnknownMethod { number } => Self::UnknownMethod { number },
+            ProxyProblem::UnknownType { kind } => Self::UnknownType { written: kind },
+            ProxyProblem::NoHost => Self::NoHost,
+            ProxyProblem::SshProxyNoHost => Self::SshProxyNoHost,
+            ProxyProblem::SessionNoHost { session } => Self::SessionNoHost { session },
+            ProxyProblem::JumpServerNoHost => Self::JumpServerNoHost,
+        }
+    }
+}
+
+/// Why a forward of PuTTY's `PortForwardings` is not imported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ImportForwardProblemItem {
+    NotAForward,
+    ListensOn { address: String },
+    NotAPort { port: String },
+    NotHostPort { destination: String },
+    NoHost { destination: String },
+}
+
+impl From<ForwardProblem> for ImportForwardProblemItem {
+    fn from(problem: ForwardProblem) -> Self {
+        match problem {
+            ForwardProblem::NotAForward => Self::NotAForward,
+            ForwardProblem::ListensOn { address } => Self::ListensOn { address },
+            ForwardProblem::NotAPort { port } => Self::NotAPort { port },
+            ForwardProblem::NotHostPort { destination } => Self::NotHostPort { destination },
+            ForwardProblem::NoHost { destination } => Self::NoHost { destination },
+        }
+    }
+}
+
+/// A PuTTY session's setting, about the connection, that is not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PuttySettingItem {
+    RemoteCommand,
+    Compression,
+    TcpKeepalives,
+    LocalUserName,
+    UserNameFromEnvironment,
+    ManualHostKeys,
+    ProxyExcludeList,
+    ProxyLocalhost,
+    NoShell,
+    NoPty,
+    Gssapi,
+    SshVersion,
+}
+
+impl From<PuttySetting> for PuttySettingItem {
+    fn from(setting: PuttySetting) -> Self {
+        match setting {
+            PuttySetting::RemoteCommand => Self::RemoteCommand,
+            PuttySetting::Compression => Self::Compression,
+            PuttySetting::TcpKeepalives => Self::TcpKeepalives,
+            PuttySetting::LocalUserName => Self::LocalUserName,
+            PuttySetting::UserNameFromEnvironment => Self::UserNameFromEnvironment,
+            PuttySetting::ManualHostKeys => Self::ManualHostKeys,
+            PuttySetting::ProxyExcludeList => Self::ProxyExcludeList,
+            PuttySetting::ProxyLocalhost => Self::ProxyLocalhost,
+            PuttySetting::NoShell => Self::NoShell,
+            PuttySetting::NoPty => Self::NoPty,
+            PuttySetting::Gssapi => Self::Gssapi,
+            PuttySetting::SshVersion => Self::SshVersion,
+        }
+    }
 }
 
 /// What an import would write, before anything is.
@@ -114,7 +502,21 @@ pub struct ImportWrittenItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ImportFailedItem {
     pub path: String,
-    pub message: String,
+    /// Why it was not written, as a command's error says it (SSH-248).
+    pub error: CommandError,
+}
+
+/// Why a file of an import was not written, as the page reads a command's error.
+fn not_written(error: ImportWriteError) -> CommandError {
+    match error {
+        ImportWriteError::Profile(error) => {
+            crate::reasons::profile(error).into_error(crate::reasons::not_saved)
+        }
+        ImportWriteError::Server(error) => crate::refusals::layer_error(LayerError::Save(error)),
+        ImportWriteError::ProfileNotWritten { profile } => {
+            crate::reasons::not_saved(ReasonItem::ImportProfileNotWritten { profile })
+        }
+    }
 }
 
 fn line(number: usize) -> u32 {
@@ -290,7 +692,7 @@ fn preview(file: &Path, folder: &str, found: &ConnectionImport) -> ImportPreview
             .map(|note| ImportNoteItem {
                 line: note.line.map(line),
                 host: note.host.clone(),
-                message: note.message.clone(),
+                reason: note.reason.clone().into(),
             })
             .collect(),
     }
@@ -325,9 +727,9 @@ pub async fn import_write(source: ImportSourceItem, path: String) -> CmdResult<I
         failed: done
             .failed
             .into_iter()
-            .map(|(path, message)| ImportFailedItem {
+            .map(|(path, error)| ImportFailedItem {
                 path: path.display().to_string(),
-                message,
+                error: not_written(error),
             })
             .collect(),
     })
@@ -416,10 +818,57 @@ mod tests {
         assert!(web.profile.is_some(), "{web:?}");
         assert_eq!(shown.profiles.len(), 1);
         assert_eq!(shown.profiles[0].hops, ["b.example"]);
+        // The report's lines are values, the file's words as written (SSH-248).
         assert!(
-            shown.notes.iter().any(|note| note.line == Some(9)),
+            shown.notes.contains(&ImportNoteItem {
+                line: Some(9),
+                host: None,
+                reason: NoteReasonItem::NoField {
+                    written: "Compression yes".into(),
+                    block: OpensshBlockItem::Host {
+                        patterns: "web".into()
+                    },
+                },
+            }),
             "{:?}",
             shown.notes
+        );
+        assert!(
+            shown.notes.contains(&ImportNoteItem {
+                line: Some(11),
+                host: None,
+                reason: NoteReasonItem::MatchBlock,
+            }),
+            "{:?}",
+            shown.notes
+        );
+    }
+
+    #[test]
+    fn a_file_not_written_says_why_as_a_value_not_an_english_sentence() {
+        assert_eq!(
+            not_written(ImportWriteError::ProfileNotWritten {
+                profile: "openssh/via-b".into()
+            }),
+            CommandError::NotSaved {
+                reason: ReasonItem::ImportProfileNotWritten {
+                    profile: "openssh/via-b".into()
+                }
+            }
+        );
+        assert_eq!(
+            not_written(ImportWriteError::Server(
+                spelaionssh_config::SaveError::InvalidId {
+                    id: "putty/con".into(),
+                    reason: spelaionssh_config::IdProblem::Reserved,
+                }
+            )),
+            CommandError::Refused {
+                reason: crate::refusals::RefusalItem::InvalidId {
+                    id: "putty/con".into(),
+                    problem: IdProblemItem::Reserved,
+                }
+            }
         );
     }
 

@@ -1,10 +1,11 @@
 import { type FormEvent, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ImportPreviewItem_Serialize, ImportSourceItem, ImportWrittenItem } from "../bindings";
+import type { ImportPreviewItem_Serialize, ImportSourceItem, ImportWrittenItem_Serialize } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
 import { sayText } from "../sessionState";
 import { noteText, previewSummary, serverText, sourceKey, type Text, writtenTexts } from "../importFrom";
+import { idProblemSaid } from "../reasons";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -13,7 +14,7 @@ type Step =
   | { readonly kind: "reading" }
   | { readonly kind: "preview"; readonly preview: ImportPreviewItem_Serialize }
   | { readonly kind: "writing"; readonly preview: ImportPreviewItem_Serialize }
-  | { readonly kind: "written"; readonly done: ImportWrittenItem };
+  | { readonly kind: "written"; readonly done: ImportWrittenItem_Serialize };
 
 /** "Import from OpenSSH…", "…PuTTY…" and "…WinSSHTerm…" (CONN-7, SSH-167, SSH-70): another
  *  program's connections (an OpenSSH client configuration, a registry export or folder of
@@ -122,7 +123,7 @@ export function ImportFrom({ source, onCancel, onImported }: { source: ImportSou
             ) : (
               <ul className="import-list import-report">
                 {preview.notes.map((note, index) => (
-                  <li key={`${note.line ?? "-"}-${index}`}>{tr(noteText(note))}</li>
+                  <li key={`${note.line ?? "-"}-${index}`}>{sayText(t, noteText(note, idProblemSaid))}</li>
                 ))}
               </ul>
             )}
@@ -131,8 +132,8 @@ export function ImportFrom({ source, onCancel, onImported }: { source: ImportSou
       )}
       {step.kind === "written" && (
         <ul className="import-list" role="status">
-          {writtenTexts(step.done).map((part, index) => (
-            <li key={`${part.key}-${index}`}>{tr(part)}</li>
+          {writtenTexts(step.done, errorDetail).map((part, index) => (
+            <li key={`${part.key}-${index}`}>{sayText(t, part)}</li>
           ))}
         </ul>
       )}

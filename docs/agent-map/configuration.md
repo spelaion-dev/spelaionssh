@@ -235,7 +235,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
 - `import.rs` (CONN-7): what every import gives, `ConnectionImport { servers, profiles,
   notes }`, `profile_name` (an equal profile is shared, a different one with the same name
   gets a number) and `save_import`, which writes profiles first, then servers, keeping any
-  file already there, and skips a server whose profile failed.
+  file already there, and skips a server whose profile failed (`ImportWriteError`). Each
+  note's `reason` is a `NoteReason` (SSH-248), with its parts (`PathProblem`, `JumpProblem`,
+  `ProxyProblem`, `ForwardProblem`, `PuttySetting`, `OpensshBlock`): the source's words as
+  it wrote them, never a sentence; its `Display` is the command line's English, which the
+  tests read. A new note is a new variant, worded by the window in both languages.
 - `import_openssh.rs` (SSH-69, CONN-7): `import_openssh(text, folder)` parses an OpenSSH
   `config` into blocks (global, `Host` patterns, `Match`) with `ssh`'s first-value rule per
   host (`effective`) without touching the disk. `hops_of` turns a `ProxyJump` into

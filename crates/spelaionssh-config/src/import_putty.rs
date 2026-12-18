@@ -21,10 +21,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::folder::invalid_id_reason;
+use crate::folder::invalid_id;
 use crate::import::{
-    ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, file_name, note,
-    profile_name,
+    ConnectionImport, DEFAULT_USER, ForwardProblem, ImportNote, ImportedProfile, ImportedServer,
+    NoteReason, ProxyProblem, PuttySetting, file_name, note, profile_name,
 };
 use crate::model::{
     ForwardEntry, ForwardKind, PasswordRef, Protocol, SCHEMA_VERSION, ServerFile, SessionSection,
@@ -257,7 +257,9 @@ pub fn putty_sessions_from_reg(
                 notes.push(note(
                     Some(number),
                     None,
-                    &format!("`[{key}]` deletes a key: nothing is deleted by an import"),
+                    NoteReason::DeletesKey {
+                        key: key.to_owned(),
+                    },
                 ));
                 continue;
             }
@@ -274,7 +276,9 @@ pub fn putty_sessions_from_reg(
                 Some(_) => notes.push(note(
                     Some(number),
                     None,
-                    &format!("`[{key}]` is inside a session's key: not read"),
+                    NoteReason::InsideSession {
+                        key: key.to_owned(),
+                    },
                 )),
                 None if lower.ends_with(r"\simontatham\putty\sessions")
                     || lower.ends_with(r"\simontatham\putty")
@@ -282,7 +286,9 @@ pub fn putty_sessions_from_reg(
                 None => notes.push(note(
                     Some(number),
                     None,
-                    &format!("`[{key}]` is not one of PuTTY's saved sessions: not read"),
+                    NoteReason::NotASession {
+                        key: key.to_owned(),
+                    },
                 )),
             }
             continue;
@@ -414,70 +420,23 @@ const IMPORTED: [&str; 26] = [
 
 /// Values about the connection that are not imported, each said when it is not PuTTY's
 /// default (`None` is an empty text).
-const REPORTED: [(&str, Option<u32>, &str); 12] = [
-    (
-        "RemoteCommand",
-        None,
-        "a command to run on the server instead of a shell is not imported: an imported file \
-         never chooses something to run",
-    ),
-    (
-        "Compression",
-        Some(0),
-        "compression is not imported: the app does not compress",
-    ),
-    (
-        "TCPKeepalives",
-        Some(0),
-        "TCP keep-alives are not imported: the app sends SSH keep-alives",
-    ),
-    (
-        "LocalUserName",
-        None,
-        "the local user name is for rlogin: not imported",
-    ),
+const REPORTED: [(&str, Option<u32>, PuttySetting); 12] = [
+    ("RemoteCommand", None, PuttySetting::RemoteCommand),
+    ("Compression", Some(0), PuttySetting::Compression),
+    ("TCPKeepalives", Some(0), PuttySetting::TcpKeepalives),
+    ("LocalUserName", None, PuttySetting::LocalUserName),
     (
         "UserNameFromEnvironment",
         Some(0),
-        "the user name taken from this computer's account is not imported: the server logs in \
-         as your name in user.toml",
+        PuttySetting::UserNameFromEnvironment,
     ),
-    (
-        "SSHManualHostKeys",
-        None,
-        "the host keys written into the session are not imported: the server's key is checked \
-         against known_hosts the first time",
-    ),
-    (
-        "ProxyExcludeList",
-        None,
-        "the addresses that skip the proxy are not imported: the server always goes through it",
-    ),
-    (
-        "ProxyLocalhost",
-        Some(0),
-        "\"proxy local addresses too\" is not imported",
-    ),
-    (
-        "SshNoShell",
-        Some(0),
-        "\"no shell or command at all\" is not imported",
-    ),
-    (
-        "NoPTY",
-        Some(0),
-        "\"don't allocate a terminal\" is not imported",
-    ),
-    (
-        "AuthGSSAPI",
-        Some(1),
-        "Kerberos (GSSAPI) is not offered by the app: its setting is not imported",
-    ),
-    (
-        "SshProt",
-        Some(3),
-        "only SSH-2: a session for SSH-1 is imported as SSH-2",
-    ),
+    ("SSHManualHostKeys", None, PuttySetting::ManualHostKeys),
+    ("ProxyExcludeList", None, PuttySetting::ProxyExcludeList),
+    ("ProxyLocalhost", Some(0), PuttySetting::ProxyLocalhost),
+    ("SshNoShell", Some(0), PuttySetting::NoShell),
+    ("NoPTY", Some(0), PuttySetting::NoPty),
+    ("AuthGSSAPI", Some(1), PuttySetting::Gssapi),
+    ("SshProt", Some(3), PuttySetting::SshVersion),
 ];
 
 /// What a proxy method of PuTTY is, as stored (`ProxyMethod`).
@@ -559,45 +518,52 @@ fn auth_of(session: &PuttySession, has_key: bool) -> Vec<AuthMethod> {
 
 /// One forward of `PortForwardings`, PuTTY's `L8080=db:5432`, `R2222=localhost:22` or `D1080`,
 /// each maybe with `4` or `6` before it and a listening address before its port.
-fn forward_of(key: &str, value: &str) -> Result<ForwardEntry, String> {
+fn forward_of(key: &str, value: &str) -> Result<ForwardEntry, ForwardProblem> {
     let key = key.trim_start_matches(['4', '6']);
     let mut chars = key.chars();
     let kind = match chars.next() {
         Some('L') => ForwardKind::Local,
         Some('R') => ForwardKind::Remote,
         Some('D') => ForwardKind::Dynamic,
-        _ => return Err("it is not a local, remote or dynamic forward".into()),
+        _ => return Err(ForwardProblem::NotAForward),
     };
     let listen = chars.as_str();
     let port_text = match listen.rsplit_once(':') {
         Some((address, port)) => {
             let address = address.trim_start_matches('[').trim_end_matches(']');
             if !matches!(address, "" | "localhost" | "127.0.0.1" | "::1") {
-                return Err(format!(
-                    "it listens on {address}: the app listens only on 127.0.0.1"
-                ));
+                return Err(ForwardProblem::ListensOn {
+                    address: address.to_owned(),
+                });
             }
             port
         }
         None => listen,
     };
-    let port: u16 = port_text
-        .parse()
-        .map_err(|_| format!("`{port_text}` is not a port"))?;
+    let port: u16 = port_text.parse().map_err(|_| ForwardProblem::NotAPort {
+        port: port_text.to_owned(),
+    })?;
     let destination = match kind {
         ForwardKind::Dynamic => None,
         ForwardKind::Local | ForwardKind::Remote => {
-            let (host, to_port) = value
-                .rsplit_once(':')
-                .ok_or_else(|| format!("`{value}` is not host:port"))?;
+            let (host, to_port) =
+                value
+                    .rsplit_once(':')
+                    .ok_or_else(|| ForwardProblem::NotHostPort {
+                        destination: value.to_owned(),
+                    })?;
             let to_port: u16 = to_port
                 .parse()
                 .ok()
                 .filter(|port| *port > 0)
-                .ok_or_else(|| format!("`{to_port}` is not a port"))?;
+                .ok_or_else(|| ForwardProblem::NotAPort {
+                    port: to_port.to_owned(),
+                })?;
             let host = host.trim_start_matches('[').trim_end_matches(']');
             if host.is_empty() {
-                return Err(format!("`{value}` names no host"));
+                return Err(ForwardProblem::NoHost {
+                    destination: value.to_owned(),
+                });
             }
             Some((host.to_owned(), to_port))
         }
@@ -652,7 +618,7 @@ fn map_entries(text: &str) -> Vec<(String, String)> {
 enum Route {
     Direct,
     Profile(Box<ProfileFile>, String),
-    Refused(String),
+    Refused(ProxyProblem),
 }
 
 fn route_of(
@@ -669,28 +635,21 @@ fn route_of(
     let stored_password = session.said("ProxyPassword").is_some();
     match method {
         ProxyMethod::None => Route::Direct,
-        ProxyMethod::Socks4 => Route::Refused(
-            "it goes through a SOCKS 4 proxy, which the app does not have yet".into(),
-        ),
-        ProxyMethod::Telnet => {
-            Route::Refused("it goes through a Telnet proxy, which the app does not have".into())
+        ProxyMethod::Socks4 => Route::Refused(ProxyProblem::Socks4),
+        ProxyMethod::Telnet => Route::Refused(ProxyProblem::Telnet),
+        ProxyMethod::Local => Route::Refused(ProxyProblem::LocalCommand {
+            command: session
+                .said("ProxyTelnetCommand")
+                .unwrap_or_default()
+                .to_owned(),
+        }),
+        ProxyMethod::SshExec | ProxyMethod::SshSubsystem => {
+            Route::Refused(ProxyProblem::SshCommand)
         }
-        ProxyMethod::Local => Route::Refused(format!(
-            "it is reached through the local command `{}`, and an imported file never chooses a \
-             program to run; give it a network profile instead",
-            session.said("ProxyTelnetCommand").unwrap_or_default()
-        )),
-        ProxyMethod::SshExec | ProxyMethod::SshSubsystem => Route::Refused(
-            "it goes through an SSH proxy that runs a command or a subsystem, which the app does \
-             not have"
-                .into(),
-        ),
-        ProxyMethod::Unknown(number) => Route::Refused(format!(
-            "its proxy is of a kind this import does not know (`ProxyMethod` {number})"
-        )),
+        ProxyMethod::Unknown(number) => Route::Refused(ProxyProblem::UnknownMethod { number }),
         ProxyMethod::Socks5 | ProxyMethod::Http => {
             let Some(host) = host else {
-                return Route::Refused("its proxy names no host".into());
+                return Route::Refused(ProxyProblem::NoHost);
             };
             let kind = match method {
                 ProxyMethod::Http => ProfileProxyKind::Http,
@@ -701,12 +660,7 @@ fn route_of(
                 ProfileProxyKind::Socks5 => 1080,
             };
             let password = (stored_password && user.is_some()).then(|| {
-                notes.push(note(
-                    line,
-                    Some(name),
-                    "the proxy's stored password is not imported: it is asked the first time, \
-                     and the keychain can keep it then",
-                ));
+                notes.push(note(line, Some(name), NoteReason::ProxyPassword));
                 PasswordRef::new("keychain")
             });
             let profile = ProfileFile {
@@ -736,23 +690,18 @@ fn route_of(
         }
         ProxyMethod::SshJump => {
             let Some(host) = host else {
-                return Route::Refused("its SSH proxy names no host".into());
+                return Route::Refused(ProxyProblem::SshProxyNoHost);
             };
             if stored_password {
-                notes.push(note(
-                    line,
-                    Some(name),
-                    "the SSH proxy's stored password is not imported: it is asked when \
-                     connecting",
-                ));
+                notes.push(note(line, Some(name), NoteReason::SshProxyPassword));
             }
             // PuTTY's SSH proxy may be another saved session, by its name.
             let hop = match sessions.iter().find(|other| other.name == host) {
                 Some(saved) => {
                     let Some(saved_host) = saved.said("HostName").map(str::trim) else {
-                        return Route::Refused(format!(
-                            "its SSH proxy is the session `{host}`, which names no host"
-                        ));
+                        return Route::Refused(ProxyProblem::SessionNoHost {
+                            session: host.to_owned(),
+                        });
                     };
                     let (in_host, saved_host) = split_user(saved_host);
                     let key = saved.said("PublicKeyFile").map(str::trim);
@@ -816,14 +765,11 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
     for session in sessions {
         let line = session.line;
         let name = session.name.as_str();
-        let say = |notes: &mut Vec<ImportNote>, message: &str| {
-            notes.push(note(line, Some(name), message));
+        let say = |notes: &mut Vec<ImportNote>, reason: NoteReason| {
+            notes.push(note(line, Some(name), reason));
         };
         if name == DEFAULT_SETTINGS {
-            say(
-                &mut notes,
-                "PuTTY's default settings are not a server: not imported",
-            );
+            say(&mut notes, NoteReason::DefaultSettings);
             continue;
         }
         let protocol = match session.text("Protocol").unwrap_or("ssh") {
@@ -832,38 +778,31 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             other => {
                 say(
                     &mut notes,
-                    &format!(
-                        "not imported: it is a session of `{other}`, and the app opens SSH and \
-                         Telnet"
-                    ),
+                    NoteReason::OtherProtocol {
+                        protocol: other.to_owned(),
+                    },
                 );
                 continue;
             }
         };
         let Some(written_host) = session.said("HostName").map(str::trim) else {
-            say(&mut notes, "not imported: it names no host");
+            say(&mut notes, NoteReason::NoHost);
             continue;
         };
         let id_name = file_name(name);
         let id = format!("{folder}/{id_name}");
-        if let Some(reason) = invalid_id_reason(&id) {
-            say(
-                &mut notes,
-                &format!("not imported: `{id}` cannot be a server's id ({reason})"),
-            );
+        if let Some(problem) = invalid_id(&id) {
+            say(&mut notes, NoteReason::InvalidId { id, problem });
             continue;
         }
         if ids.contains(&id.to_ascii_lowercase()) {
-            say(
-                &mut notes,
-                &format!("not imported: another session is already `{id}`"),
-            );
+            say(&mut notes, NoteReason::SessionIdTaken { id });
             continue;
         }
         let route = route_of(session, sessions, &mut notes);
         let route = match route {
-            Route::Refused(why) => {
-                say(&mut notes, &format!("not imported: {why}"));
+            Route::Refused(problem) => {
+                say(&mut notes, NoteReason::Proxy { problem });
                 continue;
             }
             Route::Direct => None,
@@ -875,10 +814,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
         };
         ids.push(id.to_ascii_lowercase());
         if id_name != name {
-            say(
-                &mut notes,
-                &format!("imported as `{id}`: its name has characters a file's cannot"),
-            );
+            say(&mut notes, NoteReason::Renamed { id: id.clone() });
         }
 
         let (in_host, host) = split_user(written_host);
@@ -896,10 +832,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
         if protocol == Protocol::Telnet {
             server.protocol = Some(Protocol::Telnet);
             if session.said("UserName").is_some() || in_host.is_some() {
-                say(
-                    &mut notes,
-                    "its user is not imported: on Telnet the device asks, and you answer",
-                );
+                say(&mut notes, NoteReason::TelnetUser);
             }
         } else {
             let key = session.said("PublicKeyFile").map(str::trim);
@@ -940,10 +873,9 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
         {
             say(
                 &mut notes,
-                &format!(
-                    "its character set `{page}` is not imported: the app reads UTF-8 unless the \
-                     server's terminal says otherwise"
-                ),
+                NoteReason::CodePage {
+                    page: page.to_owned(),
+                },
             );
         }
         server.terminal = (terminal != TerminalSection::default()).then_some(terminal);
@@ -972,17 +904,12 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             let file = session.said("LogFileName").unwrap_or("putty.log");
             say(
                 &mut notes,
-                &format!(
-                    "its session log is turned on, where and how your settings say: PuTTY's file \
-                     `{file}` is not imported"
-                ),
+                NoteReason::SessionLog {
+                    file: file.to_owned(),
+                },
             );
             if log_type != 1 {
-                say(
-                    &mut notes,
-                    "PuTTY logged its SSH packets or raw data: the app logs only what the server \
-                     shows",
-                );
+                say(&mut notes, NoteReason::PacketLog);
             }
         }
         server.session = (session_section != SessionSection::default()).then_some(session_section);
@@ -995,22 +922,26 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
                 }
                 match forward_of(&key, &value) {
                     Ok(forward) => forwards.push(forward),
-                    Err(why) => say(
+                    Err(problem) => say(
                         &mut notes,
-                        &format!("the forward `{key}={value}` is not imported: {why}"),
+                        NoteReason::Forward {
+                            key: key.clone(),
+                            value: value.clone(),
+                            problem,
+                        },
                     ),
                 }
             }
             server.forwards = (!forwards.is_empty()).then_some(forwards);
         }
 
-        for (key, default, why) in REPORTED {
+        for (key, default, setting) in REPORTED {
             let differs = match default {
                 None => session.said(key).is_some(),
                 Some(default) => session.number(key).is_some_and(|value| value != default),
             };
             if differs {
-                say(&mut notes, why);
+                say(&mut notes, NoteReason::Setting { setting });
             }
         }
         let others = session
@@ -1022,13 +953,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             })
             .count();
         if others > 0 {
-            say(
-                &mut notes,
-                &format!(
-                    "{others} more of PuTTY's settings (its window, terminal, keyboard and \
-                     algorithms) are not imported: the app's own apply"
-                ),
-            );
+            say(&mut notes, NoteReason::OtherSettings { count: others });
         }
 
         servers.push(ImportedServer {

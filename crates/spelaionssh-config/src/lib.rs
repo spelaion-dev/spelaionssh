@@ -97,7 +97,9 @@ pub use folder::{
     invalid_id_reason, personal_folder,
 };
 pub use import::{
-    ConnectionImport, ImportNote, ImportWritten, ImportedProfile, ImportedServer, save_import,
+    ConnectionImport, ForwardProblem, ImportNote, ImportWriteError, ImportWritten, ImportedProfile,
+    ImportedServer, JumpProblem, NoteReason, OpensshBlock, PathProblem, ProxyProblem, PuttySetting,
+    save_import,
 };
 pub use import_openssh::import_openssh;
 pub use import_putty::{
