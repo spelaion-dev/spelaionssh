@@ -139,6 +139,10 @@ const SHELLS = {
     // A snippet's `$$` is the shell's `$`: the line sent is `echo snip-$((40 + 3))`.
     snip: "echo snip-$$((40 + 3))",
     snipSent: "echo snip-$((40 + 3))",
+    // ADR-031: a team folder's snippet's line, as its file writes it and as a session on
+    // config.host gets it; it prints `team-snip-<host>-47`.
+    teamSnip: "echo team-snip-${server.host}-$$((40 + 7))",
+    teamSnipSent: (host) => `echo team-snip-${host}-$((40 + 7))`,
     echoMark: "echo $SMOKE_MARK",
     program: "top -d 1",
     // procps' top, or busybox's.
@@ -156,6 +160,8 @@ const SHELLS = {
     bar: "echo bar^-42",
     snip: "echo snip^-43",
     snipSent: "echo snip^-43",
+    teamSnip: "echo team-snip-${server.host}^-47",
+    teamSnipSent: (host) => `echo team-snip-${host}^-47`,
     echoMark: "echo %SMOKE_MARK%",
     program: "ping -t 127.0.0.1",
     running: String.raw`/^Reply from/`,
@@ -2539,7 +2545,7 @@ async function teamClusterEntry(page) {
  *  no more; changed back to what was reviewed, nothing is left to review for the next steps. */
 async function teamSnippet(page) {
   const file = join(dirs.team, ".spelaion", "snippets", "smoke.toml");
-  const reviewed = 'schema_version = 1\nname = "Smoke team snip"\nline = "echo team-snip-${server.host}-$$((40 + 7))"\n';
+  const reviewed = `schema_version = 1\nname = "Smoke team snip"\nline = ${JSON.stringify(SHELL.teamSnip)}\n`;
   const PALETTE_ENTRY = `[...document.querySelectorAll('dialog[open] .palette-item')].find((item) => item.textContent.startsWith('Send team snippet: Smoke team snip'))`;
   const openPalette = async () => {
     await driver.evaluate(
@@ -2579,7 +2585,7 @@ async function teamSnippet(page) {
   await openPalette();
   const entry = await page.mark("the palette's team snippet", PALETTE_ENTRY);
   await driver.evaluate(`document.querySelector(${JSON.stringify(entry)}).click()`);
-  const line = `echo team-snip-${config.host}-$((40 + 7))`;
+  const line = SHELL.teamSnipSent(config.host);
   await page.waitFor(
     "the team snippet's dialog, with the line the team server's session gets",
     `[...document.querySelectorAll('dialog[open] .snippet-preview-line')].map((e) => e.textContent).join('|') === ${JSON.stringify(line)}`,
