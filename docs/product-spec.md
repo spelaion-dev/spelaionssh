@@ -266,8 +266,9 @@ into several of them, and move files between their machines and the servers.
   output and exit status; list a directory; read a file; write a file; open a shell of the
   agent's own on an SSH server, type into it, read its screen and close it (ADR-028); propose
   new connections (MCP-9).
-- **MCP-4** It never prompts. A host key it does not know, or an authentication that needs the
-  user, is a refusal that says what to do in the app.
+- **MCP-4** It never prompts for anything but the approval of a call, on a server where the
+  person turned approval on, in the app (ADR-034). A host key it does not know, or an
+  authentication that needs the user, is a refusal that says what to do in the app.
 - **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
   log the app shows: time, connection, tool, command or path, exit status, bytes, or the
   connections proposed and the person's answer.

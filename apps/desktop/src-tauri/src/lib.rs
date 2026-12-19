@@ -7,6 +7,7 @@
 //! `npm run check` fails on a command declared otherwise.
 
 mod agents;
+mod approvals;
 mod at_hand;
 mod clusters;
 mod command_bar;
@@ -82,6 +83,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             agents::set_agent_access,
             agents::agent_audit,
             agents::mcp_setup,
+            approvals::approval_endpoint,
+            approvals::waiting_approvals,
+            approvals::answer_approval,
             proposals::waiting_proposals,
             proposals::proposal_review,
             proposals::accept_proposal,
@@ -257,6 +261,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             settings::SettingsChanged,
             at_hand::AtHandChanged,
             proposals::ProposalsChanged,
+            approvals::ApprovalsChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
             prompts::PromptEvent,
@@ -342,6 +347,8 @@ pub fn run() {
             // The connections agents propose (SSH-276), noticed while the app runs.
             app.manage(proposals::ProposalsState::start());
             proposals::watch(app.handle().clone());
+            // Agents' calls the person approves in the app (SSH-217), asked while it runs.
+            app.manage(approvals::ApprovalsState::start(app.handle()));
             // The first window, at the interface size of the settings, as every other.
             windows::build_window(app.handle(), "main")?;
             Ok(())
@@ -356,6 +363,10 @@ pub fn run() {
                     workspace.flush();
                 }
                 x_server::at_exit(handle);
+                // A call waiting for the person's answer gets none, and the key goes.
+                if let Some(approvals) = handle.try_state::<approvals::ApprovalsState>() {
+                    approvals.close();
+                }
                 // The edits' local copies go with the app (SSH-56).
                 use tauri::Manager as _;
                 if let Some(Some(core)) = handle

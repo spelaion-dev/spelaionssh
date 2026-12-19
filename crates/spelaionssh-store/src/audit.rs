@@ -32,6 +32,9 @@ pub enum AuditAction {
     ReadScreen,
     /// An agent closed its shell (ADR-028).
     CloseShell,
+    /// The person was asked in the app whether an agent's call may run, and how it ended
+    /// (ADR-034): approved, refused, not answered in time, withdrawn, or not asked.
+    ApproveInApp,
 }
 
 impl AuditAction {
@@ -50,6 +53,7 @@ impl AuditAction {
             AuditAction::SendInput => "send_input",
             AuditAction::ReadScreen => "read_screen",
             AuditAction::CloseShell => "close_shell",
+            AuditAction::ApproveInApp => "approve_in_app",
         }
     }
 
@@ -68,6 +72,7 @@ impl AuditAction {
             AuditAction::SendInput,
             AuditAction::ReadScreen,
             AuditAction::CloseShell,
+            AuditAction::ApproveInApp,
         ]
         .into_iter()
         .find(|action| action.as_text() == text)

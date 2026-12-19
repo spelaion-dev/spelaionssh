@@ -149,6 +149,8 @@ export function AgentsPanel({
         return t("agents.toolReadScreen");
       case "closeShell":
         return t("agents.toolCloseShell");
+      case "approveInApp":
+        return t("agents.toolApproveInApp");
       default: {
         const unknown: never = which;
         return unknown;

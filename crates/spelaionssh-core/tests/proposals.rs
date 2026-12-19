@@ -296,6 +296,7 @@ async fn only_the_person_accepts_and_an_accepted_connection_is_invisible_to_agen
             key.clone(),
             "id",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap_err();
