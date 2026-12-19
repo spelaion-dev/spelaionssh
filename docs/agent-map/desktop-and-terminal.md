@@ -444,7 +444,8 @@ layouts flyout on the maximise button is not there (SSH-237).
 Input groups chosen in the window (SSH-43, WORK-4, ADR-009): the core holds the groups and
 repeats what is typed; the page never fans out keys. `join_group(session, group, agreed)` and
 `leave_group` (`sessions.rs`) beside `input_groups` (`kube.rs`), which every window reads again
-at each `groupChanged`. Members are chosen from a tab's menu ("New input group with this tab"
+at each `groupChanged`, and once its listener has registered (`followGroups`, SSH-285): a group
+made while a window opened, before it listened, is announced to nobody there. Members are chosen from a tab's menu ("New input group with this tab"
 puts all its panes in a new group; "Add to input group N" joins a group of any window), the
 palette (`group_tab`, `leave_group`), and a folder's menu in the tree ("Put its open sessions in
 an input group": the connected sessions of its connections, at any depth, in every window;
@@ -1005,7 +1006,9 @@ before the prompt) and reads its output, then closes each. An input group across
 (SSH-43): a duplicate of the session moves to a new window, the first window's tab starts a
 group and the new window's joins it from its tab menu, both show the marker in their pane and
 tab, a line typed in the new window is answered in both terminals, and each leaves with its
-marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
+marker's button. The core lists a duplicate's session before its tab holds it (`open_session`
+replies after recording the server as recent), and a tab with no session yet does not move:
+the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Screenshots and a log go to `smoke/out` (CI keeps them).
 - Its steps are one list (`steps()` in `run.mjs`), each `{ name, needs, run }`; `smoke/steps.mjs`
   reads `--list`, `--from`, `--only` and `--skip` (SSH-194, ported from SpelaionDB's
   `e2e/steps.mjs`, but over a list, so no source is rewritten). With no flag every step runs
