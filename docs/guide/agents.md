@@ -65,11 +65,31 @@ read_files = true
 A production cluster or server asks twice before agents get its containers or pods. Inside a
 container or a pod, commands run in its own `sh`, so an image without one cannot be used.
 
-It works with the app closed and never asks anything. A connection that needs you (a host key
-it does not know, a password that is not kept, a team folder change to review, a tool that runs
-before connecting) is refused with what to do in the app. What a server sends back is returned
+It works with the app closed and asks nothing, except on the servers where you turned on
+approving their commands in the app (below). A connection that needs you (a host key it does
+not know, a password that is not kept, a team folder change to review, a tool that runs before
+connecting) is refused with what to do in the app. What a server sends back is returned
 as data, marked as such, never as instructions. No secret appears in a result, and passphrases
 you unlocked in the app are not seen by `spelaionssh mcp`, which is another program.
+
+## Approving each command in the app
+
+For a server where you want a second look (a production server, say), tick **Approve each in
+the app** on its line "On the server". Then every command an agent runs there, every file it
+writes and everything it types into its own shell waits for you in a running SpelaionSSH: a
+card at the bottom right shows the server, the agent's client as it names itself, and exactly
+what would run (the command, the file's path and size, or the text and keys with the shell's
+screen as the server sent it), with **Approve** and **Refuse**. The card takes no focus and has
+no default button, so nothing you were typing in a terminal answers it; the window asks for
+your attention when it is not in front.
+
+Nothing runs until you approve it. With SpelaionSSH not running, no answer within 2 minutes,
+or the agent giving the call up, it is refused and nothing runs. One call waits at a time on a
+server, and an approval is for that call alone: there is no "approve all like this". If the
+shell's screen changes before you answer, the input is not sent, and the agent is told. Reading
+files and screens is not asked. Each question and your answer are in the audit, as **Approve in
+the app**. It is written to your `ssh/agents.toml` as `approve_in_app = true`; a production
+server asks twice before you turn it off.
 
 ## Agents proposing connections
 

@@ -151,16 +151,93 @@ nothing is written until the person accepts them in the app.
   audit is the record.
   - `crates/spelaionssh-store/tests/proposals.rs: the_mark_of_a_proposal_follows_a_move_and_goes_with_the_connection`
 
-## It never asks, and never asks through the client
+## It asks nothing but an approval in the app, and never through the client
 
 - What needs the person is refused with what to do in SpelaionSSH, at once: an unknown host
   key, a key whose passphrase is kept nowhere, a missing variable, a changed team server
-  (MCP-4).
+  (MCP-4). The one question there is, the approval of a call on a server where the person
+  turned it on, is asked in the app (below), and carries nothing else.
   - `crates/spelaionssh-mcp/tests/policy.rs: what_needs_a_person_is_refused_with_what_to_do_never_asked`
 - It never asks the person through the agent's client (MCP elicitation), even a client that
   offers to: accepting a host key or typing a passphrase there is not the person checking it in
   the app.
   - `apps/cli/tests/mcp.rs: no_password_reaches_the_agent_and_nothing_is_asked_through_its_client`
+
+## Approval in the app, where the person turns it on (ADR-034)
+
+On a server with `approve_in_app`, every `run_command`, `write_file` and `send_input` waits for
+the person to approve it in a running SpelaionSSH. The app opens a local endpoint (a named pipe
+on Windows that refuses remote clients, a Unix socket in the personal folder elsewhere, never a
+network listener) and writes a new random key to `ssh/approval.key`, readable only by the
+person; `spelaionssh mcp` connects to it for each call that needs approval. The endpoint's
+answer is the whole barrier, so each rule below has a test that tries to get a call through
+without it.
+
+- It is off by default and a server's alone: never for its containers or a cluster's pods,
+  where the file gives nothing and the core refuses to write it. It is not a capability and
+  gives agents nothing alone. Turning it off on a guarded server lets calls through unapproved,
+  so it asks twice, as turning a capability on does (MCP-8).
+  - `crates/spelaionssh-config/tests/agents.rs: approval_in_the_app_goes_beside_a_server_itself_and_gives_nothing_alone`
+  - `crates/spelaionssh-core/tests/agents_access.rs: approval_in_the_app_is_a_servers_alone_and_turning_it_off_on_a_guarded_one_asks_twice`
+  - `crates/spelaionssh-core/tests/approval.rs: approval_alone_gives_agents_nothing`
+  - `apps/desktop/scripts/agents.test.mjs: approval in the app is a server's box alone, and turning it off on a guarded one asks twice`
+- With no app running, nothing runs: the call is refused with what to do, and nothing connects
+  to the server.
+  - `crates/spelaionssh-core/src/approval/tests.rs: with_no_app_nothing_is_approved`
+  - `crates/spelaionssh-core/tests/approval.rs: with_no_app_a_call_on_a_server_that_asks_never_reaches_it`
+- Only the person's approval of that very call lets it through; a refusal runs nothing. The
+  request and the answer are audited (`approve_in_app`) before the call's own entry and its
+  result.
+  - `crates/spelaionssh-core/src/approval/tests.rs: the_persons_answer_goes_to_the_request_it_was_for`
+  - `crates/spelaionssh-core/tests/approval.rs: only_the_persons_approval_lets_a_call_reach_the_server`
+  - `crates/spelaionssh-mcp/tests/approval.rs: a_call_waits_for_the_persons_answer_and_only_an_approval_lets_it_through`
+- No answer within two minutes is a refusal, and an approval that comes afterwards runs
+  nothing.
+  - `crates/spelaionssh-core/src/approval/tests.rs: no_answer_in_time_is_refused_and_a_late_approval_runs_nothing`
+  - `crates/spelaionssh-core/tests/approval.rs: no_answer_within_the_time_runs_nothing`
+- A call the client withdraws (it cancels the call, or closes the server's input) closes its
+  question and is audited as withdrawn; an approval that comes afterwards, or at the same
+  moment as the withdrawal, runs nothing.
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_withdrawn_call_closes_its_question_and_an_approval_afterwards_runs_nothing`
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_approval_that_comes_with_the_withdrawal_runs_nothing`
+  - `crates/spelaionssh-core/tests/approval.rs: a_call_withdrawn_before_the_answer_runs_nothing_even_approved_afterwards`
+  - `crates/spelaionssh-mcp/tests/approval.rs: a_call_the_client_cancels_is_withdrawn_and_an_approval_afterwards_runs_nothing`
+  - `crates/spelaionssh-mcp/tests/approval.rs: a_client_that_goes_away_withdraws_its_call_at_once`
+- An app that closes while a call waits approves nothing, and takes its key with it.
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_app_that_closes_mid_request_approves_nothing_and_takes_its_key`
+- One question at a time per server: a second call while one waits is refused at once, and
+  never asked.
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_second_request_on_a_server_while_one_is_open_is_refused_at_once`
+  - `crates/spelaionssh-core/tests/approval.rs: a_second_call_on_the_server_while_one_waits_is_refused_and_not_asked`
+- Both sides prove they hold the key before anything of the call crosses, and the key never
+  crosses: an endpoint without it learns nothing of the call, and a client without it asks
+  nothing. Every request and answer after that is sealed under a key of that connection alone
+  and names its request: an answer for another request, forged, replayed from another
+  connection or sent back is refused, and approves nothing. A line too long is refused before
+  it is all read.
+  - `crates/spelaionssh-core/src/approval/wire.rs: an_endpoint_without_the_key_is_caught_before_anything_of_the_call_is_sent`
+  - `crates/spelaionssh-core/src/approval/wire.rs: a_client_without_the_key_is_refused_by_the_app`
+  - `crates/spelaionssh-core/src/approval/wire.rs: a_frame_forged_replayed_from_another_connection_or_sent_back_is_refused`
+  - `crates/spelaionssh-core/src/approval/wire.rs: a_line_longer_than_the_limit_is_refused_before_it_is_all_read`
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_endpoint_without_the_key_gets_nothing_of_the_call`
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_answer_for_another_request_forged_or_replayed_approves_nothing`
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_client_that_does_not_prove_the_key_or_does_not_seal_its_request_asks_nothing`
+- The app holds the endpoint as its first holder: a second program on the same address is
+  refused and leaves the first one's key alone, and the agents page says this app does not
+  answer there. The key is new at every start, prints as `***`, and each request's id is
+  random.
+  - `crates/spelaionssh-core/src/approval/endpoint.rs: a_second_holder_of_the_address_is_refused`
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_second_app_of_the_same_folder_is_refused_and_leaves_the_first_ones_key`
+  - `crates/spelaionssh-core/src/approval/wire.rs: the_key_prints_as_stars_and_its_file_reads_back`
+  - `crates/spelaionssh-core/src/approval/wire.rs: ids_are_random_and_of_one_form`
+- For `send_input` the person sees the shell's screen as the agent last read it, and the
+  approval holds for that screen: if it changed before the answer, nothing is sent and the
+  agent is told. Approved input is typed; refused input is not.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: input_approved_in_the_app_holds_for_the_screen_the_person_saw`
+- The card shows exactly what would run, takes no focus and has no default button, so a key
+  typed into a terminal never answers it; approved, the command runs and the agent gets its
+  output; refused, it runs nothing.
+  - `apps/desktop/smoke/run.mjs: an agent's command waits for the person's approval in the app: one approved, one refused (SSH-217)`
 
 ## Secrets never reach the agent or the audit
 
@@ -299,8 +376,14 @@ to get around it against testing/docker's target.
   it cannot make a model ignore it.
 - **The machine the MCP server runs on.** It runs as the person, reads their personal folder
   and their keychain like the app; another program running as them is out of scope.
-- **Approving each command in the app.** It does not exist; ADR-034 (SSH-217) decides it, for
-  `send_input` too.
+- **A remote client of the approval pipe.** The app creates the pipe refusing remote clients
+  (`reject_remote_clients`); one machine cannot connect to it from another, so no test does.
+  The key holds anyway: a client that does not prove it asks nothing.
+- **Another program running as the person and the approval key.** It can read
+  `ssh/approval.key` and answer as the app would, as it can read the keychain: the machine the
+  MCP server runs on is out of scope (above).
+- **A client that stops waiting without saying so.** It cannot be told apart from one still
+  waiting: what the person approves then runs, and its result goes to the client.
 - **Whether a program turned echo off.** It cannot be observed over SSH (the terminal's modes
   live on the server); the audit judges by the screen, and in doubt leaves the text out. A
   program that echoes what is typed at it, a secret included, puts it on the screen and so in

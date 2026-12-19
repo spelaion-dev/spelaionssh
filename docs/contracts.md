@@ -1122,12 +1122,12 @@ app records a session the person opened (`open_session`), and a server's move an
   written, the result is dropped (`AgentError::NotAudited`). An adapter never checks access
   itself and never writes the audit itself; `AuditLog` is implemented for `Store`.
 - The table refuses an update or a delete of an audit entry from any program.
-- `Core::agent_run_command(audit, client, key, command, CommandLimits)` (SSH-61) runs a
+- `Core::agent_run_command(audit, client, key, command, CommandLimits, Withdrawal)` (SSH-61) runs a
   command for an agent through `agent_call`: its own channel, no PTY, no input, never asking
   (`NonInteractive`, and a server out of sessions refuses at once). `spelaionssh-mcp` turns
   its `CommandOutput` into a tool result, marked as data.
-- `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63) do the same for
-  files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
+- `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63; the last with
+  a `Withdrawal` too) do the same for files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
   or `Binary`, never guessed further.
 - **Containers and pods for agents** (SSH-106, CONT-12, `agents_inside.rs`):
   `Core::agent_containers`, `agent_run_in_container`, `agent_read_container_file` and
@@ -1148,7 +1148,7 @@ app records a session the person opened (`open_session`), and a server's move an
   never to the audit.
 - **Agents' shells of their own** (SSH-216, ADR-028, `agent_shells.rs`):
   `Core::agent_open_shell(audit, client, key)` (a `ShellOpened` with its `ShellId`, `shell-N`),
-  `agent_send_input(audit, client, shell, text, keys)` (`InputSent`), `agent_read_screen(audit,
+  `agent_send_input(audit, client, shell, text, keys, Withdrawal)` (`InputSent`), `agent_read_screen(audit,
   client, shell, WaitFor, timeout)` (`ScreenRead`: the 40 lines, the cursor, the alternate
   screen and how the wait ended, `Waited`) and `agent_close_shell(audit, client, shell)`, each
   audited through `Core::agent_audited` under `Capability::InteractiveShells` (closing needs
@@ -1162,6 +1162,25 @@ app records a session the person opened (`open_session`), and a server's move an
   when it came back on the screen where it was typed. `AgentAccess::interactive_shells` is a
   server's alone: `Core::set_agent_target_access` refuses it for containers and clusters
   (`AgentAccessError::ShellsOnAServerOnly`), and the config's writer never writes it there.
+- **Approval in the app** (SSH-217, ADR-034, `spelaionssh_core::approval`): on a server whose
+  `AgentAccess::approve_in_app` is on (a server's alone: `Core::set_agent_target_access`
+  refuses it elsewhere with `AgentAccessError::ApprovalOnAServerOnly`, and turning it off on a
+  guarded server needs `GivenTwice`), `agent_run_command`, `agent_write_file` and
+  `agent_send_input` ask before they run, in the core: one question at a time per server, an
+  `ApprovalRequest` (its random `ApprovalId`, the `ConnectionKey`, the server's name, the
+  client, and the `ApprovalCall`: the command, the path and size, or the text, keys and the
+  shell's screen) sent to the app's endpoint, waiting `ApprovalLimits::answer_within` (2
+  minutes; `Core::set_approval_limits` for tests). The adapter passes a `Withdrawal`
+  (`Withdrawal::when(future)` ends when the client gives the call up; `Withdrawal::never()`
+  for a caller with no client), and a call withdrawn, refused, unanswered or with no app is
+  `AgentError::NotApproved { id, why }`, nothing run. The request and the answer are one
+  `AuditAction::ApproveInApp` entry, written before the call's own. The app's side is
+  `ApprovalEndpoint::open(personal)` (with its `ApprovalNotices`: `ApprovalNotice::Asked` and
+  `Ended` with `ApprovalEnded`), `waiting()` and `answer(id, ApprovalAnswer)` (`NotWaiting`
+  when the question ended); `EndpointError::Taken` when another program holds the address
+  (`EndpointAddress::of(personal)`: a named pipe on Windows, `ssh/approval.sock` elsewhere).
+  The wire, the key in `ssh/approval.key` and the proofs are the core's alone: the app shows
+  the request and passes the answer, and decides nothing.
 - **Agents propose connections; only the person adds them** (SSH-275, ADR-035, MCP-9):
   `Core::agent_propose_connections(store, client, items)` gives a `ProposalReceipt` or an
   `AgentError` (`ProposingOff`, `TooManyProposed`, `TooManyWaiting`), audited with the proposal
@@ -1182,8 +1201,8 @@ app records a session the person opened (`open_session`), and a server's move an
   server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded
   server or cluster unless
   the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
-  turning one off never asks. The app's page asks the two questions and says so; it decides
-  nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
+  turning one off never asks, but turning `approve_in_app` off asks as turning one on does.
+  The app's page asks the two questions and says so; it decides nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
   the core re-exports the audit's types so the app never depends on the store.
 
 ## Errors

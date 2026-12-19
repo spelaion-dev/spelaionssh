@@ -47,6 +47,9 @@
 /docs/mcp-security.md                       @petilolz
 /crates/**/*audit*                          @petilolz
 /apps/cli/src/**/*mcp*                      @petilolz
+# The person's approval of agents' calls in the app (ADR-034): the endpoint, its key, the wire.
+/crates/spelaionssh-core/src/approval/      @petilolz
+/apps/desktop/src-tauri/src/approvals.rs    @petilolz
 
 # Updates of the app and their signing. When the updater arrives, its keys and endpoints go in
 # a file this pattern covers, not in the app's general configuration.

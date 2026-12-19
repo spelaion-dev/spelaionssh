@@ -446,6 +446,16 @@ agent types, so give the agent's account what it needs without a password, or no
 commands does not imply it, nor it run commands. It goes beside a server itself only: put
 beside `containers = true` or a `cluster`, it makes the whole file not load.
 
+`approve_in_app` (default `false`, ADR-034) makes every command, file written and input typed
+by an agent on that server wait for your approval in a running SpelaionSSH: "Approve each in
+the app" in Settings → MCP agents. The app shows the server, the agent's client, and exactly
+what would run or be sent (for input, the shell's screen too); nothing runs until you approve
+it, and it is refused when no SpelaionSSH is running, when you do not answer within two
+minutes, or when the agent gives the call up. Reading is not asked. It is not a capability: it
+gives agents nothing alone. It goes beside a server itself only, like `interactive_shells`, and
+turning it off on a guarded server asks twice. While the app runs it keeps a key for this in
+`ssh/approval.key` (and, outside Windows, `ssh/approval.sock`), gone when it quits.
+
 At its top, `propose_connections` (default `false`) lets agents propose new connections for
 your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in Settings → MCP
 agents. A proposal writes nothing: it waits in the local store until you review it in the app,
@@ -468,6 +478,7 @@ run_commands = true
 read_files = true
 write_files = true
 interactive_shells = true       # shells of the agent's own (ADR-028)
+approve_in_app = true           # each command, file and input waits for you in the app
 
 [[access]]
 server = "lab/sandbox"

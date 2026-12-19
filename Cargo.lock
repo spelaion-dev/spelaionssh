@@ -5061,6 +5061,7 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "encoding_rs",
  "getrandom 0.4.4",
+ "hmac 0.13.0",
  "jiff 1.1.0",
  "keyring-core",
  "log",
@@ -5070,7 +5071,7 @@ dependencies = [
  "russh-sftp",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "spelaion-transport",
  "spelaionssh-config",
  "spelaionssh-store",
@@ -5136,6 +5137,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
