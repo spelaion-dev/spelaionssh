@@ -4,11 +4,13 @@
 //!
 //! The server side is killed from a connection of its own, by a script started before the
 //! upload: once the upload's partial file has grown past [`KILL_AFTER`] bytes, it kills the
-//! `sftp-server` started since it began watching (the transfer's), or that process's parent (the
-//! `sshd-session` of the transfer's connection). Nothing older is touched. The tests of this
-//! file take [`ONE_AT_A_TIME`] so that they run one after the other; no other test may open SFTP
-//! channels on the target meanwhile (`cargo test` runs one test binary at a time), and if one
-//! did, the script would find two and kill nothing.
+//! `sftp-server` that was not there when it began watching (the transfer's), or that process's
+//! parent (the `sshd-session` of the transfer's connection). Nothing older is touched. A new
+//! process is told by its id's absence from the list taken then, never by its id being higher:
+//! the target runs for days, and its ids wrap past `pid_max` back to low numbers. The tests of
+//! this file take [`ONE_AT_A_TIME`] so that they run one after the other; no other test may open
+//! SFTP channels on the target meanwhile (`cargo test` runs one test binary at a time), and if
+//! one did, the script would find two and kill nothing.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -30,7 +32,8 @@ const KILL_AFTER: u64 = 4 * 1024 * 1024;
 const MEGABYTES: u64 = 256;
 
 /// Held by each test from its start to its end: the script tells the upload's `sftp-server` by
-/// its being the only one started since it began watching, and every test opens some.
+/// its being the only one that was not running when it began watching, and every test opens
+/// some.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Runs `command` on the target, reached directly on a connection of its own, and returns what
@@ -117,12 +120,16 @@ enum Kill {
     Connection,
 }
 
-/// A POSIX `sh` script for the target. It notes the newest process, prints `watching`, and waits
-/// up to 50 s for `partial` to pass [`KILL_AFTER`] bytes. Then the upload's `sftp-server` is the
-/// one started since: OpenSSH's processes cannot be looked into by their own user (which file
-/// one holds open), but their command lines and parents can be read. It kills that process, or
-/// its parent, and prints `killed <pid>`; with none, or more than one, it kills nothing and says
-/// so.
+/// A POSIX `sh` script for the target. It notes the `sftp-server`s already running, prints
+/// `watching`, and waits up to 50 s for `partial` to pass [`KILL_AFTER`] bytes. Then the
+/// upload's `sftp-server` is the one not in that list: OpenSSH's processes cannot be looked into
+/// by their own user (which file one holds open), but their command lines and parents can be
+/// read. It kills that process, or its parent, and prints `killed <pid>`; with none, or more than
+/// one, it kills nothing and says so. Ids are compared for being in the list, never for size:
+/// they wrap past `pid_max`, so a new process can have a lower id than every old one (SSH-282).
+/// An id is reused only after the whole range has gone round, far more processes than a test
+/// starts. The list is made in the script's own shell, never in a `$(…)` subshell: a subshell's
+/// command line is the script's, which names `sftp-server`, and it would count itself as new.
 fn killer(directory: &str, kill: Kill) -> String {
     let victim = match kill {
         Kill::Channel => "$pid",
@@ -130,17 +137,22 @@ fn killer(directory: &str, kill: Kill) -> String {
     };
     format!(
         "end=$(($(date +%s) + 50))\n\
-         base=$(ls /proc | grep -E '^[0-9]+$' | sort -n | tail -n 1)\n\
+         sftp_servers() {{\n\
+           servers=' '\n\
+           for p in $(ls /proc | grep -E '^[0-9]+$'); do\n\
+             if tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q sftp-server; then servers=\"$servers$p \"; fi\n\
+           done\n\
+         }}\n\
+         sftp_servers; before=$servers\n\
          echo watching\n\
          while [ $(date +%s) -lt $end ]; do\n\
            set -- '{directory}'/.spelaion-upload-*/part-*; f=$1\n\
            s=$(stat -c %s \"$f\" 2>/dev/null || echo 0)\n\
            if [ \"$s\" -gt {KILL_AFTER} ]; then\n\
              found=''\n\
-             for p in $(ls /proc | grep -E '^[0-9]+$'); do\n\
-               if [ \"$p\" -gt \"$base\" ] && tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q sftp-server; then\n\
-                 found=\"$found $p\"\n\
-               fi\n\
+             sftp_servers\n\
+             for p in $servers; do\n\
+               case \"$before\" in *\" $p \"*) ;; *) found=\"$found $p\" ;; esac\n\
              done\n\
              set -- $found\n\
              if [ $# -ne 1 ]; then echo \"sftp-servers started meanwhile: $found\"; exit 1; fi\n\
