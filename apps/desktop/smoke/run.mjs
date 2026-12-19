@@ -2075,14 +2075,18 @@ async function localContainers(page) {
   }
   // The palette's command shows the view; the activity bar has its button.
   const command = await page.mark("the palette's Show or hide this machine's containers", item);
-  // SSH-284: the smoke test's own listing, timed beside the app's, says whose a slow answer
-  // was: the engine's (both slow) or the app's (only its own).
-  const asked = Date.now();
-  const own = new Promise((done) =>
+  // SSH-284: Docker on a GitHub Windows runner took 21 s and more over its first listing in
+  // this job (2 to 5 s on an idle runner), the smoke test's own as slow as the app's. Asked
+  // first here, so the panel lists what the engine has; an engine that does not answer the
+  // app within its limit is the panel's to explain.
+  const warming = Date.now();
+  const warmed = await new Promise((done) =>
     execFile(engine, ["ps", "--all"], { timeout: 60_000, windowsHide: true }, (error) =>
-      done(`${error ? `failed (${error.killed ? "stopped at 60 s" : error.message.split("\n")[0]})` : "answered"} in ${Date.now() - asked} ms`),
+      done(`${error ? `failed (${error.killed ? "stopped at 60 s" : error.message.split("\n")[0]})` : "answered"} in ${Date.now() - warming} ms`),
     ),
   );
+  log(`this machine's \`${engine} ps\`, asked by the smoke test before the panel, ${warmed}`);
+  const asked = Date.now();
   await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
   const opener = await page.mark("the button of this machine's containers, pressed", `(() => { const b = ${button}; return b?.getAttribute('aria-pressed') === 'true' ? b : null; })()`);
   try {
@@ -2091,7 +2095,7 @@ async function localContainers(page) {
       `!!document.querySelector('#containers-panel .containers-list, #containers-panel .containers-note:not(:first-child)') && !document.querySelector('#containers-panel')?.innerText.includes('Asking this machine')`,
     );
   } finally {
-    log(`the panel waited ${Date.now() - asked} ms; the smoke test's own \`${engine} ps\`, run beside it, ${await own}`);
+    log(`the panel waited ${Date.now() - asked} ms for its listing`);
   }
   await page.shot("19-local-containers");
   // An engine that gave no list says why: one that does not answer in time is stopped.
