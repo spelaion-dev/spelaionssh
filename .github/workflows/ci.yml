@@ -479,6 +479,37 @@ jobs:
           # cmd.exe is the server's shell: `^` is its escape, so the output holds "smoke-42"
           # and the command line does not.
           "SMOKE_COMMAND=echo smoke-4^2" >> $env:GITHUB_ENV
+      # The image starts Docker as a service at boot, and an idle runner's answers its first
+      # listing in 2 to 5 s. In this job it was found not running, or taking 21 s and more, when
+      # the smoke test listed this machine's containers (SSH-284). Its state and its service's
+      # events since boot are logged, it is started if it is not running, and its answer is
+      # waited for. One that never answers is the panel's to explain: the smoke test goes on.
+      - name: This machine's Docker engine, answering (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+          $service = Get-Service docker
+          $daemon = Get-Process dockerd -ErrorAction SilentlyContinue
+          Write-Output "Booted at $boot. The docker service is $($service.Status) ($($service.StartType)); dockerd started at $(if ($daemon) { $daemon.StartTime } else { 'none' })."
+          Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $boot } -ErrorAction SilentlyContinue |
+            Where-Object Message -match 'Docker Engine' | Sort-Object TimeCreated |
+            Format-Table -AutoSize -Wrap TimeCreated, Id, Message
+          if ($service.Status -ne 'Running') { Start-Service docker }
+          $started = Get-Date
+          do {
+            $ps = Start-Process docker -ArgumentList 'ps', '--all' -NoNewWindow -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\docker-ps.txt" -RedirectStandardError "$env:RUNNER_TEMP\docker-ps-err.txt"
+            if (-not $ps.WaitForExit(60000)) { $ps.Kill() }
+            if ($ps.HasExited -and $ps.ExitCode -eq 0) { break }
+            Start-Sleep -Seconds 2
+          } while ((Get-Date) -lt $started.AddSeconds(180))
+          $waited = [int]((Get-Date) - $started).TotalSeconds
+          if ($ps.HasExited -and $ps.ExitCode -eq 0) {
+            Write-Output "docker ps answered after $waited s."
+          } else {
+            Write-Output "::warning::docker ps did not answer in $waited s: $(Get-Content "$env:RUNNER_TEMP\docker-ps-err.txt" -Raw)"
+          }
       - name: Run the smoke test (Windows)
         if: runner.os == 'Windows'
         working-directory: apps/desktop
