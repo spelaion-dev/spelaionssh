@@ -714,7 +714,8 @@ impl Check {
                         &path,
                         None,
                         None,
-                        "a tool, and the program it starts, is written only in each person's own                          `ssh/tools.toml` (ADR-018): a team folder names tools, never programs",
+                        "a tool, and the program it starts, is written only in each person's own \
+                         `ssh/tools.toml` (ADR-018): a team folder names tools, never programs",
                     ));
                 }
                 if let Some((text, line)) = private_key_line(&path) {
