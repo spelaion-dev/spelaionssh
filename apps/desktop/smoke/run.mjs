@@ -1289,6 +1289,14 @@ async function inputGroupAcrossWindows(page) {
     "the copy's session connected",
     `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length === 2 && s.every((x) => x.state.state === 'connected'))`,
   );
+  // The core lists the copy's session before the page's tab holds it (the tab learns it from
+  // `open_session`'s reply, which comes after the core has recorded the server as recent), and
+  // Ctrl+Shift+M leaves a tab that has no session yet where it is. The pane in front says
+  // "Connected" only once its tab holds its session.
+  await page.waitFor(
+    "the copy's tab holding its session",
+    `document.querySelectorAll('[role=tab]').length === 2 && document.querySelector('[role=tab][aria-selected=true]') === document.querySelectorAll('[role=tab]')[1] && (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText ?? '').includes('Connected')`,
+  );
   // Ctrl+Shift+M: the copy, in front, to a new window.
   await pressCtrlShift("M");
   await page.waitFor("one tab left in the first window", `document.querySelectorAll('[role=tab]').length === 1`);

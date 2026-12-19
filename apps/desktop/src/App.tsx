@@ -13,7 +13,7 @@ const PADLOCKS: Record<ExchangeTone, IconName> = {
 };
 import { problemText } from "./problems";
 import { openerOf } from "./tools";
-import { folderHasConnected, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
+import { folderHasConnected, followGroups, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
 import { asksBeforeOpening, columnOf, gathered, inTurns, OPEN_AT_ONCE, openable, type OpenAs, type OpenMany, openedMany, rowOf, serversUnder, settled, spread } from "./openMany";
 import { clusterHost } from "./clusters";
 import type { Cluster } from "./tree";
@@ -379,17 +379,17 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     [],
   );
 
-  /** The core's input groups (ADR-009), read again at each change it announces: the latest
-   *  answer wins. Every member's pane is marked from them. */
+  /** The core's input groups (ADR-009), read again at each change it announces and once this
+   *  window listens (`followGroups`): the latest answer wins. Every member's pane is marked
+   *  from them. */
   const [inputGroups, setInputGroups] = useState<readonly InputGroupItem[]>([]);
-  const groupsAsked = useRef(0);
-  const readGroups = useRef(() => {
-    groupsAsked.current += 1;
-    const asked = groupsAsked.current;
-    void commands.inputGroups().then((result) => {
-      if (result.status === "ok" && asked === groupsAsked.current) setInputGroups(result.data);
-    });
-  });
+  const [followedGroups] = useState(() =>
+    followGroups(async () => {
+      const result = await commands.inputGroups();
+      return result.status === "ok" ? result.data : null;
+    }, setInputGroups),
+  );
+  const readGroups = useRef(followedGroups);
   useEffect(() => readGroups.current(), []);
   const groupsRef = useRef(inputGroups);
   groupsRef.current = inputGroups;
@@ -540,6 +540,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         });
       }
     });
+    // The groups read when this window opened may predate a change announced before it
+    // listened (a group made in another window while this one opened): read them again now.
+    void listening.then(() => readGroups.current());
     return () => {
       void listening.then((unlisten) => unlisten());
     };
