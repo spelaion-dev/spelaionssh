@@ -203,7 +203,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   ADR-028) is the fourth field of `AgentAccess` (`#[serde(default)]`): `target_of` refuses it
   beside `containers` or a `cluster` (the file then gives nothing to anyone), and
   `set_agent_target_access` never writes it for an `AgentTarget::Containers` or `Cluster`. A
-  proposal refuses it by name, like the other capabilities.
+  proposal refuses it by name, like the other capabilities. `approve_in_app` (SSH-217,
+  ADR-034) is the fifth field, and not a capability: `AgentAccess::any()` leaves it out (alone
+  it gives nothing, and an entry is written when `any() || approve_in_app`), `target_of`
+  refuses it beside `containers` or a `cluster` and the writer never writes it there, as
+  `interactive_shells`. `access()` ORs it across a server's entries.
 - `proposals.rs` (SSH-275, ADR-035): what an agent may propose, and the person's review.
   `check_proposal` checks each JSON item alone (`check_proposed`) against the allowlist
   (`PROPOSABLE_FIELDS`, every other field refused by name with a `ProposalRule`), the bounds,

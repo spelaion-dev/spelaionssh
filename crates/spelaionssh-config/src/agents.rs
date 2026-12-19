@@ -12,7 +12,9 @@
 //!
 //! `interactive_shells` (ADR-028) goes beside a server itself only: a server's containers and
 //! a cluster's pods never get an agent's shell, and an entry that turns it on for them makes
-//! the file give nothing to anyone.
+//! the file give nothing to anyone. `approve_in_app` (ADR-034) goes beside a server itself only
+//! too: it is the person's second look at what an agent runs on that server, and an entry that
+//! sets it for containers or pods names nothing it may, so the file gives nothing to anyone.
 
 use std::io;
 use std::path::Path;
@@ -62,6 +64,10 @@ struct AccessEntry {
     /// Shells of the agent's own (ADR-028): beside a server itself only.
     #[serde(default)]
     interactive_shells: bool,
+    /// Every command, file written and input typed waits for the person's approval in the app
+    /// (ADR-034): beside a server itself only.
+    #[serde(default)]
+    approve_in_app: bool,
 }
 
 /// What one entry of agent access is about, each turned on alone (CONT-12).
@@ -100,6 +106,9 @@ impl AgentsState {
                     read_files: all.read_files || access.read_files,
                     write_files: all.write_files || access.write_files,
                     interactive_shells: all.interactive_shells || access.interactive_shells,
+                    // Any entry for the server that asks for approval makes it asked: two
+                    // entries never loosen each other.
+                    approve_in_app: all.approve_in_app || access.approve_in_app,
                 }),
             AgentsState::Broken(_) => AgentAccess::default(),
         }
@@ -154,6 +163,7 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
             read_files: entry.read_files,
             write_files: entry.write_files,
             interactive_shells: entry.interactive_shells,
+            approve_in_app: entry.approve_in_app,
         };
         entries.push((target, access));
     }
@@ -164,13 +174,20 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
 }
 
 /// What an entry is about, or why it names nothing it may: exactly one of `server` and
-/// `cluster`, `containers` only beside a server, and `interactive_shells` only beside a server
-/// itself (ADR-028). A file that breaks this does not load, so no agent gets anything from it.
+/// `cluster`, `containers` only beside a server, and `interactive_shells` and `approve_in_app`
+/// only beside a server itself (ADR-028, ADR-034). A file that breaks this does not load, so no
+/// agent gets anything from it.
 fn target_of(entry: &AccessEntry) -> Result<AgentTarget, &'static str> {
     if entry.interactive_shells && (entry.containers || entry.cluster.is_some()) {
         return Err(
             "turns on `interactive_shells` for containers or pods: agents get shells of \
                     their own on a server itself only",
+        );
+    }
+    if entry.approve_in_app && (entry.containers || entry.cluster.is_some()) {
+        return Err(
+            "sets `approve_in_app` for containers or pods: the app approves an agent's \
+                    commands on a server itself only",
         );
     }
     let folder = entry.folder.as_deref().map(folder_root);
@@ -295,12 +312,13 @@ pub fn set_agent_target_access(
         file: file.clone(),
         source,
     };
-    // An agent's shell is a server's alone (ADR-028): never written for its containers or a
-    // cluster, which would make the file give nothing to anyone.
+    // An agent's shell and approval in the app are a server's alone (ADR-028, ADR-034): never
+    // written for its containers or a cluster, which would make the file give nothing to anyone.
     let access = match target {
         AgentTarget::Server(_) => access,
         AgentTarget::Containers(_) | AgentTarget::Cluster(_) => AgentAccess {
             interactive_shells: false,
+            approve_in_app: false,
             ..access
         },
     };
@@ -330,7 +348,9 @@ pub fn set_agent_target_access(
     {
         entries.retain(|table| !same(table));
     }
-    if access.any() {
+    // An entry that only asks for approval is kept: turning a capability off and on again
+    // finds the server still asked.
+    if access.any() || access.approve_in_app {
         let mut table = toml_edit::Table::new();
         let folder = match target {
             AgentTarget::Server(key) | AgentTarget::Containers(key) => key.folder.as_ref(),
@@ -352,6 +372,7 @@ pub fn set_agent_target_access(
             ("read_files", access.read_files),
             ("write_files", access.write_files),
             ("interactive_shells", access.interactive_shells),
+            ("approve_in_app", access.approve_in_app),
         ] {
             if on {
                 table[name] = toml_edit::value(true);

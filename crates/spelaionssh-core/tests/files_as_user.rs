@@ -173,6 +173,7 @@ async fn as_cached_login(core: &Core, store: &spelaionssh_store::Store, command:
             ConnectionKey::personal(ConnectionId::new("target")),
             command,
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap_or_else(|error| panic!("{command}: {error}"));

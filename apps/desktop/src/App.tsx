@@ -42,6 +42,7 @@ import { MissingValues } from "./components/MissingValues";
 import { Panes } from "./components/Panes";
 import { LogPanel } from "./components/LogPanel";
 import { Prompts } from "./components/PromptDialog";
+import { Approvals } from "./components/Approvals";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
@@ -1743,6 +1744,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         )}
       </main>
       <Prompts />
+      <Approvals />
       {sendingSnippet && (
         <SnippetDialog
           offered={sendingSnippet}

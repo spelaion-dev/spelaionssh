@@ -145,7 +145,14 @@ async fn screen_with(fixture: &Fixture, shell: &str, text: &str) -> String {
 async fn type_line(fixture: &Fixture, shell: &str, line: &str) {
     fixture
         .core
-        .agent_send_input(&fixture.store, CLIENT, shell, &format!("{line}\n"), &[])
+        .agent_send_input(
+            &fixture.store,
+            CLIENT,
+            shell,
+            &format!("{line}\n"),
+            &[],
+            spelaionssh_core::approval::Withdrawal::never(),
+        )
         .await
         .unwrap();
 }
@@ -281,6 +288,7 @@ async fn another_server_a_container_or_a_telnet_device_gets_no_shell() {
             key("db"),
             "true",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap_err();
@@ -412,7 +420,14 @@ async fn a_raw_escape_or_a_control_character_is_refused_and_nothing_is_sent() {
     ];
     for (text, keys) in &attempts {
         let refused = core
-            .agent_send_input(&fixture.store, CLIENT, &shell, text, keys)
+            .agent_send_input(
+                &fixture.store,
+                CLIENT,
+                &shell,
+                text,
+                keys,
+                spelaionssh_core::approval::Withdrawal::never(),
+            )
             .await
             .unwrap_err();
         assert!(matches!(refused, AgentError::InputRefused(_)), "{refused}");
@@ -435,9 +450,16 @@ async fn a_raw_escape_or_a_control_character_is_refused_and_nothing_is_sent() {
     // The named keys reach the program as keys: Ctrl+C ends what runs.
     type_line(&fixture, &shell, "echo SLEEPS-$((1+1)); sleep 300").await;
     screen_with(&fixture, &shell, "SLEEPS-2").await;
-    core.agent_send_input(&fixture.store, CLIENT, &shell, "", &["Ctrl+C".to_owned()])
-        .await
-        .unwrap();
+    core.agent_send_input(
+        &fixture.store,
+        CLIENT,
+        &shell,
+        "",
+        &["Ctrl+C".to_owned()],
+        spelaionssh_core::approval::Withdrawal::never(),
+    )
+    .await
+    .unwrap();
     type_line(&fixture, &shell, "echo AFTER-$((2+3))").await;
     screen_with(&fixture, &shell, "AFTER-5").await;
 }
@@ -490,12 +512,20 @@ async fn a_password_typed_at_a_prompt_that_does_not_echo_is_never_in_the_audit()
         &shell,
         "itext-in-vi-7",
         &["Escape".to_owned()],
+        spelaionssh_core::approval::Withdrawal::never(),
     )
     .await
     .unwrap();
-    core.agent_send_input(&fixture.store, CLIENT, &shell, ":q!\n", &[])
-        .await
-        .unwrap();
+    core.agent_send_input(
+        &fixture.store,
+        CLIENT,
+        &shell,
+        ":q!\n",
+        &[],
+        spelaionssh_core::approval::Withdrawal::never(),
+    )
+    .await
+    .unwrap();
     let audit = fixture.store.audit(100).await.unwrap();
     let all: String = audit
         .iter()
@@ -549,7 +579,14 @@ async fn an_agent_never_reaches_a_session_of_the_persons() {
             "{name}: {read}"
         );
         let typed = core
-            .agent_send_input(&fixture.store, CLIENT, &name, "echo typed\n", &[])
+            .agent_send_input(
+                &fixture.store,
+                CLIENT,
+                &name,
+                "echo typed\n",
+                &[],
+                spelaionssh_core::approval::Withdrawal::never(),
+            )
             .await
             .unwrap_err();
         assert!(matches!(typed, AgentError::NoSuchShell { .. }), "{name}");
@@ -700,7 +737,14 @@ async fn a_dropped_connection_ends_its_shells_and_nothing_is_sent_again() {
     assert_eq!(ended, 2, "both shells ended with their connection");
     // What the agent types now goes nowhere: refused, never kept for later.
     let typed = core
-        .agent_send_input(&fixture.store, CLIENT, &first, "echo AGAIN-$((1+2))\n", &[])
+        .agent_send_input(
+            &fixture.store,
+            CLIENT,
+            &first,
+            "echo AGAIN-$((1+2))\n",
+            &[],
+            spelaionssh_core::approval::Withdrawal::never(),
+        )
         .await
         .unwrap_err();
     assert!(matches!(typed, AgentError::ShellEnded { .. }), "{typed}");
@@ -761,6 +805,7 @@ async fn an_open_shell_holds_its_connection_and_an_idle_one_is_closed() {
             key("web"),
             "echo \"C=$SSH_CLIENT\"",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap();
@@ -780,6 +825,7 @@ async fn an_open_shell_holds_its_connection_and_an_idle_one_is_closed() {
             key("web"),
             "echo \"C=$SSH_CLIENT\"",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap();
@@ -837,7 +883,14 @@ async fn a_shell_whose_access_is_turned_off_is_refused_and_closed() {
     );
     core.reload(Config::load(fixture.dir.path(), &[]));
     let refused = core
-        .agent_send_input(&fixture.store, CLIENT, &shell, "echo still\n", &[])
+        .agent_send_input(
+            &fixture.store,
+            CLIENT,
+            &shell,
+            "echo still\n",
+            &[],
+            spelaionssh_core::approval::Withdrawal::never(),
+        )
         .await
         .unwrap_err();
     assert!(
@@ -859,4 +912,159 @@ async fn a_shell_whose_access_is_turned_off_is_refused_and_closed() {
         .await
         .unwrap_err();
     assert!(matches!(gone, AgentError::ShellEnded { .. }), "{gone}");
+}
+
+/// The next question of the app's endpoint, past the ends of earlier ones.
+async fn asked(
+    notices: &mut spelaionssh_core::approval::ApprovalNotices,
+) -> spelaionssh_core::approval::ApprovalRequest {
+    use spelaionssh_core::approval::ApprovalNotice;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .expect("a question within 20 s")
+            .expect("the endpoint is open")
+        {
+            ApprovalNotice::Asked(request) => return request,
+            ApprovalNotice::Ended { .. } => {}
+        }
+    }
+}
+
+/// On a server where the person approves each call in the app (ADR-034), input is sent only
+/// once approved, with the screen the person saw, and only while the screen is still that one;
+/// a refused input never reaches the shell. A command approved runs and gives its output.
+#[tokio::test(flavor = "multi_thread")]
+async fn input_approved_in_the_app_holds_for_the_screen_the_person_saw() {
+    use spelaionssh_core::approval::{ApprovalAnswer, ApprovalCall, ApprovalEndpoint, Withdrawal};
+    let Some(fixture) = fixture_with(
+        "schema_version = 1\n\n[[access]]\nserver = \"web\"\ninteractive_shells = true\n\
+         run_commands = true\napprove_in_app = true\n",
+    )
+    .await
+    else {
+        return;
+    };
+    let fixture = Arc::new(fixture);
+    let (endpoint, mut notices) = ApprovalEndpoint::open(fixture.dir.path()).unwrap();
+    // Opening a shell and reading its screen are not asked.
+    let shell = fixture
+        .core
+        .agent_open_shell(&fixture.store, CLIENT, key("web"))
+        .await
+        .unwrap()
+        .shell
+        .to_string();
+    let before = quiet(&fixture, &shell).await;
+    let send = |text: &'static str| {
+        let fixture = fixture.clone();
+        let shell = shell.clone();
+        tokio::spawn(async move {
+            fixture
+                .core
+                .agent_send_input(
+                    &fixture.store,
+                    CLIENT,
+                    &shell,
+                    text,
+                    &["Enter".to_owned()],
+                    Withdrawal::never(),
+                )
+                .await
+        })
+    };
+
+    // Approved: the person saw the text, the key and the screen as read_screen gives it.
+    let typed = send("echo approved-$((6*7))");
+    let question = asked(&mut notices).await;
+    match &question.call {
+        ApprovalCall::SendInput {
+            shell: asked_shell,
+            text,
+            keys,
+            screen,
+        } => {
+            assert_eq!(asked_shell, &shell);
+            assert_eq!(text, "echo approved-$((6*7))");
+            assert_eq!(keys, &["Enter".to_owned()]);
+            assert_eq!(screen.join("\n"), before);
+        }
+        other => panic!("expected an input, got {other:?}"),
+    }
+    endpoint
+        .answer(&question.id, ApprovalAnswer::Approve)
+        .unwrap();
+    typed.await.unwrap().unwrap();
+    screen_with(&fixture, &shell, "approved-42").await;
+
+    // Refused: nothing of it reaches the shell.
+    let typed = send("echo refused-$((6*7))");
+    let question = asked(&mut notices).await;
+    endpoint
+        .answer(&question.id, ApprovalAnswer::Refuse)
+        .unwrap();
+    let refused = typed.await.unwrap().unwrap_err();
+    assert!(
+        matches!(refused, AgentError::NotApproved { .. }),
+        "{refused}"
+    );
+    assert!(!quiet(&fixture, &shell).await.contains("refused"));
+
+    // A screen that changes while the person reads it: approved, and not sent.
+    let typed = send("for i in 1 2 3 4; do sleep 1; echo tick$i; done");
+    endpoint
+        .answer(&asked(&mut notices).await.id, ApprovalAnswer::Approve)
+        .unwrap();
+    typed.await.unwrap().unwrap();
+    screen_with(&fixture, &shell, "tick1").await;
+    let typed = send("echo late-$((6*7))");
+    let question = asked(&mut notices).await;
+    screen_with(&fixture, &shell, "tick3").await;
+    endpoint
+        .answer(&question.id, ApprovalAnswer::Approve)
+        .unwrap();
+    let changed = typed.await.unwrap().unwrap_err();
+    assert!(changed.to_string().contains("screen changed"), "{changed}");
+    let screen = screen_with(&fixture, &shell, "tick4").await;
+    assert!(!screen.contains("late"), "{screen}");
+
+    // A command approved runs, and its output comes back.
+    let run = {
+        let fixture = fixture.clone();
+        tokio::spawn(async move {
+            fixture
+                .core
+                .agent_run_command(
+                    &fixture.store,
+                    CLIENT,
+                    key("web"),
+                    "echo ran-$((6*7))",
+                    CommandLimits::default(),
+                    Withdrawal::never(),
+                )
+                .await
+        })
+    };
+    let question = asked(&mut notices).await;
+    endpoint
+        .answer(&question.id, ApprovalAnswer::Approve)
+        .unwrap();
+    let output = run.await.unwrap().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ran-42");
+
+    // The audit keeps each approval's answer and the input's size, never a text that did not
+    // come back on the screen.
+    let records = fixture.store.audit(100).await.unwrap();
+    let approvals: Vec<_> = records
+        .iter()
+        .filter(|record| record.entry.action == AuditAction::ApproveInApp)
+        .collect();
+    assert_eq!(approvals.len(), 5);
+    assert!(
+        records
+            .iter()
+            .all(|record| !record.entry.request.contains("refused-")
+                && !record.entry.message.contains("refused-")),
+        "a refused input's text is in the audit"
+    );
 }

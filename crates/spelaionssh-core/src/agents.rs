@@ -166,6 +166,10 @@ pub enum AgentError {
     /// The input is not one an agent may send (ADR-028): nothing of it was sent.
     #[error("{0}; nothing was sent")]
     InputRefused(String),
+    /// The server asks the person to approve each call in the app, and this one was not
+    /// approved (ADR-034): `why` says how it ended and what to do.
+    #[error("calls on {id} wait for the person's approval in SpelaionSSH, and {why}. Nothing ran")]
+    NotApproved { id: String, why: String },
     /// Allowed, and it failed: the core's own words.
     #[error("{message}")]
     Failed { message: String },
@@ -400,6 +404,52 @@ impl Core {
         .await
     }
 
+    /// [`Core::agent_call`] for a call the person may have to approve first (ADR-034): on a
+    /// server with `approve_in_app`, once the call passes the gate, the person is asked in the
+    /// running app with `asked`, and the call runs only when they approved it. The approval's
+    /// answer is audited before the call's own entry, and both before the result.
+    pub(crate) async fn agent_call_approved<T, Fut>(
+        &self,
+        audit: &dyn AuditLog,
+        call: AgentCall,
+        asked: crate::approval::ApprovalCall,
+        mut withdrawal: crate::approval::Withdrawal,
+        run: impl FnOnce(ResolvedConnection) -> Fut,
+    ) -> Result<T, AgentError>
+    where
+        T: Audited,
+        Fut: Future<Output = Result<T, String>>,
+    {
+        let checked = match self.agent_check(&call) {
+            Ok(resolved) if resolved.agent_access.approve_in_app => {
+                let asking = crate::approval::Asking {
+                    client: call.client.clone(),
+                    connection: call.connection.clone(),
+                    server_name: resolved.name.clone(),
+                    action: call.action,
+                    request: call.request.clone(),
+                    call: asked,
+                };
+                self.agent_approval(audit, asking, &mut withdrawal)
+                    .await
+                    .map(|()| resolved)
+            }
+            other => other,
+        };
+        let record = Record {
+            client: call.client,
+            connection: Some(connection_ref(&call.connection)),
+            cluster: None,
+            inside: None,
+            action: call.action,
+            request: call.request,
+        };
+        self.agent_audited(audit, record, checked, |connection| async move {
+            run(connection).await.map_err(Failure::from)
+        })
+        .await
+    }
+
     /// Runs one checked call and audits it before returning (MCP-5): `checked` is the gate's
     /// answer; `run` runs only when it let the call through. The entry says how it ended in the
     /// core's words ([`Failure::audited`]), never what a server printed.
@@ -550,7 +600,9 @@ impl Audited for CommandOutput {
 impl Core {
     /// Runs `command` on `connection`'s server for an agent (MCP-3): its own channel, no PTY,
     /// no input, within `limits`; checked and audited by [`Core::agent_call`]. Nothing typed by
-    /// a person or another view reaches it, and nothing of it reaches an input group.
+    /// a person or another view reaches it, and nothing of it reaches an input group. On a
+    /// server with `approve_in_app` it runs only once the person approved it in the app
+    /// (ADR-034); `withdrawal` ends when the agent's client gives up on the call.
     pub async fn agent_run_command(
         &self,
         audit: &dyn AuditLog,
@@ -558,6 +610,7 @@ impl Core {
         connection: ConnectionKey,
         command: &str,
         limits: CommandLimits,
+        withdrawal: crate::approval::Withdrawal,
     ) -> Result<CommandOutput, AgentError> {
         let call = AgentCall {
             client: client.to_owned(),
@@ -566,8 +619,11 @@ impl Core {
             action: AuditAction::RunCommand,
             request: command.to_owned(),
         };
+        let asked = crate::approval::ApprovalCall::RunCommand {
+            command: command.to_owned(),
+        };
         let command = command.to_owned();
-        self.agent_call(audit, call, |resolved| async move {
+        self.agent_call_approved(audit, call, asked, withdrawal, |resolved| async move {
             self.agent_ran(&resolved, &command, Vec::new(), limits)
                 .await
         })
@@ -916,7 +972,10 @@ impl Core {
     }
 
     /// Writes `content` to a file of `connection`'s server for an agent (writing files): under a
-    /// temporary name beside it, renamed over it once complete.
+    /// temporary name beside it, renamed over it once complete. On a server with
+    /// `approve_in_app` it is written only once the person approved its path and size in the
+    /// app (ADR-034).
+    #[allow(clippy::too_many_arguments)]
     pub async fn agent_write_file(
         &self,
         audit: &dyn AuditLog,
@@ -925,6 +984,7 @@ impl Core {
         path: &str,
         content: Vec<u8>,
         limits: FileLimits,
+        withdrawal: crate::approval::Withdrawal,
     ) -> Result<Written, AgentError> {
         let call = AgentCall {
             client: client.to_owned(),
@@ -933,9 +993,13 @@ impl Core {
             action: AuditAction::WriteFile,
             request: format!("{path} ({} bytes)", content.len()),
         };
+        let asked = crate::approval::ApprovalCall::WriteFile {
+            path: path.to_owned(),
+            bytes: content.len() as u64,
+        };
         let shown = path.to_owned();
         let path = crate::files::RemotePath::new(path.as_bytes().to_vec());
-        self.agent_call(audit, call, |resolved| async move {
+        self.agent_call_approved(audit, call, asked, withdrawal, |resolved| async move {
             if content.len() > limits.write_bytes {
                 return Err(format!(
                     "{} bytes is more than the {} an agent may write at once",
@@ -998,6 +1062,12 @@ pub enum AgentAccessError {
          of {target}"
     )]
     ShellsOnAServerOnly { target: String },
+    /// Approval in the app asked for a server's containers or a cluster's pods (ADR-034).
+    #[error(
+        "the app approves agents' commands on a server itself only, never in the containers or \
+         pods of {target}"
+    )]
+    ApprovalOnAServerOnly { target: String },
     #[error(transparent)]
     Write(#[from] AgentsWriteError),
 }
@@ -1095,12 +1165,18 @@ impl Core {
             AgentTarget::Containers(_) | AgentTarget::Cluster(_) if access.interactive_shells => {
                 return Err(AgentAccessError::ShellsOnAServerOnly { target: shown_as });
             }
+            AgentTarget::Containers(_) | AgentTarget::Cluster(_) if access.approve_in_app => {
+                return Err(AgentAccessError::ApprovalOnAServerOnly { target: shown_as });
+            }
             AgentTarget::Containers(_) | AgentTarget::Cluster(_) => {}
         }
+        // Turning approval in the app off lets an agent's calls run with nobody looking
+        // (ADR-034): on a guarded server it asks twice, as turning a capability on does.
         let turns_on = (access.run_commands && !before.run_commands)
             || (access.read_files && !before.read_files)
             || (access.write_files && !before.write_files)
-            || (access.interactive_shells && !before.interactive_shells);
+            || (access.interactive_shells && !before.interactive_shells)
+            || (!access.approve_in_app && before.approve_in_app);
         match confirmation {
             GuardedConfirmation::GivenTwice => {}
             GuardedConfirmation::NotGiven if turns_on && guarded => {

@@ -283,6 +283,7 @@ const reasons = [
   [{ kind: "needsSecondConfirmation", server: "db", environment: { kind: "written", text: "Staging" } }, ["db", "Staging"]],
   [{ kind: "needsSecondConfirmation", server: "db", environment: { kind: "builtIn", id: "prod" } }, ["db"]],
   [{ kind: "shellsOnAServerOnly", target: "web" }, ["web"]],
+  [{ kind: "approvalOnAServerOnly", target: "web" }, ["web"]],
   [{ kind: "notAsked", what: "user.name" }, ["user.name"]],
   [{ kind: "notNamedSecret", entry: "spelaionssh/x" }, ["spelaionssh/x"]],
   [{ kind: "invalidVariableName", name: "a b" }, ["a b"]],

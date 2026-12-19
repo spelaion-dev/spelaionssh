@@ -30,6 +30,7 @@ export const TOOLS: readonly AuditToolItem[] = [
   "sendInput",
   "readScreen",
   "closeShell",
+  "approveInApp",
 ];
 
 export const OUTCOMES: readonly AuditOutcomeItem[] = ["done", "failed", "refused"];

@@ -54,8 +54,19 @@ result is headed by `SCREEN_NOTE`, says `waited` (`text_found`, `quiet`, `timed_
 `not_asked`), and its description says it reads the 40 lines and nothing else. The shells are
 per `spelaionssh mcp` process (its own `Core`), so the limits of 2 per server and 4 in all are
 per client. Their end-to-end test is `tests/shells.rs`. The agents page shows the fourth box on
-a server itself only (`INSIDE_CAPABILITIES` for containers and clusters); approval in the app
-is ADR-034 (SSH-217), not here.
+a server itself only (`INSIDE_CAPABILITIES` for containers and clusters).
+
+Approval in the app (SSH-217, ADR-034): on a server with `approve_in_app`, `run_command`,
+`write_file` and `send_input` wait in the core (`spelaionssh_core::approval`) for the person's
+answer in a running app; `list_connections` says `approve_in_app` per server. This crate only
+says when the client gives the call up: each of those handlers takes rmcp's
+`CancellationToken` (ended by `notifications/cancelled`) and builds a `Withdrawal` from it and
+from `client_gone`, which `serve_io` sets the moment the client's input ends (`WatchedInput`):
+rmcp's own token for a closed input comes only after its drain of up to 5 s. `serve_stdio`
+goes through `serve_io`; a test that serves another transport with `serve` has no
+closed-input withdrawal. `set_approval_limits` shortens the 2-minute wait for tests. Its
+end-to-end test is `tests/approval.rs`, with no SSH server: the server is a port that counts
+who knocks.
 
 Containers and pods (SSH-106, CONT-12): `list_containers`, `run_in_container`,
 `read_container_file` and `write_container_file` take a connection (the host) and a container

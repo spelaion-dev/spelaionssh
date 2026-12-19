@@ -35,7 +35,11 @@
 // pane, the other still answering, and in the last pane closes its tab. And agents' proposals
 // (SSH-276): turned on in the settings, two batches proposed through `spelaionssh mcp` are marked
 // and listed; the review flags a duplicate and an inherited password, the destination moves, the
-// ticked are added with their mark and no agent access, and the other proposal is refused.
+// ticked are added with their mark and no agent access, and the other proposal is refused. And
+// approving agents' commands in the app (SSH-217, ADR-034): turned on for a server in the
+// settings, a command an agent sends through `spelaionssh mcp` waits for the card, which takes no
+// focus and has no default button; one approved runs and returns its output, one refused runs
+// nothing.
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
 //
@@ -90,7 +94,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
-import { proposeAsAnAgent } from "./agent.mjs";
+import { proposeAsAnAgent, startAgent } from "./agent.mjs";
 import { cdp, webdriver } from "./drivers.mjs";
 import { Page } from "./page.mjs";
 import { StepError, listText, numberSteps, parseStepArguments, planText, selectSteps, usage } from "./steps.mjs";
@@ -152,6 +156,9 @@ const SHELLS = {
     stop: "q",
     // SSH-43: typed once in an input group, answered by every member.
     groupLine: "echo group-$((40 + 3))",
+    // SSH-217: an agent's commands, approved and refused in the app; each prints its name-42.
+    approved: "echo approved-$((40 + 2))",
+    refused: "echo refused-$((40 + 2))",
     // A sparse file of 1 GiB in the home folder, where the explorer opens (the shell may be
     // elsewhere): made at once, and long enough to download that it is paused before it ends.
     bigFile: `dd if=/dev/zero of="$HOME/${BIG_FILE}" bs=1 count=0 seek=1073741824 2>/dev/null; echo big-made-$((6*7))`,
@@ -169,6 +176,8 @@ const SHELLS = {
     running: String.raw`/^Reply from/`,
     stop: "\u0003",
     groupLine: "echo group-4^3",
+    approved: "echo approved-4^2",
+    refused: "echo refused-4^2",
     bigFile: `fsutil file createnew ${BIG_FILE} 1073741824 >nul && echo big-made-4^2`,
     bigGone: `del ${BIG_FILE} && echo big-gone-4^2`,
   },
@@ -3048,6 +3057,144 @@ async function agentProposals(page) {
   await page.waitFor("agents-dest closed", `document.querySelector(${JSON.stringify(folder)})?.getAttribute('aria-expanded') === 'false'`);
 }
 
+/** SSH-217, ADR-034: a server whose agents' commands the person approves in the app. Its run
+ *  commands and Approve each in the app are ticked in Settings → MCP agents; a command an agent
+ *  sends through `spelaionssh mcp` then waits for the card, which shows exactly that command,
+ *  takes no focus and has no default button. Approved, it runs and the agent gets its output;
+ *  refused, the agent is told and nothing runs. `spelaionssh mcp` asks nothing, so the server
+ *  needs a login kept for it: the follow login's key without a passphrase where testing/docker
+ *  gave one, else (the Windows runner's own OpenSSH) the smoke's user with its password kept in
+ *  the system's keychain as a named secret, given once in the app and removed at the end. The
+ *  server goes at the end with its access, as other steps count the tree's rows. */
+async function approveInApp(page) {
+  const server = join(dirs.personal, "servers", "agent-approve.toml");
+  const byKey = existsSync(config.followKey);
+  writeFileSync(
+    server,
+    `schema_version = 1\nname = "Smoke approve"\nhost = "${config.host}"\nport = ${config.port}\n` +
+      (byKey
+        ? `user = "${config.followUser}"\nauth = ["key"]\nidentity_file = '${config.followKey}'\n`
+        : `user = "${config.user}"\nauth = ["password"]\npassword = { secret = "keychain:smoke-approve" }\n`),
+  );
+  const agentsFile = join(dirs.personal, "ssh", "agents.toml");
+  const box = (label) =>
+    page.mark(
+      `the box ${label}`,
+      `[...document.querySelectorAll('dialog[open] input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`,
+    );
+  const tick = async (label, on) => {
+    const found = await box(label);
+    if ((await driver.evaluate(`document.querySelector(${JSON.stringify(found)}).checked`)) !== on) {
+      await driver.evaluate(`document.querySelector(${JSON.stringify(found)}).click()`);
+    }
+    await page.waitFor(`${label} ${on ? "ticked" : "unticked"}`, `document.querySelector(${JSON.stringify(found)})?.checked === ${on} || undefined`);
+  };
+  const written = async (what, test) => {
+    for (let waited = 0; !test(existsSync(agentsFile) ? readFileSync(agentsFile, "utf8") : ""); waited += 100) {
+      if (waited > 5000) throw new Error(`${what} was not written to ssh/agents.toml: ${readFileSync(agentsFile, "utf8")}`);
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  };
+  const turnOff = async () => {
+    await page.clickButton("Settings", { label: true });
+    await page.clickButton("MCP agents");
+    await tick("Approve each in the app on agent-approve", false);
+    await tick("Run commands on agent-approve", false);
+    await written("turning the server's access off", (text) => !text.includes("agent-approve"));
+    if (kept) {
+      await page.clickButton("Variables and secrets");
+      await page.waitForDialog("Kept");
+      const remove = await page.mark(
+        "the named secret smoke-approve's Remove",
+        `[...document.querySelectorAll('dialog[open] .field')].find((f) => f.querySelector('label')?.textContent.startsWith('smoke-approve') && f.textContent.includes('Kept'))?.querySelectorAll('button')[1]`,
+      );
+      await driver.evaluate(`document.querySelector(${JSON.stringify(remove)}).click()`);
+      await page.waitFor(
+        "the named secret smoke-approve removed",
+        `[...document.querySelectorAll('dialog[open] .field')].find((f) => f.querySelector('label')?.textContent.startsWith('smoke-approve'))?.textContent.includes('Not given') || undefined`,
+      );
+    }
+    await page.clickButton("Close settings", { label: true });
+  };
+  let agent = null;
+  let kept = false;
+  try {
+    await page.waitFor("Smoke approve in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke approve'))`);
+    if (!byKey) {
+      // The password is given once in the app, which keeps it in the keychain for the agent.
+      await page.open("Smoke approve");
+      await page.waitForDialog("Values for Smoke approve");
+      const field = await page.mark(
+        "the named secret's field",
+        `document.querySelector('dialog[open] input[type=password]')`,
+      );
+      await driver.typeInto(field, config.password);
+      await page.clickButton("Save and connect");
+      kept = true;
+      await page.waitFor(
+        "the password saved",
+        `!document.querySelector('dialog[open]')?.innerText.startsWith('Values for') ||
+         document.querySelector('dialog[open] .dialog-error')?.innerText`,
+      ).then((done) => {
+        if (typeof done === "string") throw new Error(`the password was not saved: ${done}`);
+      });
+      const reached = await reachedOne(page);
+      if (reached !== "connected") throw new Error(`Smoke approve reached "${reached}", not "connected"`);
+      await page.noSecretInPage(config.password);
+      await page.closeTab("Smoke approve", { asks: true });
+    }
+
+    await page.clickButton("Settings", { label: true });
+    await page.clickButton("MCP agents");
+    await page.waitForDialog("agent-approve");
+    await tick("Run commands on agent-approve", true);
+    await tick("Approve each in the app on agent-approve", true);
+    await written("approving each in the app", (text) => /server = "agent-approve"[\s\S]*run_commands = true[\s\S]*approve_in_app = true/.test(text));
+    await page.shot("17-agents-approve-in-app");
+    await page.clickButton("Close settings", { label: true });
+    await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+
+    agent = await startAgent({ cli: config.cli, env });
+    const card = `document.querySelector('.approval-card')`;
+    const asked = async (command) => {
+      await page.waitFor(
+        `the card asking to run ${command}`,
+        `(() => { const c = ${card}; return !!c && c.querySelector('.approval-code')?.textContent === ${JSON.stringify(command)} && c.innerText.includes('Smoke approve') && c.innerText.includes('smoke-agent 1'); })()`,
+      );
+      // It takes no focus and has no default button: Enter typed elsewhere never answers it.
+      const focused = await driver.evaluate(`!!document.activeElement?.closest('.approval-card')`);
+      if (focused) throw new Error("the approval card took the focus");
+      const primary = await driver.evaluate(`!!${card}.querySelector('.button-primary, [autofocus], [data-autofocus]')`);
+      if (primary) throw new Error("the approval card has a default button");
+    };
+    const answer = async (button) => {
+      await driver.evaluate(`[...${card}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(button)}).click()`);
+      await page.waitFor("the card gone", `!document.querySelector('.approval-card')`);
+    };
+
+    const approved = agent.call("run_command", { connection: "agent-approve", command: SHELL.approved }, 150_000);
+    await asked(SHELL.approved);
+    await page.shot("17-agents-approval");
+    await page.accessible("an agent's command waiting for approval");
+    await answer("Approve");
+    const ran = await approved;
+    if (ran.isError || !ran.text.includes("approved-42")) throw new Error(`the approved command did not run: ${ran.text}`);
+
+    const refused = agent.call("run_command", { connection: "agent-approve", command: SHELL.refused }, 150_000);
+    await asked(SHELL.refused);
+    await answer("Refuse");
+    const notRun = await refused;
+    if (!notRun.isError || !notRun.text.includes("the person refused it") || notRun.text.includes("refused-42")) {
+      throw new Error(`the refused command was not refused: ${notRun.text}`);
+    }
+    log(`an agent's command waits for the person's approval in the app (${byKey ? "a key" : "a password in the keychain"}): approved it runs, refused it does not`);
+  } finally {
+    if (agent !== null) await agent.close();
+    await turnOff();
+    rmSync(server, { force: true });
+  }
+}
+
 function steps() {
   return [
     {
@@ -3949,6 +4096,13 @@ function steps() {
       name: "an agent's proposal of connections is reviewed, and only the ticked are added",
       run: async (page) => {
         await agentProposals(page);
+      },
+    },
+    {
+      name: "an agent's command waits for the person's approval in the app: one approved, one refused (SSH-217)",
+      needs: ["accept the host key, then cancel the password"],
+      run: async (page) => {
+        await approveInApp(page);
       },
     },
     {

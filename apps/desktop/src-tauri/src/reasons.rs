@@ -537,6 +537,10 @@ pub enum ReasonItem {
     ShellsOnAServerOnly {
         target: String,
     },
+    /// Approval in the app asked for a server's containers or a cluster's pods (ADR-034).
+    ApprovalOnAServerOnly {
+        target: String,
+    },
 
     // Values a connection asks for.
     NotAsked {
@@ -1317,6 +1321,9 @@ pub fn agent_access(error: AgentAccessError) -> ReasonItem {
         },
         AgentAccessError::ShellsOnAServerOnly { target } => {
             ReasonItem::ShellsOnAServerOnly { target }
+        }
+        AgentAccessError::ApprovalOnAServerOnly { target } => {
+            ReasonItem::ApprovalOnAServerOnly { target }
         }
         AgentAccessError::Write(error) => agents_write(error),
     }

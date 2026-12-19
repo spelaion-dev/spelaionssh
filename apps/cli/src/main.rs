@@ -62,8 +62,9 @@ Usage: spelaionssh check [--strict] [<repository>]
        spelaionssh import openssh|putty|winsshterm [--write] [<file>]
 
 `mcp` serves the connections you allowed agents to use to an MCP client, over standard input
-and output. Every call is checked against your ssh/agents.toml and recorded in your audit; it
-never asks you anything.
+and output. Every call is checked against your ssh/agents.toml and recorded in your audit. It
+asks you nothing, except on the servers where you turned on approving agents' commands in the
+app: there a running SpelaionSSH asks you to approve each one.
 
 `check` checks the team folder (.spelaion/) of a repository, the current directory by default, as the
 repository's CI and a pre-commit hook see it. It reads only the repository: not your personal

@@ -102,6 +102,15 @@ export const commands = {
 	 *  it is there.
 	 */
 	mcpSetup: () => typedError<McpSetupItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_setup")),
+	/**  Whether this app answers agents' calls waiting for approval (ADR-034). */
+	approvalEndpoint: () => __TAURI_INVOKE<ApprovalEndpointItem>("approval_endpoint"),
+	/**  The calls waiting for the person's answer, oldest first; none when the endpoint is not open. */
+	waitingApprovals: () => __TAURI_INVOKE<ApprovalRequestItem_Serialize[]>("waiting_approvals"),
+	/**
+	 *  Gives the core the person's answer to the call `id`. `false` when it no longer waits (the
+	 *  agent withdrew it, its time ran out): the answer went nowhere and nothing ran.
+	 */
+	answerApproval: (id: string, answer: ApprovalAnswerItem) => __TAURI_INVOKE<boolean>("answer_approval", { id, answer }),
 	/**  The proposals waiting for the person's review, the oldest first. */
 	waitingProposals: () => typedError<WaitingProposalItem[], CommandError_Serialize>(__TAURI_INVOKE("waiting_proposals")),
 	/**
@@ -701,6 +710,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	approvalsChanged: makeEvent<ApprovalsChanged, ApprovalsChanged>("approvals-changed"),
 	atHandChanged: makeEvent<AtHandChanged, AtHandChanged>("at-hand-changed"),
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
 	editChanged: makeEvent<EditChanged, EditChanged>("edit-changed"),
@@ -732,6 +742,11 @@ export type AgentAccessItem = {
 	 *  cluster's.
 	 */
 	interactiveShells: boolean,
+	/**
+	 *  The person approves each command, file written and input typed in the app (ADR-034): a
+	 *  server's alone, and not a capability.
+	 */
+	approveInApp: boolean,
 };
 
 /**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
@@ -875,6 +890,68 @@ export type AnswerItem = { kind: "cancel" } |
  */
 { kind: "secretUntilClosed"; secret: SecretText };
 
+/**  The person's answer. */
+export type ApprovalAnswerItem = "approve" | "refuse";
+
+/**  Exactly what would run or be sent. */
+export type ApprovalCallItem = 
+/**  `run_command`: the command line as the agent sent it. */
+{ kind: "runCommand"; command: string } | 
+/**  `write_file`: the path and the size of the content. */
+{ kind: "writeFile"; path: string; bytes: number | null } | 
+/**
+ *  `send_input`: the text and the keys, and the shell's screen as the agent last read it,
+ *  which is the server's output.
+ */
+{ kind: "sendInput"; shell: string; text: string; keys: string[]; screen: string[] };
+
+/**  Whether this app answers agents' calls waiting for approval, as the agents page says it. */
+export type ApprovalEndpointItem = 
+/**  It answers them. */
+{ kind: "open" } | 
+/**
+ *  Another program holds the endpoint's name (another SpelaionSSH of the same personal
+ *  folder, or someone else), so this app does not answer there.
+ */
+{ kind: "taken"; address: string } | 
+/**  It could not be opened: what the system said. */
+{ kind: "failed"; detail: string } | 
+/**  There is no personal folder to keep the key in. */
+{ kind: "noPersonalFolder" };
+
+/**  An agent's call waiting for the person's answer, as the core shows it. */
+export type ApprovalRequestItem = ApprovalRequestItem_Serialize | ApprovalRequestItem_Deserialize;
+
+/**  An agent's call waiting for the person's answer, as the core shows it. */
+export type ApprovalRequestItem_Deserialize = {
+	id: string,
+	/**  The server it would run on. */
+	connection: ConnectionKeyItem_Deserialize,
+	/**  The server's name, as the tree shows it. */
+	serverName: string,
+	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
+	client: string,
+	call: ApprovalCallItem,
+};
+
+/**  An agent's call waiting for the person's answer, as the core shows it. */
+export type ApprovalRequestItem_Serialize = {
+	id: string,
+	/**  The server it would run on. */
+	connection: ConnectionKeyItem_Serialize,
+	/**  The server's name, as the tree shows it. */
+	serverName: string,
+	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
+	client: string,
+	call: ApprovalCallItem,
+};
+
+/**
+ *  The calls waiting for the person's answer changed (one was asked, answered, withdrawn or
+ *  ended): every window reads them again.
+ */
+export type ApprovalsChanged = null;
+
 /**  Why a tool's arguments could not be made from a server's values. */
 export type ArgumentProblemItem = { kind: "braceNotClosed"; argument: string } | { kind: "notAPlaceholder"; name: string } | { kind: "controlCharacter"; name: string } | { kind: "becomesOption"; argument: string };
 
@@ -1017,7 +1094,9 @@ export type AuditFilterItem_Serialize = {
 
 export type AuditOutcomeItem = "done" | "failed" | "refused";
 
-export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal" | "openShell" | "sendInput" | "readScreen" | "closeShell";
+export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal" | "openShell" | "sendInput" | "readScreen" | "closeShell" | 
+/**  The person's answer to an agent's call they approve in the app (ADR-034). */
+"approveInApp";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
@@ -3898,7 +3977,9 @@ export type ReasonItem_Deserialize =
 /**  No cluster entry of that id (CONT-12). */
 { kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment?: EnvironmentNameItem | null } | 
 /**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
-{ kind: "shellsOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "shellsOnAServerOnly"; target: string } | 
+/**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
+{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */
@@ -4099,7 +4180,9 @@ export type ReasonItem_Serialize =
 /**  No cluster entry of that id (CONT-12). */
 { kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment: EnvironmentNameItem | null } | 
 /**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
-{ kind: "shellsOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "shellsOnAServerOnly"; target: string } | 
+/**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
+{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */

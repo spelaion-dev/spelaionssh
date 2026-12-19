@@ -32,6 +32,9 @@ pub struct AgentAccessItem {
     /// Shells of the agent's own (ADR-028): a server's alone, never its containers' or a
     /// cluster's.
     pub interactive_shells: bool,
+    /// The person approves each command, file written and input typed in the app (ADR-034): a
+    /// server's alone, and not a capability.
+    pub approve_in_app: bool,
 }
 
 impl From<AgentAccess> for AgentAccessItem {
@@ -41,6 +44,7 @@ impl From<AgentAccess> for AgentAccessItem {
             read_files: access.read_files,
             write_files: access.write_files,
             interactive_shells: access.interactive_shells,
+            approve_in_app: access.approve_in_app,
         }
     }
 }
@@ -52,6 +56,7 @@ impl From<AgentAccessItem> for AgentAccess {
             read_files: access.read_files,
             write_files: access.write_files,
             interactive_shells: access.interactive_shells,
+            approve_in_app: access.approve_in_app,
         }
     }
 }
@@ -144,6 +149,8 @@ pub enum AuditToolItem {
     SendInput,
     ReadScreen,
     CloseShell,
+    /// The person's answer to an agent's call they approve in the app (ADR-034).
+    ApproveInApp,
 }
 
 impl From<AuditAction> for AuditToolItem {
@@ -162,6 +169,7 @@ impl From<AuditAction> for AuditToolItem {
             AuditAction::SendInput => Self::SendInput,
             AuditAction::ReadScreen => Self::ReadScreen,
             AuditAction::CloseShell => Self::CloseShell,
+            AuditAction::ApproveInApp => Self::ApproveInApp,
         }
     }
 }
@@ -182,6 +190,7 @@ impl From<AuditToolItem> for AuditAction {
             AuditToolItem::SendInput => Self::SendInput,
             AuditToolItem::ReadScreen => Self::ReadScreen,
             AuditToolItem::CloseShell => Self::CloseShell,
+            AuditToolItem::ApproveInApp => Self::ApproveInApp,
         }
     }
 }
