@@ -804,9 +804,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 - The listing gets `LOCAL_LIMIT` (20 s): an engine still running at it is stopped and the
   answer is `ContainerError::NoAnswer`, which the panel shows (SSH-284). Without it the panel
   said "Asking this machine…" for ever: the Windows smoke test failed now and then with
-  nothing in 30 s, where Docker on an idle runner answers its first listing in 2 to 5 s and
-  then in well under one (192 tries on 12 runners, none slow). The smoke test times its own
-  `docker ps` beside the app's, so its log says whose a slow answer was. Actions have no limit:
+  nothing in 30 s. Docker on an idle runner answers its first listing in 2 to 5 s and then in
+  well under one (192 tries on 12 runners, none slow), but in the smoke job its first listing
+  took 21 s, the smoke test's own `docker ps` run beside the app's as slow: the engine's
+  wait, not the app's. The smoke test now asks the engine itself before opening the panel,
+  and logs how long each took. Actions have no limit:
   `docker stop` waits for the container's own grace time. Tested in the unit tests with a
   stand-in `docker` that answers after 2 s: stopped at a shorter limit (its last line never
   runs), waited for at a longer one.
