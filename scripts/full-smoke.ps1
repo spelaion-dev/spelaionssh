@@ -28,7 +28,8 @@ Ported from SpelaionDB's scripts/full-smoke.ps1. In order:
     this worktree's path (9600-9899), recorded in build.json; the smoke gets the same one, and
     nothing starts while something else listens on it.
     -NoBuild reuses the app already built, and refuses when build.json says it was built from
-    another commit or another working tree, unless -AllowStaleBuild (then the summary warns).
+    another commit or another working tree, or when the exe was written again since (built by
+    hand), unless -AllowStaleBuild (then the summary warns).
  2. Records every container and the compose project's networks in target/full-smoke/run.json,
     then starts the testing/docker services the smoke reaches: those whose published host port
     run.mjs names (today target and dockerhost), with what they depend on.
@@ -385,8 +386,42 @@ function Format-TreeState($state) {
     return "$short, clean"
 }
 
-function Get-AppWriteTime {
-    if (Test-Path -LiteralPath $appExe) { return (Get-Item -LiteralPath $appExe).LastWriteTimeUtc.ToString('o') }
+# When the exe was last written, as UTC ticks (a whole number), or $null when there is none.
+# build.json records it as a number: a time written as text comes back from ConvertFrom-Json
+# as a string in Windows PowerShell 5.1 but as a DateTime in pwsh 7, so text compared as text
+# never matched there.
+function Get-AppWriteTicks {
+    if (Test-Path -LiteralPath $appExe) { return [long](Get-Item -LiteralPath $appExe).LastWriteTimeUtc.Ticks }
+    return $null
+}
+
+# A recorded write time as UTC ticks, or $null when it cannot be read: build.json's
+# AppWriteTicks (a number), or AppWriteTime from a build.json of before it (round-trip text
+# ending in Z, which pwsh 7 hands back as a DateTime and 5.1 as a string).
+function ConvertTo-UtcTicks($value) {
+    if ($null -eq $value) { return $null }
+    if ($value -is [DateTimeOffset]) { return [long]$value.UtcTicks }
+    if ($value -is [DateTime]) {
+        if ($value.Kind -eq [DateTimeKind]::Unspecified) { return $null }
+        return [long]$value.ToUniversalTime().Ticks
+    }
+    if ($value -is [long] -or $value -is [int] -or $value -is [decimal] -or $value -is [double]) { return [long]$value }
+    $text = "$value"
+    if ($text -match '^\d+$') { return [long]$text }
+    $parsed = [DateTime]::MinValue
+    $styles = [Globalization.DateTimeStyles]::RoundtripKind
+    if ([DateTime]::TryParseExact($text, 'o', [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed) -and $parsed.Kind -ne [DateTimeKind]::Unspecified) {
+        return [long]$parsed.ToUniversalTime().Ticks
+    }
+    return $null
+}
+
+# The write time build.json recorded, as UTC ticks, or $null when it has none it can read.
+function Get-RecordedAppWriteTicks($built) {
+    foreach ($name in 'AppWriteTicks', 'AppWriteTime') {
+        $field = $built.PSObject.Properties[$name]
+        if ($field -and $null -ne $field.Value) { return ConvertTo-UtcTicks $field.Value }
+    }
     return $null
 }
 
@@ -439,8 +474,12 @@ function Test-BuildRecord {
     if ($env:SMOKE_CDP_PORT -and "$(Get-BuiltCdpPort)" -ne "$env:SMOKE_CDP_PORT") {
         return @{ State = 'stale'; Message = "the app was built with WebView2's port $(Get-BuiltCdpPort), but SMOKE_CDP_PORT is $env:SMOKE_CDP_PORT" }
     }
-    if ("$($built.AppWriteTime)" -ne "$(Get-AppWriteTime)") {
-        return @{ State = 'unknown'; Message = "spelaionssh-desktop.exe changed since this script built it (built again by hand?): build.json no longer says what it is" }
+    $recorded = Get-RecordedAppWriteTicks $built
+    if ($null -eq $recorded) {
+        return @{ State = 'unknown'; Message = "$buildFile does not say when this script wrote spelaionssh-desktop.exe, so whether it was built again since cannot be told" }
+    }
+    if ($recorded -ne (Get-AppWriteTicks)) {
+        return @{ State = 'stale'; Message = "spelaionssh-desktop.exe was written again since this script built it (built by hand?): build.json no longer says what it is" }
     }
     return @{ State = 'same'; Message = "the app was built from $(Format-TreeState $now), as checked out now" }
 }
@@ -871,7 +910,7 @@ try {
             Dirty = $treeAfter.Dirty
             DirtyFiles = @($treeAfter.DirtyFiles)
             DirtyHash = $treeAfter.DirtyHash
-            AppWriteTime = Get-AppWriteTime
+            AppWriteTicks = Get-AppWriteTicks
             CdpPort = $cdpPort
             Built = (Get-Date).ToString('o')
         }

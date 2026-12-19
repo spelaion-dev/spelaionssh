@@ -1028,7 +1028,10 @@ marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
   session's smoke drove another's app. The script builds with a free port picked from the
   worktree's path (or `SMOKE_CDP_PORT`), records it in `build.json` and runs with it, and
   `drivers.mjs` refuses to start the app while something already answers on its port. Pure
-  ASCII, so Windows PowerShell 5.1 reads it.
+  ASCII, so Windows PowerShell 5.1 reads it. It runs in pwsh 7 too, whose `ConvertFrom-Json`
+  turns text that looks like a date into a `DateTime` (5.1 leaves it a string): `build.json`
+  records the exe's write time as UTC ticks, a number, and `-NoBuild` refuses an exe written
+  again since, as it refuses another commit or working tree.
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
