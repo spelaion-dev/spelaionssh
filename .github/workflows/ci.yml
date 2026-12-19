@@ -480,10 +480,12 @@ jobs:
           # and the command line does not.
           "SMOKE_COMMAND=echo smoke-4^2" >> $env:GITHUB_ENV
       # The image starts Docker as a service at boot, and an idle runner's answers its first
-      # listing in 2 to 5 s. In this job it was found not running, or taking 21 s and more, when
-      # the smoke test listed this machine's containers (SSH-284). Its state and its service's
-      # events since boot are logged, it is started if it is not running, and its answer is
-      # waited for. One that never answers is the panel's to explain: the smoke test goes on.
+      # listing in 2 to 5 s. On some runners the service ends about 20 s after boot ("Incorrect
+      # function", event 7024) and stays stopped; in this job the engine was also found taking
+      # 21 s and more when the smoke test listed this machine's containers (SSH-284). Its state
+      # and its service's events since boot are logged, it is started if it is not running, and
+      # its answer is waited for. One that never answers is the panel's to explain: the smoke
+      # test goes on.
       - name: This machine's Docker engine, answering (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
