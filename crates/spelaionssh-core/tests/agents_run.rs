@@ -83,6 +83,7 @@ async fn a_command_runs_through_two_hops_with_its_output_error_and_status() {
             target(),
             "echo out-$((40+2)); echo err-$((1+1)) >&2; exit 3",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap();
@@ -98,6 +99,7 @@ async fn a_command_runs_through_two_hops_with_its_output_error_and_status() {
             target(),
             "tty",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap();
@@ -127,6 +129,7 @@ async fn each_limit_ends_the_call_with_a_clear_result() {
             target(),
             "head -c 100000 /dev/zero | tr '\\0' 'x'",
             small,
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap();
@@ -144,6 +147,7 @@ async fn each_limit_ends_the_call_with_a_clear_result() {
             target(),
             "echo started; sleep 30",
             quick,
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap();
@@ -180,6 +184,7 @@ async fn a_server_agents_may_not_use_is_never_reached() {
             ConnectionKey::personal(ConnectionId::new("hidden")),
             "id",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await;
     assert!(
@@ -208,6 +213,7 @@ async fn an_agents_command_is_no_session_and_reads_no_input() {
             target(),
             "cat; echo end-of-input",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await
         .unwrap();

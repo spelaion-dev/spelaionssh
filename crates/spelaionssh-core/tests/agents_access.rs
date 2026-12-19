@@ -95,6 +95,7 @@ const READ: AgentAccess = AgentAccess {
     read_files: true,
     write_files: false,
     interactive_shells: false,
+    approve_in_app: false,
 };
 
 const RUN: AgentAccess = AgentAccess {
@@ -102,6 +103,7 @@ const RUN: AgentAccess = AgentAccess {
     read_files: false,
     write_files: false,
     interactive_shells: false,
+    approve_in_app: false,
 };
 
 const NOTHING: AgentAccess = AgentAccess {
@@ -109,6 +111,7 @@ const NOTHING: AgentAccess = AgentAccess {
     read_files: false,
     write_files: false,
     interactive_shells: false,
+    approve_in_app: false,
 };
 
 #[test]
@@ -341,6 +344,7 @@ const SHELLS: AgentAccess = AgentAccess {
     read_files: false,
     write_files: false,
     interactive_shells: true,
+    approve_in_app: false,
 };
 
 /// Interactive shells (ADR-028) are a capability of their own: asked twice on a guarded
@@ -364,6 +368,7 @@ fn interactive_shells_ask_twice_on_a_guarded_server_and_never_reach_containers_o
     fx.reload();
     let both = AgentAccess {
         interactive_shells: true,
+        approve_in_app: false,
         ..RUN
     };
     assert!(matches!(
@@ -421,6 +426,7 @@ fn interactive_shells_ask_twice_on_a_guarded_server_and_never_reach_containers_o
         &AgentTarget::Containers(personal("lab")),
         AgentAccess {
             interactive_shells: true,
+            approve_in_app: false,
             ..RUN
         },
     )
@@ -519,4 +525,82 @@ fn a_guarded_servers_containers_and_a_guarded_cluster_ask_twice() {
         ),
         Err(AgentAccessError::UnknownCluster(_))
     ));
+}
+
+/// Approval in the app (ADR-034) is a server's alone, and loosening it on a guarded server is
+/// confirmed twice like turning a capability on: with it off, an agent's calls run with nobody
+/// looking.
+#[test]
+fn approval_in_the_app_is_a_servers_alone_and_turning_it_off_on_a_guarded_one_asks_twice() {
+    use spelaionssh_config::{AgentTarget, ClusterKey};
+    let fx = Fixture::new();
+    let prod = personal("prod-db");
+    let asked = AgentAccess {
+        approve_in_app: true,
+        ..RUN
+    };
+    fx.core
+        .set_agent_access(&prod, asked, GuardedConfirmation::GivenTwice)
+        .unwrap();
+    fx.reload();
+    assert_eq!(fx.access(&prod), asked);
+    assert!(fx.file().contains("approve_in_app = true"), "{}", fx.file());
+    // Turning approval off, the capability kept, asks twice.
+    assert!(matches!(
+        fx.core
+            .set_agent_access(&prod, RUN, GuardedConfirmation::NotGiven),
+        Err(AgentAccessError::NeedsSecondConfirmation { .. })
+    ));
+    fx.reload();
+    assert_eq!(fx.access(&prod), asked);
+    // Turning it on never asks, nor does a lab server turning it off.
+    fx.core
+        .set_agent_access(&personal("lab"), asked, GuardedConfirmation::NotGiven)
+        .unwrap();
+    fx.core
+        .set_agent_access(&personal("lab"), RUN, GuardedConfirmation::NotGiven)
+        .unwrap();
+    // Kept with no capability, so a capability turned off and on again finds it still asked.
+    fx.core
+        .set_agent_access(
+            &personal("lab"),
+            AgentAccess {
+                approve_in_app: true,
+                ..NOTHING
+            },
+            GuardedConfirmation::NotGiven,
+        )
+        .unwrap();
+    fx.reload();
+    assert_eq!(
+        fx.access(&personal("lab")),
+        AgentAccess {
+            approve_in_app: true,
+            ..NOTHING
+        }
+    );
+    // Never for a server's containers or a cluster's pods, even confirmed twice.
+    write(
+        fx.personal.path(),
+        "clusters/lab.toml",
+        "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\n",
+    );
+    fx.reload();
+    let before = fx.file();
+    for target in [
+        AgentTarget::Containers(personal("lab")),
+        AgentTarget::Cluster(ClusterKey::personal("lab")),
+    ] {
+        for confirmation in [
+            GuardedConfirmation::NotGiven,
+            GuardedConfirmation::GivenTwice,
+        ] {
+            assert!(matches!(
+                fx.core
+                    .set_agent_target_access(&target, asked, confirmation),
+                Err(AgentAccessError::ApprovalOnAServerOnly { .. })
+            ));
+        }
+    }
+    assert_eq!(fx.file(), before);
 }

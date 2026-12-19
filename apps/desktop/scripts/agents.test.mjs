@@ -7,6 +7,7 @@ import {
   CAPABILITIES,
   capabilitiesOf,
   INSIDE_CAPABILITIES,
+  SERVER_SWITCHES,
   clusterTarget,
   folderName,
   matching,
@@ -18,7 +19,7 @@ import {
 } from "../src/agents.ts";
 import { PROD_NAME, typeNameIn } from "./texts.mjs";
 
-const none = { runCommands: false, readFiles: false, writeFiles: false, interactiveShells: false };
+const none = { runCommands: false, readFiles: false, writeFiles: false, interactiveShells: false, approveInApp: false };
 const server = (id, guarded, access = none, folder = null, environment = null, containers = none) => ({
   folder,
   id,
@@ -69,6 +70,21 @@ test("turning on is any capability on after that was off before", () => {
   // A server's containers and a cluster's pods never offer one.
   assert.equal(INSIDE_CAPABILITIES.includes("interactiveShells"), false);
   assert.equal(CAPABILITIES.includes("interactiveShells"), true);
+});
+
+test("approval in the app is a server's box alone, and turning it off on a guarded one asks twice", () => {
+  // ADR-034: it gives agents nothing, so it is no capability; turning it on never asks, turning it
+  // off lets their calls through unapproved, which asks as turning a capability on does.
+  assert.equal(CAPABILITIES.includes("approveInApp"), false);
+  assert.equal(INSIDE_CAPABILITIES.includes("approveInApp"), false);
+  assert.equal(SERVER_SWITCHES.includes("approveInApp"), true);
+  const asked = { ...none, runCommands: true, approveInApp: true };
+  assert.deepEqual(withCapability({ ...none, runCommands: true }, "approveInApp", true), asked);
+  assert.equal(turnsOn({ ...none, runCommands: true }, asked), false);
+  assert.equal(turnsOn(asked, { ...none, runCommands: true }), true);
+  assert.equal(asksTwice(true, asked, { ...none, runCommands: true }), true);
+  assert.equal(asksTwice(false, asked, { ...none, runCommands: true }), false);
+  assert.deepEqual(capabilitiesOf(asked), ["runCommands"]);
 });
 
 test("servers are told apart by folder and id, and found by id, folder or type", () => {

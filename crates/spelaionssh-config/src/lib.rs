@@ -488,10 +488,17 @@ pub struct AgentAccess {
     /// imply it, and it does not imply run commands.
     #[serde(default)]
     pub interactive_shells: bool,
+    /// Every `run_command`, `write_file` and `send_input` on the server waits for the person to
+    /// approve it in a running SpelaionSSH (ADR-034): a server itself only, never its
+    /// containers or a cluster's pods. Not a capability: it gives agents nothing, and a server
+    /// with only this is invisible to them.
+    #[serde(default)]
+    pub approve_in_app: bool,
 }
 
 impl AgentAccess {
-    /// Whether agents see the connection at all.
+    /// Whether agents see the connection at all. Approval in the app is no capability, so it
+    /// does not count.
     pub fn any(self) -> bool {
         self.run_commands || self.read_files || self.write_files || self.interactive_shells
     }

@@ -26,6 +26,7 @@ pub mod agent_shells;
 pub mod agents;
 mod agents_inside;
 mod answers;
+pub mod approval;
 pub mod at_hand;
 mod before_connect;
 mod charset;

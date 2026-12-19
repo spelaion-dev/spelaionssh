@@ -14,7 +14,7 @@ import {
   withPage,
 } from "../src/agentActivity.ts";
 
-const none = { runCommands: false, readFiles: false, writeFiles: false, interactiveShells: false };
+const none = { runCommands: false, readFiles: false, writeFiles: false, interactiveShells: false, approveInApp: false };
 const server = (id, folder = null, access = none, containers = none) => ({
   folder,
   id,

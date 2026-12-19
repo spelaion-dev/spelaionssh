@@ -218,6 +218,9 @@ pub(crate) struct Shared {
     /// Agents' shells of their own (ADR-028): never in `directory`, so never a session of the
     /// person's, never viewed, never in an input group.
     agent_shells: crate::agent_shells::AgentShells,
+    /// The servers with a call waiting for the person's approval, and how long it waits
+    /// (ADR-034).
+    approvals: crate::approval::Approvals,
     directory: Mutex<Directory>,
 }
 
@@ -322,6 +325,7 @@ impl Core {
                 typing: Arc::new(crate::pacing::Typing::new()),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
                 agent_shells: crate::agent_shells::AgentShells::default(),
+                approvals: crate::approval::Approvals::default(),
                 directory: Mutex::new(Directory::default()),
             }),
         }
@@ -330,6 +334,11 @@ impl Core {
     /// Agents' shells of their own (ADR-028), apart from the person's sessions.
     pub(crate) fn agent_shells(&self) -> &crate::agent_shells::AgentShells {
         &self.shared.agent_shells
+    }
+
+    /// The calls waiting for the person's approval (ADR-034).
+    pub(crate) fn approvals(&self) -> &crate::approval::Approvals {
+        &self.shared.approvals
     }
 
     /// Runs `read` with the files as last loaded; the lock is never held across an `.await`.

@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use spelaion_transport::{ChannelEvent, SessionChannel};
-use spelaionssh_config::ConnectionKey;
+use spelaionssh_config::{ConnectionKey, ResolvedConnection};
 use spelaionssh_store::AuditAction;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -425,6 +425,30 @@ impl ShellState {
 
     fn ended(&self) -> Option<String> {
         self.lock().ended.clone()
+    }
+}
+
+/// A shell's screen as the person saw it when asked to approve input (ADR-034): its lines,
+/// the cursor and whether a full-screen program has it. Input is sent only to the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    lines: Vec<String>,
+    cursor: (u16, u16),
+    alternate_screen: bool,
+}
+
+impl Seen {
+    fn of(state: &ShellState) -> Self {
+        let screen = state.lock();
+        let parsed = screen.parser.screen();
+        Self {
+            lines: parsed
+                .rows(0, COLUMNS)
+                .map(|line| line.trim_end().to_owned())
+                .collect(),
+            cursor: parsed.cursor_position(),
+            alternate_screen: parsed.alternate_screen(),
+        }
     }
 }
 
@@ -929,19 +953,25 @@ impl Core {
 
     /// The open shell `shell` whose server agents may still use for shells: an ended one, or
     /// one whose access was turned off (it is closed then), is refused.
-    fn agent_shell(&self, shell: &str, call: &AgentCall) -> Result<(ShellId, Handle), AgentError> {
+    fn agent_shell(
+        &self,
+        shell: &str,
+        call: &AgentCall,
+    ) -> Result<(ShellId, Handle, ResolvedConnection), AgentError> {
         let (id, handle) = self.agent_shells().find(shell)?;
         let call = AgentCall {
             connection: handle.connection.clone(),
             ..call.clone()
         };
-        if let Err(refused) = self.agent_check(&call) {
-            let _ = handle.commands.send(Command::Close(
-                "agents may no longer use shells on its server, so it was closed".to_owned(),
-            ));
-            return Err(refused);
+        match self.agent_check(&call) {
+            Ok(resolved) => Ok((id, handle, resolved)),
+            Err(refused) => {
+                let _ = handle.commands.send(Command::Close(
+                    "agents may no longer use shells on its server, so it was closed".to_owned(),
+                ));
+                Err(refused)
+            }
         }
-        Ok((id, handle))
     }
 
     /// The record of a call on `shell`, with its server when the shell is open.
@@ -968,6 +998,10 @@ impl Core {
     /// on the list, is refused before anything is sent. Text goes in a bracketed paste when the
     /// program asked for one. The audit keeps the input's size and keys, and each line of its
     /// text only when the line came back on the screen where it was typed.
+    ///
+    /// On a server with `approve_in_app` (ADR-034) the person is asked first, with the shell's
+    /// screen as it is; the approval holds for that screen only, so input whose screen changed
+    /// before the person answered is not sent.
     pub async fn agent_send_input(
         &self,
         audit: &dyn AuditLog,
@@ -975,6 +1009,7 @@ impl Core {
         shell: &str,
         text: &str,
         keys: &[String],
+        mut withdrawal: crate::approval::Withdrawal,
     ) -> Result<InputSent, AgentError> {
         let call = AgentCall {
             client: client.to_owned(),
@@ -989,22 +1024,65 @@ impl Core {
             let input = checked(text, keys, limits).map_err(AgentError::InputRefused)?;
             Ok((found, input))
         });
-        self.agent_audited(audit, record, checked, |((id, handle), input)| async move {
-            handle.state.touch();
-            let sent = type_into(&handle, &input, limits.quiet).await;
-            handle.state.touch();
-            match sent {
-                Ok(lines) => Ok(InputSent {
-                    shell: id,
-                    lines,
-                    keys: input.keys,
-                }),
-                Err(why) => Err(Failure::from(format!(
-                    "{id} has ended: {why}. Nothing typed into it is sent again anywhere; \
-                     open_shell opens a new one"
-                ))),
+        let checked = match checked {
+            Ok(((id, handle, resolved), input)) if resolved.agent_access.approve_in_app => {
+                let seen = Seen::of(&handle.state);
+                let asking = crate::approval::Asking {
+                    client: client.to_owned(),
+                    connection: handle.connection.clone(),
+                    server_name: resolved.name.clone(),
+                    action: AuditAction::SendInput,
+                    request: record.request.clone(),
+                    call: crate::approval::ApprovalCall::SendInput {
+                        shell: id.to_string(),
+                        text: text.to_owned(),
+                        keys: keys.to_vec(),
+                        screen: seen.lines.clone(),
+                    },
+                };
+                match self.agent_approval(audit, asking, &mut withdrawal).await {
+                    Ok(()) if Seen::of(&handle.state) == seen => {
+                        Ok(((id, handle), input, Some(seen)))
+                    }
+                    Ok(()) => Err(self.not_approved(
+                        &handle.connection,
+                        crate::approval::NotApproved::ScreenChanged,
+                    )),
+                    Err(refused) => Err(refused),
+                }
             }
-        })
+            Ok(((id, handle, _), input)) => Ok(((id, handle), input, None)),
+            Err(refused) => Err(refused),
+        };
+        self.agent_audited(
+            audit,
+            record,
+            checked,
+            |((id, handle), input, seen)| async move {
+                // Checked again right before typing: what the person approved was this screen.
+                if seen.is_some_and(|seen| Seen::of(&handle.state) != seen) {
+                    return Err(Failure::from(
+                        "the shell's screen changed before the input was sent, so it was not \
+                         sent: read_screen, and send it again to ask anew"
+                            .to_owned(),
+                    ));
+                }
+                handle.state.touch();
+                let sent = type_into(&handle, &input, limits.quiet).await;
+                handle.state.touch();
+                match sent {
+                    Ok(lines) => Ok(InputSent {
+                        shell: id,
+                        lines,
+                        keys: input.keys,
+                    }),
+                    Err(why) => Err(Failure::from(format!(
+                        "{id} has ended: {why}. Nothing typed into it is sent again anywhere; \
+                         open_shell opens a new one"
+                    ))),
+                }
+            },
+        )
         .await
     }
 
@@ -1038,7 +1116,9 @@ impl Core {
             WaitFor::Quiet => format!("the screen once quiet, at most {}", spoken(timeout)),
         };
         let record = self.shell_record(&call, shell, asked);
-        let checked = self.agent_shell(shell, &call);
+        let checked = self
+            .agent_shell(shell, &call)
+            .map(|(id, handle, _)| (id, handle));
         self.agent_audited(audit, record, checked, |(id, handle)| async move {
             handle.state.touch();
             let waited = wait_on(&handle.state, &wait, timeout, limits.quiet).await;

@@ -475,6 +475,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
             lists: { environment: [environmentSaid(reason.environment)] },
           };
     case "shellsOnAServerOnly":
+    case "approvalOnAServerOnly":
       return { key, values: { target: reason.target } };
     case "notAsked":
       return { key, values: { what: reason.what } };

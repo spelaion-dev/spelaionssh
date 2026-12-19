@@ -326,6 +326,30 @@ slot ended, closes the channel and drops the lease, in that order. `tests/agent_
 needs the target (its own `Relay` cuts a connection); a test that waits for output must wait for
 text the typed line does not hold (`$((6*7))` and its result).
 
+`src/approval/` (SSH-217, ADR-034): the person's approval of an agent's call in the app.
+`mod.rs` holds the types, `Core::agent_approval` (one question per server, `Approvals::hold`,
+then `ask`, then `audit_approval`, the `AuditAction::ApproveInApp` entry, before the call's own)
+and `NotApproved` with its words for the agent (`said`) and the audit (`audited`). `agents.rs`'s
+`agent_call_approved` asks only when `resolved.agent_access.approve_in_app`, after `agent_check`
+and before `agent_audited`; `agent_send_input` snapshots the screen (`Seen`), sends it with the
+request, and compares it after the answer and again before typing. `ask.rs` is the MCP side:
+no key file is no app; it connects (`connect_within`), proves (`wire::prove_as_mcp`, before any
+byte of the call), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
+deadline, then the answer; `Ok` only if the answer names the request, approves it, and the
+withdrawal has not fired meanwhile (`Withdrawal::now`); a withdrawn or timed-out request sends
+`Withdraw`. `app.rs` is the app's: `ApprovalEndpoint::open` binds first (a taken name is
+`EndpointError::Taken`, and the key file is left alone), then writes the key; each connection
+gets 10 s to prove and send its request, a busy server answers `Busy`, and the question ends on
+the answer, a `Withdraw` with its id, the connection's end or 5 minutes; dropping the endpoint
+ends every connection (`closed`) and removes the key file only if it still holds its key.
+`wire.rs`: the key (`Zeroizing`, `***`), the per-connection key from both challenges (so a frame
+from another connection or sent back fails its seal), lines of at most 1 MiB, ids of 128 random
+bits. `endpoint.rs`: the pipe's name from a hash of the personal folder (`first_pipe_instance`,
+`reject_remote_clients`), or `ssh/approval.sock` (0600, a stale one replaced, a live one
+`Taken`). `src/approval/tests.rs` drives both ends in one process; `tests/approval.rs` counts
+knocks on a port to show an unapproved call never connects; the shell's screen rule is in
+`tests/agent_shells.rs` against the target.
+
 `src/proposals.rs` (SSH-275, ADR-035): agents propose connections; only the person adds them.
 `agent_propose_connections` refuses while `Config::agents_may_propose` is off and a call of
 more than 100 items whole (each audited), checks the items with the config crate, and stores
