@@ -8,6 +8,10 @@ testing/docker for the checked-out branch, and leaves the machine as it found it
                          [-BuildJobs N] [-DryRun] [-RemoveKeptContainers]
                          [run.mjs arguments: --list, --from, --only, --skip...]
 
+This script's parameters are named, never positional: -BuildJobs takes its number only when
+written as -BuildJobs N. Every other argument goes to run.mjs as it is and in its order, written
+as run.mjs takes it (--from "<step>", with two dashes), before or after this script's parameters.
+
 Ported from SpelaionDB's scripts/full-smoke.ps1. In order:
  0. Takes the run lock (a named mutex, Global\spelaionssh-full-smoke): a second run while one is
     going stops at once, because both would use the same ports and remove each other's
@@ -66,7 +70,10 @@ powershell -NoProfile -File scripts\full-smoke.ps1 -DryRun --from "open a team f
 # Pure ASCII on purpose: Windows PowerShell 5.1 reads a UTF-8 file without a BOM as the ANSI
 # code page. Arguments are not affected: they arrive as UTF-16 and go to node through
 # CreateProcessW, so a step name with a non-ASCII character reaches run.mjs intact.
-[CmdletBinding()]
+# No parameter is positional: without PositionalBinding=$false, PowerShell gives the first
+# unnamed argument (the `--from` of `full-smoke.ps1 --from "<step>"`) to -BuildJobs, the one
+# parameter that is not a switch, and the run fails before it starts.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$NoBuild,
     [switch]$AllowStaleBuild,
@@ -75,8 +82,9 @@ param(
     [switch]$DryRun,
     [switch]$RemoveKeptContainers,
     [int]$BuildJobs = $(if ($env:CARGO_BUILD_JOBS) { [int]$env:CARGO_BUILD_JOBS } else { 4 }),
-    # Everything else goes to run.mjs as it is. PowerShell does not take `--from` for one of
-    # this script's parameters, so the smoke's flags are written as run.mjs takes them.
+    # Everything else goes to run.mjs as it is, in any order with the parameters above.
+    # PowerShell does not take `--from` for one of this script's parameters, so the smoke's
+    # flags are written as run.mjs takes them.
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$SmokeArgs = @()
 )
 
