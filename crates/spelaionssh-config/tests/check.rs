@@ -55,6 +55,11 @@ fn assert_found(report: &CheckReport, expected: &[(Severity, &str, Option<usize>
             "{found:#?}"
         );
         assert!(finding.3.contains(part), "`{part}` not in {found:#?}");
+        assert!(
+            !finding.3.contains("  "),
+            "a run of spaces in `{}`: a string broken across lines without a `\\`",
+            finding.3
+        );
     }
 }
 
@@ -196,7 +201,8 @@ fn a_team_folder_cannot_define_a_tool_or_name_a_program() {
                 Error,
                 "tools.toml",
                 None,
-                "a tool, and the program it starts, is written only in each person's own",
+                "a tool, and the program it starts, is written only in each person's own \
+                 `ssh/tools.toml` (ADR-018): a team folder names tools, never programs",
             ),
         ],
     );
