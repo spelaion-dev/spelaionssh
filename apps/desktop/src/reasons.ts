@@ -485,8 +485,9 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "engineDidNotStart":
       return { key, values: { engine: reason.engine, detail: reason.detail } };
     case "engineNotHere":
-    case "engineStopped":
       return { key, values: { engine: reason.engine } };
+    case "engineNoAnswer":
+      return { key, values: { engine: reason.engine, seconds: String(reason.seconds) } };
     case "kubeBadName":
       return { key, values: { name: reason.name }, lists: { what: [kubeNameSaid(reason.what)] } };
     case "kubectlTimedOut":

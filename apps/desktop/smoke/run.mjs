@@ -88,7 +88,7 @@
 //                         (testing/docker's k3s, 127.0.0.1:24260 by default, with
 //                         `--profile kube`; where none answers, that step says it was skipped)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2075,13 +2075,28 @@ async function localContainers(page) {
   }
   // The palette's command shows the view; the activity bar has its button.
   const command = await page.mark("the palette's Show or hide this machine's containers", item);
+  // SSH-284: the smoke test's own listing, timed beside the app's, says whose a slow answer
+  // was: the engine's (both slow) or the app's (only its own).
+  const asked = Date.now();
+  const own = new Promise((done) =>
+    execFile(engine, ["ps", "--all"], { timeout: 60_000, windowsHide: true }, (error) =>
+      done(`${error ? `failed (${error.killed ? "stopped at 60 s" : error.message.split("\n")[0]})` : "answered"} in ${Date.now() - asked} ms`),
+    ),
+  );
   await driver.evaluate(`document.querySelector(${JSON.stringify(command)}).click()`);
   const opener = await page.mark("the button of this machine's containers, pressed", `(() => { const b = ${button}; return b?.getAttribute('aria-pressed') === 'true' ? b : null; })()`);
-  await page.waitFor(
-    "this machine's containers, or why there are none",
-    `!!document.querySelector('#containers-panel .containers-list, #containers-panel .containers-note:not(:first-child)') && !document.querySelector('#containers-panel')?.innerText.includes('Asking this machine')`,
-  );
+  try {
+    await page.waitFor(
+      "this machine's containers, or why there are none",
+      `!!document.querySelector('#containers-panel .containers-list, #containers-panel .containers-note:not(:first-child)') && !document.querySelector('#containers-panel')?.innerText.includes('Asking this machine')`,
+    );
+  } finally {
+    log(`the panel waited ${Date.now() - asked} ms; the smoke test's own \`${engine} ps\`, run beside it, ${await own}`);
+  }
   await page.shot("19-local-containers");
+  // An engine that gave no list says why: one that does not answer in time is stopped.
+  const trouble = await driver.evaluate(`document.querySelector('#containers-panel .containers-trouble')?.innerText ?? null`);
+  if (trouble !== null) log(`this machine's ${engine} gave no list: ${trouble}`);
   const name = localContainer(engine);
   if (name === null) {
     log(`SKIPPED: ${engine} is here but runs no testing/docker target (SMOKE_LOCAL_CONTAINER)`);

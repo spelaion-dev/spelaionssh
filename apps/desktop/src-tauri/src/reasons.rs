@@ -579,8 +579,10 @@ pub enum ReasonItem {
     EngineNotHere {
         engine: String,
     },
-    EngineStopped {
+    /// This machine's engine did not answer in time, and was stopped (SSH-284).
+    EngineNoAnswer {
         engine: String,
+        seconds: u32,
     },
     EngineDidNotStart {
         engine: String,
@@ -1360,8 +1362,9 @@ pub fn container(error: ContainerError) -> Reasoned {
             engine: engine.program().to_owned(),
         }
         .into(),
-        ContainerError::EngineStopped { engine } => ReasonItem::EngineStopped {
+        ContainerError::NoAnswer { engine } => ReasonItem::EngineNoAnswer {
             engine: engine.program().to_owned(),
+            seconds: small64(spelaionssh_core::containers::LOCAL_LIMIT.as_secs()),
         }
         .into(),
         ContainerError::EngineDidNotStart { engine, detail } => ReasonItem::EngineDidNotStart {
@@ -2709,6 +2712,15 @@ mod tests {
         assert_eq!(
             reason(kube(KubeError::TimedOut)),
             ReasonItem::KubectlTimedOut { seconds: 30 }
+        );
+        assert_eq!(
+            reason(container(ContainerError::NoAnswer {
+                engine: spelaionssh_core::containers::ContainerEngine::Docker
+            })),
+            ReasonItem::EngineNoAnswer {
+                engine: "docker".into(),
+                seconds: 20
+            }
         );
         assert_eq!(reason(open_all(OpenAllError::NoPods)), ReasonItem::NoPods);
         assert_eq!(

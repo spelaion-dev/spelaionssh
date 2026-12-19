@@ -794,13 +794,22 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 
 - This machine's Docker (SSH-98): `local_containers` and `local_container_action` run the
   engine found by `tools::find_program_on` from `ContainerEngine::list_arguments` and the verb,
-  in `spawn_blocking`, with `LocalEngines`' variables; `open_local_container` opens a
+  as a `tokio::process` child with `kill_on_drop`, with `LocalEngines`' variables; `open_local_container` opens a
   `SessionKind::Local` session (`open_local`) with `ContainerTarget::arguments`, the same fixed
   parts as the host's command. Its end is the program's exit (no `ContainerEnded`: nothing asks
   the engine afterwards), and reconnecting runs it again. Tested (`tests/local_containers.rs`)
   with this machine's `docker` pointed at testing/docker's dockerhost over TLS
   (`SPELAION_TEST_DOCKER_TLS`, the client certificate of `keys/dockertls`), never the machine's
   own engine; and with a `PATH` that has no engine.
+- The listing gets `LOCAL_LIMIT` (20 s): an engine still running at it is stopped and the
+  answer is `ContainerError::NoAnswer`, which the panel shows (SSH-284). Without it the panel
+  said "Asking this machine…" for ever: the Windows smoke test failed now and then with
+  nothing in 30 s, where Docker on an idle runner answers its first listing in 2 to 5 s and
+  then in well under one (192 tries on 12 runners, none slow). The smoke test times its own
+  `docker ps` beside the app's, so its log says whose a slow answer was. Actions have no limit:
+  `docker stop` waits for the container's own grace time. Tested in the unit tests with a
+  stand-in `docker` that answers after 2 s: stopped at a shorter limit (its last line never
+  runs), waited for at a longer one.
 - Found while testing it: the first keys typed into a container's shell, its prompt already
   shown, were lost. It was not `docker exec` attaching its input late but BusyBox dropping
   the keys that reach it with its cursor answer: over SSH the wait of SSH-184 covers it, and
