@@ -807,8 +807,10 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   nothing in 30 s. Docker on an idle runner answers its first listing in 2 to 5 s and then in
   well under one (192 tries on 12 runners, none slow), but in the smoke job its first listing
   took 21 s, the smoke test's own `docker ps` run beside the app's as slow: the engine's
-  wait, not the app's. The smoke test now asks the engine itself before opening the panel,
-  and logs how long each took. Actions have no limit:
+  wait, not the app's. Another run found the engine not running at all at that step. CI's
+  Windows smoke job now logs the service's state and its events since boot, starts it if
+  needed and waits for its answer; the smoke test also asks the engine itself before opening
+  the panel, and logs how long each took. Actions have no limit:
   `docker stop` waits for the container's own grace time. Tested in the unit tests with a
   stand-in `docker` that answers after 2 s: stopped at a shorter limit (its last line never
   runs), waited for at a longer one.
