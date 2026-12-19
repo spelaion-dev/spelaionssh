@@ -362,9 +362,13 @@ input, the shell's screen as the server sent it; it is not a dialog, takes no fo
 Approve and Refuse are both plain buttons, so no key typed elsewhere answers it. The agents
 page's server place has the box "Approve each in the app" (`SERVER_SWITCHES`, `Switch` in
 `agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, with a
-line saying calls will run unapproved. The smoke step turns it on for a server reached by the
-follow login's key, approves one command sent through the built `spelaionssh mcp`
-(`startAgent` in `smoke/agent.mjs`) and refuses another.
+line saying calls will run unapproved. The smoke step turns it on for a server, approves one
+command sent through the built `spelaionssh mcp` (`startAgent` in `smoke/agent.mjs`) and
+refuses another. `spelaionssh mcp` asks nothing, so the server's login must be kept: the
+follow login's key where testing/docker gives it, else (CI's Windows runner, its own OpenSSH
+with cmd) the smoke's user with its password given once in the app as the named secret
+`keychain:smoke-approve`, removed at the end. Its commands are the shell table's `approved`
+and `refused`.
 Cluster entries in the tree (SSH-199, CONT-11): `ConnectionTree::clusters` lists each layer's
 entries with a state the configuration answers (`ClusterStateItem`: ready, untrusted, to review,
 missing values, invalid with its typed `InvalidClusterItem` (SSH-250, worded by
