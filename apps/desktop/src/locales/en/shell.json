@@ -321,7 +321,7 @@
       "noFreeSession": "the server allows no more sessions on this connection: {{detail}}",
       "hostUnavailable": "the host could not be reached. {{why}}",
       "engineNotHere": "{{engine}} is not on this machine.",
-      "engineStopped": "{{engine}} stopped before it answered.",
+      "engineNoAnswer": "{{engine}} did not answer within {{seconds}} s, and was stopped.",
       "engineDidNotStart": "{{engine}} could not start: {{detail}}",
       "kubectlMissing": "kubectl cannot be run on the machine that runs it ({{why}}). Install it, or set its path in the settings.",
       "kubeBadName": "“{{name}}” cannot be {{what}}, so nothing was run.",

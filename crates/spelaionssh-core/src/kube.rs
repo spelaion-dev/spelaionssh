@@ -815,7 +815,7 @@ async fn run_on_host(
             crate::containers::ContainerError::Kube(error) => *error,
             other @ (crate::containers::ContainerError::InvalidName { .. }
             | crate::containers::ContainerError::NotHere { .. }
-            | crate::containers::ContainerError::EngineStopped { .. }
+            | crate::containers::ContainerError::NoAnswer { .. }
             | crate::containers::ContainerError::EngineDidNotStart { .. }
             | crate::containers::ContainerError::Failed { .. }) => KubeError::Failed {
                 message: other.to_string(),

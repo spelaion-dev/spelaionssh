@@ -3988,7 +3988,9 @@ export type ReasonItem_Deserialize =
  *  The host could not be reached: why, as a session's failure says it, and the last of what
  *  the tool that runs before connecting printed when it stopped it.
  */
-{ kind: "hostUnavailable"; failure: FailureKindItem_Deserialize; said?: string | null } | { kind: "engineNotHere"; engine: string } | { kind: "engineStopped"; engine: string } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
+{ kind: "hostUnavailable"; failure: FailureKindItem_Deserialize; said?: string | null } | { kind: "engineNotHere"; engine: string } | 
+/**  This machine's engine did not answer in time, and was stopped (SSH-284). */
+{ kind: "engineNoAnswer"; engine: string; seconds: number } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
 /**  `kubectl` could not be run on the machine that runs it. */
 { kind: "kubectlMissing"; why: KubectlMissingItem } | { kind: "kubeBadName"; what: KubeNameItem; name: string } | 
 /**  The cluster refused the credentials: `kubectl`'s words. */
@@ -4191,7 +4193,9 @@ export type ReasonItem_Serialize =
  *  The host could not be reached: why, as a session's failure says it, and the last of what
  *  the tool that runs before connecting printed when it stopped it.
  */
-{ kind: "hostUnavailable"; failure: FailureKindItem_Serialize; said: string | null } | { kind: "engineNotHere"; engine: string } | { kind: "engineStopped"; engine: string } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
+{ kind: "hostUnavailable"; failure: FailureKindItem_Serialize; said: string | null } | { kind: "engineNotHere"; engine: string } | 
+/**  This machine's engine did not answer in time, and was stopped (SSH-284). */
+{ kind: "engineNoAnswer"; engine: string; seconds: number } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
 /**  `kubectl` could not be run on the machine that runs it. */
 { kind: "kubectlMissing"; why: KubectlMissingItem } | { kind: "kubeBadName"; what: KubeNameItem; name: string } | 
 /**  The cluster refused the credentials: `kubectl`'s words. */

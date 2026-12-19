@@ -307,7 +307,7 @@ const reasons = [
     ["vpn-up", "4", "no route to the vpn"],
   ],
   [{ kind: "engineNotHere", engine: "podman" }, ["podman"]],
-  [{ kind: "engineStopped", engine: "podman" }, ["podman"]],
+  [{ kind: "engineNoAnswer", engine: "docker", seconds: 20 }, ["docker", "20"]],
   [{ kind: "engineDidNotStart", engine: "docker", detail: SYSTEM }, ["docker", SYSTEM]],
   [{ kind: "kubectlMissing", why: { kind: "notOnHost" } }, []],
   [{ kind: "kubectlMissing", why: { kind: "missing", missing: { kind: "notOnPath", program: "kubectl" } } }, ["kubectl"]],

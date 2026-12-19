@@ -312,9 +312,10 @@ pub enum ContainerError {
     /// This machine's engine is not on it (SSH-98).
     #[error("{} is not on this machine", engine.program())]
     NotHere { engine: ContainerEngine },
-    /// This machine's engine stopped before it answered.
-    #[error("{} stopped", engine.program())]
-    EngineStopped { engine: ContainerEngine },
+    /// This machine's engine did not answer within [`LOCAL_LIMIT`], and was stopped (SSH-284):
+    /// an engine still starting, or hung, answers nothing at all.
+    #[error("{} did not answer within {} s, and was stopped", engine.program(), LOCAL_LIMIT.as_secs())]
+    NoAnswer { engine: ContainerEngine },
     /// This machine's engine could not start: the system's words.
     #[error("{} could not start: {detail}", engine.program())]
     EngineDidNotStart {
@@ -451,32 +452,13 @@ impl Core {
 
     /// The containers of this machine's own Docker, else its Podman (SSH-98, CONT-13), run
     /// from a list of arguments with no shell. A machine with neither has nothing to show,
-    /// which is an answer, not an error.
+    /// which is an answer, not an error. An engine that does not answer within [`LOCAL_LIMIT`]
+    /// is stopped, and that is the answer (SSH-284): the window says why it shows none.
     pub async fn local_containers(
         &self,
         engines: &LocalEngines,
     ) -> Result<HostContainers, ContainerError> {
-        for engine in ContainerEngine::ALL {
-            let Some(ran) = run_locally(engines, engine, engine.list_arguments()).await? else {
-                continue;
-            };
-            match ran.status {
-                Some(0) => {
-                    return Ok(HostContainers::Listed {
-                        engine,
-                        containers: parse_list(engine, &ran.stdout)?,
-                    });
-                }
-                Some(_) | None => {
-                    let message = first_line(&ran.stderr);
-                    if message.to_ascii_lowercase().contains("permission denied") {
-                        return Ok(HostContainers::NotAllowed { engine, message });
-                    }
-                    return Err(ContainerError::Failed { engine, message });
-                }
-            }
-        }
-        Ok(HostContainers::NoEngine)
+        list_locally(engines, LOCAL_LIMIT).await
     }
 
     /// Starts, stops or restarts the container `name` of this machine's `engine` (SSH-98). The
@@ -489,7 +471,7 @@ impl Core {
         action: ContainerAction,
     ) -> Result<(), ContainerError> {
         let name = container_name(name)?;
-        let ran = run_locally(engines, engine, &[action.verb(), name])
+        let ran = run_locally(engines, engine, &[action.verb(), name], None)
             .await?
             .ok_or_else(|| not_here(engine))?;
         match ran.status {
@@ -736,6 +718,41 @@ fn pick(
     }
 }
 
+/// How long this machine's engine may take to list its containers (SSH-284). Docker on a GitHub
+/// Windows runner answers its first listing in 2 to 5 s and the next ones in well under one,
+/// but now and then gave the smoke test nothing in 30 s, and the panel said it was asking for
+/// ever. Shorter than the smoke test's wait, so an engine that does not answer shows why.
+pub const LOCAL_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// [`Core::local_containers`], each engine given `limit` to answer.
+async fn list_locally(
+    engines: &LocalEngines,
+    limit: std::time::Duration,
+) -> Result<HostContainers, ContainerError> {
+    for engine in ContainerEngine::ALL {
+        let Some(ran) = run_locally(engines, engine, engine.list_arguments(), Some(limit)).await?
+        else {
+            continue;
+        };
+        match ran.status {
+            Some(0) => {
+                return Ok(HostContainers::Listed {
+                    engine,
+                    containers: parse_list(engine, &ran.stdout)?,
+                });
+            }
+            Some(_) | None => {
+                let message = first_line(&ran.stderr);
+                if message.to_ascii_lowercase().contains("permission denied") {
+                    return Ok(HostContainers::NotAllowed { engine, message });
+                }
+                return Err(ContainerError::Failed { engine, message });
+            }
+        }
+    }
+    Ok(HostContainers::NoEngine)
+}
+
 /// The engine is not on this machine.
 fn not_here(engine: ContainerEngine) -> ContainerError {
     ContainerError::NotHere { engine }
@@ -743,31 +760,36 @@ fn not_here(engine: ContainerEngine) -> ContainerError {
 
 /// Runs this machine's `engine` with `args` to its end, no input, with `engines`' `PATH` and
 /// variables: `None` when it is not on this machine. Never a shell: the program by its full
-/// path, each argument one.
+/// path, each argument one. Given a `limit`, an engine still running at it is stopped.
 async fn run_locally(
     engines: &LocalEngines,
     engine: ContainerEngine,
     args: &[&str],
+    limit: Option<std::time::Duration>,
 ) -> Result<Option<Ran>, ContainerError> {
     let Ok(program) = crate::tools::find_program_on(engine.program(), engines.path.as_deref())
     else {
         return Ok(None);
     };
-    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let env = engines.env.clone();
-    let output = tokio::task::spawn_blocking(move || {
-        let mut command = std::process::Command::new(&program);
-        command
-            .args(&args)
-            .envs(env)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        no_console_window(&mut command);
-        command.output()
-    })
-    .await
-    .map_err(|_| ContainerError::EngineStopped { engine })?
+    let mut command = tokio::process::Command::new(&program);
+    command
+        .args(args)
+        .envs(engines.env.iter().map(|(name, value)| (name, value)))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        // Dropped at the limit: the engine is stopped, not left running.
+        .kill_on_drop(true);
+    // On Windows, the engine runs without a console window of its own flashing up.
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let running = command.output();
+    let output = match limit {
+        Some(limit) => tokio::time::timeout(limit, running)
+            .await
+            .map_err(|_| ContainerError::NoAnswer { engine })?,
+        None => running.await,
+    }
     .map_err(|error| ContainerError::EngineDidNotStart {
         engine,
         detail: error.to_string(),
@@ -782,16 +804,8 @@ async fn run_locally(
     }))
 }
 
-/// On Windows, the engine runs without a console window of its own flashing up.
 #[cfg(windows)]
-fn no_console_window(command: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn no_console_window(_command: &mut std::process::Command) {}
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(crate) fn first_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
@@ -936,6 +950,65 @@ mod tests {
             env: Vec::new(),
         };
         assert_eq!(engines.installed(), Some(ContainerEngine::Podman));
+    }
+
+    /// A stand-in `docker`, alone on a `PATH` of its own, that answers nothing for 2 s and then
+    /// leaves a `docker.late` file beside itself.
+    fn slow_engine(dir: &std::path::Path) -> LocalEngines {
+        #[cfg(windows)]
+        std::fs::write(
+            dir.join("docker.cmd"),
+            "@ping -n 3 127.0.0.1 > nul\r\n@echo late> \"%~dp0docker.late\"\r\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let program = dir.join("docker");
+            std::fs::write(&program, "#!/bin/sh\nsleep 2\necho late > \"$0.late\"\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        LocalEngines {
+            path: Some(dir.as_os_str().to_owned()),
+            env: Vec::new(),
+        }
+    }
+
+    /// SSH-284: an engine that does not answer is stopped at the limit, and says so, rather
+    /// than leaving the window asking for ever.
+    #[tokio::test]
+    async fn an_engine_that_does_not_answer_is_stopped_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let engines = slow_engine(dir.path());
+        let started = std::time::Instant::now();
+        let listed = list_locally(&engines, std::time::Duration::from_millis(500)).await;
+        assert!(
+            matches!(
+                &listed,
+                Err(error @ ContainerError::NoAnswer { engine: ContainerEngine::Docker })
+                    if error.to_string() == "docker did not answer within 20 s, and was stopped"
+            ),
+            "{listed:?}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        // Stopped, not left running: it never got to its last line.
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        assert!(!dir.path().join("docker.late").exists());
+    }
+
+    /// The same engine, given the time it takes, is waited for: the limit stops only an engine
+    /// still running at it.
+    #[tokio::test]
+    async fn an_engine_that_answers_within_the_limit_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let engines = slow_engine(dir.path());
+        let listed = list_locally(&engines, std::time::Duration::from_secs(15)).await;
+        // It prints nothing and ends well: an empty listing.
+        assert!(
+            matches!(&listed, Ok(HostContainers::Listed { engine: ContainerEngine::Docker, containers }) if containers.is_empty()),
+            "{listed:?}"
+        );
+        assert!(dir.path().join("docker.late").exists());
     }
 
     #[test]
