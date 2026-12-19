@@ -219,6 +219,15 @@ says which one, so a split or a duplicate opens the same container again on the 
 connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
 `scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
 lost, so the smoke step waits for the prompt before typing.
+The first split of a tab renders its pane inside `Panes` instead of bare, so React mounts the
+pane's subtree again, the containers panel with it, and the panel lists the containers again.
+When the panel opens its filter takes the focus (the list is not there until the listing
+arrives); when a listing arrives the list takes the focus only from the panel or from nowhere.
+Mounted again by a split, the panel focuses its filter first and the new pane's terminal, later
+in the page, takes the focus after it. Taking it from the new shell's terminal, as it once did, sent the rest
+of what was being typed there to the list (SSH-260: in 2 Linux smoke runs of about 390, "echo
+in" ran and the rest of the line was lost). The smoke step checks that the shell still has the
+focus once the panel has listed again.
 A container's tab moves to another window with its container (`MovedTab.container`), and is
 left out of the saved workspace like a quick connection: restored, it would be the host's.
 A container's files (SSH-97, CONT-5): the panel's "Files" opens a pane or tab with no terminal

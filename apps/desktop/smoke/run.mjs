@@ -1933,6 +1933,13 @@ async function hybridHostKeyPadlock(page) {
   await page.closeTab("Smoke hybrid");
 }
 
+/** Once React has run the effects of what is on screen (they run after it is drawn), `null`
+ *  when the element matching `selector` has the focus; else what has it, for the error. */
+async function focusElsewhere(selector) {
+  await driver.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(true)))))`);
+  return driver.evaluate(`(() => { const e = document.activeElement; return e?.matches(${JSON.stringify(selector)}) ? null : e ? e.tagName + '.' + e.className : 'nothing'; })()`);
+}
+
 /** SSH-95: a host's containers in the panel beside its session, and a container's shell opened
  *  from it with the keyboard, in a pane beside the host's. Against testing/docker's dockerhost
  *  (SMOKE_DOCKER, 127.0.0.1:24250 by default); where none answers (the Windows runner) it says
@@ -1957,10 +1964,18 @@ async function containersPanel(page) {
   await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', ctrlKey: true, shiftKey: true, bubbles: true }))`);
   await page.waitFor("the containers, with their state as text", `[...document.querySelectorAll('.containers-row')].some((r) => r.textContent.startsWith('app') && r.textContent.includes('Running'))`);
   await page.shot("17-containers-panel");
+  const opened = await focusElsewhere(".tab-panel:not([hidden]) .containers-list");
+  if (opened !== null) throw new Error(`the containers' list did not take the focus as the panel opened: ${opened} has it`);
   // The list has the focus: "app" is the first, Enter opens its shell beside.
   const list = await page.mark("the containers' list", `document.querySelector('.containers-list')`);
   await driver.pressEnter(list);
   await page.waitFor("the container's shell in a second pane", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+  // The split mounts the panel again, which lists the containers again; once listed, the new
+  // shell still has the focus. Taken back by the list, what was being typed into the shell
+  // went to the list (SSH-260: "echo in" ran, the rest of the line lost).
+  await page.waitFor("the containers listed again beside the two panes", `document.querySelectorAll('.tab-panel:not([hidden]) .containers-row').length > 0`);
+  const relisted = await focusElsewhere(".tab-panel:not([hidden]) .pane[data-focused] .xterm-helper-textarea");
+  if (relisted !== null) throw new Error(`the container's shell lost the focus to ${relisted} once its host's containers were listed again`);
   // What is typed before the container's shell prints its prompt is lost: wait for it.
   await page.waitFor("the container's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane[data-focused] .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
   const input = await page.mark("the container pane's input", `document.querySelector('.tab-panel:not([hidden]) .pane[data-focused] .xterm-helper-textarea')`);
