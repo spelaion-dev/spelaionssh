@@ -164,7 +164,10 @@ for from the terminal's menu; states of the page only, kept while the explorer i
   same way, so a file's path opens its folder.
 
 The smoke test follows a `cd` with the sh snippet in testing/docker's target, opens a name it
-printed and downloads it.
+printed and downloads it. Where it checks that nothing is typed into a shell, it runs a `cat`
+reading the shell's input meanwhile (`stty -icanon`, so a line with no Enter counts too) and
+counts its bytes; it never compares the screen before and after, which a login still drawing
+its banner and prompt changes with nothing typed (SSH-288).
 Files dropped on a terminal (SSH-150, FILE-10): `components/TerminalDrop.tsx`, inside
 `TerminalWithFiles`, listens to Tauri's drop (`onDragDropEvent`). A drop is the terminal's when
 the element under it is a `.terminal-host` inside its tab split; the explorer's own listener

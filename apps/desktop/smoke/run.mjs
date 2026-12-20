@@ -572,8 +572,8 @@ async function tabMenu(page, name, text) {
 
 /** SSH-279: on a login whose `~/.profile` has no snippet (the step's own `rm`, typed as the
  *  person would, in a tab closed before the step's own), "Add to my startup file" shows the shell, the file and the exact text, and
- *  Add writes it over the explorer's file channel: nothing is typed into the terminal for it,
- *  and the explorer says it was added. A new shell of the login (a second tab) then reports its
+ *  Add writes it over the explorer's file channel: nothing is typed into the terminal for it (a
+ *  `cat` reading the shell's input meanwhile gets no byte), and the explorer says it was added. A new shell of the login (a second tab) then reports its
  *  directory, and its explorer follows a `cd`. The file is removed at the end. */
 async function addToStartupFile(page) {
   const folder = `/tmp/smoke follow ${process.pid}`;
@@ -679,7 +679,20 @@ async function followThroughStartupFile(page, folder) {
   await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
   // Its shell reports nothing: the snippet, with the button.
   await page.waitFor("the snippet", `(${explorer()}?.querySelector('.files-snippet-code')?.textContent ?? '').startsWith('__spelaion_cwd')`);
-  const typedBefore = await driver.evaluate(`[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => r.textContent).join('\\n')`);
+  // What is promised is that nothing reaches the shell's input. The screen is no witness: the
+  // login may still be drawing its banner and prompt (SSH-288). A `cat` reads the terminal
+  // while the snippet is added, byte by byte (`-icanon`: a line with no Enter counts too), once
+  // the new shell answers, since a BusyBox shell just started loses what arrives before it reads.
+  const captured = `/tmp/spelaion-follow-input-${process.pid}`;
+  await typeUntilAnswered(page, "echo ready-$((40 + 7))", "ready-47");
+  const terminal = await page.mark("the terminal's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
+  const capture =
+    `stty -icanon min 1 time 0; echo reading-$((40 + 8)); timeout 10 cat > ${captured}; stty icanon; ` +
+    `echo "input-bytes:$(wc -c < ${captured} | tr -d ' ')"; rm -f ${captured}`;
+  await sendToTerminal(page, terminal, () => driver.typeInto(terminal, capture));
+  await sendToTerminal(page, terminal, () => driver.pressEnter(terminal));
+  await page.waitForTerminal("reading-48");
+  const inputBytes = `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => r.textContent.trim()).find((r) => /^input-bytes:\\d+$/.test(r))`;
   await page.clickButton("Add to my startup file");
   await page.waitForDialog("Add to your startup file?");
   await page.select("Shell", "sh");
@@ -693,8 +706,10 @@ async function followThroughStartupFile(page, folder) {
   await page.shot("05d-add-to-startup-file");
   await page.clickButton("Add");
   await page.waitFor("the explorer saying it was added", `(${explorer()}?.innerText ?? '').includes('Added to ~/.profile. Open a new shell to follow the terminal.')`);
-  const typedAfter = await driver.evaluate(`[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => r.textContent).join('\\n')`);
-  if (typedAfter !== typedBefore) throw new Error("the terminal changed while the snippet was added: something was typed into it");
+  const early = await driver.evaluate(`${inputBytes} ?? null`);
+  if (early !== null) throw new Error(`the cat reading the terminal ended (${early}) before the snippet was added: it saw only part of it`);
+  const got = await page.waitFor("what reached the shell's input while the snippet was added", inputBytes);
+  if (got !== "input-bytes:0") throw new Error(`something was typed into the terminal while the snippet was added: its shell's input got ${got.slice("input-bytes:".length)} bytes`);
   await page.shot("05e-added-to-startup-file");
   log("Add to my startup file wrote ~/.profile, nothing typed into the terminal");
 
