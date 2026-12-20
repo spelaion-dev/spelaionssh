@@ -1,11 +1,13 @@
 # ADR-036: A tool call whose arguments do not decode is audited as refused
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
-- **Amends, once accepted:** ADR-011 (what "every call" covers), `docs/mcp-security.md` and
+- **Accepted by the owner:** 2026-12-20, in chat ("Acepto el adr": the five answers below, as
+  recommended)
+- **Amends:** ADR-011 (what "every call" covers), `docs/mcp-security.md` and
   `docs/agent-map/mcp-and-cli.md`. MCP-5 of `docs/product-spec.md` does not change. The exact
-  texts are under "What changes in other documents"; those files stay as they are until the
-  owner accepts this.
+  texts are under "What changes in other documents"; ADR-011's line and the threat model's
+  claim and its test come with the implementation (SSH-292), as every claim there names a test.
 
 ## Context
 ADR-011 says that every call writes an audit entry before its result is returned, and MCP-5
@@ -197,19 +199,20 @@ it cannot read; MCP clients start sending messages of cases 1, 2d or 2e in norma
 audit fills with refusals of calls that never decoded.
 
 ## What the owner decides
-1. Which calls are audited: **C** (every `tools/call` answered with its id, unknown tools
-   with no name), or B (only those naming one of our tools), or A (none, documented).
-2. How case 4 reaches the audit: **H1**, our own `Parameters` with Clippy refusing `rmcp`'s,
-   or H2, reading `rmcp`'s message in our own `call_tool`.
-3. Whether a `tools/call` without its shape (2a to 2c) is answered with `-32602` and our fixed
-   text instead of `rmcp`'s `-32601`.
-4. Whether cases 1, 2d and 2e stay unaudited, said under "Not covered" (**recommended**), or
-   a transport of our own reads them (D).
-5. Whether the agent reads `serde`'s message after our words (**recommended**), or a fixed
-   text.
+Decided on 2026-12-20: all five, as recommended.
+
+1. Which calls are audited: **C**, every `tools/call` answered with its id, a call of a tool
+   that does not exist with no name (not B, only those naming one of our tools, nor A, none).
+2. How case 4 reaches the audit: **H1**, our own `Parameters` with Clippy refusing `rmcp`'s
+   (not H2, reading `rmcp`'s message in our own `call_tool`).
+3. A `tools/call` without its shape (2a to 2c) is answered with **`-32602` and our fixed
+   text**, not `rmcp`'s `-32601`.
+4. Cases 1, 2d and 2e stay **unaudited, said under "Not covered"**; no transport of our own
+   (not D).
+5. The agent reads **`serde`'s message after our words**; the audit never does.
 
 ## Items that follow (in Backlog, "Needs: SSH-254")
-- SSH-292, the implementation, once accepted, as decided: the extractor and the Clippy rule, the
+- SSH-292, the implementation, as decided: the extractor and the Clippy rule, the
   handlers, `call_tool` and `on_custom_request`, the action for a tool that does not exist
   (store, core, app's label in English and Spanish), the texts above, and a wire test that
   walks `tools/list` and, for every tool, sends arguments of the wrong type, a required field

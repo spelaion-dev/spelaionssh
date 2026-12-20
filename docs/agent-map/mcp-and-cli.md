@@ -155,7 +155,15 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   output). Keep connections; do not open one per call.
 - **A refusal is a tool result marked as an error** (`CallToolResult::error`), not a
   protocol error: the client shows a failed call and its model reads the message, which says
-  what to do in the app. Keep protocol errors for malformed calls.
+  what to do in the app.
+- **Arguments `rmcp` cannot decode are a tool result too, not a protocol error** (ADR-036,
+  `spikes/mcp-undecodable/`). A wrong type, a required field missing or no `arguments` for
+  one of our tools: `rmcp`'s router answers with a tool result marked as an error
+  (`failed to deserialize parameters: …`) and the tool's handler never runs, so it is not
+  audited until SSH-292 gives the tools an extractor of our own. Protocol errors come only for
+  a `tools/call` without its shape (`-32601` from `on_custom_request`), a tool that does not
+  exist (`-32602` from `call_tool`), and messages that are not a request (`-32600`, or no
+  answer). ADR-036 decides which of these are audited, and how.
 - **Clients offer elicitation; do not use it.** Codex declares the capability, so the server
   could ask the person through the agent's client. Accepting a host key or typing a
   passphrase there is not the person checking it in the app, and that client may run with
