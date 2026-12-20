@@ -102,6 +102,7 @@ import {
   withRemoteTitle,
 } from "./tabs";
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
+import { followSessions, withListed } from "./openSessions";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { AGENTS, CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
@@ -396,157 +397,143 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** A question or a refusal while sessions join an input group (SSH-43). */
   const [grouping, setGrouping] = useState<Grouping>({ kind: "none" });
 
-  // The core's sessions: the list once, then every change it announces.
-  useEffect(() => {
-    const listening = events.sessionEvent.listen(({ payload }) => {
-      if (payload.event === "groupChanged") {
-        readGroups.current();
-        return;
-      }
-      if (payload.event === "legacyAlgorithms") {
-        setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
-        return;
-      }
-      if (payload.event === "notices") {
-        setNotices((current) => new Map(current).set(payload.session, payload.notices));
-        return;
-      }
-      if (payload.event === "keyExchanges") {
-        setExchanges((current) =>
-          new Map(current).set(payload.session, { hops: payload.exchanges, throughout: payload.postQuantumThroughout }),
-        );
-        return;
-      }
-      if (payload.event === "secretNotSaved") {
-        setNotSaved((current) => new Map(current).set(payload.session, payload.message));
-        return;
-      }
-      if (payload.event === "sessionLogFailed") {
-        setLogFailed((current) => new Map(current).set(payload.session, payload.message));
-        return;
-      }
-      if (payload.event === "logLine") {
-        setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
-        return;
-      }
-      if (payload.event === "opened") {
-        const opened = payload.session;
-        setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
-      }
-      if (payload.event === "removed") {
-        setSessionConnections((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        dismissNotSaved(payload.session);
-        dismissLogFailed(payload.session);
-        setLogs((current) => {
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        setLegacy((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        setNotices((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        setExchanges((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-      }
-      if (payload.event === "changed") {
-        // An option, on by default (SSH-263): a session that ends on its own with a clean exit
-        // closes its pane as closing it by hand does, without the question, and the tab with
-        // its last pane. After a failure, a lost connection or another status the pane stays.
-        const session = payload.session;
-        const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
-        if (pane !== null) {
-          void commands.closeSession(session);
-          setTabs((tabs) => closed(tabs, pane));
-        }
-      }
-      setStates((current) => {
-        const next = new Map(current);
-        switch (payload.event) {
-          case "opened":
-            next.set(payload.session.session, payload.session.state);
-            break;
-          case "changed":
-            next.set(payload.session, payload.state);
-            break;
-          case "removed":
-            next.delete(payload.session);
-            break;
-          case "onConnection":
-            break;
-          default: {
-            const unknown: never = payload;
-            return unknown;
+  // The core's sessions: every change it announces, and the list once this window listens, so a
+  // change made while it opened is not missed; a part of a session an event changed while the
+  // list was on its way keeps the event's value (`followSessions`).
+  useEffect(
+    () =>
+      followSessions(
+        (heard) => events.sessionEvent.listen(({ payload }) => heard(payload)),
+        async () => {
+          // The groups read when this window opened may predate a change announced before it
+          // listened (a group made in another window while this one opened): read them again.
+          readGroups.current();
+          const result = await commands.listSessions();
+          return result.status === "ok" ? result.data : null;
+        },
+        (payload) => {
+          if (payload.event === "groupChanged") {
+            readGroups.current();
+            return;
           }
-        }
-        return next;
-      });
-    });
-    void commands.listSessions().then((result) => {
-      if (result.status === "ok") {
-        setStates((current) => {
-          const next = new Map(current);
-          for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.state);
-          return next;
-        });
-        setSessionConnections((current) => {
-          const next = new Map(current);
-          for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.connection);
-          return next;
-        });
-        setLegacy((current) => {
-          const next = new Map(current);
-          for (const session of result.data) {
-            if (session.legacyAlgorithms.length > 0 && !next.has(session.session)) {
-              next.set(session.session, session.legacyAlgorithms);
+          if (payload.event === "legacyAlgorithms") {
+            setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
+            return;
+          }
+          if (payload.event === "notices") {
+            setNotices((current) => new Map(current).set(payload.session, payload.notices));
+            return;
+          }
+          if (payload.event === "keyExchanges") {
+            setExchanges((current) =>
+              new Map(current).set(payload.session, { hops: payload.exchanges, throughout: payload.postQuantumThroughout }),
+            );
+            return;
+          }
+          if (payload.event === "secretNotSaved") {
+            setNotSaved((current) => new Map(current).set(payload.session, payload.message));
+            return;
+          }
+          if (payload.event === "sessionLogFailed") {
+            setLogFailed((current) => new Map(current).set(payload.session, payload.message));
+            return;
+          }
+          if (payload.event === "logLine") {
+            setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
+            return;
+          }
+          if (payload.event === "opened") {
+            const opened = payload.session;
+            setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
+          }
+          if (payload.event === "removed") {
+            setSessionConnections((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            dismissNotSaved(payload.session);
+            dismissLogFailed(payload.session);
+            setLogs((current) => {
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setLegacy((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setNotices((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setExchanges((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+          }
+          if (payload.event === "changed") {
+            // An option, on by default (SSH-263): a session that ends on its own with a clean exit
+            // closes its pane as closing it by hand does, without the question, and the tab with
+            // its last pane. After a failure, a lost connection or another status the pane stays.
+            const session = payload.session;
+            const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
+            if (pane !== null) {
+              void commands.closeSession(session);
+              setTabs((tabs) => closed(tabs, pane));
             }
           }
-          return next;
-        });
-        setNotices((current) => {
-          const next = new Map(current);
-          for (const session of result.data) {
-            if (session.notices.length > 0 && !next.has(session.session)) {
-              next.set(session.session, session.notices);
+          setStates((current) => {
+            const next = new Map(current);
+            switch (payload.event) {
+              case "opened":
+                next.set(payload.session.session, payload.session.state);
+                break;
+              case "changed":
+                next.set(payload.session, payload.state);
+                break;
+              case "removed":
+                next.delete(payload.session);
+                break;
+              case "onConnection":
+                break;
+              default: {
+                const unknown: never = payload;
+                return unknown;
+              }
             }
-          }
-          return next;
-        });
-        setExchanges((current) => {
-          const next = new Map(current);
-          for (const session of result.data) {
-            if (session.keyExchanges.length > 0 && !next.has(session.session)) {
-              next.set(session.session, { hops: session.keyExchanges, throughout: session.postQuantumThroughout });
-            }
-          }
-          return next;
-        });
-      }
-    });
-    // The groups read when this window opened may predate a change announced before it
-    // listened (a group made in another window while this one opened): read them again now.
-    void listening.then(() => readGroups.current());
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+            return next;
+          });
+        },
+        (sessions, heard) => {
+          setStates((current) => withListed(current, sessions, "state", (session) => session.state, heard));
+          setSessionConnections((current) => withListed(current, sessions, "connection", (session) => session.connection, heard));
+          setLegacy((current) =>
+            withListed(current, sessions, "legacy", (session) => (session.legacyAlgorithms.length > 0 ? session.legacyAlgorithms : undefined), heard),
+          );
+          setNotices((current) =>
+            withListed(current, sessions, "notices", (session) => (session.notices.length > 0 ? session.notices : undefined), heard),
+          );
+          setExchanges((current) =>
+            withListed(
+              current,
+              sessions,
+              "exchanges",
+              (session) => (session.keyExchanges.length > 0 ? { hops: session.keyExchanges, throughout: session.postQuantumThroughout } : undefined),
+              heard,
+            ),
+          );
+        },
+      ),
+    [],
+  );
 
   /** Opens a connection in a new tab; first, every value it needs that the person has not
    *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or

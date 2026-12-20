@@ -851,7 +851,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   the same channel with the offset 2^64 − 1, which no batch has) and typed states. `attach_view` and
   `terminal_input` are `#[command(raw)]` (a channel of raw bytes, a raw request body, which
   tauri-specta cannot type); their wrappers are `src/terminalIpc.ts`. `open_session` reloads
-  the files first (`Core::reload`), so a connection just added opens.
+  the files first (`Core::reload`), so a connection just added opens. A window reads
+  `list_sessions` only once its `SessionEvent` listener has registered (`followSessions` in
+  `src/openSessions.ts`, SSH-289); a part of a session an event changed while that reply was on
+  its way keeps the event's value, since the reply and the events travel apart.
 - `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
   `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other
   (`emit_to` its label); `answer_prompt` and `pending_prompts` take the window from the call,
