@@ -142,6 +142,8 @@ const SHELLS = {
   sh: {
     setMark: "SMOKE_MARK=mark-$((40 + 1))",
     bar: "echo bar-$((40 + 2))",
+    // Typed until answered, to know a terminal takes input (SSH-286); it prints ready-<n>-42.
+    ready: (n) => `echo ready-${n}-$((40 + 2))`,
     // A snippet's `$$` is the shell's `$`: the line sent is `echo snip-$((40 + 3))`.
     snip: "echo snip-$$((40 + 3))",
     snipSent: "echo snip-$((40 + 3))",
@@ -167,6 +169,7 @@ const SHELLS = {
   cmd: {
     setMark: "set SMOKE_MARK=mark-4^1",
     bar: "echo bar^-42",
+    ready: (n) => `echo ready-${n}^-42`,
     snip: "echo snip^-43",
     snipSent: "echo snip^-43",
     teamSnip: "echo team-snip-${server.host}^-47",
@@ -183,6 +186,9 @@ const SHELLS = {
   },
 };
 const SHELL = SHELLS[config.shell];
+/** How many times `takesInput` has run: its `n`. Up here, since the steps run before the
+ *  functions' part of the file is reached. */
+let readyProbes = 0;
 if (!SHELL) throw new Error(`SMOKE_SHELL is sh or cmd, not ${config.shell}`);
 const logLines = [];
 function log(line) {
@@ -513,6 +519,9 @@ function pressCtrlShift(key) {
 /** SSH-41 (WORK-3, ADR-004): a tab moves to a new window and back with its session, never a
  *  reconnect; its screen is rebuilt there; and a question is asked in the window that asked. */
 async function moveTopAndBack(page) {
+  // The mark is the first line typed: it must not be lost to a terminal still drawn anew by
+  // the step before, whichever ran (SSH-286).
+  await takesInput(page, "the terminal");
   await page.typeInTerminal(SHELL.setMark);
   await page.typeInTerminal(SHELL.program);
   await page.waitFor(`"${SHELL.program}" on the screen`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
@@ -1083,6 +1092,30 @@ async function panesFill(page) {
     if (!(alone && alone.h >= again.h * 0.85)) throw new Error(`the terminal does not fill its tab again: ${JSON.stringify({ again, alone })}`);
   }
   log(`a terminal fills its tab (${Math.round(terminal.h)} of ${Math.round(panel.h)} px high), and each pane its half`);
+  // The pane left draws its terminal anew each time: the next step may type at once.
+  await takesInput(page, "the pane left");
+}
+
+/** Waits until the terminal in front takes what is typed in it: types `SHELL.ready(n)` until
+ *  its answer, "ready-<n>-42", is a row of its own, and nothing more once it is. A terminal drawn
+ *  anew (a pane closed beside it remounts it, SSH-260) is attached again, and what is typed in
+ *  it goes nowhere until its rebuilt screen is drawn (ADR-020): a step that types right after
+ *  one waits here first (SSH-286). `n` is new each time, so neither an earlier answer redrawn
+ *  by the rebuild nor rows scrolled away can pass for this one. `what` names the terminal. */
+async function takesInput(page, what) {
+  readyProbes += 1;
+  const answer = `ready-${readyProbes}-42`;
+  const answered = () => driver.evaluate(`${rows()}.some((r) => r.trim() === ${JSON.stringify(answer)})`);
+  let attempt = 0;
+  while (!(await answered())) {
+    attempt += 1;
+    if (attempt > 10) throw new Error(`${what} never answered a line typed in it`);
+    await page.typeInTerminal(SHELL.ready(readyProbes));
+    const until = Date.now() + 2_000;
+    while (!(await answered()) && Date.now() < until) await new Promise((done) => setTimeout(done, 100));
+  }
+  // More than one attempt means a line was lost: the log says so, for the next flake hunt.
+  log(`${what} takes input (answered at attempt ${attempt})`);
 }
 
 /** Runs the palette's command whose name starts with `name` (SSH-47). */
@@ -1391,17 +1424,8 @@ async function commandBar(page) {
   const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
   await page.waitFor("one pane again", `${PANES}.length === 1`);
-  // The pane left draws its terminal anew, and what is typed in it goes nowhere until its view
-  // has caught up (ADR-020): the next step types at once, so this one ends when that pane
-  // answers a line typed in it.
-  const answered = () => driver.evaluate(`${rowsOf(0)}.filter((r) => r === 'bar-42').length`);
-  const before = await answered();
-  for (let attempt = 1; (await answered()) === before; attempt += 1) {
-    if (attempt > 10) throw new Error("the pane left never answered a line typed in it");
-    await page.typeInTerminal(SHELL.bar);
-    const until = Date.now() + 2_000;
-    while ((await answered()) === before && Date.now() < until) await new Promise((done) => setTimeout(done, 100));
-  }
+  // The pane left draws its terminal anew: the next step types at once.
+  await takesInput(page, "the pane left");
 }
 
 /** SSH-73 (WORK-9): a snippet written in Settings' Snippets, pinned as a button, goes to the
