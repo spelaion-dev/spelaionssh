@@ -11,7 +11,7 @@ Part of the [Spelaion](https://spelaion.dev) family, with
 
 ## Status
 
-**v0.9: a release candidate for 1.0, for using every day.** It has installers for Windows,
+**v0.10: a release candidate for 1.0, for using every day.** It has installers for Windows,
 macOS (one dmg for Apple Silicon, one for Intel) and Linux, not yet signed by the operating
 systems ([`docs/releasing.md`](docs/releasing.md) says what you will see), and updates itself
 from signed GitHub releases when you choose to. What v0.9 adds to v0.2:
@@ -41,10 +41,22 @@ from signed GitHub releases when you choose to. What v0.9 adds to v0.2:
   classical key until SpelaionDB reads hybrid lines), passwords wiped from memory once used, agents allowed on a server's containers and
   a cluster's pods only when each is turned on, and the fixes of an outside security review.
 
-Not in v0.9: approving an agent's commands in the app, agents' own shells, team folder
-snippets and post-quantum host keys (decided in ADR-028 to ADR-034, built for 1.0). Measured
-on one Windows desktop only; macOS is built and tested on CI, but nobody has used it at a
-screen.
+What v0.10 adds to v0.9:
+
+- Agents: they propose new connections, and only the person adds them, after reviewing them in
+  the app (ADR-035); they get shells of their own on a server, off by default (ADR-028); and
+  their commands are approved in the app, on the servers you turn that on for (ADR-034).
+- Team folders: a trusted folder's snippets are sent like your own.
+- Post-quantum: a hybrid key in the key generator, and the padlock names each hop's host key
+  and login as post-quantum or not.
+- Files: Add to my startup file puts the follow-the-terminal snippet in the server's startup
+  file with one click, and a server's files panel closes from the × at the end of its bar.
+- The import report is written in the interface's language.
+
+Not in v0.10: pinning a new host by its post-quantum hybrid key, which waits for SpelaionDB to
+read hybrid `known_hosts` lines (ADR-029), and Windows 11's snap layouts on the title bar's
+maximise button, which wait for Tauri (ADR-037). Measured on one Windows desktop only; macOS is
+built and tested on CI, but nobody has used it at a screen.
 
 How to use it, one page per part of the app: the [user guide](docs/guide/README.md).
 
