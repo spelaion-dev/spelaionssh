@@ -1,0 +1,75 @@
+== 1. not JSON
+   sent:  {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{
+   reply: none within 500 ms
+   the server's code saw nothing
+== 2a. arguments not an object
+   sent:  {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"baseline","arguments":"rm -rf /"}}
+   reply: {"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"Refused: a tools/call needs a tool's name and its arguments as an object"}}
+   saw:   RECORD on_custom_request: a tools/call rmcp could not read, of our tool baseline
+== 2b. name not a string
+   sent:  {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":7,"arguments":{}}}
+   reply: {"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"Refused: a tools/call needs a tool's name and its arguments as an object"}}
+   saw:   RECORD on_custom_request: a tools/call rmcp could not read, of no tool of ours
+== 2c. params missing
+   sent:  {"jsonrpc":"2.0","id":13,"method":"tools/call"}
+   reply: {"jsonrpc":"2.0","id":13,"error":{"code":-32602,"message":"Refused: a tools/call needs a tool's name and its arguments as an object"}}
+   saw:   RECORD on_custom_request: a tools/call rmcp could not read, of no tool of ours
+== 2d. params not an object
+   sent:  {"jsonrpc":"2.0","id":23,"method":"tools/call","params":["decoded"]}
+   reply: {"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}
+   the server's code saw nothing
+== 2e. a notification, no id
+   sent:  {"jsonrpc":"2.0","method":"tools/call","params":{"name":"decoded","arguments":7}}
+   reply: none within 500 ms
+   the server's code saw nothing
+== 2f. a method we do not have
+   sent:  {"jsonrpc":"2.0","id":24,"method":"private-marker-573","params":{}}
+   reply: {"jsonrpc":"2.0","id":24,"error":{"code":-32601,"message":"private-marker-573"}}
+   the server's code saw nothing
+== 3. a tool that is not ours
+   sent:  {"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"private-marker-573","arguments":{}}}
+   reply: {"jsonrpc":"2.0","id":14,"error":{"code":-32602,"message":"tool not found"}}
+   saw:   call_tool saw a call of a tool not ours with arguments present
+   saw:   call_tool got back a protocol error -32602
+== 4a. baseline: wrong type
+   sent:  {"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"baseline","arguments":{"command":"ls","timeout":"private-marker-573"}}}
+   reply: {"jsonrpc":"2.0","id":15,"result":{"content":[{"type":"text","text":"failed to deserialize parameters: invalid type: string \"private-marker-573\", expected u64"}],"isError":true}}
+   saw:   call_tool saw a call of a tool of ours with arguments present
+   saw:   call_tool got back a result marked as an error
+== 4b. baseline: required field missing
+   sent:  {"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"baseline","arguments":{"timeout":5}}}
+   reply: {"jsonrpc":"2.0","id":16,"result":{"content":[{"type":"text","text":"failed to deserialize parameters: missing field `command`"}],"isError":true}}
+   saw:   call_tool saw a call of a tool of ours with arguments present
+   saw:   call_tool got back a result marked as an error
+== 4c. baseline: no arguments
+   sent:  {"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"baseline"}}
+   reply: {"jsonrpc":"2.0","id":17,"result":{"content":[{"type":"text","text":"failed to deserialize parameters: missing field `command`"}],"isError":true}}
+   saw:   call_tool saw a call of a tool of ours with arguments absent
+   saw:   call_tool got back a result marked as an error
+== 4d. decoded: wrong type
+   sent:  {"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"decoded","arguments":{"command":"ls","timeout":"private-marker-573"}}}
+   reply: {"jsonrpc":"2.0","id":18,"result":{"content":[{"type":"text","text":"Refused: the arguments do not match decoded's schema (invalid type: string \"private-marker-573\", expected u64)"}],"isError":true}}
+   saw:   call_tool saw a call of a tool of ours with arguments present
+   saw:   RECORD decoded: Refused, the arguments do not match its schema
+   saw:   call_tool got back a result marked as an error
+== 4e. decoded: required field missing
+   sent:  {"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"decoded","arguments":{"timeout":5}}}
+   reply: {"jsonrpc":"2.0","id":19,"result":{"content":[{"type":"text","text":"Refused: the arguments do not match decoded's schema (missing field `command`)"}],"isError":true}}
+   saw:   call_tool saw a call of a tool of ours with arguments present
+   saw:   RECORD decoded: Refused, the arguments do not match its schema
+   saw:   call_tool got back a result marked as an error
+== 4f. decoded: no arguments
+   sent:  {"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"decoded"}}
+   reply: {"jsonrpc":"2.0","id":20,"result":{"content":[{"type":"text","text":"Refused: the arguments do not match decoded's schema (missing field `command`)"}],"isError":true}}
+   saw:   call_tool saw a call of a tool of ours with arguments absent
+   saw:   RECORD decoded: Refused, the arguments do not match its schema
+   saw:   call_tool got back a result marked as an error
+== 5. decoded: good arguments
+   sent:  {"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"decoded","arguments":{"command":"ls"}}}
+   reply: {"jsonrpc":"2.0","id":21,"result":{"content":[{"type":"text","text":"ran"}],"isError":false}}
+   saw:   call_tool saw a call of a tool of ours with arguments present
+   saw:   decoded handler ran with Args { command: "ls", timeout: None }
+== 6. tools/list
+   sent:  {"jsonrpc":"2.0","id":22,"method":"tools/list"}
+   reply: {"jsonrpc":"2.0","id":22,"result":{"tools":[{"name":"baseline","description":"rmcp's Parameters","inputSchema":{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"command":{"description":"A required string.","type":"string"},"timeout":{"description":"An optional number.","format":"uint64","minimum":0,"type":["integer","null"]}},"required":["command"],"type":"object"}},{"name":"decoded","description":"the spike's Parameters","inputSchema":{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"command":{"description":"A required string.","type":"string"},"timeout":{"description":"An optional number.","format":"uint64","minimum":0,"type":["integer","null"]}},"required":["command"],"type":"object"}}]}}
+   the server's code saw nothing
