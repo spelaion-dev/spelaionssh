@@ -1,13 +1,17 @@
 # ADR-037: Windows 11's snap layouts on the title bar's maximise button wait for Tauri or WebView2
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
+- **Accepted by the owner:** 2026-12-20, in chat, relayed by the coordinator. Asked whether to
+  accept this as proposed or take another option, such as pressing Win+Z on hover, the owner
+  answered "Lo que recomiendes" ("whatever you recommend"). The recommendation was to accept
+  it as proposed.
 - **Settles:** SSH-237
 - **Builds on:** ADR-001 (`unsafe` is forbidden in the workspace), ADR-002 (Tauri 2 shell),
   ADR-016 (CI as the reviewer), ADR-032 (which dependencies with `unsafe` of their own are
   admissible)
-- **Changes, once accepted:** only `docs/agent-map/desktop-and-terminal.md`, whose "(SSH-237)"
-  after the missing flyout becomes "(ADR-037)". It stays as it is until the owner accepts this.
+- **Changes:** only `docs/agent-map/desktop-and-terminal.md`, whose "(SSH-237)" after the
+  missing flyout becomes "(ADR-037)".
 
 ## Context
 On Windows 11, hovering a window's maximise button opens the snap layouts flyout. SpelaionSSH
@@ -118,7 +122,8 @@ The two overlay plugins are such crates.
   the window to a screen edge, or with the title bar's double click to maximise.
 - Windows 10, Linux and macOS are not affected: Windows 10 and Linux have no snap layouts
   flyout, and macOS keeps its own traffic lights.
-- Nothing is built for SSH-237; it closes with this ADR.
+- Nothing is built for SSH-237 now. It stays in the Backlog, needing an upstream API
+  (tauri-apps/tauri#4531).
 - The project keeps a single rule about `unsafe`, worded alike in ADR-030, ADR-032 and here.
 
 ## Revisit if
@@ -130,6 +135,5 @@ The two overlay plugins are such crates.
 - The owner accepts `unsafe` code for native window behaviour, in an ADR that would also cover
   ADR-032's system lists.
 
-## What the owner decides
-- **Accept option 4** (this ADR as written), or choose another option, which needs a
-  different ADR allowing `unsafe` code (options 1 or 2) or key presses (option 3).
+## What the owner decided
+- **Option 4, as proposed** (2026-12-20): no plugin, no `unsafe` code, no synthesised Win+Z.

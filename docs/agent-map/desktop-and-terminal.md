@@ -451,7 +451,7 @@ double click. The capability grants only `core:window:allow-minimize`,
 tab stop and the first region of `regions.ts`. The smoke test checks no decorations and no menu
 bar (Windows: `GetMenu`; Linux: the window's inside as tall as the page), maximise and restore
 (Windows only: xvfb has no window manager), the search and the Servers menu. Windows 11's snap
-layouts flyout on the maximise button is not there (SSH-237).
+layouts flyout on the maximise button is not there (ADR-037).
 
 Input groups chosen in the window (SSH-43, WORK-4, ADR-009): the core holds the groups and
 repeats what is typed; the page never fans out keys. `join_group(session, group, agreed)` and
