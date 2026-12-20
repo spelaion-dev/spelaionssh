@@ -431,8 +431,8 @@ through App's `openAtHand`:
 a team folder's server with changes to review shows `ReviewChanges` first and opens once
 something was accepted; any other opens as from the tree. Whether there are changes is asked of
 the core when the server is opened (`team_folder_review`, `openingOf`), never read from the
-window's tree, which is read again only when the files' watcher says so (every 2 s) and so may
-say a change just accepted is still there (SSH-242). Not built: the taskbar's jump list and
+window's tree, which may still say a change just accepted is there (SSH-242): a change on disk
+reaches it only at the files' watcher's next look (every 2 s). Not built: the taskbar's jump list and
 the dock's menu, which need `unsafe` code or a dependency nobody has reviewed: ADR-032 has
 them wait for a signed package identity on Windows and a Tauri API on macOS, and brings the
 setting that keeps recent servers out of those places with them.
@@ -594,7 +594,12 @@ only for the personal folder and hides host, route, session, files and forwards 
   `team_folder_review` and `accept_team_changes` pass the person's choice and the items they
   were shown to the configuration, which decides. `watch` compares the configuration's
   `files_fingerprint` every two seconds on a thread of its own and emits
-  `ConnectionsChanged` to every window when it differs. A team folder's connection opens only
+  `ConnectionsChanged` to every window when it differs. A command that changes the open team
+  folders or their trust (`open_team_folder`, `close_team_folder`, `set_team_folder_read_only`,
+  `trust_team_folder`, `accept_team_changes`) emits it itself once it succeeds: the main
+  window's own copy of the tree (`useAtHand`, which names the folder a cluster's review shows)
+  would otherwise miss a folder opened a moment ago, for up to the watcher's two seconds. A
+  team folder's connection opens only
   (no edit, move, duplicate or delete: `NotPersonal`); `open_session` and
   `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
   `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
