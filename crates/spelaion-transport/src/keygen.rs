@@ -1674,25 +1674,45 @@ mod tests {
         public_rfc4716: true,
     };
 
-    /// `ssh-keygen`, when it makes `ssh-mldsa44-ed25519` keys (OpenSSH 10.6 or later): its usage
-    /// lists the type.
-    fn ssh_keygen_with_hybrid_keys() -> Option<std::process::Command> {
-        let usage = std::process::Command::new("ssh-keygen")
-            .arg("-?")
+    /// A hybrid key that this machine's `ssh-keygen` made at `dir/id_ssh_keygen`, when it makes
+    /// `ssh-mldsa44-ed25519` keys (OpenSSH 10.6 or later). What it makes is what counts, not
+    /// its usage text: OpenSSH 10.4 and 10.5 (10.5p1 is macOS 26's) also list
+    /// `-t mldsa44-ed25519`, but make the experimental `ssh-mldsa44-ed25519@openssh.com`, which
+    /// 10.6 renamed. They read no key of the new name, not even one OpenSSH 10.6 made.
+    fn hybrid_key_made_by_ssh_keygen(dir: &Path) -> Option<PathBuf> {
+        let path = dir.join("id_ssh_keygen");
+        let made = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "mldsa44-ed25519", "-N", "", "-C", "t", "-f"])
+            .arg(&path)
             .output()
             .ok()?;
-        let said = String::from_utf8_lossy(&usage.stderr).into_owned()
-            + &String::from_utf8_lossy(&usage.stdout);
-        said.contains("mldsa44-ed25519")
-            .then(|| std::process::Command::new("ssh-keygen"))
+        let line = std::fs::read_to_string(public_path(&path)).unwrap_or_default();
+        (made.status.success() && line.starts_with("ssh-mldsa44-ed25519 ")).then_some(path)
+    }
+
+    /// The key `ssh-keygen` made reads back here, as the same key it describes.
+    fn ssh_keygens_hybrid_key_reads_back(path: &Path) {
+        let loaded = load_key(path, None).unwrap();
+        assert_eq!(loaded.description.key_type, KeyType::MlDsa44Ed25519);
+        assert!(!loaded.encrypted);
+        let line = std::fs::read_to_string(public_path(path)).unwrap();
+        assert_eq!(
+            loaded.description.public_line,
+            canonical_public_line(line.trim()).unwrap()
+        );
     }
 
     /// A hybrid key, with and without a passphrase: made as OpenSSH and both public formats,
-    /// read back, described as a hybrid key, and read by `ssh-keygen -y` where it knows the type.
+    /// read back, described as a hybrid key, and read by `ssh-keygen -y` where it makes such
+    /// keys; there, the key `ssh-keygen` made reads back here too.
     #[test]
     fn a_hybrid_key_is_made_read_back_and_described() {
         let dir = dir("hybrid");
         let secret = Secret::new("open-sesame");
+        let ssh_keygens_key = hybrid_key_made_by_ssh_keygen(dir.path());
+        if let Some(path) = &ssh_keygens_key {
+            ssh_keygens_hybrid_key_reads_back(path);
+        }
         let mut checked_by_ssh_keygen = 0;
         for with_passphrase in [false, true] {
             let path = dir
@@ -1743,8 +1763,8 @@ mod tests {
             assert_eq!(KeyDescription::of(&parsed).unwrap(), *description);
             assert_eq!(public_line(&path).unwrap(), description.public_line);
 
-            if let Some(mut command) = ssh_keygen_with_hybrid_keys() {
-                let output = command
+            if ssh_keygens_key.is_some() {
+                let output = std::process::Command::new("ssh-keygen")
                     .arg("-y")
                     .arg("-f")
                     .arg(&path)
@@ -1764,8 +1784,10 @@ mod tests {
         }
         if checked_by_ssh_keygen == 0 {
             eprintln!(
-                "SKIPPED: ssh-keygen -y on a hybrid key, as this machine's ssh-keygen is older \
-                 than OpenSSH 10.6 (testing/docker's hybrid server logs in with one instead)"
+                "SKIPPED: ssh-keygen -y on a hybrid key, as this machine's ssh-keygen makes no \
+                 ssh-mldsa44-ed25519 key (OpenSSH 10.6 or later; 10.4 and 10.5 make only the \
+                 experimental ssh-mldsa44-ed25519@openssh.com). testing/docker's hybrid server \
+                 logs in with one instead"
             );
         }
     }
