@@ -17,6 +17,8 @@
 //   SMOKE_PORT       testing/docker's target, on 127.0.0.1 (default 24222)
 //   SMOKE_DOCKER     testing/docker's dockerhost (default 127.0.0.1:24250); without one the
 //                    containers' picture is skipped, saying so
+//   SMOKE_KEYS       testing/docker's generated keys (default testing/docker/keys; an
+//                    environment of scripts/testenv.ps1 has its own)
 //   SMOKE_KUBE       testing/docker's kubehost, a host with kubectl (default 127.0.0.1:24261,
 //                    with `--profile kube`); without one the Kubernetes picture is skipped
 //   SHOTS_OUT        where the guide's images go (default docs/guide/images)
@@ -43,7 +45,8 @@ const [dockerHost, dockerPort] = (process.env.SMOKE_DOCKER ?? "127.0.0.1:24250")
 const [kubeHost, kubePort] = (process.env.SMOKE_KUBE ?? "127.0.0.1:24261").split(":");
 const out = resolve(process.env.SHOTS_OUT ?? join(root, "docs", "guide", "images"));
 const website = join(root, "docs", "website", "ssh");
-const keys = join(root, "testing", "docker", "keys");
+// testing/docker's generated keys: its own folder, or an environment's (scripts/testenv.ps1).
+const keys = resolve(process.env.SMOKE_KEYS ?? join(root, "testing", "docker", "keys"));
 const home = resolve(process.env.SHOTS_HOME ?? (windows ? "C:/spelaion-demo" : "/tmp/spelaion-demo"));
 const themes = process.argv.slice(2).length > 0 ? process.argv.slice(2) : ["light", "dark"];
 const js = (value) => JSON.stringify(value);

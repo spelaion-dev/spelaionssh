@@ -25,7 +25,15 @@
 #   hostkeys/target/ssh_host_ed25519_key-cert.pub
 #                       target's host certificate, for the names target, 127.0.0.1 and
 #                       localhost; sshd shows it only to a client that asks for certificates
+#
+# PORTS (compose.yaml passes SPELAION_TESTENV_PORTS, "242" by default) is the first three digits
+# of the host's ports, which known_hosts names the servers by: [127.0.0.1]:24221 by default.
 set -eu
+p=${PORTS:-242}
+case $p in
+  [1-6][0-9][0-9]) [ "$p" -le 654 ] || { echo "PORTS (SPELAION_TESTENV_PORTS) is at most 654; it is $p" >&2; exit 1; } ;;
+  *) echo "PORTS (SPELAION_TESTENV_PORTS) must be three digits, such as 242; it is '$p'" >&2; exit 1 ;;
+esac
 cd /work
 mkdir -p keys/hostkeys
 cd keys
@@ -83,14 +91,14 @@ host_key() { # server, key types ("ed25519", "ecdsa", "rsa"), names it is reache
 }
 # bastion1 has three types of host key, as an ordinary server does; ed25519 stays the one a
 # client that asks with the default order is shown (the server never chooses).
-host_key bastion1 "ed25519 ecdsa rsa" "[127.0.0.1]:24221"
+host_key bastion1 "ed25519 ecdsa rsa" "[127.0.0.1]:${p}21"
 host_key bastion2 ed25519 bastion2 "[bastion2]:2200" "[bastion2]:2201" \
   "[bastion2]:2210" "[bastion2]:2211" "[bastion2]:2212" "[bastion2]:2213" \
   "[bastion2]:2214" "[bastion2]:2215" "[bastion2]:2216" "[bastion2]:2217"
-host_key target ed25519 target "[127.0.0.1]:24222" "[127.0.0.1]:24225" "[127.0.0.1]:24226"
-host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:24223"
-host_key dockerhost ed25519 dockerhost "[127.0.0.1]:24250"
-host_key kubehost ed25519 kubehost "[127.0.0.1]:24261"
+host_key target ed25519 target "[127.0.0.1]:${p}22" "[127.0.0.1]:${p}25" "[127.0.0.1]:${p}26"
+host_key target-nosftp ed25519 target-nosftp "[127.0.0.1]:${p}23"
+host_key dockerhost ed25519 dockerhost "[127.0.0.1]:${p}50"
+host_key kubehost ed25519 kubehost "[127.0.0.1]:${p}61"
 mv known_hosts.new known_hosts
 
 # A user certificate authority, which the targets trust (TrustedUserCAKeys), and a client key

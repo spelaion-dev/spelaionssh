@@ -44,6 +44,9 @@ build, and on macOS too for each push to `dev` and `main` and for a release's pu
 - Tests that need real servers run against containers (`testing/docker`, with its README).
   Without their variables those tests are skipped, and a skipped test does not count as
   tested. CI's job "Tests against real servers · Linux" runs them with nothing skipped.
+- Several checkouts testing at once each use an environment: a copy of `testing/docker` with
+  its own compose project, ports and keys, outside every checkout (`scripts\testenv.ps1`;
+  testing/docker/README.md, "Several environments at once").
 - If something could not be tested (an operating system you do not have, an SSH agent…), say
   so in the pull request.
 
@@ -53,7 +56,7 @@ it, starts the testing/docker services it reaches, runs it, and removes afterwar
 run created (also after a failure or Ctrl+C, and a killed run's leftovers at the next start):
 
 ```powershell
-powershell -NoProfile -File scriptsull-smoke.ps1
+powershell -NoProfile -File scripts\full-smoke.ps1
 ```
 
 - `-NoBuild` reuses the app already built (refused when it was built from another commit or
@@ -66,6 +69,10 @@ powershell -NoProfile -File scriptsull-smoke.ps1
   leaves one out. A step is its number, part of its name or a `/regular expression/`. A step
   run alone brings the earlier steps it needs (a saved connection, a trusted key, an open
   session), and runs them as a full run does.
+- `-TestEnv <name>` (or `SPELAION_TESTENV`) runs it against an environment of
+  `scripts\testenv.ps1`, which it uses as it is: it starts and removes nothing of it. One smoke
+  test at a time uses an environment or compose project (a lock of its own), and smoke tests of
+  different environments run at the same time.
 - The summary is in `target/full-smoke/last-summary.txt`. CI runs every step.
 - The build has WebView2's debugging port inside it. The script picks a free one for its
   folder (or takes `SMOKE_CDP_PORT`), so smoke tests of several checkouts can run at once; by

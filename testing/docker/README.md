@@ -42,8 +42,105 @@ docker compose down
 ```
 
 The smoke test of the app on Windows starts what it needs of this environment itself, and
-removes only what it started: `scriptsull-smoke.ps1` (CONTRIBUTING.md). It uses this file's
-project (`spelaionssh-testing`) on its default ports, and never runs `docker compose down`.
+removes only what it started: `scripts\full-smoke.ps1` (CONTRIBUTING.md). It uses this file's
+project (`spelaionssh-testing`) on its default ports, and never runs `docker compose down`. It
+refuses when that project was brought up from another folder; then give it an environment
+(below) with `-TestEnv`.
+
+## Several environments at once
+
+Several sessions test at the same time, each in its own worktree. A compose project belongs to
+the folder its `up` ran in: an `up` of the same project from another worktree recreates its
+containers with that worktree's `./keys`, under whoever is using them (their host keys change,
+and a running smoke test fails on "the server key has changed"). And archiving a session
+deletes its worktree with its ignored files, `./keys` among them, under the containers that
+mount it. So a session never runs `docker compose up` here on a project another session uses.
+
+An **environment** is a copy of this folder with a name, a compose project, host ports and keys
+of its own, kept outside every worktree. `scripts\testenv.ps1` (Windows PowerShell 5.1 or
+PowerShell 7) brings one up, from the checkout it runs in:
+
+```powershell
+powershell -NoProfile -File scripts\testenv.ps1 up -Name ssh-267 -Kube   # -Kube: with k3s and kubehost
+powershell -NoProfile -File scripts\testenv.ps1 status -Name ssh-267     # each service, and k3s pods stuck Pending
+powershell -NoProfile -File scripts\testenv.ps1 list
+powershell -NoProfile -File scripts\testenv.ps1 down -Name ssh-267 -Purge
+```
+
+- It lives in `%USERPROFILE%\.spelaionssh-testenv\<name>` (or `SPELAION_TESTENV_HOME`): a
+  copy of this folder with its own `keys`, and `test.env` with its variables. Not under
+  `AppData`, which an app installed from a package may see a private copy of, and Docker
+  Desktop then could not mount.
+- Its compose project is `spelaionssh-<name>`. Its ports are this folder's with their first
+  three digits replaced (`SPELAION_TESTENV_PORTS` in compose.yaml): `-Ports 251` puts bastion1
+  on `127.0.0.1:25121` and the target on `127.0.0.1:25122`. Without `-Ports`, the first of 250
+  to 299 that no other environment has and whose ports are free (none listened on, none in a
+  range Windows keeps for Hyper-V). `known_hosts` names the servers by those ports.
+- **`testing` is the shared environment**: compose project `spelaionssh-testing`, on the
+  default ports (242xx), which `test.env` in this folder names. One session (the coordinator)
+  brings it up and keeps it; the others use it as it is. A copy of one's own (named after the
+  item, `ssh-267`) is for a change to this folder (a server, a key, a port), for a smoke test
+  while another runs on the shared one, or when the shared one is unhealthy.
+- `up` refuses an environment whose last `up` was from another checkout that still exists and
+  whose containers are there, unless `-Force`; `down` too, and `down` of `testing` always needs
+  `-Force`. `up` and `down` wait for no one: while a smoke test uses the environment they
+  stop at once (the lock below).
+- Cost, measured on 2026-12-20 with `-Kube`: no image of its own (the same files give the same
+  layers, under the copy's own tags), about 150 MB of disk in containers and volumes, about
+  850 MB of memory (k3s 580 MB, Docker in Docker 170 MB), and 50 s for an `up` once the images
+  are built. Bring yours down with `-Purge` when its item is done: that removes its containers,
+  volumes, the image tags built for it, its folder and keys.
+
+The tests read an environment's variables from its `test.env`, the same as this folder's with
+its ports and an absolute `SPELAION_TEST_KEYS`, and the smoke test's `SMOKE_*` after them:
+
+```powershell
+Get-Content "$env:USERPROFILE\.spelaionssh-testenv\ssh-267\test.env" | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v }
+$env:SPELAION_TEST_REQUIRE = '1'
+cargo test --workspace
+powershell -NoProfile -File scripts\full-smoke.ps1 -TestEnv ssh-267   # or SPELAION_TESTENV=ssh-267
+```
+
+With `-TestEnv` the smoke script starts, changes and removes nothing of the environment: it
+checks that the services it reaches run there, and gives the smoke its ports, keys and compose
+project. It holds the environment's lock while it runs (a named mutex,
+`spelaionssh-testenv-<project>`), so one smoke test at a time uses an environment (two would
+share its servers' state: a login's `~/.profile`, the files a step leaves), smoke tests of
+different environments run at the same time, and `testenv.ps1 up` or `down` never recreates
+an environment under a running smoke.
+
+By hand, without the script (in WSL or on Linux), an environment is this folder with another
+project name and ports; its `known_hosts` follows the ports:
+
+```sh
+COMPOSE_PROJECT_NAME=spelaionssh-mine SPELAION_TESTENV_PORTS=251 docker compose up -d --build --wait
+sed 's/=127\.0\.0\.1:242/=127.0.0.1:251/' test.env > mine.env   # and its keys: ./keys
+```
+
+That copy's keys are this folder's `./keys`: give each worktree only one such project.
+
+### Moving the shared environment
+
+To move `spelaionssh-testing` from a worktree to the environment `testing` without changing its
+keys (every session's copy of them stays good), when no session is running tests on it:
+
+```powershell
+$from = '<the worktree it runs from>\testing\docker\keys'
+$to = "$env:USERPROFILE\.spelaionssh-testenv\testing\testing\docker\keys"
+New-Item -ItemType Directory -Force $to | Out-Null; Copy-Item "$from\*" $to -Recurse -Force
+powershell -NoProfile -File scripts\testenv.ps1 up -Name testing -Kube -Force
+```
+
+`-Force` because its containers were brought up from that worktree: `up` recreates each of
+them once, from the copy, with the same keys. Afterwards that worktree can go.
+
+### When the shared environment is unhealthy
+
+`scripts\testenv.ps1 status -Name testing` names the services that are not running and
+healthy, and the k3s pods stuck Pending. Fixing them is the shared environment's owner's: one
+service at a time, `docker compose -p spelaionssh-testing ... up -d --no-deps <service>` from
+its folder, never recreating the others; `docker restart spelaionssh-testing-k3s-1` when its
+pods stay Pending. Meanwhile, test on an environment of your own.
 
 ## The variables the tests read
 
@@ -74,7 +171,7 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_KUBE` | `127.0.0.1:24260` | a one-node Kubernetes cluster (k3s), **only with `docker compose --profile kube up -d --wait`**. Accounts are static tokens (`kube/tokens.csv`): `spelaion-admin` (a cluster administrator) and `spelaion-reader` (may read `spelaion-apps` only). `kube/fixtures.yaml` puts a deployment, a stateful set, a daemon set and a finished job in `spelaion-apps`, a deployment in `spelaion-secret`, and in `spelaion-forward` a web server (`busybox httpd`, answering `spelaion-echo`) behind the service `echo` on port 80, and in `spelaion-panes` a deployment `trio` of three pods (SSH-100: opened together in panes). The tests write their own kubeconfig; none of yours is read. The tests also need `kubectl`: the one on the `PATH`, or `SPELAION_TEST_KUBECTL` |
 | `SPELAION_TEST_SSH_KUBE` | `127.0.0.1:24261` | a host that has `kubectl` and reaches the k3s (also behind bastion2, as `kubehost`), **only with `--profile kube`**: accounts `spelaion` (the cluster's administrator), `spelaion-reader` (may read `spelaion-apps` only) and `spelaion-nokubectl` (no `kubectl` on its `PATH`), each with its own kubeconfig |
 | `SPELAION_TEST_SOCKS4` | `127.0.0.1:24284` | SOCKS4 and SOCKS4a without authentication: OpenSSH's dynamic forward through the target, so names resolve and connections start on the target's side (`127.0.0.1` there is the target's loopback) |
-| `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; relative to the repository's root |
+| `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; a relative path is taken from the repository's root (an environment's `test.env` gives an absolute one) |
 | `SPELAION_TEST_REQUIRE` | unset | `1`: a missing variable fails the test instead of skipping it |
 | `SPELAION_TEST_SSH_AGENT` | unset (not in `test.env`) | the agent tests run, and put their keys into an agent: on Unix the one of `$SSH_AUTH_SOCK` (any value; the route test also wants `id_agent` loaded with `ssh-add`), on Windows `openssh` (the ssh-agent service) or `pageant`. CI's Linux job starts an agent and sets it |
 

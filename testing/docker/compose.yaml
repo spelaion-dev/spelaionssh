@@ -30,6 +30,11 @@
 # by git) on the first `up`, and keeps them afterwards.
 #
 #   docker compose up -d --build --wait
+#
+# The ports above are the default ones. SPELAION_TESTENV_PORTS, three digits, replaces their
+# first three ("242"): with 251, bastion1 is 127.0.0.1:25121 and the target 127.0.0.1:25122.
+# A copy of its own for each worktree, with its own project name, ports and keys, is what
+# scripts/testenv.ps1 brings up (README.md, "Several environments at once").
 name: spelaionssh-testing
 
 x-server: &server
@@ -58,6 +63,9 @@ services:
       - .:/work
       # The public halves of the transport's PuTTY test keys, which authorized_keys lets in.
       - ../../crates/spelaion-transport/tests/fixtures/ppk:/ppk:ro
+    # The host's ports, for the names known_hosts gives the servers ([127.0.0.1]:24221...).
+    environment:
+      PORTS: ${SPELAION_TESTENV_PORTS:-242}
     command: ["/bin/sh", "/work/gen-keys.sh"]
 
   # Host keys of three types (ed25519, ECDSA P-256, RSA); a default client is shown ed25519.
@@ -67,7 +75,7 @@ services:
       ROLE: bastion
       HOSTKEY: bastion1
     ports:
-      - "127.0.0.1:24221:22"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}21:22"
     networks: [public, mid]
 
   # Also two listeners shaped like an old server, reached from bastion1 or the proxies: 2200
@@ -96,12 +104,12 @@ services:
     tmpfs:
       - /srv/team:mode=2775,gid=4242
     ports:
-      - "127.0.0.1:24222:22"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}22:22"
       # The same server with MaxSessions 1.
-      - "127.0.0.1:24224:2222"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}24:2222"
       # The same server with one key exchange: sntrup761x25519-sha512 only, curve25519-sha256 only.
-      - "127.0.0.1:24225:2230"
-      - "127.0.0.1:24226:2231"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}25:2230"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}26:2231"
     networks: [inner, direct]
     healthcheck:
       <<: *ssh-healthcheck
@@ -114,7 +122,7 @@ services:
       ROLE: target-nosftp
       HOSTKEY: target-nosftp
     ports:
-      - "127.0.0.1:24223:22"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}23:22"
     networks: [inner, direct]
     healthcheck:
       <<: *ssh-healthcheck
@@ -144,9 +152,9 @@ services:
     volumes:
       - ./keys:/keys:ro
     ports:
-      - "127.0.0.1:24270:22"
-      - "127.0.0.1:24271:2222"
-      - "127.0.0.1:24272:2223"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}70:22"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}71:2222"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}72:2223"
     networks: [direct]
     healthcheck:
       <<: *ssh-healthcheck
@@ -158,7 +166,7 @@ services:
     environment:
       ROLE: telnet
     ports:
-      - "127.0.0.1:24230:23"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}30:23"
     networks: [inner, direct]
     healthcheck:
       <<: *ssh-healthcheck
@@ -173,10 +181,10 @@ services:
       ROLE: knock
       HOSTKEY: target
     ports:
-      - "127.0.0.1:24240:22"
-      - "127.0.0.1:24241:24241/tcp"
-      - "127.0.0.1:24242:24242/udp"
-      - "127.0.0.1:24243:24243/tcp"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}40:22"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}41:24241/tcp"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}42:24242/udp"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}43:24243/tcp"
     networks: [direct]
     healthcheck:
       <<: *ssh-healthcheck
@@ -198,9 +206,9 @@ services:
     volumes:
       - ./keys:/keys:ro
     ports:
-      - "127.0.0.1:24250:22"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}50:22"
       # Its daemon, for this machine's `docker` (SSH-98): TLS with keys/dockertls only.
-      - "127.0.0.1:24251:2376"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}51:2376"
     networks: [inner, direct]
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 22 && test -f /run/containers-ready"]
@@ -224,11 +232,11 @@ services:
       target-nosftp: { condition: service_healthy, restart: true }
       telnet: { condition: service_healthy, restart: true }
     ports:
-      - "127.0.0.1:24280:1080"
-      - "127.0.0.1:24281:3128"
-      - "127.0.0.1:24282:1081"
-      - "127.0.0.1:24283:3129"
-      - "127.0.0.1:24284:1082"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}80:1080"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}81:3128"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}82:1081"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}83:3129"
+      - "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}84:1082"
     # The client key, for the SOCKS4 proxy's dynamic forward through the target (start.sh).
     volumes:
       - ./keys:/keys:ro
@@ -252,7 +260,7 @@ services:
       - --disable=traefik,metrics-server,local-storage
       - --tls-san=127.0.0.1
       - --kube-apiserver-arg=token-auth-file=/fixtures/tokens.csv
-    ports: ["127.0.0.1:24260:6443"]
+    ports: ["127.0.0.1:${SPELAION_TESTENV_PORTS:-242}60:6443"]
     volumes:
       - ./kube:/fixtures:ro
       - ./kube/fixtures.yaml:/var/lib/rancher/k3s/server/manifests/spelaion-fixtures.yaml:ro
@@ -284,7 +292,7 @@ services:
         condition: service_healthy
     volumes:
       - ./keys:/keys:ro
-    ports: ["127.0.0.1:24261:22"]
+    ports: ["127.0.0.1:${SPELAION_TESTENV_PORTS:-242}61:22"]
     networks: [inner, public]
     healthcheck: *ssh-healthcheck
 
