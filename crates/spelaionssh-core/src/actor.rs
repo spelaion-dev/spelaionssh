@@ -652,18 +652,23 @@ impl Actor {
         }
     }
 
-    /// What each hop's key exchange was, and whether it is post-quantum (AUTH-10): said of
-    /// every session over SSH, so the person can see it and be warned where one is classical.
+    /// What each hop's key exchange was, which host key its server proved itself with and how
+    /// the person logged in there, each post-quantum or not (AUTH-10, ADR-029): said of every
+    /// session over SSH, so the person can see it and be warned where one is classical.
     fn announce_key_exchanges(&self, connection: &Connection) {
         let exchanges: Vec<crate::HopKeyExchange> = connection
             .hop_algorithms()
             .into_iter()
+            .zip(connection.hop_keys())
             .enumerate()
-            .filter_map(|(hop, agreed)| {
-                agreed.map(|agreed| crate::HopKeyExchange {
+            .filter_map(|(hop, (agreed, keys))| {
+                let (agreed, keys) = (agreed?, keys?);
+                Some(crate::HopKeyExchange {
                     hop: u32::try_from(hop + 1).unwrap_or(u32::MAX),
                     post_quantum: agreed.post_quantum_key_exchange(),
                     name: agreed.kex,
+                    host_key: keys.host_key.into(),
+                    login: keys.login.into(),
                 })
             })
             .collect();
@@ -1631,6 +1636,15 @@ pub(crate) fn failure_kind(error: &TransportError) -> FailureKind {
         TransportError::HostKeyRevoked {
             host, file, line, ..
         } => FailureKind::HostKeyRevoked {
+            stored: StoredKey {
+                host: host.clone(),
+                file: file.clone(),
+                line: *line,
+            },
+        },
+        TransportError::HybridHostKeyMissing {
+            host, file, line, ..
+        } => FailureKind::HybridHostKeyMissing {
             stored: StoredKey {
                 host: host.clone(),
                 file: file.clone(),

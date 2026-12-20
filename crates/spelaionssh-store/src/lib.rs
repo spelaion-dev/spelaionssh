@@ -1,5 +1,5 @@
 //! The local SQLite file: audit entries, the workspace to restore, recent and pinned
-//! connections (ADR-013).
+//! connections, and the connections agents propose (ADR-013, ADR-035).
 //!
 //! - One file, `ssh/state.db` in the personal folder, in WAL mode: the desktop app and
 //!   `spelaionssh mcp` read and write it at the same time.
@@ -16,6 +16,7 @@ mod audit;
 mod database;
 mod error;
 mod migrations;
+mod proposals;
 mod recent;
 mod workspace;
 
@@ -28,6 +29,10 @@ use tokio::sync::oneshot;
 pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
+pub use crate::proposals::{
+    NewProposal, ProposalAdded, ProposalAnswer, ProposalAnswered, ProposalId, ProposalOrigin,
+    ProposalState, StoredProposal,
+};
 pub use crate::recent::{ConnectionRef, RecentConnection};
 pub use crate::workspace::{
     FilesPanel, PreviousRun, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout,
@@ -144,12 +149,13 @@ impl Store {
         self.call(|db| db.pinned()).await
     }
 
-    /// `from` moved to `to`: its pin and its place among the recent ones follow it.
+    /// `from` moved to `to`: its pin, its place among the recent ones and its mark of a
+    /// proposal follow it.
     pub async fn moved(&self, from: ConnectionRef, to: ConnectionRef) -> Result<(), StoreError> {
         self.call(move |db| db.moved(&from, &to)).await
     }
 
-    /// `connection` was deleted: it is neither pinned nor recent any more.
+    /// `connection` was deleted: it is neither pinned nor recent any more, nor marked.
     pub async fn forget(&self, connection: ConnectionRef) -> Result<(), StoreError> {
         self.call(move |db| db.forget(&connection)).await
     }
@@ -170,6 +176,69 @@ impl Store {
     /// one outcome, or any of them.
     pub async fn audit_query(&self, query: AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
         self.call(move |db| db.audit(&query)).await
+    }
+
+    /// Records an agent's proposal of connections (ADR-035) and the call's audit entry, in one
+    /// transaction: if the connections waiting and `new`'s would be more than `max_waiting`,
+    /// only the entry is written, and so when `new` has none. `audit` builds the entry from what
+    /// was done; the store sets its proposal. If the entry cannot be written, nothing is.
+    /// Returns what was done and the entry's sequence.
+    pub async fn add_proposal(
+        &self,
+        new: NewProposal,
+        max_waiting: usize,
+        audit: impl FnOnce(&ProposalAdded) -> AuditEntry + Send + 'static,
+    ) -> Result<(ProposalAdded, u64), StoreError> {
+        self.call(move |db| db.add_proposal(&new, max_waiting, audit))
+            .await
+    }
+
+    /// The proposals in `state`, the oldest first, each with its items.
+    pub async fn proposals(&self, state: ProposalState) -> Result<Vec<StoredProposal>, StoreError> {
+        self.call(move |db| db.proposals(state)).await
+    }
+
+    /// One proposal with its items; `None` when there is none of `id`.
+    pub async fn proposal(&self, id: ProposalId) -> Result<Option<StoredProposal>, StoreError> {
+        self.call(move |db| db.proposal(id)).await
+    }
+
+    /// Records the person's answer to a waiting proposal, the mark of each connection it added
+    /// and `audit` (about the proposal: the store sets it), in one transaction. A proposal that
+    /// was answered before, or is not there, changes nothing and writes no entry.
+    pub async fn answer_proposal(
+        &self,
+        id: ProposalId,
+        answer: ProposalAnswer,
+        at: SystemTime,
+        audit: AuditEntry,
+    ) -> Result<ProposalAnswered, StoreError> {
+        self.call(move |db| db.answer_proposal(id, &answer, at, &audit))
+            .await
+    }
+
+    /// The proposal `connection` was added from, unless the person cleared the mark. The mark
+    /// follows the connection's moves made in the app ([`Store::moved`]) and goes with its
+    /// deletion ([`Store::forget`]).
+    pub async fn proposal_origin(
+        &self,
+        connection: ConnectionRef,
+    ) -> Result<Option<ProposalOrigin>, StoreError> {
+        self.call(move |db| db.proposal_origin(&connection)).await
+    }
+
+    /// Every connection marked as added from a proposal, with its mark: what the app's tree
+    /// shows.
+    pub async fn proposal_origins(
+        &self,
+    ) -> Result<Vec<(ConnectionRef, ProposalOrigin)>, StoreError> {
+        self.call(|db| db.proposal_origins()).await
+    }
+
+    /// Clears the mark of the proposal `connection` was added from.
+    pub async fn clear_proposal_origin(&self, connection: ConnectionRef) -> Result<(), StoreError> {
+        self.call(move |db| db.clear_proposal_origin(&connection))
+            .await
     }
 
     /// Replaces the saved workspace (SSH-46) with `workspace`, whole.

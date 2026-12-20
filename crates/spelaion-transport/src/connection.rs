@@ -141,6 +141,13 @@ impl Connection {
         self.inner.route.hop_algorithms()
     }
 
+    /// What each hop's server proved itself with and how the person logged in there, from the
+    /// first hop to the server (AUTH-10, ADR-029). A hop whose host key is not known yet is
+    /// `None`.
+    pub fn hop_keys(&self) -> Vec<Option<crate::HopKeys>> {
+        self.inner.route.hop_keys()
+    }
+
     /// Where the connection is now.
     pub fn state(&self) -> ConnectionState {
         self.inner.route.state().borrow().clone()

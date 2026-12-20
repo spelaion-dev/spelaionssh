@@ -40,6 +40,32 @@ export function folderHasConnected(connected: ReadonlySet<string>, team: string 
   return false;
 }
 
+/**
+ * Keeps a window on the core's input groups. The core announces that a group changed, not what
+ * it holds now, so each announcement reads them again. Returns what reads them: call it when
+ * the window opens, once its listener has registered, and at each announcement.
+ *
+ * The answer of the latest read wins: replies can arrive out of order, and an older one would
+ * put back groups that have changed since.
+ *
+ * A window reads them when it opens, before it listens, and a group made in between (in another
+ * window, while this one opened) is announced to nobody here: the read once the listener has
+ * registered is what shows it.
+ */
+export function followGroups(
+  read: () => Promise<readonly InputGroupItem[] | null>,
+  apply: (groups: readonly InputGroupItem[]) => void,
+): () => void {
+  let asked = 0;
+  return () => {
+    asked += 1;
+    const mine = asked;
+    void read().then((groups) => {
+      if (groups !== null && mine === asked) apply(groups);
+    });
+  };
+}
+
 /** Who of `sessions` joins the group `group` (`null`: a new one), in order: the first makes a
  *  new group. Sessions already in the group are left out, and so is a repeated one. */
 export function joinOrder(groups: readonly InputGroupItem[], sessions: readonly number[], group: number | null): number[] {

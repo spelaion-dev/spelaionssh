@@ -62,8 +62,9 @@ Usage: spelaionssh check [--strict] [<repository>]
        spelaionssh import openssh|putty|winsshterm [--write] [<file>]
 
 `mcp` serves the connections you allowed agents to use to an MCP client, over standard input
-and output. Every call is checked against your ssh/agents.toml and recorded in your audit; it
-never asks you anything.
+and output. Every call is checked against your ssh/agents.toml and recorded in your audit. It
+asks you nothing, except on the servers where you turned on approving agents' commands in the
+app: there a running SpelaionSSH asks you to approve each one.
 
 `check` checks the team folder (.spelaion/) of a repository, the current directory by default, as the
 repository's CI and a pre-commit hook see it. It reads only the repository: not your personal
@@ -380,10 +381,11 @@ fn summary(report: &CheckReport, strict: bool) -> String {
     let counted =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let what = format!(
-        "{}, {} and {} in {}",
+        "{}, {}, {} and {} in {}",
         counted(report.servers, "server", "servers"),
         counted(report.profiles, "network profile", "network profiles"),
         counted(report.clusters, "cluster", "clusters"),
+        counted(report.snippets, "snippet", "snippets"),
         report.folder.display()
     );
     match (report.errors(), report.warnings()) {

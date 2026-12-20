@@ -40,6 +40,14 @@ pub const SSH_ONE_SESSION: &str = "SPELAION_TEST_SSH_ONE_SESSION";
 pub const SSH_SNTRUP: &str = "SPELAION_TEST_SSH_SNTRUP";
 /// The target's own server offering only the classical key exchange `curve25519-sha256`.
 pub const SSH_CLASSICAL_KEX: &str = "SPELAION_TEST_SSH_CLASSICAL_KEX";
+/// OpenSSH 10.6 with only a post-quantum hybrid host key, `ssh-mldsa44-ed25519` (ADR-029),
+/// and that key's host certificate from testing/docker's classical host authority.
+pub const SSH_HYBRID: &str = "SPELAION_TEST_SSH_HYBRID";
+/// The same server with its hybrid host key and a classical (ed25519) one.
+pub const SSH_HYBRID_BOTH: &str = "SPELAION_TEST_SSH_HYBRID_BOTH";
+/// The same server with only its classical host key: as if its hybrid key were removed, or
+/// hidden by someone who can forge the classical one.
+pub const SSH_HYBRID_CLASSICAL: &str = "SPELAION_TEST_SSH_HYBRID_CLASSICAL";
 /// A Telnet server with a login prompt.
 pub const TELNET: &str = "SPELAION_TEST_TELNET";
 /// An SSH server (the target's key) whose port opens only after [`knock_sequence`] is knocked
@@ -85,6 +93,17 @@ pub const SSH_USER: &str = "spelaion";
 /// Logins of the targets whose shell is not a POSIX one, with the keys of [`SSH_USER`]: `fish`
 /// and `tcsh` (ADR-022).
 pub const SSH_USERS_NOT_POSIX: [&str; 2] = ["spelaion-fish", "spelaion-tcsh"];
+/// Logins of the targets whose login shell is bash, zsh and BusyBox ash, with the keys of
+/// [`SSH_USER`] and no startup file of their own: the follow-the-terminal snippet is added to
+/// them by the core's tests (SSH-279). bash reads `~/.bashrc` through `~/.bash_profile`.
+pub const SSH_USERS_BY_SHELL: [(&str, &str); 3] = [
+    ("bash", "spelaion-bash"),
+    ("zsh", "spelaion-zsh"),
+    ("ash", "spelaion-ash"),
+];
+/// A login of the targets (BusyBox ash) whose `~/.profile` the app's smoke test adds the
+/// snippet to (SSH-279); no other test writes it.
+pub const SSH_USER_FOLLOW: &str = "spelaion-follow";
 /// The password of [`SSH_USER`]: the targets and Telnet accept it, the bastions do not.
 pub const SSH_PASSWORD: &str = "spelaion-test";
 /// The passphrase of the key `id_ed25519_pass`.

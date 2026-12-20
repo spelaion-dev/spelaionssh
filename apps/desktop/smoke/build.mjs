@@ -3,6 +3,7 @@
 // WebView2's debugging port in its own configuration (`additionalBrowserArgs`, with Tauri's
 // default switches kept): the runners' WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 // and the per-app policy, so the port must come from the app itself. Only this build has it.
+// Then the command line `spelaionssh`, a debug build beside the app's, for the agents' step.
 //
 //   node smoke/build.mjs        (SMOKE_CDP_PORT, default 9555, as smoke/run.mjs reads it)
 import { spawnSync } from "node:child_process";
@@ -27,4 +28,7 @@ if (process.platform === "win32") {
   console.log(`the smoke build's windows open WebView2's debugging port ${port}`);
 }
 const built = spawnSync("npx", args, { cwd: desktop, stdio: "inherit", shell: process.platform === "win32" });
-process.exit(built.status ?? 1);
+if (built.status !== 0) process.exit(built.status ?? 1);
+// The command line too: its `spelaionssh mcp` proposes connections as an agent (SSH-276).
+const cli = spawnSync("cargo", ["build", "-p", "spelaionssh-cli"], { cwd: desktop, stdio: "inherit" });
+process.exit(cli.status ?? 1);

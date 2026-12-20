@@ -49,6 +49,7 @@ export type Action =
   | "openFiles"
   | "listFiles"
   | "findPath"
+  | "addToStartupFile"
   | "changeFiles"
   | "changeTransfer"
   | "download"
@@ -70,7 +71,13 @@ export type Action =
   | "saveRun"
   | "readCluster"
   | "saveCluster"
-  | "openCluster";
+  | "openCluster"
+  | "readProposals"
+  | "readProposal"
+  | "acceptProposal"
+  | "refuseProposal"
+  | "saveProposing"
+  | "clearMark";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -152,6 +159,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.openFiles");
     case "listFiles":
       return t("shell:errors.actions.listFiles");
+    case "addToStartupFile":
+      return t("shell:errors.actions.addToStartupFile");
     case "findPath":
       return t("shell:errors.actions.findPath");
     case "changeFiles":
@@ -204,6 +213,18 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.saveCluster");
     case "openCluster":
       return t("shell:errors.actions.openCluster");
+    case "readProposals":
+      return t("shell:errors.actions.readProposals");
+    case "readProposal":
+      return t("shell:errors.actions.readProposal");
+    case "acceptProposal":
+      return t("shell:errors.actions.acceptProposal");
+    case "refuseProposal":
+      return t("shell:errors.actions.refuseProposal");
+    case "saveProposing":
+      return t("shell:errors.actions.saveProposing");
+    case "clearMark":
+      return t("shell:errors.actions.clearMark");
     default: {
       const unknown: never = action;
       return unknown;

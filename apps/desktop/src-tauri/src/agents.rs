@@ -29,6 +29,12 @@ pub struct AgentAccessItem {
     pub run_commands: bool,
     pub read_files: bool,
     pub write_files: bool,
+    /// Shells of the agent's own (ADR-028): a server's alone, never its containers' or a
+    /// cluster's.
+    pub interactive_shells: bool,
+    /// The person approves each command, file written and input typed in the app (ADR-034): a
+    /// server's alone, and not a capability.
+    pub approve_in_app: bool,
 }
 
 impl From<AgentAccess> for AgentAccessItem {
@@ -37,6 +43,8 @@ impl From<AgentAccess> for AgentAccessItem {
             run_commands: access.run_commands,
             read_files: access.read_files,
             write_files: access.write_files,
+            interactive_shells: access.interactive_shells,
+            approve_in_app: access.approve_in_app,
         }
     }
 }
@@ -47,6 +55,8 @@ impl From<AgentAccessItem> for AgentAccess {
             run_commands: access.run_commands,
             read_files: access.read_files,
             write_files: access.write_files,
+            interactive_shells: access.interactive_shells,
+            approve_in_app: access.approve_in_app,
         }
     }
 }
@@ -116,6 +126,8 @@ impl From<AgentCluster> for AgentClusterItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentServersItem {
+    /// Agents may propose new connections (ADR-035): the person's `propose_connections`.
+    pub propose_connections: bool,
     pub servers: Vec<AgentServerItem>,
     pub clusters: Vec<AgentClusterItem>,
     pub problem: Option<String>,
@@ -131,6 +143,14 @@ pub enum AuditToolItem {
     WriteFile,
     ListContainers,
     ListPods,
+    ProposeConnections,
+    AnswerProposal,
+    OpenShell,
+    SendInput,
+    ReadScreen,
+    CloseShell,
+    /// The person's answer to an agent's call they approve in the app (ADR-034).
+    ApproveInApp,
 }
 
 impl From<AuditAction> for AuditToolItem {
@@ -143,6 +163,13 @@ impl From<AuditAction> for AuditToolItem {
             AuditAction::WriteFile => Self::WriteFile,
             AuditAction::ListContainers => Self::ListContainers,
             AuditAction::ListPods => Self::ListPods,
+            AuditAction::ProposeConnections => Self::ProposeConnections,
+            AuditAction::AnswerProposal => Self::AnswerProposal,
+            AuditAction::OpenShell => Self::OpenShell,
+            AuditAction::SendInput => Self::SendInput,
+            AuditAction::ReadScreen => Self::ReadScreen,
+            AuditAction::CloseShell => Self::CloseShell,
+            AuditAction::ApproveInApp => Self::ApproveInApp,
         }
     }
 }
@@ -157,6 +184,13 @@ impl From<AuditToolItem> for AuditAction {
             AuditToolItem::WriteFile => Self::WriteFile,
             AuditToolItem::ListContainers => Self::ListContainers,
             AuditToolItem::ListPods => Self::ListPods,
+            AuditToolItem::ProposeConnections => Self::ProposeConnections,
+            AuditToolItem::AnswerProposal => Self::AnswerProposal,
+            AuditToolItem::OpenShell => Self::OpenShell,
+            AuditToolItem::SendInput => Self::SendInput,
+            AuditToolItem::ReadScreen => Self::ReadScreen,
+            AuditToolItem::CloseShell => Self::CloseShell,
+            AuditToolItem::ApproveInApp => Self::ApproveInApp,
         }
     }
 }
@@ -318,8 +352,10 @@ fn sessions<'a>(state: &'a State<'_, Option<Sessions>>) -> CmdResult<&'a Session
 /// Every server and what agents may do on it, with the files read again first.
 #[command]
 pub async fn agent_servers(state: State<'_, Option<Sessions>>) -> CmdResult<AgentServersItem> {
-    let servers = sessions(&state)?.reloaded_core()?.agent_servers();
+    let core = sessions(&state)?.reloaded_core()?;
+    let servers = core.agent_servers();
     Ok(AgentServersItem {
+        propose_connections: core.agents_may_propose(),
         servers: servers.servers.into_iter().map(Into::into).collect(),
         clusters: servers.clusters.into_iter().map(Into::into).collect(),
         problem: servers.problem,
@@ -349,6 +385,20 @@ pub async fn set_agent_access(
     );
     sessions.reloaded_core()?;
     result.map_err(|error| crate::reasons::not_saved(crate::reasons::agent_access(error)))
+}
+
+/// Turns on or off whether agents may propose new connections (ADR-035 §3), in the person's
+/// `ssh/agents.toml`, at once and asking nothing: turning it on writes nothing else, and every
+/// proposal is reviewed in the app.
+#[command]
+pub async fn set_propose_connections(
+    on: bool,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    let sessions = sessions(&state)?;
+    let result = sessions.reloaded_core()?.set_propose_connections(on);
+    sessions.reloaded_core()?;
+    result.map_err(|error| crate::reasons::not_saved(crate::reasons::agents_write(error)))
 }
 
 /// The latest audit entries the filter keeps, the latest first, from before `older_than`.

@@ -35,6 +35,39 @@ base64 both ways (`encoding`). A transfer goes through a scratch file in the sys
 folder, removed when it ends. The threat model is `docs/mcp-security.md` (SSH-65): every claim names its test, so a
 change that breaks one breaks its test; a new tool or rule adds its claim and its test there.
 
+Proposing connections (SSH-275, ADR-035, MCP-9): `propose_connections` takes
+`connections`, a list of JSON objects (the schema documents the allowed fields as
+`ProposedConnectionDoc`, but each item arrives as a JSON value so that a field off the list is
+refused by name, item by item, by the core). It is always listed and is a thin call of
+`Core::agent_propose_connections`; its result is the count proposed, the refusals and
+`PROPOSAL_NOTE`, and never the proposal's number, so a probe reads the same whatever the person
+has. The MCP server and the CLI never review, accept or refuse a proposal: that is the app's
+(SSH-276), through the core's `proposal_review`, `accept_proposal` and `refuse_proposal`. Its
+end-to-end test is `apps/cli/tests/proposals.rs`, against this binary, with no SSH server.
+
+Agents' shells (SSH-216, ADR-028): `open_shell`, `send_input`, `read_screen` and `close_shell`
+are thin calls of the core's `agent_open_shell`, `agent_send_input`, `agent_read_screen` and
+`agent_close_shell` (`spelaionssh_core::agent_shells`); `list_connections` adds
+`interactive_shells` to `can`, never to `containers_can`. Keys arrive as names (strings) and
+the core refuses one off the list, so the refusal is audited with its shell; `read_screen`'s
+result is headed by `SCREEN_NOTE`, says `waited` (`text_found`, `quiet`, `timed_out`,
+`not_asked`), and its description says it reads the 40 lines and nothing else. The shells are
+per `spelaionssh mcp` process (its own `Core`), so the limits of 2 per server and 4 in all are
+per client. Their end-to-end test is `tests/shells.rs`. The agents page shows the fourth box on
+a server itself only (`INSIDE_CAPABILITIES` for containers and clusters).
+
+Approval in the app (SSH-217, ADR-034): on a server with `approve_in_app`, `run_command`,
+`write_file` and `send_input` wait in the core (`spelaionssh_core::approval`) for the person's
+answer in a running app; `list_connections` says `approve_in_app` per server. This crate only
+says when the client gives the call up: each of those handlers takes rmcp's
+`CancellationToken` (ended by `notifications/cancelled`) and builds a `Withdrawal` from it and
+from `client_gone`, which `serve_io` sets the moment the client's input ends (`WatchedInput`):
+rmcp's own token for a closed input comes only after its drain of up to 5 s. `serve_stdio`
+goes through `serve_io`; a test that serves another transport with `serve` has no
+closed-input withdrawal. `set_approval_limits` shortens the 2-minute wait for tests. Its
+end-to-end test is `tests/approval.rs`, with no SSH server: the server is a port that counts
+who knocks.
+
 Containers and pods (SSH-106, CONT-12): `list_containers`, `run_in_container`,
 `read_container_file` and `write_container_file` take a connection (the host) and a container
 (and `engine`, else the host's `docker`, else its `podman`); `list_clusters`, `list_pods`,
@@ -77,6 +110,11 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   names something missing").
 - No message repeats a value that may be a secret (`FileProblem` and `secret_reference`
   already hold to it); the tests look for the fixtures' passwords in the output.
+- A team snippet (ADR-031) that does not load is an error: keys, a button or another unknown
+  field, an unknown `${…}`, a control character (a tab included). The servers' values are not
+  checked against ADR-031's set here: they are when a line is sent. The summary counts
+  snippets.
+- No MCP tool lists, reads or sends a snippet, a team's or the person's (ADR-031).
 
 ## `spelaionssh import openssh|putty|winsshterm`
 - `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`),
@@ -94,7 +132,8 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   passphrase that is not in the keychain, a team server that changed since it was trusted or
   a missing variable is a refusal that says what to do in the app. It never prompts.
 - A server is invisible to agents unless the person's `ssh/agents.toml` turns a capability on
-  for it: run commands, read files, write files. Each is checked alone, in the core.
+  for it: run commands, read files, write files, interactive shells. Each is checked alone, in
+  the core.
 - A command an agent runs has its own channel, no PTY and no view. Its input is
   `InputOrigin::Agent`: it never reaches an input group.
 - A server that refuses one more session (`MaxSessions`) gives the agent a refusal at once
@@ -116,7 +155,15 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   output). Keep connections; do not open one per call.
 - **A refusal is a tool result marked as an error** (`CallToolResult::error`), not a
   protocol error: the client shows a failed call and its model reads the message, which says
-  what to do in the app. Keep protocol errors for malformed calls.
+  what to do in the app.
+- **Arguments `rmcp` cannot decode are a tool result too, not a protocol error** (ADR-036,
+  `spikes/mcp-undecodable/`). A wrong type, a required field missing or no `arguments` for
+  one of our tools: `rmcp`'s router answers with a tool result marked as an error
+  (`failed to deserialize parameters: …`) and the tool's handler never runs, so it is not
+  audited until SSH-292 gives the tools an extractor of our own. Protocol errors come only for
+  a `tools/call` without its shape (`-32601` from `on_custom_request`), a tool that does not
+  exist (`-32602` from `call_tool`), and messages that are not a request (`-32600`, or no
+  answer). ADR-036 decides which of these are audited, and how.
 - **Clients offer elicitation; do not use it.** Codex declares the capability, so the server
   could ask the person through the agent's client. Accepting a host key or typing a
   passphrase there is not the person checking it in the app, and that client may run with

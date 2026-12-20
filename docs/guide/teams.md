@@ -44,6 +44,15 @@ you read it again. A session already open goes on.
 A folder that cannot be reached (a share that is down) stays in the tree, its servers listed as
 you last trusted them, marked **Unreachable**, and none opens until it is back.
 
+## The team's snippets
+
+A team folder can share saved lines in its `snippets/`. Each is reviewed as a server is: a
+snippet that is new or changed, its name included, is an item of **Review changes…**, and is
+neither listed nor sent until you accept it. Accepted, it is in Settings' **Snippets**, under
+the team folders', and in the command palette as **Send team snippet: …**, sent as your own are
+after the window shows each session's line. A team's snippet has no keys and no button: to put
+one on a key, add its line to your own snippets.
+
 ## Saving in a team folder
 
 A new server's **Save in** offers your personal folder and every team folder you trust and may

@@ -248,8 +248,24 @@ export function Sidebar({
     setSelection({ kind: "server", key });
   }, []);
 
+  // The connections added from an agent's proposal (ADR-035 §8), `keyText` of each: a small
+  // mark on their rows until the person clears it in the editor.
+  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  const readMarks = useCallback(async () => {
+    const result = await commands.proposalMarks();
+    if (result.status === "ok") setMarked(new Set(result.data.map((mark) => keyText(mark.key))));
+  }, []);
+  useEffect(() => {
+    void readMarks();
+    const listening = events.proposalsChanged.listen(() => void readMarks());
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, [readMarks]);
+
   const reload = useCallback(
     async (select?: ConnectionKey) => {
+      void readMarks();
       const result = await commands.listConnections();
       if (result.status === "ok") {
         setState({ kind: "loaded", tree: buildTree(result.data, i18n.language, (name) => environmentName(t, name)), count: result.data.connections.length });
@@ -258,7 +274,7 @@ export function Sidebar({
         setState({ kind: "failed", message: errorText(t, "list", result.error) });
       }
     },
-    [i18n.language, t, reveal],
+    [i18n.language, t, reveal, readMarks],
   );
   useEffect(() => {
     void reload();
@@ -882,6 +898,7 @@ export function Sidebar({
               row={row}
               selected={showsSelected(row, chosen, isSelected(row, selection))}
               connected={row.kind === "server" && connected.has(keyText(row.connection.key))}
+              fromProposal={row.kind === "server" && marked.has(keyText(row.connection.key))}
               dropTarget={row.kind === "folder" && row.folder.team === null && drag?.target === row.folder.path}
               onSelect={(how) => goTo(at, how)}
               onToggle={() => toggleRow(row)}
@@ -1173,6 +1190,7 @@ function TreeRow({
   row,
   selected,
   connected,
+  fromProposal,
   dropTarget,
   onSelect,
   onToggle,
@@ -1184,6 +1202,8 @@ function TreeRow({
   selected: boolean;
   /** A server with a connected session: a dot on its icon, and said in words (SSH-196). */
   connected: boolean;
+  /** A server added from an agent's proposal (ADR-035 §8): a small mark beside its name. */
+  fromProposal: boolean;
   dropTarget: boolean;
   /** A click on the row: a server's is chosen as its modifier keys say (SSH-230); a folder's
    *  is always a plain one. */
@@ -1298,6 +1318,11 @@ function TreeRow({
       )}
       <span className="connection-text">
         <span className="connection-name">{name}</span>
+        {fromProposal && (
+          <span className="connection-mark" role="img" aria-label={t("tree.fromProposal")} title={t("tree.fromProposal")}>
+            <Icon name="fromAgent" />
+          </span>
+        )}
         {openerName !== null && (
           <span className="badge tone-neutral" title={t("tools.opensIn", { tool: t(openerName.key, { ...openerName.values }) })}>
             {t(openerName.key, { ...openerName.values })}

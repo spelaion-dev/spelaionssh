@@ -337,55 +337,6 @@ pub async fn install_update(
     install(&app, &updates, &sessions, &version, closing_sessions).await
 }
 
-/// The end-to-end test's build (`--features update-test`, `scripts/update-e2e.mjs`), never in a
-/// release the app ships: at start it checks, and installs what it finds as if the person had
-/// confirmed with no session open, writing each step to `spelaionssh-update-test.jsonl` in the
-/// system's temporary folder, then ends. The script reads that file: a refused update, a failed
-/// one, or the new version saying it is up to date after it restarted.
-#[cfg(feature = "update-test")]
-pub fn run_test(app: AppHandle) {
-    use std::io::Write;
-    use tauri::Manager;
-    fn write(line: serde_json::Value) {
-        let path = std::env::temp_dir().join("spelaionssh-update-test.jsonl");
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(file, "{line}");
-        }
-    }
-    tauri::async_runtime::spawn(async move {
-        let current = app.package_info().version.to_string();
-        write(serde_json::json!({ "event": "start", "version": current }));
-        let updates = app.state::<Updates>();
-        let sessions = app.state::<Option<Sessions>>();
-        let outcome = match check(&app, &updates).await {
-            Ok(UpdateCheckItem::Available { version, .. }) => {
-                write(
-                    serde_json::json!({ "event": "available", "version": current, "update": version }),
-                );
-                // Only an error comes back: on success the app has ended or restarted.
-                install(&app, &updates, &sessions, &version, 0).await.err()
-            }
-            Ok(UpdateCheckItem::UpToDate { .. }) => {
-                write(serde_json::json!({ "event": "upToDate", "version": current }));
-                None
-            }
-            Ok(UpdateCheckItem::NotConfigured { .. }) => {
-                write(serde_json::json!({ "event": "notConfigured", "version": current }));
-                None
-            }
-            Err(error) => Some(error),
-        };
-        if let Some(error) = outcome {
-            write(serde_json::json!({ "event": "error", "version": current, "error": error }));
-        }
-        app.exit(0);
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,5 +439,115 @@ mod tests {
             ),
             CommandError::UpdateFailed { .. }
         ));
+    }
+
+    // ── The update's signature (SSH-76, SSH-259) ─────────────────────────────────────────────
+    // The check every update goes through before anything is installed: the updater plugin's
+    // `Update::verify`, which its `download` and `install` call, with the app's own updater
+    // configuration (`tauri.update.conf.json`, as a release build has it) and no app built. In
+    // place of the owner's key, the throwaway key whose public half is
+    // `scripts/fixtures/update-probe.key.pub`: it signed `update-probe.txt` for version 0.2.0
+    // with the Tauri CLI, as a release's update artifacts are signed. A second throwaway key, not
+    // the app's, signed the same file for the same version (`update-probe.other-key.sig`). The
+    // private halves were thrown away.
+
+    const PROBE: &[u8] = include_bytes!("../../scripts/fixtures/update-probe.txt");
+    const PROBE_SIGNATURE: &str = include_str!("../../scripts/fixtures/update-probe.txt.sig");
+    const OTHER_KEY_SIGNATURE: &str =
+        include_str!("../../scripts/fixtures/update-probe.other-key.sig");
+    const PROBE_KEY: &str = include_str!("../../scripts/fixtures/update-probe.key.pub");
+    const UPDATE_CONFIG: &str = include_str!("../tauri.update.conf.json");
+
+    /// The update a manifest offers that announces `version` with `signature`, as the app's
+    /// updater reads it: the plugin set up from `tauri.update.conf.json` in an app of 0.1.0,
+    /// trusting the probe's key.
+    fn offered(version: &str, signature: &str) -> Update {
+        let mut config: serde_json::Value = serde_json::from_str(UPDATE_CONFIG).unwrap();
+        let mut updater = config["plugins"]["updater"].take();
+        assert!(
+            updater["requireSignedVersion"] == true,
+            "a release build requires the version to be signed"
+        );
+        updater["pubkey"] = PROBE_KEY.trim().into();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context
+            .config_mut()
+            .plugins
+            .0
+            .insert("updater".into(), updater);
+        let app = tauri::test::mock_builder()
+            .plugin(plugin())
+            .build(context)
+            .unwrap();
+        app.updater_builder()
+            .target("probe")
+            .build()
+            .unwrap()
+            .restore_update(serde_json::json!({
+                "version": version,
+                "platforms": {
+                    "probe": {
+                        "url": "https://github.com/spelaion-dev/spelaionssh/releases/download/v0.2.0/update-probe.txt",
+                        "signature": signature.trim(),
+                    }
+                }
+            }))
+            .unwrap()
+            .expect("0.2.0 is newer than the app's 0.1.0")
+    }
+
+    /// What the app does with `bytes` for that update: installs it (`Ok`), or the error the
+    /// person is shown.
+    fn verified(update: &Update, bytes: &[u8]) -> Result<(), CommandError> {
+        update
+            .verify(bytes)
+            .map_err(|error| not_installed(&update.version, error))
+    }
+
+    fn refused(result: Result<(), CommandError>) -> bool {
+        matches!(result, Err(CommandError::UpdateRefused { ref version, .. }) if version == "0.2.0")
+    }
+
+    #[test]
+    fn an_update_signed_by_the_apps_key_for_its_version_is_accepted() {
+        let update = offered("0.2.0", PROBE_SIGNATURE);
+        assert!(verified(&update, PROBE).is_ok());
+    }
+
+    #[test]
+    fn an_update_with_one_byte_changed_is_refused() {
+        let update = offered("0.2.0", PROBE_SIGNATURE);
+        for at in [0, PROBE.len() / 2, PROBE.len() - 1] {
+            let mut tampered = PROBE.to_vec();
+            tampered[at] ^= 0x01;
+            assert!(refused(verified(&update, &tampered)), "byte {at} changed");
+        }
+        // Nothing added or taken away either.
+        let mut longer = PROBE.to_vec();
+        longer.push(b'\n');
+        assert!(refused(verified(&update, &longer)));
+        assert!(refused(verified(&update, &PROBE[..PROBE.len() - 1])));
+    }
+
+    #[test]
+    fn an_update_signed_by_another_key_is_refused() {
+        let update = offered("0.2.0", OTHER_KEY_SIGNATURE);
+        assert!(refused(verified(&update, PROBE)));
+    }
+
+    #[test]
+    fn an_update_announced_as_another_version_than_it_was_signed_for_is_refused() {
+        // A manifest that pairs a newer version with a package signed for an older one.
+        let update = offered("0.3.0", PROBE_SIGNATURE);
+        assert!(matches!(
+            verified(&update, PROBE),
+            Err(CommandError::UpdateRefused { ref version, .. }) if version == "0.3.0"
+        ));
+    }
+
+    #[test]
+    fn an_update_whose_signature_is_not_one_is_refused() {
+        let update = offered("0.2.0", "bm90IGEgc2lnbmF0dXJl");
+        assert!(refused(verified(&update, PROBE)));
     }
 }

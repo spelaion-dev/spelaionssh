@@ -38,6 +38,8 @@ export function ContainersPanel({
 }) {
   const { t } = useTranslation("shell");
   const id = useId();
+  const panel = useRef<HTMLElement>(null);
+  const filterField = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [listing, setListing] = useState<Listing>({ kind: "loading" });
   const [filter, setFilter] = useState("");
@@ -56,8 +58,18 @@ export function ContainersPanel({
   useEffect(() => {
     void load();
   }, [load]);
+  // The panel opened: the focus comes into it, on the filter while the list is not there yet.
+  // A container's shell opened in a pane beside splits the tab, which mounts this panel again;
+  // the new pane's terminal comes after it in the page and takes the focus back.
   useEffect(() => {
-    list.current?.focus();
+    filterField.current?.focus();
+  }, []);
+  // The listing arrived (or failed): the list takes the focus, but only from the panel itself
+  // or from nowhere. A terminal that took it meanwhile keeps it: the listing of a panel mounted
+  // again by a split arrives while the person types into the new shell (SSH-260).
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body || panel.current?.contains(focused)) list.current?.focus();
   }, [listing.kind]);
 
   const engine = listing.kind === "loaded" && listing.host.kind === "listed" ? listing.host.engine : null;
@@ -202,6 +214,7 @@ export function ContainersPanel({
   const content = (
     <>
       <input
+        ref={filterField}
         className="field-input containers-filter"
         type="search"
         aria-label={t("containers.filter")}
@@ -287,7 +300,7 @@ export function ContainersPanel({
   switch (of.kind) {
     case "host":
       return (
-        <aside className="containers-panel" aria-label={t("containers.title", { name: of.tab.name })} onKeyDown={onPanelKey}>
+        <aside ref={panel} className="containers-panel" aria-label={t("containers.title", { name: of.tab.name })} onKeyDown={onPanelKey}>
           <div className="containers-header">
             <h3 className="containers-heading">{t("containers.heading")}</h3>
             {refresh}
@@ -301,7 +314,7 @@ export function ContainersPanel({
     case "local":
       // A view of the side panel, as the transfers and the forwards are.
       return (
-        <aside id="containers-panel" className="sidebar" aria-labelledby={`${id}-title`} onKeyDown={onPanelKey}>
+        <aside ref={panel} id="containers-panel" className="sidebar" aria-labelledby={`${id}-title`} onKeyDown={onPanelKey}>
           <div className="sidebar-header">
             <h2 id={`${id}-title`} className="sidebar-title">
               {t("views.localContainers")}

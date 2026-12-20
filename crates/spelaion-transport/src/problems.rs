@@ -413,6 +413,17 @@ pub enum ConnectProblem {
     },
 }
 
+impl ConnectProblem {
+    /// The handshake found no host key type both sides have, through a hop's command or not.
+    pub(crate) fn no_host_key_type_in_common(&self) -> bool {
+        match self {
+            Self::NoCommonAlgorithm(nothing) => nothing.kind == AlgorithmKind::HostKeyType,
+            Self::CommandSaid { problem, .. } => problem.no_host_key_type_in_common(),
+            Self::Said { .. } | Self::Command(_) => false,
+        }
+    }
+}
+
 impl fmt::Display for ConnectProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -11,10 +11,14 @@
 //
 // Variables (as the smoke test's):
 //   SMOKE_APP        the built app (default: target/debug/spelaionssh-desktop[.exe])
+//   SMOKE_CLI        the command line, whose `spelaionssh mcp` proposes connections as an agent
+//                    (default: target/debug/spelaionssh[.exe], which `npm run smoke:build` builds)
 //   SMOKE_CDP_PORT   WebView2's debugging port (default 9555)
 //   SMOKE_PORT       testing/docker's target, on 127.0.0.1 (default 24222)
 //   SMOKE_DOCKER     testing/docker's dockerhost (default 127.0.0.1:24250); without one the
 //                    containers' picture is skipped, saying so
+//   SMOKE_KEYS       testing/docker's generated keys (default testing/docker/keys; an
+//                    environment of scripts/testenv.ps1 has its own)
 //   SMOKE_KUBE       testing/docker's kubehost, a host with kubectl (default 127.0.0.1:24261,
 //                    with `--profile kube`); without one the Kubernetes picture is skipped
 //   SHOTS_OUT        where the guide's images go (default docs/guide/images)
@@ -26,6 +30,7 @@ import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { proposeAsAnAgent } from "./agent.mjs";
 import { cdp } from "./drivers.mjs";
 import { Page } from "./page.mjs";
 
@@ -33,13 +38,15 @@ const here = import.meta.dirname;
 const root = resolve(here, "../../..");
 const windows = process.platform === "win32";
 const app = process.env.SMOKE_APP ?? join(root, "target", "debug", windows ? "spelaionssh-desktop.exe" : "spelaionssh-desktop");
+const cli = process.env.SMOKE_CLI ?? join(root, "target", "debug", windows ? "spelaionssh.exe" : "spelaionssh");
 const cdpPort = Number(process.env.SMOKE_CDP_PORT ?? 9555);
 const port = Number(process.env.SMOKE_PORT ?? 24222);
 const [dockerHost, dockerPort] = (process.env.SMOKE_DOCKER ?? "127.0.0.1:24250").split(":");
 const [kubeHost, kubePort] = (process.env.SMOKE_KUBE ?? "127.0.0.1:24261").split(":");
 const out = resolve(process.env.SHOTS_OUT ?? join(root, "docs", "guide", "images"));
 const website = join(root, "docs", "website", "ssh");
-const keys = join(root, "testing", "docker", "keys");
+// testing/docker's generated keys: its own folder, or an environment's (scripts/testenv.ps1).
+const keys = resolve(process.env.SMOKE_KEYS ?? join(root, "testing", "docker", "keys"));
 const home = resolve(process.env.SHOTS_HOME ?? (windows ? "C:/spelaion-demo" : "/tmp/spelaion-demo"));
 const themes = process.argv.slice(2).length > 0 ? process.argv.slice(2) : ["light", "dark"];
 const js = (value) => JSON.stringify(value);
@@ -251,6 +258,10 @@ async function shots(theme) {
     await category("MCP agents");
     await sleep(500);
     await shot("agents-page");
+    // Proposing turned on, for the review below (SSH-276).
+    const propose = await page.mark("the switch to propose", `document.querySelector('dialog[open] label.agents-propose input[type=checkbox]')`);
+    await driver.evaluate(`(document.querySelector(${js(propose)}).click(), true)`);
+    await page.waitFor("proposing on", `document.querySelector(${js(propose)})?.checked || undefined`);
 
     // The MCP agents view (SSH-261): a few calls, appended as `spelaionssh mcp` appends them.
     const { DatabaseSync } = await import("node:sqlite");
@@ -278,6 +289,22 @@ async function shots(theme) {
     await driver.evaluate(`(document.querySelector(${js(first)}).click(), true)`);
     await page.waitFor("the call opened", `!!document.querySelector('#agents-panel .agents-view-detail')`);
     await shot("agents-activity");
+
+    // An agent's proposal of connections, under review (SSH-276).
+    await proposeAsAnAgent({ cli, env, client: { name: "claude-code", version: "2.1" } }, [
+      [
+        { name: "app-01", host: "10.20.0.11", user: "deploy", env: "dev", folder: "app" },
+        { name: "app-02", host: "10.20.0.12", user: "deploy", env: "test", folder: "app" },
+        { name: "cache-01", host: "10.20.0.21", user: "deploy", env: "prod", folder: "cache" },
+        { name: "web-01", host: "127.0.0.1", port, user: "deploy", env: "dev", folder: "web" },
+        { name: "switch-core", host: "10.20.0.40", protocol: "telnet", port: 23, folder: "network" },
+      ],
+    ]);
+    const proposal = await page.mark("the proposal", `document.querySelector('#agents-panel .agents-proposal button')`);
+    await driver.evaluate(`(document.querySelector(${js(proposal)}).click(), true)`);
+    await page.waitFor("the review", `document.querySelectorAll('dialog[open] .proposal-row').length === 5`);
+    await shot("agents-review");
+    await cancel();
   } catch (error) {
     // What the window showed when a step failed, beside the images.
     await page.shot(`failed-${theme}`).catch(() => {});

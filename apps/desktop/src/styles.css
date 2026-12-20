@@ -2753,10 +2753,12 @@ button {
   gap: var(--space-sm) var(--space-lg);
 }
 /* A server's two places agents may be allowed in (SSH-232): the server itself and its
-   containers, each with its own boxes. */
+   containers, each with its own boxes, which wrap where the page is narrower than them. */
 .agents-places {
   display: grid;
-  grid-template-columns: max-content max-content;
+  grid-template-columns: max-content minmax(0, 1fr);
+  flex-basis: 100%;
+  min-width: 0;
   align-items: center;
   gap: var(--space-xs) var(--space-lg);
 }
@@ -2881,6 +2883,107 @@ button {
 }
 .agents-view-more {
   align-self: center;
+}
+
+/* Agents' proposals of connections (SSH-276, ADR-035 §6): the waiting list above the calls,
+   the switch in Settings, the review built like the importers' preview, and the mark of a
+   connection added from one. */
+.agents-proposals {
+  flex: none;
+  padding: var(--space-xs) var(--space-md) var(--space-sm);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.agents-proposals .agents-view-list {
+  overflow: visible;
+}
+.agents-propose {
+  padding: var(--space-md) 0;
+}
+.proposal-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+.proposal-summary,
+.proposal-flags,
+.proposal-added {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proposal-summary li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  color: var(--warning-fg);
+}
+.proposal-summary {
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+}
+.proposal-table td {
+  font-family: var(--font-ui);
+}
+.proposal-table td.input-code {
+  font-family: var(--font-code);
+  overflow-wrap: break-word;
+}
+.proposal-table td > span,
+.proposal-table td > label {
+  display: block;
+}
+.proposal-tick {
+  width: var(--control-sm);
+}
+.proposal-folder th {
+  padding-top: var(--space-md);
+  color: var(--fg);
+}
+.proposal-folder th .icon {
+  margin-inline-end: var(--space-xs);
+  vertical-align: middle;
+  color: var(--muted);
+}
+.proposal-name {
+  color: var(--fg);
+}
+.proposal-muted {
+  color: var(--muted);
+}
+.proposal-flags {
+  margin-top: var(--space-xs);
+  color: var(--warning-fg);
+}
+.proposal-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.proposal-sort:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+}
+.connection-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: var(--row-h);
+  color: var(--muted);
+}
+.editor-mark {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
 }
 
 
@@ -4002,4 +4105,79 @@ button {
   flex-direction: row;
   align-items: center;
   gap: var(--space-xs);
+}
+
+/* Agents' calls waiting for the person's approval (ADR-034, SSH-217): cards at the bottom right,
+   above everything so a dialog never hides one, never modal and never taking the focus. */
+.approvals {
+  position: fixed;
+  right: var(--space-xl);
+  bottom: var(--space-xl);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  width: min(var(--dialog-md), calc(100vw - 2 * var(--space-xl)));
+  max-height: calc(100vh - 2 * var(--space-xl));
+  overflow: auto;
+}
+.approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-lg) var(--space-xl);
+  border: var(--hairline) solid var(--warning);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-dialog);
+}
+.approval-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: 600;
+}
+.approval-line {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.approval-client {
+  color: var(--muted);
+}
+.approval-label {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.approval-code,
+.approval-screen {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  max-height: var(--paste-preview-h);
+  overflow: auto;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-code {
+  background: var(--bg);
+  color: var(--fg);
+}
+.approval-screen {
+  background: var(--terminal-bg);
+  color: var(--terminal-fg);
+}
+.approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-md);
 }

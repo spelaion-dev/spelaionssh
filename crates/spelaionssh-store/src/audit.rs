@@ -19,6 +19,22 @@ pub enum AuditAction {
     ListContainers,
     /// The pods of a cluster entry (CONT-12).
     ListPods,
+    /// An agent proposed new connections (ADR-035).
+    ProposeConnections,
+    /// The person accepted or refused a proposal, in the app (ADR-035).
+    AnswerProposal,
+    /// An agent opened a shell of its own on a server (ADR-028).
+    OpenShell,
+    /// An agent typed into its shell (ADR-028): the size and keys, its text only when it came
+    /// back on the screen.
+    SendInput,
+    /// An agent read its shell's screen (ADR-028).
+    ReadScreen,
+    /// An agent closed its shell (ADR-028).
+    CloseShell,
+    /// The person was asked in the app whether an agent's call may run, and how it ended
+    /// (ADR-034): approved, refused, not answered in time, withdrawn, or not asked.
+    ApproveInApp,
 }
 
 impl AuditAction {
@@ -31,6 +47,13 @@ impl AuditAction {
             AuditAction::WriteFile => "write_file",
             AuditAction::ListContainers => "list_containers",
             AuditAction::ListPods => "list_pods",
+            AuditAction::ProposeConnections => "propose_connections",
+            AuditAction::AnswerProposal => "answer_proposal",
+            AuditAction::OpenShell => "open_shell",
+            AuditAction::SendInput => "send_input",
+            AuditAction::ReadScreen => "read_screen",
+            AuditAction::CloseShell => "close_shell",
+            AuditAction::ApproveInApp => "approve_in_app",
         }
     }
 
@@ -43,6 +66,13 @@ impl AuditAction {
             AuditAction::WriteFile,
             AuditAction::ListContainers,
             AuditAction::ListPods,
+            AuditAction::ProposeConnections,
+            AuditAction::AnswerProposal,
+            AuditAction::OpenShell,
+            AuditAction::SendInput,
+            AuditAction::ReadScreen,
+            AuditAction::CloseShell,
+            AuditAction::ApproveInApp,
         ]
         .into_iter()
         .find(|action| action.as_text() == text)
@@ -96,6 +126,9 @@ pub struct AuditEntry {
     /// The container or pod it ran in, in the core's words (`container web-1`); none for a
     /// call on a server itself, or a listing.
     pub inside: Option<String>,
+    /// The proposal of connections it was about (ADR-035): the agent's call that made it, or
+    /// the person's answer to it. Set by the store when it records the proposal.
+    pub proposal: Option<crate::ProposalId>,
     pub action: AuditAction,
     /// What it asked: the command line, the path. As the agent sent it.
     pub request: String,

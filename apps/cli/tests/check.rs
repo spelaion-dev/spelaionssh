@@ -49,7 +49,8 @@ fn a_good_folder_passes_even_strictly() {
         let output = run(&arguments);
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
         assert!(
-            text(&output.stdout).contains("checked 3 servers, 1 network profile and 0 clusters"),
+            text(&output.stdout)
+                .contains("checked 3 servers, 1 network profile, 0 clusters and 1 snippet"),
             "{}",
             text(&output.stdout)
         );

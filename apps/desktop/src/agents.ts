@@ -1,4 +1,4 @@
-// The agents page's logic (SSH-64, SSH-232, MCP-2, MCP-6, MCP-8, CONT-12): which changes ask
+// The agents page's logic (SSH-64, SSH-232, MCP-2, MCP-4, MCP-6, MCP-8, CONT-12): which changes ask
 // twice, what each switch is about, and how an MCP client starts SpelaionSSH's server. Whether
 // a guarded server or cluster may be turned on is the core's to refuse; this only decides when
 // the page asks.
@@ -12,12 +12,24 @@ import type {
 } from "./bindings";
 
 /** One thing agents may be allowed to do on a server, turned on alone. */
-export type Capability = "runCommands" | "readFiles" | "writeFiles";
+export type Capability = "runCommands" | "readFiles" | "writeFiles" | "interactiveShells";
 
-export const CAPABILITIES: readonly Capability[] = ["runCommands", "readFiles", "writeFiles"];
+/** Every capability, as a server itself has them. */
+export const CAPABILITIES: readonly Capability[] = ["runCommands", "readFiles", "writeFiles", "interactiveShells"];
+
+/** What a server's containers or a cluster's pods may be given: never a shell of the agent's
+ *  own (ADR-028), which the core refuses there. */
+export const INSIDE_CAPABILITIES: readonly Capability[] = ["runCommands", "readFiles", "writeFiles"];
+
+/** A box of the page: a capability, or approving each call in the app (ADR-034), which is not
+ *  a capability: it gives agents nothing, and goes on a server itself alone. */
+export type Switch = Capability | "approveInApp";
+
+/** The boxes of a server itself. */
+export const SERVER_SWITCHES: readonly Switch[] = [...CAPABILITIES, "approveInApp"];
 
 /** `access` with `capability` turned on or off. */
-export function withCapability(access: AgentAccessItem, capability: Capability, on: boolean): AgentAccessItem {
+export function withCapability(access: AgentAccessItem, capability: Switch, on: boolean): AgentAccessItem {
   switch (capability) {
     case "runCommands":
       return { ...access, runCommands: on };
@@ -25,6 +37,10 @@ export function withCapability(access: AgentAccessItem, capability: Capability, 
       return { ...access, readFiles: on };
     case "writeFiles":
       return { ...access, writeFiles: on };
+    case "interactiveShells":
+      return { ...access, interactiveShells: on };
+    case "approveInApp":
+      return { ...access, approveInApp: on };
     default: {
       const unknown: never = capability;
       return unknown;
@@ -33,7 +49,7 @@ export function withCapability(access: AgentAccessItem, capability: Capability, 
 }
 
 /** Whether `capability` is on in `access`. */
-export function has(access: AgentAccessItem, capability: Capability): boolean {
+export function has(access: AgentAccessItem, capability: Switch): boolean {
   switch (capability) {
     case "runCommands":
       return access.runCommands;
@@ -41,6 +57,10 @@ export function has(access: AgentAccessItem, capability: Capability): boolean {
       return access.readFiles;
     case "writeFiles":
       return access.writeFiles;
+    case "interactiveShells":
+      return access.interactiveShells;
+    case "approveInApp":
+      return access.approveInApp;
     default: {
       const unknown: never = capability;
       return unknown;
@@ -48,9 +68,13 @@ export function has(access: AgentAccessItem, capability: Capability): boolean {
   }
 }
 
-/** Whether going from `before` to `after` turns a capability on. */
+/** Whether going from `before` to `after` gives agents more: a capability turned on, or the
+ *  person's approval of each call in the app turned off (the core asks twice for both). */
 export function turnsOn(before: AgentAccessItem, after: AgentAccessItem): boolean {
-  return CAPABILITIES.some((capability) => has(after, capability) && !has(before, capability));
+  return (
+    CAPABILITIES.some((capability) => has(after, capability) && !has(before, capability)) ||
+    (before.approveInApp && !after.approveInApp)
+  );
 }
 
 /** Where on a server a switch is: the server itself, or its containers (CONT-12), each turned
@@ -94,8 +118,8 @@ export function clusterTarget(cluster: AgentClusterItem): AgentTargetItem {
 }
 
 /** Whether going from `before` to `next` on something `guarded` must be confirmed twice first
- *  (MCP-8): a guarded server, its containers or a guarded cluster, turning something on.
- *  Turning off never asks. */
+ *  (MCP-8): a guarded server, its containers or a guarded cluster, turning something on, or
+ *  turning off the approval of each call in the app. Turning a capability off never asks. */
 export function asksTwice(guarded: boolean, before: AgentAccessItem, next: AgentAccessItem): boolean {
   return guarded && turnsOn(before, next);
 }

@@ -115,7 +115,9 @@ Rules:
   `putty_sessions_from_dir`) and `import_winsshterm(text, folder)` return a
   `ConnectionImport { servers, profiles, notes }` and write nothing; `save_import` writes into
   the personal folder and never replaces a file already there. Everything of the source it
-  does not import is an `ImportNote`, and no note, error or file holds a stored password. The
+  does not import is an `ImportNote`, whose `reason` is a `NoteReason` with the source's
+  words as written (SSH-248), and no note, error or file holds a stored password. A file
+  `save_import` did not write says why in an `ImportWriteError`. The
   registry is never read: on Windows PuTTY's sessions come from a `.reg` export. A file that is
   not the source's is a `PuttySessionsError` (a line's `RegistryExportProblem`) or a
   `WinSshTermError`, whose `Display` is the command line's English.
@@ -143,6 +145,16 @@ Rules:
   folder's review has a `ReviewItem::Cluster(id)` per entry that changed, is new or is gone.
   `Config::save_cluster(key, file)` writes one in its layer under `save_server`'s gates and
   records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
+- **Team snippets** (ADR-031): `Config::team_snippets()` gives the `TeamSnippet { key:
+  TeamSnippetKey { folder, id }, name, description, line, file }`s that may be offered (their
+  folder open, reachable and trusted; each as it was trusted) and a `FileProblem` per snippet
+  file of an open folder that does not load. `Config::team_snippet(key)` gives one or a
+  `TeamSnippetError` (`NotFound`, `Unreachable`, `Untrusted`, `NeedsReview { key, changes }`,
+  `DoesNotLoad`). A team snippet file (`TeamSnippetFile`: `schema_version`, `name`,
+  `description`, `line`) has no keys, no button and no other field; its line has no control
+  character, a tab included. Trust pins every field but the description; a folder's review has
+  a `ReviewItem::Snippet(id)` per snippet that changed, is new or is gone. `check_team_folder`
+  counts them (`CheckReport::snippets`) and fails each one that does not load.
 
 ## Transport → core
 
@@ -383,6 +395,16 @@ impl Core {
     // (SSH-238, SSH-245: a value someone else wrote fails the allowlist; no session gets it)
     // SnippetSendError: Invalid(SnippetProblem) | ControlCharacter { session }
     //                   | NoValue { session, field } | NoSession | MustAsk { names }
+    //                   | Team(TeamSnippetError)
+    /// A team folder's snippet (ADR-031), by its key: the line is the configuration's, never
+    /// the window's, and only while the folder is trusted and the snippet as it was trusted.
+    pub fn preview_team_snippet(&self, sessions: &[SessionId], key: &TeamSnippetKey)
+        -> Result<Vec<SnippetLine>, SnippetSendError>;
+    pub fn send_team_snippet(&self, sessions: &[SessionId], key: &TeamSnippetKey, sending: Sending)
+        -> Result<LineSent, SnippetSendError>;
+    // TeamSnippetKey { folder: FolderRoot, id }
+    // TeamSnippetError: NotFound { key } | Unreachable { folder } | Untrusted { folder }
+    //                   | NeedsReview { key, changes } | DoesNotLoad(Box<FileProblem>)
     /// The command runner (WORK-11, SSH-139, `runner`): the line each server gets, then the
     /// run, refused whole unless confirmed (and confirmed apart for a guarded server).
     pub fn plan_run(&self, servers: &[ConnectionKey], line: &str)
@@ -426,9 +448,12 @@ Rules:
   up and before its terminal opens, and `SessionSummary::legacy_algorithms` keeps them for an
   adapter that comes later. A session that uses none announces nothing.
 - **Every session over SSH says its key exchanges** (AUTH-10): `CoreEvent::KeyExchanges`
-  gives, once and before the terminal opens, each hop's key exchange and whether it is
-  post-quantum, and `SessionSummary::key_exchanges` keeps them. An adapter shows it; it
-  never refuses, and never calls a connection safe against quantum computers.
+  gives, once and before the terminal opens, each hop's key exchange, the host key its server
+  proved itself with (`HostKeyPart`) and how the person logged in (`LoginPart`), each
+  post-quantum or not as ADR-029 decides it, and `SessionSummary::key_exchanges` keeps them.
+  `HopKeyExchange::post_quantum_throughout` says whether every part of every hop is. An
+  adapter shows it; it never refuses, and never calls a connection safe against quantum
+  computers.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
   name, program, args, env }, size)` (`env`: variables set for it over this process's) gives a `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting
@@ -569,7 +594,11 @@ Rules:
     the connection it last opened with; `$$` is a `$`). Every line is made, and every session
     checked, before anything is sent: a line that is not a snippet's, a session without a value
     the line uses (`NoValue`, naming it), a session that is not there, or one that asks first
-    without `PersonAgreed`, and none gets it. Not kept in the command bar's history.
+    without `PersonAgreed`, and none gets it. Not kept in the command bar's history. A team
+    folder's snippet (ADR-031) is sent by `send_team_snippet`, by its key: the core reads its
+    line from its own configuration (`Config::team_snippet`), which refuses it unless its folder
+    is open, reachable and trusted and the snippet is as it was trusted (`TeamSnippetError`),
+    and then sends it exactly as `send_snippet` does. No agent's call reaches either.
   - **Login commands** (TERM-11, SSH-73): `ResolvedConnection::session.login_commands`, sent by
     the session's actor once per SSH login (opening, or `reconnect`), once the shell's output
     has settled and no cursor answer is awaited; never on an attach, a move or by the core on
@@ -611,9 +640,12 @@ Rules:
   only its owner answers a question; a question nobody can see is cancelled; one whose
   session stops waiting is withdrawn (`Asker::withdraw`); `cancel_owner` cancels a closed
   window's. A changed or revoked key is never a `Question`: it is the session's failure.
-- **A refused key names its file and line**: `FailureKind::HostKeyChanged` and
-  `HostKeyRevoked` carry a `StoredKey` (the host, the `known_hosts` file and its line,
-  counted from 1), for the window's blocking error (AUTH-4).
+- **A refused key names its file and line**: `FailureKind::HostKeyChanged`,
+  `HostKeyRevoked` and `HybridHostKeyMissing` (a pinned post-quantum hybrid key the server did
+  not present, ADR-029) carry a `StoredKey` (the host, the `known_hosts` file and its line,
+  counted from 1), for the window's blocking error (AUTH-4). `Question::UnknownHost` says
+  whether the key is a post-quantum hybrid one (`post_quantum`), as the transport's `HostInfo`
+  does.
 - **Every failure carries its values** (SSH-178), so the window words it in the person's
   language: `HostKeyRejected`, `Authentication` (the user and the ways of logging in tried,
   `LoginTried`, in order), `Timeout` (its seconds) and `SessionRefused` (how many sessions
@@ -1054,7 +1086,13 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
-`AuditEntry`, `AuditRecord`, `AuditAction`, `AuditOutcome`; `Store::audit_query(AuditQuery)`
+`AuditEntry` (with the `proposal` it is about, ADR-035), `AuditRecord`, `AuditAction`,
+`AuditOutcome`; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
+`Store::proposal`, `Store::answer_proposal`, `Store::proposal_origin`,
+`Store::proposal_origins` (every mark, for the tree, SSH-276) and
+`Store::clear_proposal_origin`, with `ProposalId`, `ProposalState`, `NewProposal`,
+`ProposalAdded`, `ProposalAnswer`, `ProposalAnswered`, `StoredProposal`, `ProposalOrigin`;
+`Store::audit_query(AuditQuery)`
 reads the latest entries of one connection, tool or outcome (SSH-64), or whose text holds
 `search` (its wildcards literal), older than the entry `older_than` names (SSH-261: a page's
 cursor, stable while another process appends). The workspace to restore (SSH-46):
@@ -1084,12 +1122,12 @@ app records a session the person opened (`open_session`), and a server's move an
   written, the result is dropped (`AgentError::NotAudited`). An adapter never checks access
   itself and never writes the audit itself; `AuditLog` is implemented for `Store`.
 - The table refuses an update or a delete of an audit entry from any program.
-- `Core::agent_run_command(audit, client, key, command, CommandLimits)` (SSH-61) runs a
+- `Core::agent_run_command(audit, client, key, command, CommandLimits, Withdrawal)` (SSH-61) runs a
   command for an agent through `agent_call`: its own channel, no PTY, no input, never asking
   (`NonInteractive`, and a server out of sessions refuses at once). `spelaionssh-mcp` turns
   its `CommandOutput` into a tool result, marked as data.
-- `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63) do the same for
-  files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
+- `Core::agent_list_directory`, `agent_read_file` and `agent_write_file` (SSH-63; the last with
+  a `Withdrawal` too) do the same for files, each under its capability, with `FileLimits`; a file's content is `FileContent::Text`
   or `Binary`, never guessed further.
 - **Containers and pods for agents** (SSH-106, CONT-12, `agents_inside.rs`):
   `Core::agent_containers`, `agent_run_in_container`, `agent_read_container_file` and
@@ -1108,13 +1146,63 @@ app records a session the person opened (`open_session`), and a server's move an
   words as a list of arguments. A failure is audited in the core's words only
   (`agents::Failure`): what an engine, `kubectl` or the container printed goes to the agent,
   never to the audit.
+- **Agents' shells of their own** (SSH-216, ADR-028, `agent_shells.rs`):
+  `Core::agent_open_shell(audit, client, key)` (a `ShellOpened` with its `ShellId`, `shell-N`),
+  `agent_send_input(audit, client, shell, text, keys, Withdrawal)` (`InputSent`), `agent_read_screen(audit,
+  client, shell, WaitFor, timeout)` (`ScreenRead`: the 40 lines, the cursor, the alternate
+  screen and how the wait ended, `Waited`) and `agent_close_shell(audit, client, shell)`, each
+  audited through `Core::agent_audited` under `Capability::InteractiveShells` (closing needs
+  none). The shells live in the core's own `AgentShells`, never in the directory of sessions:
+  no `SessionId`, no view, no input group. A shell is a channel of the agent's kept connection
+  (`agent_channel`) with `request_pty(TERMINAL, COLUMNS, ROWS)` and `shell()`, nothing else; its
+  driver holds the route's lease, so the connection's idle time starts once its last shell has
+  closed. `ShellLimits` bounds them (2 per server, 4 in all, 10 minutes idle,
+  `Core::set_agent_shell_limits`). Input is checked by the core (`Key`, no control character in
+  text but a newline or a tab) before anything is sent, and the audit keeps a line of text only
+  when it came back on the screen where it was typed. `AgentAccess::interactive_shells` is a
+  server's alone: `Core::set_agent_target_access` refuses it for containers and clusters
+  (`AgentAccessError::ShellsOnAServerOnly`), and the config's writer never writes it there.
+- **Approval in the app** (SSH-217, ADR-034, `spelaionssh_core::approval`): on a server whose
+  `AgentAccess::approve_in_app` is on (a server's alone: `Core::set_agent_target_access`
+  refuses it elsewhere with `AgentAccessError::ApprovalOnAServerOnly`, and turning it off on a
+  guarded server needs `GivenTwice`), `agent_run_command`, `agent_write_file` and
+  `agent_send_input` ask before they run, in the core: one question at a time per server, an
+  `ApprovalRequest` (its random `ApprovalId`, the `ConnectionKey`, the server's name, the
+  client, and the `ApprovalCall`: the command, the path and size, or the text, keys and the
+  shell's screen) sent to the app's endpoint, waiting `ApprovalLimits::answer_within` (2
+  minutes; `Core::set_approval_limits` for tests). The adapter passes a `Withdrawal`
+  (`Withdrawal::when(future)` ends when the client gives the call up; `Withdrawal::never()`
+  for a caller with no client), and a call withdrawn, refused, unanswered or with no app is
+  `AgentError::NotApproved { id, why }`, nothing run. The request and the answer are one
+  `AuditAction::ApproveInApp` entry, written before the call's own. The app's side is
+  `ApprovalEndpoint::open(personal)` (with its `ApprovalNotices`: `ApprovalNotice::Asked` and
+  `Ended` with `ApprovalEnded`), `waiting()` and `answer(id, ApprovalAnswer)` (`NotWaiting`
+  when the question ended); `EndpointError::Taken` when another program holds the address
+  (`EndpointAddress::of(personal)`: a named pipe on Windows, `ssh/approval.sock` elsewhere).
+  The wire, the key in `ssh/approval.key` and the proofs are the core's alone: the app shows
+  the request and passes the answer, and decides nothing.
+- **Agents propose connections; only the person adds them** (SSH-275, ADR-035, MCP-9):
+  `Core::agent_propose_connections(store, client, items)` gives a `ProposalReceipt` or an
+  `AgentError` (`ProposingOff`, `TooManyProposed`, `TooManyWaiting`), audited with the proposal
+  in one transaction. The app's side: `Core::waiting_proposals`, `Core::proposal_review(store,
+  id, destination)` (a `ProposalToReview` around the config crate's `ProposalReview`, its
+  `ReviewedConnection`s with `ReviewFlag`s), `Core::accept_proposal(store, id, destination,
+  ticked)` (`ProposalAccepted`, each connection not added with a typed `NotAdded`: kept, or
+  the import's `ImportWriteError`, for the app to word in each language),
+  `Core::refuse_proposal`, `Core::proposal_origin` and
+  `Core::clear_proposal_origin`; `Core::set_propose_connections` writes the switch. The
+  store's `ProposalState` (waiting, accepted, refused) is the lifecycle, changed only by
+  `Store::answer_proposal`. The app reaches them through `spelaionssh_core::proposals::Proposals`
+  (SSH-276), the core's handle on the person's `ssh/state.db` as `AtHand` is, so the app never
+  depends on the store: `waiting`, `review`, `accept`, `refuse`, `marks` (every connection's
+  mark, by `ConnectionKey`), `mark` and `clear_mark`.
 - **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
   access, GuardedConfirmation)`, and `Core::set_agent_target_access(AgentTarget, …)` for a
   server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded
   server or cluster unless
   the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
-  turning one off never asks. The app's page asks the two questions and says so; it decides
-  nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
+  turning one off never asks, but turning `approve_in_app` off asks as turning one on does.
+  The app's page asks the two questions and says so; it decides nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
   the core re-exports the audit's types so the app never depends on the store.
 
 ## Errors
@@ -1171,6 +1259,8 @@ app records a session the person opened (`open_session`), and a server's move an
   The command runner's and a snippet's line (SSH-246) are values too: `NotReached`,
   `SnippetError::Invalid(SnippetProblem)` and `ControlCharacter`, `PlanError::Unknown`'s
   `ResolveError`.
+  An import's report (SSH-248) is too: each `ImportNote`'s `NoteReason`, and `save_import`'s
+  `ImportWriteError`.
   Still English on purpose: the snippet import messages (`SnippetImport::Refused`), `ProblemReason::Other`, a forward's or an
   external tool's `Failed { message }`, `ConnectionState::Down`, `DisconnectReason::Lost`, and
   the agent-only `Unreached::for_agent`; none of them reaches a `ReasonItem`.

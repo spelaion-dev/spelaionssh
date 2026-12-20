@@ -239,6 +239,14 @@ before joining.
   get nothing) and one renamed after trust, and a container and pods on a personal server
   (`web-0/app` refused for its `/`, the server's own `My box/x` not); `tests/snippets.rs` (the target as `127.0.0.1` and `localhost`) sends
   `${server.host}` to a group's two members and each gets its own host.
+- Team snippets (ADR-031): `Core::preview_team_snippet` and `send_team_snippet` take a
+  `TeamSnippetKey`, read the line from `shared.config()` through `Config::team_snippet` (the
+  trust gate) and then go through `preview_snippet` / `send_snippet` unchanged, so values are
+  checked the same way. A refused gate is `SnippetSendError::Team`. The adapter reloads the
+  configuration first (`reloaded_core`), so the file is compared with trust as it is at send
+  time. `tests/team_snippets.rs`: the gate without a server, and against testing/docker's
+  target as a team server, a trusted snippet's line arrives, a renamed team server's name is
+  refused for every chosen session, and a snippet changed after trust reaches none.
 - The command runner (SSH-139, `src/runner.rs`, ADR-011's code): `Runs` (in `Shared`, every
   window's) keeps each run's `RunSummary`, outputs and a `watch` stop; `Runs::set` is the one
   place a row's `ServerState` changes, and a run is `Ended` once every row is done (a stop or
@@ -301,6 +309,58 @@ call's `Capability` off is `NotGranted`; then `Config::resolve` (trust, review, 
 the resolved `agent_access` checked again. `agent_call` appends the entry to the `AuditLog`
 after the call and before returning it, refusals included; a log that fails drops the result.
 The config lock is held only inside `agent_check`, never across the call.
+
+`src/agent_shells.rs` (SSH-216, ADR-028): agents' shells of their own. `AgentShells` (in
+`Shared`, never in `Directory`) counts slots per server (`Reservation`, taken under
+`agent_check` before the channel opens and given back if it does not) and keeps the last 64
+ended shells' reasons. Each open shell is a task (`drive`) that owns its `SessionChannel` and
+the route's `Lease`: output goes into a `vt100::Parser<Answers>` of 120 by 40 with no history,
+and `Answers` replies to `CSI 6n`, `CSI 5n` and `CSI c` from the screen (BusyBox `ash` asks
+where the cursor is at each prompt and waits). The agent's input reaches the channel only as
+`Command::Write` from `type_into`, after `checked`. Echo is judged per line (`before`,
+`came_back`): the line's row up to the cursor and every other row unchanged, the line at the
+cursor, the cursor right after it, no alternate screen, no tab, no wrap; the wait is
+`ShellLimits::quiet` at most. The driver ends on the shell's exit, its channel's or
+connection's close (`next()` gives `None`), `Command::Close` or the idle time; it then marks the
+slot ended, closes the channel and drops the lease, in that order. `tests/agent_shells.rs`
+needs the target (its own `Relay` cuts a connection); a test that waits for output must wait for
+text the typed line does not hold (`$((6*7))` and its result).
+
+`src/approval/` (SSH-217, ADR-034): the person's approval of an agent's call in the app.
+`mod.rs` holds the types, `Core::agent_approval` (one question per server, `Approvals::hold`,
+then `ask`, then `audit_approval`, the `AuditAction::ApproveInApp` entry, before the call's own)
+and `NotApproved` with its words for the agent (`said`) and the audit (`audited`). `agents.rs`'s
+`agent_call_approved` asks only when `resolved.agent_access.approve_in_app`, after `agent_check`
+and before `agent_audited`; `agent_send_input` snapshots the screen (`Seen`), sends it with the
+request, and compares it after the answer and again before typing. `ask.rs` is the MCP side:
+no key file is no app; it connects (`connect_within`), proves (`wire::prove_as_mcp`, before any
+byte of the call), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
+deadline, then the answer; `Ok` only if the answer names the request, approves it, and the
+withdrawal has not fired meanwhile (`Withdrawal::now`); a withdrawn or timed-out request sends
+`Withdraw`. `app.rs` is the app's: `ApprovalEndpoint::open` binds first (a taken name is
+`EndpointError::Taken`, and the key file is left alone), then writes the key; each connection
+gets 10 s to prove and send its request, a busy server answers `Busy`, and the question ends on
+the answer, a `Withdraw` with its id, the connection's end or 5 minutes; dropping the endpoint
+ends every connection (`closed`) and removes the key file only if it still holds its key.
+`wire.rs`: the key (`Zeroizing`, `***`), the per-connection key from both challenges (so a frame
+from another connection or sent back fails its seal), lines of at most 1 MiB, ids of 128 random
+bits. `endpoint.rs`: the pipe's name from a hash of the personal folder (`first_pipe_instance`,
+`reject_remote_clients`), or `ssh/approval.sock` (0600, a stale one replaced, a live one
+`Taken`). `src/approval/tests.rs` drives both ends in one process; `tests/approval.rs` counts
+knocks on a port to show an unapproved call never connects; the shell's screen rule is in
+`tests/agent_shells.rs` against the target.
+
+`src/proposals.rs` (SSH-275, ADR-035): agents propose connections; only the person adds them.
+`agent_propose_connections` refuses while `Config::agents_may_propose` is off and a call of
+more than 100 items whole (each audited), checks the items with the config crate, and stores
+the proposal with its audit entry in one transaction (`Store::add_proposal`, which also
+refuses past 500 waiting). The audit keeps the items as sent (`audited_items`: a `password`
+as `***`, 8 KiB per item). The person's side, for the app only: `waiting_proposals`,
+`proposal_review` (items checked again; a stored one that no longer passes is `unreadable`,
+never written), `accept_proposal` (the review rebuilt now, then `save_import`, then the
+answer, the marks and its audit entry in one transaction) and `refuse_proposal`;
+`proposal_origin` and `clear_proposal_origin` read and clear the mark. No adapter but the
+app may call the answers: the MCP crate has no tool for them and the CLI no command.
 
 `src/transfer/` (SSH-74, ADR-023): `sealed.rs` seals and opens the file (bytes only: Argon2id
 with the cost in the header, bounded on open before any work; AES-256-GCM with the header as
@@ -387,6 +447,10 @@ input (ADR-022); it makes `~/.ssh` and `authorized_keys` owner-only when missing
 line with no end, adds the key once, and keeps the file's other lines and permissions.
 `tests/install_key.rs` checks a new key, installed twice, an existing file, a changed passphrase
 and a converted `.ppk`, all logging in; testing/docker's sshd also reads `.ssh/authorized_keys`.
+`tests/hybrid_user_key.rs` (SSH-220, ADR-029) generates a post-quantum hybrid key with and
+without a passphrase, installs it on testing/docker's `hybrid` server (OpenSSH 10.6, which reads
+`.ssh/authorized_keys` too) and logs in with it alone; it clears that account's `~/.ssh` first
+and last.
 
 `src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
 names (each server resolved, so a variable is replaced and a team folder not trusted or changed
@@ -475,6 +539,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   failed `real_path` asks `lstat` whether the path is there, and a missing one is
   `NoSuchFile`. `tests/locate.rs` (target and target-nosftp): names with spaces, a quote and a
   command that never runs, a relative path, `..`, a link, and two missing paths.
+- **Done for the follow-the-terminal snippet (SSH-279)**: `src/files/startup_file.rs`.
+  `StartupShell` owns the snippet's text (bash, zsh, sh), its startup file (`.bashrc`,
+  `.zshrc`, `.profile`) and the addition between `BEGIN_MARKER` and `END_MARKER`.
+  `Files::add_to_startup_file` refuses files that are not the login user's
+  (`StartupFileNotLogin`), resolves the home with `real_path(".")`, follows a link to the file
+  it leads to, refuses a file without the owner's write bit or owned by another account than the
+  home's (`PermissionDenied`: a rename would replace it anyway), downloads it, appends unless a
+  line is the first marker (`AlreadyThere`, nothing written), then `upload`s it (staged and
+  renamed, as an edit's save) and puts its mode back (`0644` for a new file). Nothing is typed
+  and no command of its own is sent: without SFTP it is the file client's own scripts.
+  `tests/startup_file.rs` gives each test a login of its own (`SSH_USERS_BY_SHELL`): an
+  existing `.bashrc` through SFTP and SCP, a new `.zshrc`, a second Add, a read-only
+  `.profile`, files as root refused, and a new bash, zsh and BusyBox ash reporting OSC 7.
 - **Done in `src/transfers.rs` (SSH-52)**: the queue, `Core::transfers`. A scheduler starts
   queued jobs in order while their connection runs fewer than two; each running job is a task
   with its own SFTP channel (`Files::queued_transfer_session`, `Asker::App`), a progress
@@ -717,13 +794,27 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 
 - This machine's Docker (SSH-98): `local_containers` and `local_container_action` run the
   engine found by `tools::find_program_on` from `ContainerEngine::list_arguments` and the verb,
-  in `spawn_blocking`, with `LocalEngines`' variables; `open_local_container` opens a
+  as a `tokio::process` child with `kill_on_drop`, with `LocalEngines`' variables; `open_local_container` opens a
   `SessionKind::Local` session (`open_local`) with `ContainerTarget::arguments`, the same fixed
   parts as the host's command. Its end is the program's exit (no `ContainerEnded`: nothing asks
   the engine afterwards), and reconnecting runs it again. Tested (`tests/local_containers.rs`)
   with this machine's `docker` pointed at testing/docker's dockerhost over TLS
   (`SPELAION_TEST_DOCKER_TLS`, the client certificate of `keys/dockertls`), never the machine's
   own engine; and with a `PATH` that has no engine.
+- The listing gets `LOCAL_LIMIT` (20 s): an engine still running at it is stopped and the
+  answer is `ContainerError::NoAnswer`, which the panel shows (SSH-284). Without it the panel
+  said "Asking this machine…" for ever: the Windows smoke test failed now and then with
+  nothing in 30 s. Docker on an idle runner answers its first listing in 2 to 5 s and then in
+  well under one (192 tries on 12 runners, none slow), but in the smoke job its first listing
+  took 21 s, the smoke test's own `docker ps` run beside the app's as slow: the engine's
+  wait, not the app's. Another run found the engine not running at all at that step: on some
+  runners the Docker Engine service ends about 20 s after boot with "Incorrect function"
+  (event 7024) and stays stopped. CI's Windows smoke job now logs the service's state and its
+  events since boot, starts it if needed and waits for its answer; the smoke test also asks the engine itself before opening
+  the panel, and logs how long each took. Actions have no limit:
+  `docker stop` waits for the container's own grace time. Tested in the unit tests with a
+  stand-in `docker` that answers after 2 s: stopped at a shorter limit (its last line never
+  runs), waited for at a longer one.
 - Found while testing it: the first keys typed into a container's shell, its prompt already
   shown, were lost. It was not `docker exec` attaching its input late but BusyBox dropping
   the keys that reach it with its cursor answer: over SSH the wait of SSH-184 covers it, and
@@ -863,12 +954,19 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `Algorithms::legacy()` names any; the directory keeps them in the session's summary. It
   comes before the terminal is asked for, so a session that then fails still said it.
 - AUTH-10's key exchanges: at the same moment the actor reads `Connection::hop_algorithms()`
-  and announces `CoreEvent::KeyExchanges` with one `HopKeyExchange { hop, name,
-  post_quantum }` per hop (hops from 1), for every session over SSH, post-quantum or not; the
-  directory keeps them in `SessionSummary::key_exchanges`. Whether a name is post-quantum is
-  the transport's to say (`Algorithms::post_quantum_key_exchange`); the core adds no list of
-  its own. It is information: nothing is refused. `tests/sessions.rs` checks an old server
-  (not post-quantum) and a current one.
+  and `Connection::hop_keys()` and announces `CoreEvent::KeyExchanges` with one
+  `HopKeyExchange { hop, name, post_quantum, host_key, login }` per hop (hops from 1), for
+  every session over SSH, post-quantum or not; the directory keeps them in
+  `SessionSummary::key_exchanges`. `host_key` is a `HostKeyPart` (a key, a certificate, or
+  `ClassicalAuthorityTrusted`) and `login` a `LoginPart` (a key, a certificate, a password,
+  keyboard-interactive), each carrying the transport's verdict (ADR-029);
+  `HopKeyExchange::post_quantum_throughout` is the one rule for "post-quantum throughout"
+  (every part of every hop, a login with no key counting neither way), which the desktop's
+  adapter sends beside the hops. Whether a name or key is post-quantum is the transport's to
+  say; the core adds no list of its own. It is information: nothing is refused.
+  `tests/sessions.rs` checks an old server (not post-quantum) and a current one;
+  `tests/padlock.rs` the hybrid server's key and certificate, a password, three hops and the
+  throughout rule.
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.

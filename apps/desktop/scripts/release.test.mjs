@@ -167,7 +167,9 @@ test("a manifest with a required artifact unsigned, or signed for another versio
 
 // ── The update key (SSH-175) ─────────────────────────────────────────────────────────────────
 // fixtures/update-probe.*: a file signed by the Tauri CLI with a throwaway key (its private half
-// was thrown away; only the public key and the signature are kept), bound to version 0.2.0.
+// was thrown away; only the public key and the signature are kept), bound to version 0.2.0;
+// update-probe.other-key.sig, the same file signed for 0.2.0 by a second throwaway key. The app's
+// own check of them is tested in src-tauri/src/update.rs.
 
 const fixtures = resolve(import.meta.dirname, "fixtures");
 const probe = readFileSync(resolve(fixtures, "update-probe.txt"));
@@ -197,6 +199,11 @@ test("a signature checked against another key is refused, naming both key ids", 
   const other = Buffer.from(keyLine);
   other[2] ^= 1;
   assert.throws(() => verifySignature(probe, probeSignature, withLine(probeKey, 1, other.toString("base64"))), /Signed by key [0-9A-F]{16}, not by the app's key [0-9A-F]{16}/);
+});
+
+test("the same file signed by another key, for the same version, is refused", () => {
+  const otherSignature = readFileSync(resolve(fixtures, "update-probe.other-key.sig"), "utf8");
+  assert.throws(() => verifySignature(probe, otherSignature, probeKey), /Signed by key [0-9A-F]{16}, not by the app's key [0-9A-F]{16}/);
 });
 
 test("a trusted comment changed after signing is refused", () => {

@@ -2,6 +2,7 @@
 // path selected in it or pasted in the explorer's path bar, and a relative one resolved from the
 // directory the shell last reported. All of it is text from a server: it is only ever a path
 // the explorer gives the file client (`filesLocate`), never typed into a shell or run.
+import type { SnippetShellItem } from "./bindings.ts";
 import { joined } from "./explorer.ts";
 
 /** The longest path taken: a longer text is not a path someone selected. */
@@ -63,55 +64,6 @@ export function resolvedPath(path: string, directory: string | null, start: stri
   return joined(directory ?? start, path);
 }
 
-/** The shells a snippet is given for. */
-export const SNIPPET_SHELLS = ["bash", "zsh", "sh"] as const;
-export type SnippetShell = (typeof SNIPPET_SHELLS)[number];
-
-/** What a person adds to their shell's startup file (`~/.bashrc`, `~/.zshrc`, `~/.profile` or
- *  `$ENV`) so that it reports its directory before each prompt: OSC 7, its path escaped as a
- *  URL's (bash, zsh) or as it is (sh: BusyBox ash, ksh). Checked in bash 5, zsh 5 and BusyBox
- *  ash with a name holding a space, a quote, a `%` and a letter outside ASCII. */
-export function snippet(shell: SnippetShell): string {
-  switch (shell) {
-    case "bash":
-      return [
-        "__spelaion_cwd() {",
-        "  local LC_ALL=C path=$PWD encoded= c i",
-        "  for ((i = 0; i < ${#path}; i++)); do",
-        "    c=${path:i:1}",
-        "    case $c in",
-        "      [-/._~A-Za-z0-9]) encoded+=$c ;;",
-        "      *) printf -v c %d \"'$c\"; printf -v c '%%%02X' $(( c & 255 )); encoded+=$c ;;",
-        "    esac",
-        "  done",
-        "  printf '\\033]7;file://%s%s\\007' \"$HOSTNAME\" \"$encoded\"",
-        "}",
-        'PROMPT_COMMAND="__spelaion_cwd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"',
-      ].join("\n");
-    case "zsh":
-      return [
-        "__spelaion_cwd() {",
-        "  emulate -L zsh",
-        "  local LC_ALL=C encoded= c",
-        "  for c in ${(s::)PWD}; do",
-        "    case $c in",
-        "      [-/._~A-Za-z0-9]) encoded+=$c ;;",
-        "      *) printf -v c %d \"'$c\"; printf -v c '%%%02X' $(( c & 255 )); encoded+=$c ;;",
-        "    esac",
-        "  done",
-        "  printf '\\033]7;file://%s%s\\007' \"$HOST\" \"$encoded\"",
-        "}",
-        "autoload -Uz add-zsh-hook",
-        "add-zsh-hook precmd __spelaion_cwd",
-      ].join("\n");
-    case "sh":
-      return [
-        "__spelaion_cwd() { printf '\\033]7;file://%s%s\\007' \"$(hostname)\" \"$PWD\"; }",
-        "PS1='\\[$(__spelaion_cwd)\\]'\"$PS1\"",
-      ].join("\n");
-    default: {
-      const unknown: never = shell;
-      return unknown;
-    }
-  }
-}
+/** The shells the follow-the-terminal snippet is given for; the snippet itself, its startup
+ *  file and what adding it appends are the core's (`commands.followSnippet`, SSH-279). */
+export const SNIPPET_SHELLS: readonly SnippetShellItem[] = ["bash", "zsh", "sh"];

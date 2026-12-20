@@ -80,7 +80,8 @@ export function promptTexts(connection: string, question: QuestionItem): PromptT
           port: String(question.port),
           hop: hop(question.hop),
         }),
-        detail: text("unknownHost.fingerprint", {
+        // A post-quantum hybrid key says so beside its type (ADR-029); the core decides which.
+        detail: text(question.postQuantum ? "unknownHost.fingerprintPostQuantum" : "unknownHost.fingerprint", {
           algorithm: question.algorithm,
           fingerprint: question.fingerprint,
         }),

@@ -102,6 +102,39 @@ export const commands = {
 	 *  it is there.
 	 */
 	mcpSetup: () => typedError<McpSetupItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_setup")),
+	/**  Whether this app answers agents' calls waiting for approval (ADR-034). */
+	approvalEndpoint: () => __TAURI_INVOKE<ApprovalEndpointItem>("approval_endpoint"),
+	/**  The calls waiting for the person's answer, oldest first; none when the endpoint is not open. */
+	waitingApprovals: () => __TAURI_INVOKE<ApprovalRequestItem_Serialize[]>("waiting_approvals"),
+	/**
+	 *  Gives the core the person's answer to the call `id`. `false` when it no longer waits (the
+	 *  agent withdrew it, its time ran out): the answer went nowhere and nothing ran.
+	 */
+	answerApproval: (id: string, answer: ApprovalAnswerItem) => __TAURI_INVOKE<boolean>("answer_approval", { id, answer }),
+	/**  The proposals waiting for the person's review, the oldest first. */
+	waitingProposals: () => typedError<WaitingProposalItem[], CommandError_Serialize>(__TAURI_INVOKE("waiting_proposals")),
+	/**
+	 *  A waiting proposal's review for `destination`, a folder of the personal `servers/` (its
+	 *  default one when `null`), with the files read again first. Nothing is written.
+	 */
+	proposalReview: (id: number, destination: string | null) => typedError<ProposalReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("proposal_review", { id, destination })),
+	/**
+	 *  Adds the items `ticked` of a waiting proposal into `destination`, as the core decides: new
+	 *  files only, agent access off, each marked as added from it. The proposal is answered.
+	 */
+	acceptProposal: (id: number, destination: string, ticked: number[]) => typedError<ProposalAcceptedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("accept_proposal", { id, destination, ticked })),
+	/**  Refuses a waiting proposal whole: nothing is written. */
+	refuseProposal: (id: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("refuse_proposal", { id })),
+	/**  Every connection marked as added from a proposal. */
+	proposalMarks: () => typedError<ProposalMarkItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("proposal_marks")),
+	/**  Clears a connection's mark of the proposal it was added from. */
+	clearProposalMark: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("clear_proposal_mark", { key })),
+	/**
+	 *  Turns on or off whether agents may propose new connections (ADR-035 §3), in the person's
+	 *  `ssh/agents.toml`, at once and asking nothing: turning it on writes nothing else, and every
+	 *  proposal is reviewed in the app.
+	 */
+	setProposeConnections: (on: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_propose_connections", { on })),
 	/**  The servers at hand. */
 	atHand: () => typedError<AtHandItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("at_hand")),
 	/**  Pins a server: it stays at hand, after the ones pinned before it. */
@@ -163,6 +196,15 @@ export const commands = {
 	filesDelete: (handle: number, path: string, folder: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_delete", { handle, path, folder })),
 	/**  Sets `path`'s permission bits (`0o7777`). */
 	filesSetPermissions: (handle: number, path: string, mode: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("files_set_permissions", { handle, path, mode })),
+	/**  The follow-the-terminal snippet for `shell`, its startup file and what adding it appends. */
+	followSnippet: (shell: SnippetShellItem) => __TAURI_INVOKE<FollowSnippetItem>("follow_snippet", { shell }),
+	/**
+	 *  Adds `shell`'s snippet to the login user's startup file in its home, over the explorer
+	 *  `handle`'s file channel (SSH-279): the core reads the file, appends the snippet between its
+	 *  markers unless they are there, and writes it back. Only on the person's click; nothing is
+	 *  typed into a terminal.
+	 */
+	filesAddToStartupFile: (handle: number, shell: SnippetShellItem) => typedError<StartupFileAddedItem, CommandError_Serialize>(__TAURI_INVOKE("files_add_to_startup_file", { handle, shell })),
 	/**
 	 *  "Edit": downloads `remote`, a regular file of explorer `handle`'s server, to a private
 	 *  folder, watches it, and opens it in the settings' editor, else a local text editor. Closing the explorer closes the edit and deletes the copy.
@@ -274,20 +316,23 @@ export const commands = {
 	sendLine: (sessions: SessionIdItem[], line: string, agreed: boolean) => typedError<LineOutcome, CommandError_Serialize>(__TAURI_INVOKE("send_line", { sessions, line, agreed })),
 	/**  The command bar's lines, the newest last: offered again, never sent on their own. */
 	commandHistory: () => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("command_history")),
-	/**  The person's snippets, sorted by id, and the files that do not load. */
+	/**
+	 *  The person's snippets, sorted by id, the trusted team folders' that are as they were
+	 *  trusted, and the files that do not load.
+	 */
 	listSnippets: () => typedError<SnippetLibrary_Serialize, CommandError_Serialize>(__TAURI_INVOKE("list_snippets")),
 	/**  Saves `draft` as the snippet `id`, or as a new one when `id` is `None`; returns its id. */
 	saveSnippet: (id: string | null, draft: SnippetDraft) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("save_snippet", { id, draft })),
 	/**  Deletes the snippet `id`'s file. */
 	deleteSnippet: (id: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_snippet", { id })),
-	/**  The line each of `sessions` would get from `line`. Nothing is sent. */
-	previewSnippet: (sessions: SessionIdItem[], line: string) => typedError<SnippetPreview, CommandError_Serialize>(__TAURI_INVOKE("preview_snippet", { sessions, line })),
+	/**  The line each of `sessions` would get from the snippet `source`. Nothing is sent. */
+	previewSnippet: (sessions: SessionIdItem[], source: SnippetSourceItem) => typedError<SnippetPreview_Serialize, CommandError_Serialize>(__TAURI_INVOKE("preview_snippet", { sessions, source })),
 	/**
-	 *  Sends `line` to `sessions`, each with its own values, as the command bar sends (never to
-	 *  their input groups). `agreed`: the person was asked, naming every session whose connection
-	 *  asks first, and said yes.
+	 *  Sends the snippet `source` to `sessions`, each with its own values, as the command bar sends
+	 *  (never to their input groups). `agreed`: the person was asked, naming every session whose
+	 *  connection asks first, and said yes.
 	 */
-	sendSnippet: (sessions: SessionIdItem[], line: string, agreed: boolean) => typedError<SnippetOutcome, CommandError_Serialize>(__TAURI_INVOKE("send_snippet", { sessions, line, agreed })),
+	sendSnippet: (sessions: SessionIdItem[], source: SnippetSourceItem, agreed: boolean) => typedError<SnippetOutcome_Serialize, CommandError_Serialize>(__TAURI_INVOKE("send_snippet", { sessions, source, agreed })),
 	/**  Writes every snippet to the file at `path`; returns how many. */
 	exportSnippets: (path: string) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("export_snippets", { path })),
 	/**  Imports the snippets of the file at `path` whose ids are free. */
@@ -398,8 +443,8 @@ export const commands = {
 	 */
 	loadKeyIntoAgent: (path: string, agent: AgentKindItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("load_key_into_agent", { path, agent })),
 	/**
-	 *  Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa` or
-	 *  `id_rsa`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
+	 *  Where "Generate a key…" proposes to write a key named `stem` (`id_ed25519`, `id_ecdsa`,
+	 *  `id_rsa` or `id_mldsa44_ed25519`, by its type): the first of `~/.ssh/<stem>`, `~/.ssh/<stem>_2`… that does not
 	 *  exist, with its `.pub`, `.ppk` and `.rfc4716.pub`, as the person reads it. Another stem is
 	 *  taken as `id_ed25519`.
 	 */
@@ -472,7 +517,7 @@ export const commands = {
 	 *  under `servers/<source>/`, the profiles under `tunnels/<source>/`. A file already there is
 	 *  kept.
 	 */
-	importWrite: (source: ImportSourceItem, path: string) => typedError<ImportWrittenItem, CommandError_Serialize>(__TAURI_INVOKE("import_write", { source, path })),
+	importWrite: (source: ImportSourceItem, path: string) => typedError<ImportWrittenItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("import_write", { source, path })),
 	/**  Adds a key file to the page's list (`ssh/keys.toml`), as typed (`~/` is the home folder). */
 	addKey: (path: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("add_key", { path })),
 	/**  Removes a key file the person added from the page's list; the file itself is not touched. */
@@ -665,12 +710,14 @@ export const commands = {
 
 /** Events */
 export const events = {
+	approvalsChanged: makeEvent<ApprovalsChanged, ApprovalsChanged>("approvals-changed"),
 	atHandChanged: makeEvent<AtHandChanged, AtHandChanged>("at-hand-changed"),
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
 	editChanged: makeEvent<EditChanged, EditChanged>("edit-changed"),
 	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
 	forwardsCleared: makeEvent<ForwardsCleared, ForwardsCleared>("forwards-cleared"),
 	promptEvent: makeEvent<PromptEvent, PromptEvent>("prompt-event"),
+	proposalsChanged: makeEvent<ProposalsChanged, ProposalsChanged>("proposals-changed"),
 	runChanged: makeEvent<RunChanged, RunChanged>("run-changed"),
 	sessionEvent: makeEvent<SessionEvent_Serialize, SessionEvent_Deserialize>("session-event"),
 	settingsChanged: makeEvent<SettingsChanged_Serialize, SettingsChanged_Deserialize>("settings-changed"),
@@ -690,6 +737,16 @@ export type AgentAccessItem = {
 	runCommands: boolean,
 	readFiles: boolean,
 	writeFiles: boolean,
+	/**
+	 *  Shells of the agent's own (ADR-028): a server's alone, never its containers' or a
+	 *  cluster's.
+	 */
+	interactiveShells: boolean,
+	/**
+	 *  The person approves each command, file written and input typed in the app (ADR-034): a
+	 *  server's alone, and not a capability.
+	 */
+	approveInApp: boolean,
 };
 
 /**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
@@ -775,6 +832,8 @@ export type AgentServersItem = AgentServersItem_Serialize | AgentServersItem_Des
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Deserialize = {
+	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
+	proposeConnections: boolean,
 	servers: AgentServerItem_Deserialize[],
 	clusters: AgentClusterItem_Deserialize[],
 	problem?: string | null,
@@ -782,6 +841,8 @@ export type AgentServersItem_Deserialize = {
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Serialize = {
+	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
+	proposeConnections: boolean,
 	servers: AgentServerItem_Serialize[],
 	clusters: AgentClusterItem_Serialize[],
 	problem: string | null,
@@ -828,6 +889,68 @@ export type AnswerItem = { kind: "cancel" } |
  *  only for a question that offers it (`canKeep`).
  */
 { kind: "secretUntilClosed"; secret: SecretText };
+
+/**  The person's answer. */
+export type ApprovalAnswerItem = "approve" | "refuse";
+
+/**  Exactly what would run or be sent. */
+export type ApprovalCallItem = 
+/**  `run_command`: the command line as the agent sent it. */
+{ kind: "runCommand"; command: string } | 
+/**  `write_file`: the path and the size of the content. */
+{ kind: "writeFile"; path: string; bytes: number | null } | 
+/**
+ *  `send_input`: the text and the keys, and the shell's screen as the agent last read it,
+ *  which is the server's output.
+ */
+{ kind: "sendInput"; shell: string; text: string; keys: string[]; screen: string[] };
+
+/**  Whether this app answers agents' calls waiting for approval, as the agents page says it. */
+export type ApprovalEndpointItem = 
+/**  It answers them. */
+{ kind: "open" } | 
+/**
+ *  Another program holds the endpoint's name (another SpelaionSSH of the same personal
+ *  folder, or someone else), so this app does not answer there.
+ */
+{ kind: "taken"; address: string } | 
+/**  It could not be opened: what the system said. */
+{ kind: "failed"; detail: string } | 
+/**  There is no personal folder to keep the key in. */
+{ kind: "noPersonalFolder" };
+
+/**  An agent's call waiting for the person's answer, as the core shows it. */
+export type ApprovalRequestItem = ApprovalRequestItem_Serialize | ApprovalRequestItem_Deserialize;
+
+/**  An agent's call waiting for the person's answer, as the core shows it. */
+export type ApprovalRequestItem_Deserialize = {
+	id: string,
+	/**  The server it would run on. */
+	connection: ConnectionKeyItem_Deserialize,
+	/**  The server's name, as the tree shows it. */
+	serverName: string,
+	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
+	client: string,
+	call: ApprovalCallItem,
+};
+
+/**  An agent's call waiting for the person's answer, as the core shows it. */
+export type ApprovalRequestItem_Serialize = {
+	id: string,
+	/**  The server it would run on. */
+	connection: ConnectionKeyItem_Serialize,
+	/**  The server's name, as the tree shows it. */
+	serverName: string,
+	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
+	client: string,
+	call: ApprovalCallItem,
+};
+
+/**
+ *  The calls waiting for the person's answer changed (one was asked, answered, withdrawn or
+ *  ended): every window reads them again.
+ */
+export type ApprovalsChanged = null;
 
 /**  Why a tool's arguments could not be made from a server's values. */
 export type ArgumentProblemItem = { kind: "braceNotClosed"; argument: string } | { kind: "notAPlaceholder"; name: string } | { kind: "controlCharacter"; name: string } | { kind: "becomesOption"; argument: string };
@@ -971,7 +1094,9 @@ export type AuditFilterItem_Serialize = {
 
 export type AuditOutcomeItem = "done" | "failed" | "refused";
 
-export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods";
+export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal" | "openShell" | "sendInput" | "readScreen" | "closeShell" | 
+/**  The person's answer to an agent's call they approve in the app (ADR-034). */
+"approveInApp";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
@@ -1782,6 +1907,19 @@ export type ContainerStateItem = { state: "created" } | { state: "running" } | {
 
 export type CursorShapeItem = "block" | "underline" | "bar";
 
+/**  Why a destination typed in the review cannot hold the proposal's connections. */
+export type DestinationRuleItem = 
+/**  It starts with `/`: a folder of `servers/` is written relative to it. */
+{ kind: "absolute" } | 
+/**  It is not a folder's path: why, as an id's problem. */
+{ kind: "notAFolder"; problem: IdProblemItem } | 
+/**  A part starts with `_`, which is a folder's own file. */
+{ kind: "underscore" } | 
+/**  It is more than 8 folders deep. */
+{ kind: "tooDeep" } | 
+/**  Another of the configuration's rules, in its words. */
+{ kind: "other"; rule: string };
+
 /**  Side by side (`row`) or one above the other (`column`). */
 export type DirectionItem = "row" | "column";
 
@@ -1988,7 +2126,9 @@ export type FailureKindItem = FailureKindItem_Serialize | FailureKindItem_Deseri
 
 export type FailureKindItem_Deserialize = 
 /**  Never offered for acceptance: no dialog has a button that accepts it. */
-{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Deserialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
+{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | 
+/**  Never offered for acceptance either: the pinned post-quantum key was not presented. */
+{ kind: "hybridHostKeyMissing"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Deserialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
 /**  What the system said, as it said it. */
 detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
 /**  What the proxy or the system said, as it said it. */
@@ -2023,7 +2163,9 @@ detail: string };
 
 export type FailureKindItem_Serialize = 
 /**  Never offered for acceptance: no dialog has a button that accepts it. */
-{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Serialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
+{ kind: "hostKeyChanged"; stored: StoredKeyItem } | { kind: "hostKeyRevoked"; stored: StoredKeyItem } | 
+/**  Never offered for acceptance either: the pinned post-quantum key was not presented. */
+{ kind: "hybridHostKeyMissing"; stored: StoredKeyItem } | { kind: "hostKeyRejected"; hop: FailedHopItem } | { kind: "authentication"; hop: FailedHopItem; user: string; tried: LoginTriedItem_Serialize[] } | { kind: "unreachable"; place: FailedPlaceItem; 
 /**  What the system said, as it said it. */
 detail: string } | { kind: "timeout"; hop: FailedHopItem; seconds: number } | { kind: "proxy"; proxy: string; problem: ProxyProblemItem; 
 /**  What the proxy or the system said, as it said it. */
@@ -2134,6 +2276,19 @@ export type FolderItem_Serialize = {
 	description: string | null,
 	/**  Its file does not load: no server below it opens until it does. */
 	problem: FileProblemItem_Serialize | null,
+};
+
+/**
+ *  What makes a shell report its directory, and where it is added: the core's text, shown and
+ *  copied as it is.
+ */
+export type FollowSnippetItem = {
+	/**  The snippet, for the person to copy. */
+	snippet: string,
+	/**  The startup file it is added to, as a person reads it: `~/.bashrc`. */
+	file: string,
+	/**  The exact text "Add to my startup file" appends: the snippet between its marker lines. */
+	addition: string,
 };
 
 /**  A forward changed, told to every window. */
@@ -2301,6 +2456,15 @@ export type HostContainersItem = { kind: "listed"; engine: ContainerEngineItem; 
 /**  The engine refused this account, in its own words. */
 { kind: "notAllowed"; engine: ContainerEngineItem; message: string };
 
+/**  The host key a hop's server proved itself with (ADR-029), as the core decided it. */
+export type HostKeyItem = 
+/**  A key pinned for the host, or accepted on first use. */
+{ kind: "key"; algorithm: string; postQuantum: boolean } | 
+/**  A host certificate an authority trusted for the host signed. */
+{ kind: "certificate"; algorithm: string; authority: string; postQuantum: boolean } | 
+/**  What would be post-quantum, but a classical authority is trusted for the host. */
+{ kind: "classicalAuthorityTrusted"; algorithm: string };
+
 /**  Why a `known_hosts` line that names the host cannot be used. */
 export type HostLineFailureItem = { kind: "invalidEntry" } | { kind: "invalidKey" } | { kind: "invalidHashedHost" } | { kind: "unknownMarker" } | { kind: "certificate"; problem: CertificateFailureItem };
 
@@ -2358,10 +2522,22 @@ export type HostsProblemItem = "empty" | "space" | "notPatterns";
 /**  Why an id cannot be a connection's. */
 export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore";
 
-export type ImportFailedItem = {
+export type ImportFailedItem = ImportFailedItem_Serialize | ImportFailedItem_Deserialize;
+
+export type ImportFailedItem_Deserialize = {
 	path: string,
-	message: string,
+	/**  Why it was not written, as a command's error says it (SSH-248). */
+	error: CommandError_Deserialize,
 };
+
+export type ImportFailedItem_Serialize = {
+	path: string,
+	/**  Why it was not written, as a command's error says it (SSH-248). */
+	error: CommandError_Serialize,
+};
+
+/**  Why a forward of PuTTY's `PortForwardings` is not imported. */
+export type ImportForwardProblemItem = { kind: "notAForward" } | { kind: "listensOn"; address: string } | { kind: "notAPort"; port: string } | { kind: "notHostPort"; destination: string } | { kind: "noHost"; destination: string };
 
 /**  Something not imported, with its line when it has one. */
 export type ImportNoteItem = ImportNoteItem_Serialize | ImportNoteItem_Deserialize;
@@ -2370,17 +2546,22 @@ export type ImportNoteItem = ImportNoteItem_Serialize | ImportNoteItem_Deseriali
 export type ImportNoteItem_Deserialize = {
 	line?: number | null,
 	host?: string | null,
-	message: string,
+	/**  Why, for the window to say in its language (SSH-248). */
+	reason: NoteReasonItem,
 };
 
 /**  Something not imported, with its line when it has one. */
 export type ImportNoteItem_Serialize = {
 	line: number | null,
 	host: string | null,
-	message: string,
+	/**  Why, for the window to say in its language (SSH-248). */
+	reason: NoteReasonItem,
 };
 
 export type ImportOutcomeItem = { kind: "imported" } | { kind: "replaced" } | { kind: "skipped" } | { kind: "refused"; reason: string } | { kind: "failed"; reason: string };
+
+/**  Why a path of an OpenSSH `config` is not imported. */
+export type ImportPathProblemItem = "environmentVariable" | "token";
 
 /**  What an import would write, before anything is. */
 export type ImportPreviewItem = ImportPreviewItem_Serialize | ImportPreviewItem_Deserialize;
@@ -2430,6 +2611,14 @@ export type ImportProfileItem = {
 	hops: string[],
 };
 
+/**
+ *  Why the way through a PuTTY session's or a WinSSHTerm connection's proxy cannot be
+ *  imported.
+ */
+export type ImportProxyProblemItem = { kind: "socks4" } | { kind: "telnet" } | { kind: "localCommand"; command: string } | { kind: "sshCommand" } | { kind: "unknownMethod"; number: number } | 
+/**  WinSSHTerm's proxy type, as written (`kind` is the tag). */
+{ kind: "unknownType"; written: string } | { kind: "noHost" } | { kind: "sshProxyNoHost" } | { kind: "sessionNoHost"; session: string } | { kind: "jumpServerNoHost" };
+
 /**  A server the source gives. */
 export type ImportServerItem = ImportServerItem_Serialize | ImportServerItem_Deserialize;
 
@@ -2476,13 +2665,26 @@ export type ImportSourceItem =
 "winsshterm";
 
 /**  What an import wrote. */
-export type ImportWrittenItem = {
+export type ImportWrittenItem = ImportWrittenItem_Serialize | ImportWrittenItem_Deserialize;
+
+/**  What an import wrote. */
+export type ImportWrittenItem_Deserialize = {
 	/**  The folder they were written under, in `servers/` and `tunnels/`. */
 	folder: string,
 	written: string[],
 	/**  Already there: kept, never replaced. */
 	kept: string[],
-	failed: ImportFailedItem[],
+	failed: ImportFailedItem_Deserialize[],
+};
+
+/**  What an import wrote. */
+export type ImportWrittenItem_Serialize = {
+	/**  The folder they were written under, in `servers/` and `tunnels/`. */
+	folder: string,
+	written: string[],
+	/**  Already there: kept, never replaced. */
+	kept: string[],
+	failed: ImportFailedItem_Serialize[],
 };
 
 export type ImportedItemView = {
@@ -2582,6 +2784,9 @@ export type ItemRef = {
 	name: string,
 };
 
+/**  Why a `ProxyJump` cannot be imported. */
+export type JumpProblemItem = { kind: "notAJump"; spec: string } | { kind: "circle"; name: string } | { kind: "proxyCommand"; name: string };
+
 /**  A setting of a key's derivation from its passphrase. */
 export type KdfSettingItem = "bcryptRounds" | "argon2Memory" | "argon2Passes" | "argon2Parallelism";
 
@@ -2621,8 +2826,13 @@ export type KeyDefaultsItem = {
 
 /**  What can be shown of a key: its public parts only. */
 export type KeyDescriptionItem = {
-	/**  "Ed25519", "ECDSA P-384", "RSA 3072". */
+	/**  "Ed25519", "ECDSA P-384", "RSA 3072", "ML-DSA-44 + Ed25519". */
 	keyType: string,
+	/**
+	 *  A post-quantum hybrid key (ADR-029): Pageant and KeePassXC cannot hold it, and PuTTY's
+	 *  format has none.
+	 */
+	hybrid: boolean,
 	sha256: string,
 	md5: string,
 	randomart: string,
@@ -2630,12 +2840,17 @@ export type KeyDescriptionItem = {
 	comment: string,
 };
 
-/**  What one hop agreed for its key exchange, and whether that is post-quantum (AUTH-10). */
+/**
+ *  What one hop agreed for its key exchange, which host key its server proved itself with and
+ *  how the person logged in there, each post-quantum or not (AUTH-10, ADR-029).
+ */
 export type KeyExchangeItem = {
 	/**  The hop, counted from 1; the last one is the server. */
 	hop: number,
 	name: string,
 	postQuantum: boolean,
+	hostKey: HostKeyItem,
+	login: LoginItem,
 };
 
 /**  Why a key file gave no key. */
@@ -2648,8 +2863,10 @@ export type KeyFileFormatItem = "openSsh" | "ppk" | "other";
 
 /**  A key file's public part, or why the page cannot show it. */
 export type KeyFileItem = { kind: "read"; algorithm: string; 
-/**  "Ed25519", "ECDSA P-384", "RSA 3072". */
-keyType: string; fingerprint: string } | { kind: "missing" } | { kind: "unreadable" };
+/**  "Ed25519", "ECDSA P-384", "RSA 3072", "ML-DSA-44 + Ed25519". */
+keyType: string; fingerprint: string; 
+/**  A post-quantum hybrid key (ADR-029): Pageant and KeePassXC cannot hold it. */
+hybrid: boolean } | { kind: "missing" } | { kind: "unreadable" };
 
 /**  The files to save a new key as. */
 export type KeyFormatsItem = {
@@ -2678,7 +2895,9 @@ export type KeyItem = {
 };
 
 /**  The kind of key to make. */
-export type KeyKindItem = { kind: "ed25519" } | { kind: "ecdsa"; curve: KeyCurveItem } | { kind: "rsa"; bits: number };
+export type KeyKindItem = { kind: "ed25519" } | { kind: "ecdsa"; curve: KeyCurveItem } | { kind: "rsa"; bits: number } | 
+/**  `ssh-mldsa44-ed25519`, the post-quantum hybrid key (ADR-029). */
+{ kind: "mldsa44Ed25519" };
 
 /**  Why the keychain did not give a password. */
 export type KeychainFailureItem = { kind: "unavailable" } | { kind: "failed"; entry: string; detail: string } | { kind: "notKept"; entry: string };
@@ -2786,6 +3005,13 @@ export type LockedItem = {
 };
 
 export type LogFormatItem = "text" | "raw";
+
+/**  How the person logged in at a hop (ADR-029), as the core decided it. */
+export type LoginItem = { kind: "key"; algorithm: string; postQuantum: boolean } | { kind: "certificate"; algorithm: string; authority: string; postQuantum: boolean } | 
+/**  A password: no key of the person's. */
+{ kind: "password" } | 
+/**  Keyboard-interactive: no key of the person's. */
+{ kind: "keyboardInteractive" };
 
 export type LoginTriedItem = LoginTriedItem_Serialize | LoginTriedItem_Deserialize;
 
@@ -2940,6 +3166,41 @@ export type NewKeyItem_Serialize = {
 	argon2Parallelism: number,
 };
 
+export type NotAddedEntryItem = NotAddedEntryItem_Serialize | NotAddedEntryItem_Deserialize;
+
+export type NotAddedEntryItem_Deserialize = {
+	/**  Its number in the agent's call. */
+	item: number,
+	why: NotAddedItem_Deserialize,
+};
+
+export type NotAddedEntryItem_Serialize = {
+	/**  Its number in the agent's call. */
+	item: number,
+	why: NotAddedItem_Serialize,
+};
+
+/**  Why a connection the person ticked was not added, for the page to word in its language. */
+export type NotAddedItem = NotAddedItem_Serialize | NotAddedItem_Deserialize;
+
+/**  Why a connection the person ticked was not added, for the page to word in its language. */
+export type NotAddedItem_Deserialize = 
+/**  A file of the id the review chose appeared meanwhile: it is kept, never replaced. */
+{ kind: "kept" } | 
+/**  Writing its file failed: why, as a command's error. */
+{ kind: "notWritten"; error: CommandError_Deserialize } | 
+/**  Writing reported nothing of its file: counted as not added. */
+{ kind: "missing" };
+
+/**  Why a connection the person ticked was not added, for the page to word in its language. */
+export type NotAddedItem_Serialize = 
+/**  A file of the id the review chose appeared meanwhile: it is kept, never replaced. */
+{ kind: "kept" } | 
+/**  Writing its file failed: why, as a command's error. */
+{ kind: "notWritten"; error: CommandError_Serialize } | 
+/**  Writing reported nothing of its file: counted as not added. */
+{ kind: "missing" };
+
 /**
  *  Why a server's command never started (`spelaionssh_core::runner::NotReached`, SSH-246):
  *  typed, worded by the page in the person's language. `detail` and `said` are a server's or
@@ -2990,6 +3251,18 @@ export type NotReachedItem_Serialize =
 { kind: "noTerminal"; failure: FailureKindItem_Serialize } | 
 /**  The command did not start on its channel. */
 { kind: "notStarted"; failure: FailureKindItem_Serialize };
+
+/**
+ *  Why something of a source is not imported, or is imported differently (SSH-248): the
+ *  configuration's [`NoteReason`]. Every value is the source's as it wrote it.
+ */
+export type NoteReasonItem = { kind: "quoteNotClosed" } | { kind: "matchBlock" } | { kind: "include"; files: string } | { kind: "hostNameToken"; value: string } | { kind: "userToken"; value: string } | { kind: "identityAgent"; value: string } | 
+/**  A second `IdentityFile` or `CertificateFile` (`keyword`). */
+{ kind: "onlyFirst"; keyword: string; value: string } | { kind: "path"; keyword: string; value: string; problem: ImportPathProblemItem } | { kind: "noHostMatched"; patterns: string } | 
+/**  A keyword, with its values as written. */
+{ kind: "runsAProgram"; written: string; block: OpensshBlockItem } | { kind: "noField"; written: string; block: OpensshBlockItem } | { kind: "proxyCommand"; command: string } | { kind: "notANumber"; keyword: string; value: string } | { kind: "notYesOrNo"; keyword: string; value: string } | { kind: "proxyJump"; value: string; problem: JumpProblemItem } | { kind: "notAPort"; value: string } | { kind: "invalidId"; id: string; problem: IdProblemItem } | { kind: "hostIdTaken"; id: string } | { kind: "sessionIdTaken"; id: string } | { kind: "connectionIdTaken"; id: string } | { kind: "renamed"; id: string } | { kind: "noHost" } | { kind: "proxy"; problem: ImportProxyProblemItem } | { kind: "deletesKey"; key: string } | { kind: "insideSession"; key: string } | { kind: "notASession"; key: string } | { kind: "defaultSettings" } | { kind: "otherProtocol"; protocol: string } | { kind: "proxyPassword" } | { kind: "sshProxyPassword" } | { kind: "telnetUser" } | { kind: "codePage"; page: string } | { kind: "sessionLog"; file: string } | { kind: "packetLog" } | { kind: "forward"; key: string; value: string; problem: ImportForwardProblemItem } | { kind: "setting"; setting: PuttySettingItem } | { kind: "otherSettings"; count: number } | { kind: "notANode"; tag: string } | 
+/**  A node's `Type`, as written (`kind` is the tag). */
+{ kind: "nodeType"; written: string } | { kind: "launchTool"; tool: string } | { kind: "storedPassword" } | { kind: "x11"; value: string } | { kind: "filesProtocol"; protocol: string } | { kind: "unknownAttributes"; names: string[] } | { kind: "nodeContents" } | { kind: "version"; version: string };
 
 /**  An offset in a session's output stream, counted from 0. Exact up to 2^53 bytes (8 PiB). */
 export type OffsetItem = number;
@@ -3062,6 +3335,13 @@ export type OpenedWorkloadItem_Serialize = {
 	group: number,
 	pods: OpenedPodItem_Serialize[],
 };
+
+/**  Where a keyword of an OpenSSH `config` is. */
+export type OpensshBlockItem = 
+/**  Before the first `Host`: for every host. */
+{ kind: "global" } | 
+/**  Under a `Host` line: its patterns as written. */
+{ kind: "host"; patterns: string };
 
 /**  One of the person's own tools, as Settings' Tools edits it (`OwnTool`). */
 export type OwnToolItem = OwnToolItem_Serialize | OwnToolItem_Deserialize;
@@ -3328,6 +3608,76 @@ export type PromptItem = {
 	question: QuestionItem,
 };
 
+/**  What adding the ticked connections did. */
+export type ProposalAcceptedItem = ProposalAcceptedItem_Serialize | ProposalAcceptedItem_Deserialize;
+
+/**  What adding the ticked connections did. */
+export type ProposalAcceptedItem_Deserialize = {
+	/**  The connections written, each marked as added from the proposal. */
+	added: ConnectionKeyItem_Deserialize[],
+	/**  The ticked items not written, with why. */
+	notAdded: NotAddedEntryItem_Deserialize[],
+};
+
+/**  What adding the ticked connections did. */
+export type ProposalAcceptedItem_Serialize = {
+	/**  The connections written, each marked as added from the proposal. */
+	added: ConnectionKeyItem_Serialize[],
+	/**  The ticked items not written, with why. */
+	notAdded: NotAddedEntryItem_Serialize[],
+};
+
+/**  A connection marked as added from a proposal (ADR-035 §8). */
+export type ProposalMarkItem = ProposalMarkItem_Serialize | ProposalMarkItem_Deserialize;
+
+/**  A connection marked as added from a proposal (ADR-035 §8). */
+export type ProposalMarkItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	/**  When it was added, in milliseconds since the Unix epoch. */
+	addedAtMs: number | null,
+};
+
+/**  A connection marked as added from a proposal (ADR-035 §8). */
+export type ProposalMarkItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	/**  When it was added, in milliseconds since the Unix epoch. */
+	addedAtMs: number | null,
+};
+
+/**  A proposal and its review for a destination of the personal `servers/`. */
+export type ProposalReviewItem = ProposalReviewItem_Serialize | ProposalReviewItem_Deserialize;
+
+/**  A proposal and its review for a destination of the personal `servers/`. */
+export type ProposalReviewItem_Deserialize = {
+	proposal: WaitingProposalItem,
+	/**  The folder of the personal `servers/` the connections would go to. */
+	destination: string,
+	/**  In the order of the agent's call. */
+	connections: ReviewedConnectionItem_Deserialize[],
+	/**  The numbers of the items stored that no longer pass the rules: left out, never written. */
+	unreadable: number[],
+};
+
+/**  A proposal and its review for a destination of the personal `servers/`. */
+export type ProposalReviewItem_Serialize = {
+	proposal: WaitingProposalItem,
+	/**  The folder of the personal `servers/` the connections would go to. */
+	destination: string,
+	/**  In the order of the agent's call. */
+	connections: ReviewedConnectionItem_Serialize[],
+	/**  The numbers of the items stored that no longer pass the rules: left out, never written. */
+	unreadable: number[],
+};
+
+/**  A proposal's state, as a refusal to answer it again says. */
+export type ProposalStateItem = "waiting" | "accepted" | "refused";
+
+/**
+ *  The waiting proposals or a connection's mark changed (an agent proposed, the person
+ *  answered, a mark was cleared): every window reads them again.
+ */
+export type ProposalsChanged = null;
+
 export type ProtocolItem = "ssh" | "telnet" | 
 /**  A shell of this computer (SSH-108): only the personal folder's. */
 "local";
@@ -3362,13 +3712,18 @@ export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout"
 /**  A public key's format. */
 export type PublicFormatItem = "openSsh" | "rfc4716";
 
+/**  A PuTTY session's setting, about the connection, that is not imported. */
+export type PuttySettingItem = "remoteCommand" | "compression" | "tcpKeepalives" | "localUserName" | "userNameFromEnvironment" | "manualHostKeys" | "proxyExcludeList" | "proxyLocalhost" | "noShell" | "noPty" | "gssapi" | "sshVersion";
+
 /**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
 export type QuestionItem = 
 /**
  *  A server whose key no `known_hosts` holds: accepting it stores the key in the app's own
  *  file.
  */
-{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean; 
+{ kind: "unknownHost"; hop: number; host: string; port: number; algorithm: string; fingerprint: string; 
+/**  The key is a post-quantum hybrid one (ADR-029): the question says so. */
+postQuantum: boolean } | { kind: "keyPassphrase"; hop: number; keyFile: string; retry: boolean; 
 /**
  *  The window offers to keep the key unlocked until the app closes (checked by
  *  default); the answer is then `secretUntilClosed`.
@@ -3445,6 +3800,29 @@ export type QuickOpened_Serialize = {
 	session: SessionIdItem,
 	target: QuickItem_Serialize,
 };
+
+/**  What a proposed connection would reach where it would be written. */
+export type ReachesItem = ReachesItem_Serialize | ReachesItem_Deserialize;
+
+/**  What a proposed connection would reach where it would be written. */
+export type ReachesItem_Deserialize = { kind: "ssh"; host: string; port: number; user: string; 
+/**
+ *  The way there, in order: a proxy's `host:port`, then each jump server's
+ *  `user@host:port`. Empty for a direct connection.
+ */
+route: string[] } | { kind: "telnet"; host: string; port: number; route: string[] } | 
+/**  It does not resolve there: why, as a command's error. */
+{ kind: "notResolved"; error: CommandError_Deserialize };
+
+/**  What a proposed connection would reach where it would be written. */
+export type ReachesItem_Serialize = { kind: "ssh"; host: string; port: number; user: string; 
+/**
+ *  The way there, in order: a proxy's `host:port`, then each jump server's
+ *  `user@host:port`. Empty for a direct connection.
+ */
+route: string[] } | { kind: "telnet"; host: string; port: number; route: string[] } | 
+/**  It does not resolve there: why, as a command's error. */
+{ kind: "notResolved"; error: CommandError_Serialize };
 
 /**
  *  Why something was not saved, deleted, opened, tested, trusted, exported or loaded, with its
@@ -3529,6 +3907,8 @@ export type ReasonItem_Deserialize =
 { kind: "keyKdfOutOfRange"; setting: KdfSettingItem; value: number; min: number; max: number } | 
 /**  A PEM or PKCS#8 key holds no comment. */
 { kind: "keyNoComment"; path: string } | 
+/**  PuTTY's format holds no key of this type (a post-quantum hybrid key, ADR-029). */
+{ kind: "keyNotForPutty"; algorithm: string } | 
 /**  Only a key the page lists is loaded into an agent. */
 { kind: "keyNotListed"; path: string } | 
 /**  The key file gave no key: why, with its path. */
@@ -3539,6 +3919,8 @@ export type ReasonItem_Deserialize =
 { kind: "agentRefused"; agent: AgentKindItem; detail: string } | 
 /**  The agent is not looked for on this system. */
 { kind: "agentNotHere"; agent: AgentKindItem } | 
+/**  The agent cannot hold a post-quantum hybrid key (ADR-029): it was not sent. */
+{ kind: "agentCannotHoldHybrid"; agent: AgentKindItem; algorithm: string } | 
 /**  The line is not the one shown any more: the file changed. Its line counts from 1. */
 { kind: "hostLineGone"; file: string; line: number } | 
 /**  The hosts given for an authority are not host patterns. */
@@ -3577,12 +3959,27 @@ export type ReasonItem_Deserialize =
  *  export of it (`.reg`).
  */
 { kind: "puttyNeedsExport" } | 
+/**
+ *  An imported server goes through the network profile `profile`, which was not written:
+ *  the server is not written either.
+ */
+{ kind: "importProfileNotWritten"; profile: string } | 
+/**  There is no such proposal of agents (ADR-035). */
+{ kind: "noProposal" } | 
+/**  The proposal was answered before: how. */
+{ kind: "proposalAnswered"; state: ProposalStateItem } | 
+/**  The destination typed in a proposal's review cannot hold its connections: which, and why. */
+{ kind: "proposalDestination"; destination: string; rule: DestinationRuleItem } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */
 { kind: "noSnippet"; id: string } | { kind: "noTool"; server: string; name: string } | { kind: "toolNotSetUp"; name: string } | { kind: "toolNoPort"; name: string } | { kind: "routeNoHops" } | { kind: "kubernetesForward" } | { kind: "unknownServer"; server: string } | 
 /**  No cluster entry of that id (CONT-12). */
-{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment?: EnvironmentNameItem | null } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment?: EnvironmentNameItem | null } | 
+/**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
+{ kind: "shellsOnAServerOnly"; target: string } | 
+/**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
+{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */
@@ -3591,7 +3988,9 @@ export type ReasonItem_Deserialize =
  *  The host could not be reached: why, as a session's failure says it, and the last of what
  *  the tool that runs before connecting printed when it stopped it.
  */
-{ kind: "hostUnavailable"; failure: FailureKindItem_Deserialize; said?: string | null } | { kind: "engineNotHere"; engine: string } | { kind: "engineStopped"; engine: string } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
+{ kind: "hostUnavailable"; failure: FailureKindItem_Deserialize; said?: string | null } | { kind: "engineNotHere"; engine: string } | 
+/**  This machine's engine did not answer in time, and was stopped (SSH-284). */
+{ kind: "engineNoAnswer"; engine: string; seconds: number } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
 /**  `kubectl` could not be run on the machine that runs it. */
 { kind: "kubectlMissing"; why: KubectlMissingItem } | { kind: "kubeBadName"; what: KubeNameItem; name: string } | 
 /**  The cluster refused the credentials: `kubectl`'s words. */
@@ -3614,6 +4013,11 @@ export type ReasonItem_Deserialize =
  *  replaced.
  */
 { kind: "uploadNotProtected"; path: string } | 
+/**
+ *  A shell's startup file (`~/.bashrc`) is written only as the server's login user: these
+ *  files are a container's or another account's (SSH-279).
+ */
+{ kind: "startupFileNotLogin"; file: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
 { kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
@@ -3708,6 +4112,8 @@ export type ReasonItem_Serialize =
 { kind: "keyKdfOutOfRange"; setting: KdfSettingItem; value: number; min: number; max: number } | 
 /**  A PEM or PKCS#8 key holds no comment. */
 { kind: "keyNoComment"; path: string } | 
+/**  PuTTY's format holds no key of this type (a post-quantum hybrid key, ADR-029). */
+{ kind: "keyNotForPutty"; algorithm: string } | 
 /**  Only a key the page lists is loaded into an agent. */
 { kind: "keyNotListed"; path: string } | 
 /**  The key file gave no key: why, with its path. */
@@ -3718,6 +4124,8 @@ export type ReasonItem_Serialize =
 { kind: "agentRefused"; agent: AgentKindItem; detail: string } | 
 /**  The agent is not looked for on this system. */
 { kind: "agentNotHere"; agent: AgentKindItem } | 
+/**  The agent cannot hold a post-quantum hybrid key (ADR-029): it was not sent. */
+{ kind: "agentCannotHoldHybrid"; agent: AgentKindItem; algorithm: string } | 
 /**  The line is not the one shown any more: the file changed. Its line counts from 1. */
 { kind: "hostLineGone"; file: string; line: number } | 
 /**  The hosts given for an authority are not host patterns. */
@@ -3756,12 +4164,27 @@ export type ReasonItem_Serialize =
  *  export of it (`.reg`).
  */
 { kind: "puttyNeedsExport" } | 
+/**
+ *  An imported server goes through the network profile `profile`, which was not written:
+ *  the server is not written either.
+ */
+{ kind: "importProfileNotWritten"; profile: string } | 
+/**  There is no such proposal of agents (ADR-035). */
+{ kind: "noProposal" } | 
+/**  The proposal was answered before: how. */
+{ kind: "proposalAnswered"; state: ProposalStateItem } | 
+/**  The destination typed in a proposal's review cannot hold its connections: which, and why. */
+{ kind: "proposalDestination"; destination: string; rule: DestinationRuleItem } | 
 /**  A snippet, or a file of snippets, is not one the app takes. */
 { kind: "invalidSnippet"; problem: SnippetProblemItem } | 
 /**  There is no snippet of that id. */
 { kind: "noSnippet"; id: string } | { kind: "noTool"; server: string; name: string } | { kind: "toolNotSetUp"; name: string } | { kind: "toolNoPort"; name: string } | { kind: "routeNoHops" } | { kind: "kubernetesForward" } | { kind: "unknownServer"; server: string } | 
 /**  No cluster entry of that id (CONT-12). */
-{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment: EnvironmentNameItem | null } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "unknownCluster"; cluster: string } | { kind: "needsSecondConfirmation"; server: string; environment: EnvironmentNameItem | null } | 
+/**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
+{ kind: "shellsOnAServerOnly"; target: string } | 
+/**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
+{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */
@@ -3770,7 +4193,9 @@ export type ReasonItem_Serialize =
  *  The host could not be reached: why, as a session's failure says it, and the last of what
  *  the tool that runs before connecting printed when it stopped it.
  */
-{ kind: "hostUnavailable"; failure: FailureKindItem_Serialize; said: string | null } | { kind: "engineNotHere"; engine: string } | { kind: "engineStopped"; engine: string } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
+{ kind: "hostUnavailable"; failure: FailureKindItem_Serialize; said: string | null } | { kind: "engineNotHere"; engine: string } | 
+/**  This machine's engine did not answer in time, and was stopped (SSH-284). */
+{ kind: "engineNoAnswer"; engine: string; seconds: number } | { kind: "engineDidNotStart"; engine: string; detail: string } | 
 /**  `kubectl` could not be run on the machine that runs it. */
 { kind: "kubectlMissing"; why: KubectlMissingItem } | { kind: "kubeBadName"; what: KubeNameItem; name: string } | 
 /**  The cluster refused the credentials: `kubectl`'s words. */
@@ -3793,6 +4218,11 @@ export type ReasonItem_Serialize =
  *  replaced.
  */
 { kind: "uploadNotProtected"; path: string } | 
+/**
+ *  A shell's startup file (`~/.bashrc`) is written only as the server's login user: these
+ *  files are a container's or another account's (SSH-279).
+ */
+{ kind: "startupFileNotLogin"; file: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
 { kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
@@ -3929,8 +4359,71 @@ export type RestoredWindowItem_Serialize = {
 	connect: boolean,
 };
 
+/**  A proposed connection's environment type where it would be written. */
+export type ReviewEnvironmentItem = { kind: "type"; id: string; name: EnvironmentNameItem; tone: ToneItem; guarded: boolean } | 
+/**  Neither it nor a folder above names one. */
+{ kind: "none" } | 
+/**  It names a type the person does not have: guarded, as everywhere. */
+{ kind: "unknown"; id: string } | 
+/**  A file of types does not load: guarded, as everywhere. */
+{ kind: "cannotBeTold" };
+
+/**
+ *  What the review flags on a connection (ADR-035 §6), each with what the page needs to word
+ *  it. `from` is the folder file a value is inherited from; `null` when the core could not tell.
+ */
+export type ReviewFlagItem = ReviewFlagItem_Serialize | ReviewFlagItem_Deserialize;
+
+/**
+ *  What the review flags on a connection (ADR-035 §6), each with what the page needs to word
+ *  it. `from` is the folder file a value is inherited from; `null` when the core could not tell.
+ */
+export type ReviewFlagItem_Deserialize = 
+/**
+ *  It would send the password this reference names (`keychain:directory`): the reference
+ *  only, never a value.
+ */
+{ kind: "password"; reference: string; from?: string | null } | { kind: "agentForwarding"; from?: string | null } | { kind: "x11"; from?: string | null } | { kind: "loginCommands"; count: number; from?: string | null } | { kind: "command"; from?: string | null } | 
+/**  One of the person's tools runs before it connects. */
+{ kind: "beforeConnect"; tool: string; from?: string | null } | 
+/**  Forwards that start with its sessions, by the port each listens on. */
+{ kind: "forwardsWithSession"; ports: number[]; from?: string | null } | 
+/**  A tool that opens when it is opened. */
+{ kind: "toolOpens"; tool: string; from?: string | null } | 
+/**  The same host and port as one of the person's connections. */
+{ kind: "sameHostAndPort"; connection: ConnectionKeyItem_Deserialize } | 
+/**  The same name as one of the person's connections, on another host. */
+{ kind: "sameName"; connection: ConnectionKeyItem_Deserialize } | { kind: "unknownProfile"; name: string } | { kind: "unknownType"; id: string } | { kind: "noType" } | { kind: "typeCannotBeTold" } | 
+/**  A `${user.…}` variable the person has not given a value. */
+{ kind: "missingVariable"; name: string };
+
+/**
+ *  What the review flags on a connection (ADR-035 §6), each with what the page needs to word
+ *  it. `from` is the folder file a value is inherited from; `null` when the core could not tell.
+ */
+export type ReviewFlagItem_Serialize = 
+/**
+ *  It would send the password this reference names (`keychain:directory`): the reference
+ *  only, never a value.
+ */
+{ kind: "password"; reference: string; from: string | null } | { kind: "agentForwarding"; from: string | null } | { kind: "x11"; from: string | null } | { kind: "loginCommands"; count: number; from: string | null } | { kind: "command"; from: string | null } | 
+/**  One of the person's tools runs before it connects. */
+{ kind: "beforeConnect"; tool: string; from: string | null } | 
+/**  Forwards that start with its sessions, by the port each listens on. */
+{ kind: "forwardsWithSession"; ports: number[]; from: string | null } | 
+/**  A tool that opens when it is opened. */
+{ kind: "toolOpens"; tool: string; from: string | null } | 
+/**  The same host and port as one of the person's connections. */
+{ kind: "sameHostAndPort"; connection: ConnectionKeyItem_Serialize } | 
+/**  The same name as one of the person's connections, on another host. */
+{ kind: "sameName"; connection: ConnectionKeyItem_Serialize } | { kind: "unknownProfile"; name: string } | { kind: "unknownType"; id: string } | { kind: "noType" } | { kind: "typeCannotBeTold" } | 
+/**  A `${user.…}` variable the person has not given a value. */
+{ kind: "missingVariable"; name: string };
+
 /**  What of a team folder an item of the review is. */
-export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
+export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | 
+/**  A snippet of `snippets/` (ADR-031). */
+{ kind: "snippet"; id: string } | { kind: "connectionTypes" } | { kind: "knownHosts" };
 
 /**
  *  An item of a team folder that is not as it was when trusted, field by field. The page
@@ -3961,6 +4454,45 @@ export type ReviewItemView_Serialize = {
 	/**  Its file under `.spelaion/`. */
 	file: string,
 	changes: FieldChangeItem_Serialize[],
+};
+
+/**  One proposed connection as the person reviews it, as the core built it. */
+export type ReviewedConnectionItem = ReviewedConnectionItem_Serialize | ReviewedConnectionItem_Deserialize;
+
+/**  One proposed connection as the person reviews it, as the core built it. */
+export type ReviewedConnectionItem_Deserialize = {
+	/**  Its number in the agent's call, counted from 1. */
+	item: number,
+	/**  The id the core chose for it under `servers/`, its folders included. */
+	id: string,
+	/**  Its name as the tree would show it. */
+	name: string,
+	/**  The network profile it names, by name; `null` for none. */
+	profile?: string | null,
+	/**  What it would reach, resolved there, or why it does not resolve. */
+	reaches: ReachesItem_Deserialize,
+	environment: ReviewEnvironmentItem,
+	flags: ReviewFlagItem_Deserialize[],
+	/**  Ticked in the review unless something is flagged. */
+	ticked: boolean,
+};
+
+/**  One proposed connection as the person reviews it, as the core built it. */
+export type ReviewedConnectionItem_Serialize = {
+	/**  Its number in the agent's call, counted from 1. */
+	item: number,
+	/**  The id the core chose for it under `servers/`, its folders included. */
+	id: string,
+	/**  Its name as the tree would show it. */
+	name: string,
+	/**  The network profile it names, by name; `null` for none. */
+	profile: string | null,
+	/**  What it would reach, resolved there, or why it does not resolve. */
+	reaches: ReachesItem_Serialize,
+	environment: ReviewEnvironmentItem,
+	flags: ReviewFlagItem_Serialize[],
+	/**  Ticked in the review unless something is flagged. */
+	ticked: boolean,
 };
 
 export type RightButtonItem = "menu" | "paste";
@@ -4255,8 +4787,11 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
-/**  The key exchange each hop of the session's route agreed (AUTH-10). */
-{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[] } | 
+/**
+ *  The key exchange each hop of the session's route agreed, its host key and the person's
+ *  login (AUTH-10), and whether every part of every hop is post-quantum.
+ */
+{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Deserialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -4280,8 +4815,11 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
 { event: "onConnection"; session: SessionIdItem; number: number } | 
 /**  The session is connected with legacy algorithms, which it names (ADR-019). */
 { event: "legacyAlgorithms"; session: SessionIdItem; algorithms: string[] } | 
-/**  The key exchange each hop of the session's route agreed (AUTH-10). */
-{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[] } | 
+/**
+ *  The key exchange each hop of the session's route agreed, its host key and the person's
+ *  login (AUTH-10), and whether every part of every hop is post-quantum.
+ */
+{ event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Serialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -4322,10 +4860,12 @@ export type SessionItem_Deserialize = {
 	/**  What its options did (SSH-71); empty when they said nothing. */
 	notices: SessionNoticeItem_Deserialize[],
 	/**
-	 *  The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
-	 *  up, and for a session with no SSH connection.
+	 *  The key exchange each hop of its route agreed, its host key and the person's login
+	 *  (AUTH-10); empty until its connection is up, and for a session with no SSH connection.
 	 */
 	keyExchanges: KeyExchangeItem[],
+	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
+	postQuantumThroughout: boolean,
 };
 
 /**  A session as the core lists it. */
@@ -4345,10 +4885,12 @@ export type SessionItem_Serialize = {
 	/**  What its options did (SSH-71); empty when they said nothing. */
 	notices: SessionNoticeItem_Serialize[],
 	/**
-	 *  The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
-	 *  up, and for a session with no SSH connection.
+	 *  The key exchange each hop of its route agreed, its host key and the person's login
+	 *  (AUTH-10); empty until its connection is up, and for a session with no SSH connection.
 	 */
 	keyExchanges: KeyExchangeItem[],
+	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
+	postQuantumThroughout: boolean,
 };
 
 export type SessionKindItem = "ssh" | "telnet" | 
@@ -4701,6 +5243,12 @@ export type SnippetLibrary = SnippetLibrary_Serialize | SnippetLibrary_Deseriali
 /**  The library, and the files of it that do not load. */
 export type SnippetLibrary_Deserialize = {
 	snippets: SnippetItem_Deserialize[],
+	/**
+	 *  The snippets of the trusted team folders that are as they were trusted, by folder and
+	 *  id. One that is new or changed is in its folder's review, not here.
+	 */
+	team: TeamSnippetItem_Deserialize[],
+	/**  The person's files and the open team folders' that do not load. */
 	problems: FileProblemItem_Deserialize[],
 	/**  Where the files are, for the page to say. */
 	folder: string,
@@ -4709,6 +5257,12 @@ export type SnippetLibrary_Deserialize = {
 /**  The library, and the files of it that do not load. */
 export type SnippetLibrary_Serialize = {
 	snippets: SnippetItem_Serialize[],
+	/**
+	 *  The snippets of the trusted team folders that are as they were trusted, by folder and
+	 *  id. One that is new or changed is in its folder's review, not here.
+	 */
+	team: TeamSnippetItem_Serialize[],
+	/**  The person's files and the open team folders' that do not load. */
 	problems: FileProblemItem_Serialize[],
 	/**  Where the files are, for the page to say. */
 	folder: string,
@@ -4724,12 +5278,26 @@ export type SnippetLineItem = {
 };
 
 /**  What became of a snippet sent. */
-export type SnippetOutcome = 
+export type SnippetOutcome = SnippetOutcome_Serialize | SnippetOutcome_Deserialize;
+
+/**  What became of a snippet sent. */
+export type SnippetOutcome_Deserialize = 
 /**  As the command bar's line: sent, or the names of the sessions that ask first. */
-{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal };
+{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal_Deserialize };
+
+/**  What became of a snippet sent. */
+export type SnippetOutcome_Serialize = 
+/**  As the command bar's line: sent, or the names of the sessions that ask first. */
+{ kind: "line"; outcome: LineOutcome } | { kind: "refused"; refusal: SnippetRefusal_Serialize };
 
 /**  The lines a snippet would send, or why it cannot be sent. */
-export type SnippetPreview = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal };
+export type SnippetPreview = SnippetPreview_Serialize | SnippetPreview_Deserialize;
+
+/**  The lines a snippet would send, or why it cannot be sent. */
+export type SnippetPreview_Deserialize = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal_Deserialize };
+
+/**  The lines a snippet would send, or why it cannot be sent. */
+export type SnippetPreview_Serialize = { kind: "lines"; lines: SnippetLineItem[] } | { kind: "refused"; refusal: SnippetRefusal_Serialize };
 
 /**  Why a snippet is not one the app takes. */
 export type SnippetProblemItem = { kind: "lineEmpty" } | { kind: "lineControlCharacter" } | { kind: "lineUnclosed" } | { kind: "lineNotAVariable"; name: string } | { kind: "keysEmpty" } | { kind: "keys"; problem: ShortcutProblemItem } | { kind: "invalidId"; id: string; problem: IdProblemItem } | 
@@ -4737,7 +5305,10 @@ export type SnippetProblemItem = { kind: "lineEmpty" } | { kind: "lineControlCha
 { kind: "wouldNotWrite"; detail: string };
 
 /**  Why a snippet goes to none of the chosen sessions. */
-export type SnippetRefusal = 
+export type SnippetRefusal = SnippetRefusal_Serialize | SnippetRefusal_Deserialize;
+
+/**  Why a snippet goes to none of the chosen sessions. */
+export type SnippetRefusal_Deserialize = 
 /**  The line is not a snippet's: why. */
 { kind: "invalid"; problem: SnippetProblemItem } | 
 /**  A value of this session's server would put a control character in the line. */
@@ -4747,7 +5318,33 @@ export type SnippetRefusal =
 /**  A chosen session is not there any more. */
 { kind: "noSession"; session: SessionIdItem } | 
 /**  Values someone else wrote cannot go into a line (SSH-245): every such session. */
-{ kind: "refused"; refused: RefusedValueItem[] };
+{ kind: "refused"; refused: RefusedValueItem[] } | 
+/**  A team folder's snippet that may not be used now (ADR-031). */
+{ kind: "team"; reason: TeamSnippetRefusalItem_Deserialize };
+
+/**  Why a snippet goes to none of the chosen sessions. */
+export type SnippetRefusal_Serialize = 
+/**  The line is not a snippet's: why. */
+{ kind: "invalid"; problem: SnippetProblemItem } | 
+/**  A value of this session's server would put a control character in the line. */
+{ kind: "controlCharacter"; session: string } | 
+/**  This session's server has no value the line uses (a local shell has no host). */
+{ kind: "noValue"; session: string; field: ServerFieldItem } | 
+/**  A chosen session is not there any more. */
+{ kind: "noSession"; session: SessionIdItem } | 
+/**  Values someone else wrote cannot go into a line (SSH-245): every such session. */
+{ kind: "refused"; refused: RefusedValueItem[] } | 
+/**  A team folder's snippet that may not be used now (ADR-031). */
+{ kind: "team"; reason: TeamSnippetRefusalItem_Serialize };
+
+/**  A shell the follow-the-terminal snippet is given for (SSH-58, SSH-279). */
+export type SnippetShellItem = "bash" | "zsh" | "sh";
+
+/**
+ *  Which snippet to preview or send: the person's own line, or a team folder's snippet by its
+ *  key, whose line the core reads itself.
+ */
+export type SnippetSourceItem = { kind: "own"; line: string } | { kind: "team"; folder: string; id: string };
 
 /**  Why a shell did not start in its start directory (SSH-120). */
 export type StartDirectoryProblemItem = 
@@ -4779,6 +5376,13 @@ export type StartOutcome_Serialize = { kind: "started"; run: RunIdItem } | { kin
 { kind: "mustConfirmGuarded"; names: string[] } | 
 /**  The run is gone, still runs, or has no such server: the window reads it again. */
 { kind: "notNow" };
+
+/**  What adding the snippet did. */
+export type StartupFileAddedItem = 
+/**  The startup file now ends with it. */
+"added" | 
+/**  Its markers were already there: nothing was written. */
+"alreadyThere";
 
 /**  Whether the keychain holds a named secret. */
 export type StoredItem = "kept" | "missing" | 
@@ -4814,6 +5418,54 @@ export type TeamFolderItem = {
 	name: string,
 	trust: TeamTrustItem,
 };
+
+/**  A trusted team folder's snippet, as it was reviewed (ADR-031): no keys and no button. */
+export type TeamSnippetItem = TeamSnippetItem_Serialize | TeamSnippetItem_Deserialize;
+
+/**  A trusted team folder's snippet, as it was reviewed (ADR-031): no keys and no button. */
+export type TeamSnippetItem_Deserialize = {
+	/**  Its team folder's root, as connections' keys name it. */
+	folder: string,
+	/**  Its team folder's directory name. */
+	folderName: string,
+	/**  Its path under the folder's `snippets/` without the extension. */
+	id: string,
+	/**  Its name, or its id when it has none. */
+	name: string,
+	description?: string | null,
+	line: string,
+};
+
+/**  A trusted team folder's snippet, as it was reviewed (ADR-031): no keys and no button. */
+export type TeamSnippetItem_Serialize = {
+	/**  Its team folder's root, as connections' keys name it. */
+	folder: string,
+	/**  Its team folder's directory name. */
+	folderName: string,
+	/**  Its path under the folder's `snippets/` without the extension. */
+	id: string,
+	/**  Its name, or its id when it has none. */
+	name: string,
+	description: string | null,
+	line: string,
+};
+
+/**  Why a team folder's snippet may not be used now (ADR-031). */
+export type TeamSnippetRefusalItem = TeamSnippetRefusalItem_Serialize | TeamSnippetRefusalItem_Deserialize;
+
+/**  Why a team folder's snippet may not be used now (ADR-031). */
+export type TeamSnippetRefusalItem_Deserialize = 
+/**  It is not there any more. */
+{ kind: "notFound" } | { kind: "unreachable"; folder: string } | { kind: "untrusted"; folder: string } | 
+/**  It changed since it was trusted: the folder's review shows how. */
+{ kind: "needsReview"; folder: string } | { kind: "doesNotLoad"; problem: FileProblemItem_Deserialize };
+
+/**  Why a team folder's snippet may not be used now (ADR-031). */
+export type TeamSnippetRefusalItem_Serialize = 
+/**  It is not there any more. */
+{ kind: "notFound" } | { kind: "unreachable"; folder: string } | { kind: "untrusted"; folder: string } | 
+/**  It changed since it was trusted: the folder's review shows how. */
+{ kind: "needsReview"; folder: string } | { kind: "doesNotLoad"; problem: FileProblemItem_Serialize };
 
 /**  Where a team folder's trust stands (ADR-014): the configuration's, read as it is. */
 export type TeamTrustItem = 
@@ -5223,6 +5875,19 @@ export type WaitingItem =
 { kind: "inLine" } | 
 /**  The server takes no more sessions on its connection; it starts when one is free. */
 { kind: "noFreeSession"; message: string };
+
+/**  A proposal waiting for the person's review, as the MCP agents view lists it. */
+export type WaitingProposalItem = {
+	id: number,
+	/**  The agent's client, as it named itself. */
+	client: string,
+	/**  When it was received, in milliseconds since the Unix epoch. */
+	receivedAtMs: number | null,
+	/**  How many connections it proposes. */
+	connections: number,
+	/**  Where its connections go unless the person picks another folder. */
+	defaultDestination: string,
+};
 
 /**  Why a tool's page path is not one a web address holds. */
 export type WebPathProblemItem = { kind: "noLeadingSlash"; path: string } | { kind: "tooLong"; max: number } | { kind: "character"; path: string; character: string };

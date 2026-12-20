@@ -1,8 +1,8 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem, ImportSourceItem, InputGroupItem, KeyExchangeItem, WorkloadItem } from "./bindings";
-import { type ExchangeTone, exchangeIndicator } from "./keyExchange";
+import type { FileProblemItem, ImportSourceItem, InputGroupItem, WaitingProposalItem, WorkloadItem } from "./bindings";
+import { type Agreed, type ExchangeTone, NOTHING_AGREED, exchangeIndicator } from "./keyExchange";
 import type { IconName } from "./components/Icons";
 
 /** The padlock of each thing a session can have agreed (AUTH-10). */
@@ -13,7 +13,7 @@ const PADLOCKS: Record<ExchangeTone, IconName> = {
 };
 import { problemText } from "./problems";
 import { openerOf } from "./tools";
-import { folderHasConnected, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
+import { folderHasConnected, followGroups, groupOf, joinOrder, sessionsInFolder } from "./inputGroups";
 import { asksBeforeOpening, columnOf, gathered, inTurns, OPEN_AT_ONCE, openable, type OpenAs, type OpenMany, openedMany, rowOf, serversUnder, settled, spread } from "./openMany";
 import { clusterHost } from "./clusters";
 import type { Cluster } from "./tree";
@@ -42,6 +42,7 @@ import { MissingValues } from "./components/MissingValues";
 import { Panes } from "./components/Panes";
 import { LogPanel } from "./components/LogPanel";
 import { Prompts } from "./components/PromptDialog";
+import { Approvals } from "./components/Approvals";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
@@ -101,6 +102,7 @@ import {
   withRemoteTitle,
 } from "./tabs";
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
+import { followSessions, withListed } from "./openSessions";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { AGENTS, CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
@@ -109,7 +111,7 @@ import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, nee
 import { moveRegion, rememberFocus } from "./regions";
 import { RunnerDialog } from "./components/RunnerDialog";
 import { SnippetDialog } from "./components/SnippetDialog";
-import { boundSnippets, buttons, type Snippet } from "./snippets";
+import { boundSnippets, buttons, type Offered, offeredAll, type Snippet, type TeamSnippet } from "./snippets";
 import { CommandPalette } from "./components/CommandPalette";
 import { CommandBar } from "./components/CommandBar";
 import { useAtHand } from "./components/AtHand";
@@ -166,7 +168,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   };
   // The key exchange each hop of each session agreed (AUTH-10), as the core announced it: the
   // indicator beside a session's status says whether it is post-quantum.
-  const [exchanges, setExchanges] = useState<ReadonlyMap<number, readonly KeyExchangeItem[]>>(new Map());
+  const [exchanges, setExchanges] = useState<ReadonlyMap<number, Agreed>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -231,16 +233,19 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [renaming, setRenaming] = useState<number | null>(null);
   /** The command palette (SSH-47). */
   const [paletteOpen, setPaletteOpen] = useState(false);
-  /** The person's snippets (SSH-73), and the one whose dialog is open. */
+  /** The person's snippets (SSH-73), the trusted team folders' (ADR-031: no keys, no buttons),
+   *  and the one whose dialog is open. */
   const [snippets, setSnippets] = useState<readonly Snippet[]>([]);
+  const [teamSnippets, setTeamSnippets] = useState<readonly TeamSnippet[]>([]);
   /** The command runner (SSH-139), when it is open, with the folder it opened on. */
   const [runner, setRunner] = useState<{ readonly folder: { readonly team: string | null; readonly path: string } | null } | null>(null);
-  const [sendingSnippet, setSendingSnippet] = useState<Snippet | null>(null);
+  const [sendingSnippet, setSendingSnippet] = useState<Offered | null>(null);
   const reloadSnippets = () =>
     void commands.listSnippets().then((result) => {
-      if (result.status === "ok") setSnippets(result.data.snippets);
+      if (result.status !== "ok") return;
+      setSnippets(result.data.snippets);
+      setTeamSnippets(result.data.team);
     });
-  useEffect(reloadSnippets, []);
   /** The command bar (SSH-44, WORK-5), under the workspace while it is open. */
   const [commandBarOpen, setCommandBarOpen] = useState(false);
   /** A dialog of the connections' panel a command asked for, until the panel takes it; `n` makes
@@ -341,6 +346,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void listening.then((unlisten) => unlisten());
     };
   }, []);
+  // The snippets at the start, and again when the files change: a team folder's snippets follow
+  // a pull, trusting the folder and accepting a review (ADR-031).
+  useEffect(reloadSnippets, [filesChanged]);
   useEffect(() => {
     for (const tab of tabsRef.current.tabs) {
       void commands.connectionScheme(tab.key).then((result) => {
@@ -372,169 +380,160 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     [],
   );
 
-  /** The core's input groups (ADR-009), read again at each change it announces: the latest
-   *  answer wins. Every member's pane is marked from them. */
+  /** The core's input groups (ADR-009), read again at each change it announces and once this
+   *  window listens (`followGroups`): the latest answer wins. Every member's pane is marked
+   *  from them. */
   const [inputGroups, setInputGroups] = useState<readonly InputGroupItem[]>([]);
-  const groupsAsked = useRef(0);
-  const readGroups = useRef(() => {
-    groupsAsked.current += 1;
-    const asked = groupsAsked.current;
-    void commands.inputGroups().then((result) => {
-      if (result.status === "ok" && asked === groupsAsked.current) setInputGroups(result.data);
-    });
-  });
+  const [followedGroups] = useState(() =>
+    followGroups(async () => {
+      const result = await commands.inputGroups();
+      return result.status === "ok" ? result.data : null;
+    }, setInputGroups),
+  );
+  const readGroups = useRef(followedGroups);
   useEffect(() => readGroups.current(), []);
   const groupsRef = useRef(inputGroups);
   groupsRef.current = inputGroups;
   /** A question or a refusal while sessions join an input group (SSH-43). */
   const [grouping, setGrouping] = useState<Grouping>({ kind: "none" });
 
-  // The core's sessions: the list once, then every change it announces.
-  useEffect(() => {
-    const listening = events.sessionEvent.listen(({ payload }) => {
-      if (payload.event === "groupChanged") {
-        readGroups.current();
-        return;
-      }
-      if (payload.event === "legacyAlgorithms") {
-        setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
-        return;
-      }
-      if (payload.event === "notices") {
-        setNotices((current) => new Map(current).set(payload.session, payload.notices));
-        return;
-      }
-      if (payload.event === "keyExchanges") {
-        setExchanges((current) => new Map(current).set(payload.session, payload.exchanges));
-        return;
-      }
-      if (payload.event === "secretNotSaved") {
-        setNotSaved((current) => new Map(current).set(payload.session, payload.message));
-        return;
-      }
-      if (payload.event === "sessionLogFailed") {
-        setLogFailed((current) => new Map(current).set(payload.session, payload.message));
-        return;
-      }
-      if (payload.event === "logLine") {
-        setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
-        return;
-      }
-      if (payload.event === "opened") {
-        const opened = payload.session;
-        setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
-      }
-      if (payload.event === "removed") {
-        setSessionConnections((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        dismissNotSaved(payload.session);
-        dismissLogFailed(payload.session);
-        setLogs((current) => {
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        setLegacy((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        setNotices((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-        setExchanges((current) => {
-          if (!current.has(payload.session)) return current;
-          const next = new Map(current);
-          next.delete(payload.session);
-          return next;
-        });
-      }
-      if (payload.event === "changed") {
-        // An option, on by default (SSH-263): a session that ends on its own with a clean exit
-        // closes its pane as closing it by hand does, without the question, and the tab with
-        // its last pane. After a failure, a lost connection or another status the pane stays.
-        const session = payload.session;
-        const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
-        if (pane !== null) {
-          void commands.closeSession(session);
-          setTabs((tabs) => closed(tabs, pane));
-        }
-      }
-      setStates((current) => {
-        const next = new Map(current);
-        switch (payload.event) {
-          case "opened":
-            next.set(payload.session.session, payload.session.state);
-            break;
-          case "changed":
-            next.set(payload.session, payload.state);
-            break;
-          case "removed":
-            next.delete(payload.session);
-            break;
-          case "onConnection":
-            break;
-          default: {
-            const unknown: never = payload;
-            return unknown;
+  // The core's sessions: every change it announces, and the list once this window listens, so a
+  // change made while it opened is not missed; a part of a session an event changed while the
+  // list was on its way keeps the event's value (`followSessions`).
+  useEffect(
+    () =>
+      followSessions(
+        (heard) => events.sessionEvent.listen(({ payload }) => heard(payload)),
+        async () => {
+          // The groups read when this window opened may predate a change announced before it
+          // listened (a group made in another window while this one opened): read them again.
+          readGroups.current();
+          const result = await commands.listSessions();
+          return result.status === "ok" ? result.data : null;
+        },
+        (payload) => {
+          if (payload.event === "groupChanged") {
+            readGroups.current();
+            return;
           }
-        }
-        return next;
-      });
-    });
-    void commands.listSessions().then((result) => {
-      if (result.status === "ok") {
-        setStates((current) => {
-          const next = new Map(current);
-          for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.state);
-          return next;
-        });
-        setSessionConnections((current) => {
-          const next = new Map(current);
-          for (const session of result.data) if (!next.has(session.session)) next.set(session.session, session.connection);
-          return next;
-        });
-        setLegacy((current) => {
-          const next = new Map(current);
-          for (const session of result.data) {
-            if (session.legacyAlgorithms.length > 0 && !next.has(session.session)) {
-              next.set(session.session, session.legacyAlgorithms);
+          if (payload.event === "legacyAlgorithms") {
+            setLegacy((current) => new Map(current).set(payload.session, payload.algorithms));
+            return;
+          }
+          if (payload.event === "notices") {
+            setNotices((current) => new Map(current).set(payload.session, payload.notices));
+            return;
+          }
+          if (payload.event === "keyExchanges") {
+            setExchanges((current) =>
+              new Map(current).set(payload.session, { hops: payload.exchanges, throughout: payload.postQuantumThroughout }),
+            );
+            return;
+          }
+          if (payload.event === "secretNotSaved") {
+            setNotSaved((current) => new Map(current).set(payload.session, payload.message));
+            return;
+          }
+          if (payload.event === "sessionLogFailed") {
+            setLogFailed((current) => new Map(current).set(payload.session, payload.message));
+            return;
+          }
+          if (payload.event === "logLine") {
+            setLogs((current) => new Map(current).set(payload.session, [...(current.get(payload.session) ?? []), payload.line]));
+            return;
+          }
+          if (payload.event === "opened") {
+            const opened = payload.session;
+            setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
+          }
+          if (payload.event === "removed") {
+            setSessionConnections((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            dismissNotSaved(payload.session);
+            dismissLogFailed(payload.session);
+            setLogs((current) => {
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setLegacy((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setNotices((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setExchanges((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+          }
+          if (payload.event === "changed") {
+            // An option, on by default (SSH-263): a session that ends on its own with a clean exit
+            // closes its pane as closing it by hand does, without the question, and the tab with
+            // its last pane. After a failure, a lost connection or another status the pane stays.
+            const session = payload.session;
+            const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
+            if (pane !== null) {
+              void commands.closeSession(session);
+              setTabs((tabs) => closed(tabs, pane));
             }
           }
-          return next;
-        });
-        setNotices((current) => {
-          const next = new Map(current);
-          for (const session of result.data) {
-            if (session.notices.length > 0 && !next.has(session.session)) {
-              next.set(session.session, session.notices);
+          setStates((current) => {
+            const next = new Map(current);
+            switch (payload.event) {
+              case "opened":
+                next.set(payload.session.session, payload.session.state);
+                break;
+              case "changed":
+                next.set(payload.session, payload.state);
+                break;
+              case "removed":
+                next.delete(payload.session);
+                break;
+              case "onConnection":
+                break;
+              default: {
+                const unknown: never = payload;
+                return unknown;
+              }
             }
-          }
-          return next;
-        });
-        setExchanges((current) => {
-          const next = new Map(current);
-          for (const session of result.data) {
-            if (session.keyExchanges.length > 0 && !next.has(session.session)) {
-              next.set(session.session, session.keyExchanges);
-            }
-          }
-          return next;
-        });
-      }
-    });
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+            return next;
+          });
+        },
+        (sessions, heard) => {
+          setStates((current) => withListed(current, sessions, "state", (session) => session.state, heard));
+          setSessionConnections((current) => withListed(current, sessions, "connection", (session) => session.connection, heard));
+          setLegacy((current) =>
+            withListed(current, sessions, "legacy", (session) => (session.legacyAlgorithms.length > 0 ? session.legacyAlgorithms : undefined), heard),
+          );
+          setNotices((current) =>
+            withListed(current, sessions, "notices", (session) => (session.notices.length > 0 ? session.notices : undefined), heard),
+          );
+          setExchanges((current) =>
+            withListed(
+              current,
+              sessions,
+              "exchanges",
+              (session) => (session.keyExchanges.length > 0 ? { hops: session.keyExchanges, throughout: session.postQuantumThroughout } : undefined),
+              heard,
+            ),
+          );
+        },
+      ),
+    [],
+  );
 
   /** Opens a connection in a new tab; first, every value it needs that the person has not
    *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
@@ -729,6 +728,20 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** Whether the settings' `kubectl` is on this machine (SSH-101): the person's clusters have a
    *  view only then. Asked again when the settings change, since they name it. */
   const [localKubectl, setLocalKubectl] = useState(false);
+  /** The agents' proposals of connections waiting for the person's review (ADR-035, SSH-276):
+   *  read at start and whenever the app hears they changed, which it notices while it runs. */
+  const [proposals, setProposals] = useState<readonly WaitingProposalItem[]>([]);
+  useEffect(() => {
+    const read = () =>
+      void commands.waitingProposals().then((result) => {
+        if (result.status === "ok") setProposals(result.data);
+      });
+    read();
+    const listening = events.proposalsChanged.listen(read);
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, []);
   const kubectlSettings = settings ? JSON.stringify([settings.kubectl, settings.kubeconfig]) : null;
   useEffect(() => {
     if (kubectlSettings === null) return;
@@ -1422,12 +1435,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const quickSend = (snippet: Snippet) => {
     const front = frontSession();
     if (front === null) {
-      setSendingSnippet(snippet);
+      setSendingSnippet({ kind: "own", snippet });
       return;
     }
-    void commands.sendSnippet([front], snippet.line, false).then((result) => {
+    void commands.sendSnippet([front], { kind: "own", line: snippet.line }, false).then((result) => {
       const sent = result.status === "ok" && result.data.kind === "line" && result.data.outcome.kind === "sent" && result.data.outcome.sent.length > 0;
-      if (!sent) setSendingSnippet(snippet);
+      if (!sent) setSendingSnippet({ kind: "own", snippet });
     });
   };
   const quickSendRef = useRef(quickSend);
@@ -1486,6 +1499,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         runningForwards={runningCount(forwards)}
         localEngine={localEngine}
         localKubectl={localKubectl}
+        waitingProposals={proposals.length}
         onPress={(view) => setPanel((current) => pressed(current, view))}
         onSettings={() => openSettings()}
       />
@@ -1525,7 +1539,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => setPanel(HIDDEN)}
         />
       )}
-      {panel.kind === "agents" && <AgentsPanel onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
+      {panel.kind === "agents" && <AgentsPanel proposals={proposals} onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
       <main className="main" aria-label={t("sessions.label")}>
         {(() => {
           const offer = offered(update);
@@ -1659,6 +1673,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         onKnownHosts={openKnownHosts}
                         onConnect={() => connectWaiting(paneId)}
                         onShowFiles={() => setTabs((current) => withFilesPanel(current, paneId, true))}
+                        onHideFiles={() => setTabs((current) => withFilesPanel(current, paneId, false))}
                         onShowTransfers={() => setPanel(TRANSFERS)}
                         groupSize={mark?.size ?? null}
                       />
@@ -1719,9 +1734,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         )}
       </main>
       <Prompts />
+      <Approvals />
       {sendingSnippet && (
         <SnippetDialog
-          snippet={sendingSnippet}
+          offered={sendingSnippet}
           front={frontSession()}
           sessions={[...states].map(([session, state]) => `${session}:${state.state}`).join(",")}
           onClose={() => setSendingSnippet(null)}
@@ -1730,7 +1746,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       {runner && <RunnerDialog folder={runner.folder} snippets={snippets} onClose={() => setRunner(null)} />}
       {paletteOpen && (
         <CommandPalette
-          snippets={snippets}
+          snippets={offeredAll(snippets, teamSnippets)}
           onSnippet={(snippet) => {
             setPaletteOpen(false);
             requestAnimationFrame(() => setSendingSnippet(snippet));
@@ -2077,6 +2093,7 @@ function TabContent({
   onKnownHosts,
   onConnect,
   onShowFiles,
+  onHideFiles,
   onShowTransfers,
   groupSize,
 }: {
@@ -2089,7 +2106,7 @@ function TabContent({
   /** What each session's options did (SSH-71). */
   notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
   /** The key exchange each hop of each session agreed (AUTH-10). */
-  exchanges: ReadonlyMap<number, readonly KeyExchangeItem[]>;
+  exchanges: ReadonlyMap<number, Agreed>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -2115,6 +2132,8 @@ function TabContent({
   onConnect: () => void;
   /** Shows the files panel beside its terminal (SSH-58). */
   onShowFiles: () => void;
+  /** Hides it, from the panel's own close (SSH-277). */
+  onHideFiles: () => void;
   /** Shows the transfers panel (SSH-150: files dropped on the terminal were queued). */
   onShowTransfers: () => void;
   /** How many sessions its input group has, when it is in one (ADR-009): a paste of several
@@ -2154,8 +2173,9 @@ function TabContent({
       const unlogged = logFailed.get(session.session) ?? null;
       // What the session agreed (AUTH-10): a padlock beside its status. Closed and green with a
       // post-quantum key exchange, closed and amber with an exclamation mark without one, open
-      // and red on a legacy algorithm; pointed at, it says which and what it means.
-      const exchange = exchangeIndicator(t, exchanges.get(session.session) ?? [], weak);
+      // and red on a legacy algorithm; pointed at, it says what that means and each hop's key
+      // exchange, host key and login, each post-quantum or not (ADR-029).
+      const exchange = exchangeIndicator(t, exchanges.get(session.session) ?? NOTHING_AGREED, weak);
       return (
         <>
           {tab.quick && (
@@ -2245,7 +2265,7 @@ function TabContent({
               tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
               searchAsked={searchAsked}
               onTitle={(title) => onTitle(session.session, title)}
-              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles } : null}
+              files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles, onHide: onHideFiles } : null}
               onShowTransfers={onShowTransfers}
             />
           )}

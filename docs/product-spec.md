@@ -110,7 +110,8 @@ into several of them, and move files between their machines and the servers.
 - **AUTH-3** Every hop has its own user and authentication.
 - **AUTH-4** A host key seen for the first time is shown with its fingerprint and must be
   accepted. A host key that changed is a blocking error with the file and line that hold the
-  old one; it cannot be accepted with one click.
+  old one; it cannot be accepted with one click. So is a server that does not present the
+  post-quantum hybrid key pinned for it (ADR-029).
 - **AUTH-5** The user's `known_hosts` is read; keys accepted in the app go to the app's own
   file.
 - **AUTH-6** A server that offers only legacy algorithms is reachable when its file says so,
@@ -125,14 +126,22 @@ into several of them, and move files between their machines and the servers.
   made (Ed25519, ECDSA or RSA, saved as OpenSSH or PuTTY), inspected (type, size,
   fingerprint), loaded into the agent, given a new passphrase or comment, converted, and its
   public half installed on a server.
-- **AUTH-10** A session says which key exchange each hop of its route agreed, and whether it
-  is post-quantum: a padlock beside its status, closed and green when every hop's exchange
-  is, closed and amber with an exclamation mark when one is not, open and red when the session
-  uses a legacy algorithm
-  (AUTH-6); pointed at, it says what was agreed and what it means. It never blocks and takes
-  no room from the terminal. The app offers every post-quantum key exchange it can speak
-  before the classical ones. It never calls a connection safe against quantum computers:
-  host keys and user keys are still classical.
+- **AUTH-10** A session says, for each hop of its route, which key exchange it agreed, which
+  host key the server proved itself with and how the person logged in, each post-quantum or
+  not. A padlock beside its status takes its colour from the key exchanges alone: closed and
+  green when every hop's exchange is post-quantum, closed and amber with an exclamation mark
+  when one is not, open and red when the session uses a legacy algorithm (AUTH-6). Pointed
+  at, it lists each hop's three parts:
+  - a host key or the person's key is post-quantum when it is a hybrid key (ADR-029);
+  - a certificate is post-quantum only when the key of the authority that signed it is one
+    too, and a host key is not post-quantum while a classical authority is trusted for the
+    host;
+  - a login by password or keyboard-interactive has no key of the person's, and says so.
+
+  Only when every part of every hop is post-quantum does it add that the session is
+  post-quantum throughout; a password counts neither for nor against. It never blocks and
+  takes no room from the terminal. The app offers every post-quantum key exchange it can speak
+  before the classical ones. It never calls a connection safe against quantum computers.
 
 ### Terminal (TERM)
 - **TERM-1** A full terminal: 256 and true colour, mouse reporting, alternate screen, Unicode
@@ -251,20 +260,32 @@ into several of them, and move files between their machines and the servers.
 - **MCP-1** `spelaionssh mcp` serves the Model Context Protocol over standard input and
   output, so any MCP client can start it. It uses the connections configured in the app.
 - **MCP-2** A connection is invisible to agents until the user turns agent access on for it.
-  Access is granted per capability: run commands, read files, write files.
+  Access is granted per capability: run commands, read files, write files, and interactive
+  shells (ADR-028), each turned on alone.
 - **MCP-3** Tools: list the connections it may use; run a command and get its output, error
-  output and exit status; list a directory; read a file; write a file.
-- **MCP-4** It never prompts. A host key it does not know, or an authentication that needs the
-  user, is a refusal that says what to do in the app.
+  output and exit status; list a directory; read a file; write a file; open a shell of the
+  agent's own on an SSH server, type into it, read its screen and close it (ADR-028); propose
+  new connections (MCP-9).
+- **MCP-4** It never prompts for anything but the approval of a call, on a server where the
+  person turned approval on, in the app (ADR-034). A host key it does not know, or an
+  authentication that needs the user, is a refusal that says what to do in the app.
 - **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
-  log the app shows: time, connection, tool, command or path, exit status, bytes.
+  log the app shows: time, connection, tool, command or path, exit status, bytes, or the
+  connections proposed and the person's answer.
 - **MCP-6** The server's own permissions are the boundary: the guidance and the editor
   recommend a dedicated, restricted account for agent access. An optional list of allowed
   commands is a convenience and is described as one, not as a security barrier.
 - **MCP-7** Output is bounded (size and time) and returned as data from the server, marked as
   such, never as instructions.
 - **MCP-8** A connection of a guarded environment type (production) needs a second, explicit
-  confirmation to enable agent access.
+  confirmation to enable agent access, each capability interactive shells included.
+- **MCP-9** When the person turns it on, off by default, an agent may propose new SSH and
+  Telnet servers for the personal folder: name, host, port, user, authentication methods,
+  folder, tags, description, environment type, and a network profile and a key by name only.
+  Nothing is written until the person accepts them in the app, where each is shown with what
+  it would inherit that sends or runs something. A proposal never holds a secret or anything
+  that runs a program, and never turns agent access on: an accepted connection is invisible to
+  agents like any other (MCP-2). Agents never edit or remove a connection.
 
 ### Teams (TEAM)
 - **TEAM-1** A team keeps its connections, folders, network profiles and host keys in a

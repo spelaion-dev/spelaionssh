@@ -44,6 +44,7 @@ on:
 | Write a file | a whole file, up to a size limit, written under a temporary name and renamed over the file once complete |
 | List containers, run a command, read or write a file in a container | the same, in a container of a server's Docker or Podman, when you turned it on for that server's containers |
 | List clusters and pods, run a command, read or write a file in a pod | the same, in one of the pods a cluster entry means, when you turned it on for that cluster |
+| Propose connections | up to 100 new SSH or Telnet servers for your own folder, which you review and add in the app; only when you turned proposing on |
 
 A server's containers and a cluster's pods are turned on apart from the server itself: on the
 agents page, each server has its switches "On the server" and "In its containers", and the
@@ -64,11 +65,79 @@ read_files = true
 A production cluster or server asks twice before agents get its containers or pods. Inside a
 container or a pod, commands run in its own `sh`, so an image without one cannot be used.
 
-It works with the app closed and never asks anything. A connection that needs you (a host key
-it does not know, a password that is not kept, a team folder change to review, a tool that runs
-before connecting) is refused with what to do in the app. What a server sends back is returned
+It works with the app closed and asks nothing, except on the servers where you turned on
+approving their commands in the app (below). A connection that needs you (a host key it does
+not know, a password that is not kept, a team folder change to review, a tool that runs before
+connecting) is refused with what to do in the app. What a server sends back is returned
 as data, marked as such, never as instructions. No secret appears in a result, and passphrases
 you unlocked in the app are not seen by `spelaionssh mcp`, which is another program.
+
+## Approving each command in the app
+
+For a server where you want a second look (a production server, say), tick **Approve each in
+the app** on its line "On the server". Then every command an agent runs there, every file it
+writes and everything it types into its own shell waits for you in a running SpelaionSSH: a
+card at the bottom right shows the server, the agent's client as it names itself, and exactly
+what would run (the command, the file's path and size, or the text and keys with the shell's
+screen as the server sent it), with **Approve** and **Refuse**. The card takes no focus and has
+no default button, so nothing you were typing in a terminal answers it; the window asks for
+your attention when it is not in front.
+
+Nothing runs until you approve it. With SpelaionSSH not running, no answer within 2 minutes,
+or the agent giving the call up, it is refused and nothing runs. One call waits at a time on a
+server, and an approval is for that call alone: there is no "approve all like this". If the
+shell's screen changes before you answer, the input is not sent, and the agent is told. Reading
+files and screens is not asked. Each question and your answer are in the audit, as **Approve in
+the app**. It is written to your `ssh/agents.toml` as `approve_in_app = true`; a production
+server asks twice before you turn it off.
+
+## Agents proposing connections
+
+An agent can bring you new connections, for example every machine of an inventory it read
+through another MCP server, instead of you typing them in. It is off until you turn it on:
+**Agents may propose new connections**, in **Settings → MCP agents**, saved at once as
+`propose_connections = true` at the top of your own `ssh/agents.toml`. A team folder can never
+turn it on.
+
+A proposal writes nothing. It waits in SpelaionSSH until you review it: each connection with
+the folder and id it would get, what it would reach, and a flag on what it would inherit from
+your folders that sends or runs something (a password, agent or X11 forwarding, login commands,
+a tool), on a duplicate of one of your connections, and on a network profile, environment type
+or variable you do not have. Only what you tick is added, as new files; nothing is overwritten.
+
+### Reviewing a proposal
+
+While a proposal waits, **MCP agents** in the activity bar shows how many are waiting, and its
+view lists them above the calls: the client that proposed them, as it named itself, when, and
+how many connections. Nothing opens on its own: click one to review it.
+
+The review is laid out like an import's preview. The connections are grouped by the folder they
+would go in, each with its box, ticked unless the review flagged it. Each shows its name and id,
+what it would reach (the user, host and port, and the way there through a network profile), its
+environment type (click **Type** to sort by it) and its flags. The flags are summed at the top,
+for example "Connections that would send the password keychain:directory: 12".
+
+They go in a new folder of your own, `from-agents-<date>`. Rename it, or pick one of your
+folders, under **Destination folder**: the review is worked out again for it, since what a
+connection inherits depends on where it goes. **Add the ticked** writes the ones ticked and says
+what was added and, for any that was not, why. **Refuse** drops the proposal and writes
+nothing; **Cancel** leaves it waiting.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/agents-review-dark.png">
+  <img src="images/agents-review-light.png" alt="The review of an agent's proposal of connections" width="1280">
+</picture>
+
+A connection added from a proposal has a small plug beside its name in the tree, and its editor
+says "Added from an agent's proposal on …" with **Clear the mark**, which takes the mark away
+once you have checked it. A connection moved to another folder keeps its mark.
+
+An agent may propose only a name, description and tags, the host, port and protocol (SSH or
+Telnet), the user, the authentication methods, a folder, an environment type, a network profile
+by name and a key by a `${user.…}` variable. Never a password or another secret, a command, a
+forward or a tool, and never agent access: an added connection is invisible to agents until you
+turn access on for it, and you accept its host key the first time you open it. Each call, and
+your answer, is in the activity.
 
 ## Adding it to an MCP client
 

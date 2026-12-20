@@ -6,6 +6,7 @@ import type {
   AgentServerItem,
   AgentServersItem,
   AgentTargetItem,
+  ApprovalEndpointItem,
   EnvironmentNameItem,
   McpSetupItem,
 } from "../bindings";
@@ -13,8 +14,9 @@ import { commands } from "../bindings";
 import {
   accessAt,
   asksTwice,
-  CAPABILITIES,
-  type Capability,
+  INSIDE_CAPABILITIES,
+  SERVER_SWITCHES,
+  type Switch,
   CLIENTS,
   type Client,
   capabilitiesOf,
@@ -52,22 +54,48 @@ type Confirming = {
   readonly about: About;
   readonly target: AgentTargetItem;
   readonly next: AgentAccessItem;
+  /** It turns off the person's approval of each call in the app (ADR-034). */
+  readonly endsApproval: boolean;
   readonly step: "first" | "second";
 };
 
 /** The agents page (SSH-64, SSH-232, MCP-2, MCP-5, MCP-6, MCP-8, CONT-12), a category of
  *  Settings: what agents may do on each server, in its containers and in each cluster entry's
  *  pods, written to the person's `ssh/agents.toml` by the core; and how to add SpelaionSSH's
- *  server to an MCP client. The audit of every call is the MCP agents view of the side panel
+ *  server to an MCP client; and whether agents may propose new connections (ADR-035 §3), off by
+ *  default, which the person reviews in the MCP agents view. The audit of every call is the MCP agents view of the side panel
  *  (SSH-261), which `onShowActivity` opens. A guarded server or cluster is asked about twice
- *  before a capability is turned on, and the core refuses it otherwise. */
+ *  before a capability is turned on, or before the approval of each call in the app (ADR-034)
+ *  is turned off, and the core refuses it otherwise. */
 export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
   const { t } = useTranslation("shell");
   const [state, setState] = useState<State>({ kind: "loading" });
   const [query, setQuery] = useState("");
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [endpoint, setEndpoint] = useState<ApprovalEndpointItem | null>(null);
   const id = useId();
+  useEffect(() => {
+    void commands.approvalEndpoint().then(setEndpoint);
+  }, []);
+  /** Why this app does not answer agents' calls waiting for approval (ADR-034); none when it does. */
+  const endpointProblem = (() => {
+    if (endpoint === null) return null;
+    switch (endpoint.kind) {
+      case "open":
+        return null;
+      case "taken":
+        return t("agents.approvalTaken", { address: endpoint.address });
+      case "failed":
+        return t("agents.approvalFailed", { detail: endpoint.detail });
+      case "noPersonalFolder":
+        return t("agents.approvalNoFolder");
+      default: {
+        const unknown: never = endpoint;
+        return unknown;
+      }
+    }
+  })();
 
   const reload = useCallback(async () => {
     const result = await commands.agentServers();
@@ -78,6 +106,15 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
     void reload();
   }, [reload]);
 
+  // ADR-035 §3: saved at once through the core, asking nothing, since every proposal is
+  // reviewed before anything is written.
+  const setProposing = async (on: boolean) => {
+    const result = await commands.setProposeConnections(on);
+    if (result.status === "ok") setFailure(null);
+    else setFailure(errorText(t, "saveProposing", result.error));
+    await reload();
+  };
+
   const save = async (target: AgentTargetItem, next: AgentAccessItem, confirmedTwice: boolean) => {
     const result = await commands.setAgentAccess(target, next, confirmedTwice);
     if (result.status === "ok") setFailure(null);
@@ -85,7 +122,7 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
     await reload();
   };
 
-  const change = (about: About, capability: Capability, on: boolean) => {
+  const change = (about: About, capability: Switch, on: boolean) => {
     const [before, target, guarded] = (() => {
       switch (about.kind) {
         case "server":
@@ -101,11 +138,12 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
       }
     })();
     const next = withCapability(before, capability, on);
-    if (asksTwice(guarded, before, next)) setConfirming({ about, target, next, step: "first" });
-    else void save(target, next, false);
+    if (asksTwice(guarded, before, next)) {
+      setConfirming({ about, target, next, endsApproval: before.approveInApp && !next.approveInApp, step: "first" });
+    } else void save(target, next, false);
   };
 
-  const capabilityName = (capability: Capability): string => {
+  const capabilityName = (capability: Switch): string => {
     switch (capability) {
       case "runCommands":
         return t("agents.runCommands");
@@ -113,6 +151,10 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
         return t("agents.readFiles");
       case "writeFiles":
         return t("agents.writeFiles");
+      case "interactiveShells":
+        return t("agents.interactiveShells");
+      case "approveInApp":
+        return t("agents.approveInApp");
       default: {
         const unknown: never = capability;
         return unknown;
@@ -167,10 +209,25 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
   };
   const guardedLine = (environment: EnvironmentNameItem | null | undefined) =>
     environment == null ? t("agents.guardedUnknown") : t("agents.guarded", { environment: environmentName(t, environment) });
-  /** The three boxes of one thing agents may be allowed in. */
+  /** The boxes a switch shows: a server itself has its own shells and the approval of each call
+   *  in the app; its containers and a cluster's pods never (ADR-028, ADR-034). */
+  const boxesOf = (about: About): readonly Switch[] => {
+    switch (about.kind) {
+      case "server":
+        return SERVER_SWITCHES;
+      case "containers":
+      case "cluster":
+        return INSIDE_CAPABILITIES;
+      default: {
+        const unknown: never = about;
+        return unknown;
+      }
+    }
+  };
+  /** The boxes of one thing agents may be allowed in. */
   const boxes = (about: About, access: AgentAccessItem, key: string) => (
     <div className="agents-capabilities">
-      {CAPABILITIES.map((capability) => {
+      {boxesOf(about).map((capability) => {
         const box = `${id}-${key}-${capability}`;
         return (
           <div key={capability} className="check-field">
@@ -223,6 +280,26 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
           <span>{failure}</span>
         </p>
       )}
+      {endpointProblem !== null && (
+        <p className="settings-banner" role="status">
+          <Icon name="info" />
+          <span>{endpointProblem}</span>
+        </p>
+      )}
+
+      <label className="check-field agents-propose">
+        <input
+          type="checkbox"
+          className="checkbox"
+          checked={listing.proposeConnections}
+          disabled={listing.problem !== null}
+          onChange={(event) => void setProposing(event.target.checked)}
+        />
+        <span className="check-text">
+          <span>{t("agents.proposeConnections")}</span>
+          <span className="field-help">{t("agents.proposeConnectionsHelp")}</span>
+        </span>
+      </label>
 
       <section className="host-group" aria-labelledby={`${id}-servers`}>
         <h4 id={`${id}-servers`} className="host-group-title">
@@ -328,6 +405,7 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
               capabilities: capabilitiesOf(confirming.next).map(capabilityName).join(", "),
             })}
           </p>
+          {confirming.endsApproval && <p className="dialog-text">{t("agents.confirmEndsApproval")}</p>}
           <p className="dialog-note">{t("agents.boundary")}</p>
           <div className="dialog-actions">
             <button type="button" className="button" data-autofocus onClick={() => setConfirming(null)}>

@@ -219,6 +219,10 @@ pub enum FailureKindItem {
     HostKeyRevoked {
         stored: StoredKeyItem,
     },
+    /// Never offered for acceptance either: the pinned post-quantum key was not presented.
+    HybridHostKeyMissing {
+        stored: StoredKeyItem,
+    },
     HostKeyRejected {
         hop: FailedHopItem,
     },
@@ -499,6 +503,9 @@ impl From<FailureKind> for FailureKindItem {
             FailureKind::HostKeyRevoked { stored } => Self::HostKeyRevoked {
                 stored: stored.into(),
             },
+            FailureKind::HybridHostKeyMissing { stored } => Self::HybridHostKeyMissing {
+                stored: stored.into(),
+            },
             FailureKind::HostKeyRejected { hop } => Self::HostKeyRejected { hop: hop.into() },
             FailureKind::Authentication { hop, user, tried } => Self::Authentication {
                 hop: hop.into(),
@@ -644,12 +651,15 @@ pub struct SessionItem {
     pub legacy_algorithms: Vec<String>,
     /// What its options did (SSH-71); empty when they said nothing.
     pub notices: Vec<SessionNoticeItem>,
-    /// The key exchange each hop of its route agreed (AUTH-10); empty until its connection is
-    /// up, and for a session with no SSH connection.
+    /// The key exchange each hop of its route agreed, its host key and the person's login
+    /// (AUTH-10); empty until its connection is up, and for a session with no SSH connection.
     pub key_exchanges: Vec<KeyExchangeItem>,
+    /// Every part of every hop is post-quantum, as the core decides it (AUTH-10).
+    pub post_quantum_throughout: bool,
 }
 
-/// What one hop agreed for its key exchange, and whether that is post-quantum (AUTH-10).
+/// What one hop agreed for its key exchange, which host key its server proved itself with and
+/// how the person logged in there, each post-quantum or not (AUTH-10, ADR-029).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyExchangeItem {
@@ -657,6 +667,8 @@ pub struct KeyExchangeItem {
     pub hop: u32,
     pub name: String,
     pub post_quantum: bool,
+    pub host_key: HostKeyItem,
+    pub login: LoginItem,
 }
 
 impl From<spelaionssh_core::HopKeyExchange> for KeyExchangeItem {
@@ -665,6 +677,107 @@ impl From<spelaionssh_core::HopKeyExchange> for KeyExchangeItem {
             hop: exchange.hop,
             name: exchange.name,
             post_quantum: exchange.post_quantum,
+            host_key: exchange.host_key.into(),
+            login: exchange.login.into(),
+        }
+    }
+}
+
+/// The host key a hop's server proved itself with (ADR-029), as the core decided it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum HostKeyItem {
+    /// A key pinned for the host, or accepted on first use.
+    Key {
+        algorithm: String,
+        post_quantum: bool,
+    },
+    /// A host certificate an authority trusted for the host signed.
+    Certificate {
+        algorithm: String,
+        authority: String,
+        post_quantum: bool,
+    },
+    /// What would be post-quantum, but a classical authority is trusted for the host.
+    ClassicalAuthorityTrusted { algorithm: String },
+}
+
+impl From<spelaionssh_core::HostKeyPart> for HostKeyItem {
+    fn from(part: spelaionssh_core::HostKeyPart) -> Self {
+        use spelaionssh_core::HostKeyPart;
+        match part {
+            HostKeyPart::Key {
+                algorithm,
+                post_quantum,
+            } => Self::Key {
+                algorithm,
+                post_quantum,
+            },
+            HostKeyPart::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            } => Self::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            },
+            HostKeyPart::ClassicalAuthorityTrusted { algorithm } => {
+                Self::ClassicalAuthorityTrusted { algorithm }
+            }
+        }
+    }
+}
+
+/// How the person logged in at a hop (ADR-029), as the core decided it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LoginItem {
+    Key {
+        algorithm: String,
+        post_quantum: bool,
+    },
+    Certificate {
+        algorithm: String,
+        authority: String,
+        post_quantum: bool,
+    },
+    /// A password: no key of the person's.
+    Password,
+    /// Keyboard-interactive: no key of the person's.
+    KeyboardInteractive,
+}
+
+impl From<spelaionssh_core::LoginPart> for LoginItem {
+    fn from(part: spelaionssh_core::LoginPart) -> Self {
+        use spelaionssh_core::LoginPart;
+        match part {
+            LoginPart::Key {
+                algorithm,
+                post_quantum,
+            } => Self::Key {
+                algorithm,
+                post_quantum,
+            },
+            LoginPart::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            } => Self::Certificate {
+                algorithm,
+                authority,
+                post_quantum,
+            },
+            LoginPart::Password => Self::Password,
+            LoginPart::KeyboardInteractive => Self::KeyboardInteractive,
         }
     }
 }
@@ -754,6 +867,9 @@ impl From<SessionSummary> for SessionItem {
             connection_number: summary.connection_number,
             legacy_algorithms: summary.legacy_algorithms,
             notices: summary.notices.into_iter().map(Into::into).collect(),
+            post_quantum_throughout: spelaionssh_core::HopKeyExchange::post_quantum_throughout(
+                &summary.key_exchanges,
+            ),
             key_exchanges: summary.key_exchanges.into_iter().map(Into::into).collect(),
         }
     }
@@ -780,10 +896,13 @@ pub enum SessionEvent {
         session: SessionIdItem,
         algorithms: Vec<String>,
     },
-    /// The key exchange each hop of the session's route agreed (AUTH-10).
+    /// The key exchange each hop of the session's route agreed, its host key and the person's
+    /// login (AUTH-10), and whether every part of every hop is post-quantum.
     KeyExchanges {
         session: SessionIdItem,
         exchanges: Vec<KeyExchangeItem>,
+        #[serde(rename = "postQuantumThroughout")]
+        post_quantum_throughout: bool,
     },
     /// What the session's options did (SSH-71): agent forwarding on, or what the server refused.
     Notices {
@@ -837,6 +956,7 @@ impl From<CoreEvent> for SessionEvent {
                     legacy_algorithms: Vec::new(),
                     notices: Vec::new(),
                     key_exchanges: Vec::new(),
+                    post_quantum_throughout: false,
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -856,6 +976,9 @@ impl From<CoreEvent> for SessionEvent {
             },
             CoreEvent::KeyExchanges { session, exchanges } => Self::KeyExchanges {
                 session: SessionIdItem(session.0),
+                post_quantum_throughout: spelaionssh_core::HopKeyExchange::post_quantum_throughout(
+                    &exchanges,
+                ),
                 exchanges: exchanges.into_iter().map(Into::into).collect(),
             },
             CoreEvent::SessionNotices { session, notices } => Self::Notices {

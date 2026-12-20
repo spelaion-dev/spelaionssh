@@ -1,6 +1,8 @@
 //! Making, inspecting and changing key files (AUTH-9, SSH-136, SSH-265): a new key pair of a
 //! type and size the person chooses (Ed25519, ECDSA P-256, P-384 or P-521, RSA 2048, 3072 or
-//! 4096), saved as OpenSSH and PuTTY private keys and OpenSSH and RFC 4716 public keys; a key
+//! 4096, or the post-quantum hybrid `ssh-mldsa44-ed25519` of ADR-029, SSH-220), saved as
+//! OpenSSH and PuTTY private keys and OpenSSH and RFC 4716 public keys (PuTTY's format holds no
+//! hybrid key); a key
 //! described by its type, size, fingerprints and randomart; its comment or passphrase changed;
 //! a key saved in another format; its public half.
 //!
@@ -88,6 +90,9 @@ pub enum KeyFileError {
     /// A PEM or PKCS#8 key holds no comment.
     #[error("{path}: a key in this format holds no comment; save it as OpenSSH first")]
     NoComment { path: String },
+    /// PuTTY's format has no such key, and PuTTY reads none (ADR-029): a post-quantum hybrid key.
+    #[error("PuTTY's format holds no {algorithm} key: keep it as OpenSSH")]
+    NotForPutty { algorithm: String },
 }
 
 fn io(path: &Path, error: &std::io::Error) -> KeyFileError {
@@ -140,7 +145,7 @@ impl KeyCurve {
 /// The sizes an RSA key is made in. Nothing under 2048 bits.
 pub const RSA_SIZES: [u32; 3] = [2048, 3072, 4096];
 
-/// The kind of key to make. Post-quantum hybrid keys (ADR-029) are a variant to come.
+/// The kind of key to make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyKind {
     Ed25519,
@@ -149,6 +154,26 @@ pub enum KeyKind {
     Rsa {
         bits: u32,
     },
+    /// `ssh-mldsa44-ed25519`, a post-quantum hybrid key (ADR-029): ML-DSA-44 and Ed25519, both
+    /// signing. Offered, never the default: OpenSSH 10.6 or later, Bitvise 9.67 or later and
+    /// Go's SSH accept it; older OpenSSH, Dropbear, libssh and PuTTY do not.
+    MlDsa44Ed25519,
+}
+
+impl KeyKind {
+    /// Whether it is a post-quantum hybrid key, which PuTTY's format does not hold.
+    fn is_hybrid(self) -> bool {
+        match self {
+            Self::MlDsa44Ed25519 => true,
+            Self::Ed25519 | Self::Ecdsa(_) | Self::Rsa { .. } => false,
+        }
+    }
+}
+
+/// Whether `key` is a post-quantum hybrid key (ADR-029): `ssh-mldsa44-ed25519`. Pageant and
+/// KeePassXC cannot hold one, and PuTTY's format has none.
+pub fn is_hybrid_key(key: &PublicKey) -> bool {
+    crate::hostkeys::is_hybrid(&key.algorithm())
 }
 
 /// OpenSSH's derivation of a private key's encryption from its passphrase: bcrypt's rounds.
@@ -316,7 +341,9 @@ pub enum KeyType {
     Rsa {
         bits: u32,
     },
-    /// Another algorithm (DSA, a hybrid key): its name.
+    /// `ssh-mldsa44-ed25519`, the post-quantum hybrid key of ADR-029.
+    MlDsa44Ed25519,
+    /// Another algorithm (DSA, `ssh-mldsa87-p384`): its name.
     Other {
         algorithm: String,
     },
@@ -335,31 +362,49 @@ impl KeyType {
             KeyData::Rsa(rsa) => Self::Rsa {
                 bits: rsa.key_size(),
             },
+            KeyData::MlDsa44Ed25519(_) => Self::MlDsa44Ed25519,
             _ => Self::Other {
                 algorithm: key.algorithm().to_string(),
             },
         }
     }
 
-    /// The randomart's title, as `ssh-keygen` writes it: `[ED25519 256]`, `[ECDSA 384]`,
-    /// `[RSA 3072]`.
-    fn randomart_title(&self) -> String {
+    /// Whether it is a post-quantum hybrid key (ADR-029): Pageant and KeePassXC cannot hold
+    /// one, and PuTTY's format has none.
+    pub fn is_hybrid(&self) -> bool {
         match self {
+            Self::MlDsa44Ed25519 => true,
+            Self::Ed25519 | Self::Ecdsa(_) | Self::Rsa { .. } | Self::Other { .. } => false,
+        }
+    }
+
+    /// The randomart's title, as `ssh-keygen` writes it: `[ED25519 256]`, `[ECDSA 384]`,
+    /// `[RSA 3072]`; cut, as `ssh-keygen` cuts it, to the 16 characters its buffer holds, so a
+    /// hybrid key's is `[MLDSA44-ED25519` (OpenSSH 10.6).
+    fn randomart_title(&self) -> String {
+        let title = match self {
             Self::Ed25519 => "[ED25519 256]".to_owned(),
             Self::Ecdsa(curve) => format!("[ECDSA {}]", curve.bits()),
             Self::Rsa { bits } => format!("[RSA {bits}]"),
+            Self::MlDsa44Ed25519 => "[MLDSA44-ED25519 512]".to_owned(),
             Self::Other { algorithm } => format!("[{}]", algorithm.to_uppercase()),
-        }
+        };
+        title.chars().take(RANDOMART_TITLE_MAX).collect()
     }
 }
 
-/// "Ed25519", "ECDSA P-384", "RSA 3072".
+/// The most of a randomart's title `ssh-keygen` writes: its buffer is the field's width, 17,
+/// with the string's end.
+const RANDOMART_TITLE_MAX: usize = 16;
+
+/// "Ed25519", "ECDSA P-384", "RSA 3072", "ML-DSA-44 + Ed25519".
 impl fmt::Display for KeyType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ed25519 => f.write_str("Ed25519"),
             Self::Ecdsa(curve) => write!(f, "ECDSA {}", curve.name()),
             Self::Rsa { bits } => write!(f, "RSA {bits}"),
+            Self::MlDsa44Ed25519 => f.write_str("ML-DSA-44 + Ed25519"),
             Self::Other { algorithm } => f.write_str(algorithm),
         }
     }
@@ -639,6 +684,10 @@ fn random_key(kind: KeyKind) -> Result<PrivateKey, String> {
         KeyKind::Rsa { bits } => KeypairData::from(
             RsaKeypair::random(&mut rng, bits as usize).map_err(|e| e.to_string())?,
         ),
+        KeyKind::MlDsa44Ed25519 => {
+            return PrivateKey::random(&mut rng, Algorithm::MlDsa44Ed25519)
+                .map_err(|e| e.to_string());
+        }
     };
     PrivateKey::new(data, "").map_err(|e| e.to_string())
 }
@@ -669,6 +718,11 @@ pub fn generate(
     let formats = request.formats;
     if !formats.openssh && !formats.ppk {
         return Err(KeyFileError::NoPrivateFormat);
+    }
+    if formats.ppk && request.kind.is_hybrid() {
+        return Err(KeyFileError::NotForPutty {
+            algorithm: Algorithm::MlDsa44Ed25519.to_string(),
+        });
     }
     if formats.openssh {
         in_range(
@@ -948,6 +1002,11 @@ pub fn save_as_ppk(
     kdf.check()?;
     let text = read_text(from)?;
     let key = decode(from, &text, passphrase)?;
+    if is_hybrid_key(key.public_key()) {
+        return Err(KeyFileError::NotForPutty {
+            algorithm: key.algorithm().to_string(),
+        });
+    }
     let kept = if is_encrypted(&text) {
         passphrase
     } else {
@@ -1020,6 +1079,7 @@ mod tests {
             KeyKind::Rsa { bits: 2048 } => "RSA 2048",
             KeyKind::Rsa { bits: 3072 } => "RSA 3072",
             KeyKind::Rsa { .. } => "RSA 4096",
+            KeyKind::MlDsa44Ed25519 => "ML-DSA-44 + Ed25519",
         }
     }
 
@@ -1602,5 +1662,210 @@ mod tests {
             Err(KeyFileError::PassphraseNeeded { .. })
         ));
         let _ = secret;
+    }
+
+    // ------------------------------------------------------- post-quantum hybrid keys (SSH-220)
+
+    /// The OpenSSH files of a hybrid key: PuTTY's format holds none.
+    const OPENSSH_ONLY: KeyFormats = KeyFormats {
+        openssh: true,
+        ppk: false,
+        public_openssh: true,
+        public_rfc4716: true,
+    };
+
+    /// A hybrid key that this machine's `ssh-keygen` made at `dir/id_ssh_keygen`, when it makes
+    /// `ssh-mldsa44-ed25519` keys (OpenSSH 10.6 or later). What it makes is what counts, not
+    /// its usage text: OpenSSH 10.4 and 10.5 (10.5p1 is macOS 26's) also list
+    /// `-t mldsa44-ed25519`, but make the experimental `ssh-mldsa44-ed25519@openssh.com`, which
+    /// 10.6 renamed. They read no key of the new name, not even one OpenSSH 10.6 made.
+    fn hybrid_key_made_by_ssh_keygen(dir: &Path) -> Option<PathBuf> {
+        let path = dir.join("id_ssh_keygen");
+        let made = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "mldsa44-ed25519", "-N", "", "-C", "t", "-f"])
+            .arg(&path)
+            .output()
+            .ok()?;
+        let line = std::fs::read_to_string(public_path(&path)).unwrap_or_default();
+        (made.status.success() && line.starts_with("ssh-mldsa44-ed25519 ")).then_some(path)
+    }
+
+    /// The key `ssh-keygen` made reads back here, as the same key it describes.
+    fn ssh_keygens_hybrid_key_reads_back(path: &Path) {
+        let loaded = load_key(path, None).unwrap();
+        assert_eq!(loaded.description.key_type, KeyType::MlDsa44Ed25519);
+        assert!(!loaded.encrypted);
+        let line = std::fs::read_to_string(public_path(path)).unwrap();
+        assert_eq!(
+            loaded.description.public_line,
+            canonical_public_line(line.trim()).unwrap()
+        );
+    }
+
+    /// A hybrid key, with and without a passphrase: made as OpenSSH and both public formats,
+    /// read back, described as a hybrid key, and read by `ssh-keygen -y` where it makes such
+    /// keys; there, the key `ssh-keygen` made reads back here too.
+    #[test]
+    fn a_hybrid_key_is_made_read_back_and_described() {
+        let dir = dir("hybrid");
+        let secret = Secret::new("open-sesame");
+        let ssh_keygens_key = hybrid_key_made_by_ssh_keygen(dir.path());
+        if let Some(path) = &ssh_keygens_key {
+            ssh_keygens_hybrid_key_reads_back(path);
+        }
+        let mut checked_by_ssh_keygen = 0;
+        for with_passphrase in [false, true] {
+            let path = dir
+                .path()
+                .join(format!("id_mldsa44_ed25519_{with_passphrase}"));
+            let passphrase = with_passphrase.then_some(&secret);
+            let made = generate(
+                &path,
+                passphrase,
+                &request(KeyKind::MlDsa44Ed25519, OPENSSH_ONLY),
+            )
+            .unwrap();
+            let description = &made.description;
+            assert_eq!(description.key_type, KeyType::MlDsa44Ed25519);
+            assert_eq!(description.key_type.to_string(), "ML-DSA-44 + Ed25519");
+            assert!(
+                description.public_line.starts_with("ssh-mldsa44-ed25519 ")
+                    && description.public_line.ends_with(" me@here"),
+                "{}",
+                description.public_line
+            );
+            assert_eq!(
+                description.randomart.lines().next(),
+                Some("+[MLDSA44-ED25519-+")
+            );
+            assert_eq!(made.files.len(), 3);
+
+            let loaded = load_key(&path, passphrase).unwrap();
+            assert_eq!(&loaded.description, description);
+            assert_eq!(loaded.format, KeyFileFormat::OpenSsh);
+            assert_eq!(loaded.encrypted, with_passphrase);
+            let public = PublicKey::from_openssh(&description.public_line).unwrap();
+            assert!(is_hybrid_key(&public));
+            if with_passphrase {
+                assert!(matches!(
+                    load_key(&path, None),
+                    Err(KeyFileError::PassphraseNeeded { .. })
+                ));
+                assert!(matches!(
+                    load_key(&path, Some(&Secret::new("wrong"))),
+                    Err(KeyFileError::WrongPassphrase { .. })
+                ));
+            }
+            let line = std::fs::read_to_string(public_path(&path)).unwrap();
+            assert_eq!(line.trim(), description.public_line);
+            let rfc = std::fs::read_to_string(with_suffix(&path, ".rfc4716.pub")).unwrap();
+            let parsed = rfc4716::parse_rfc4716(&rfc).unwrap();
+            assert_eq!(KeyDescription::of(&parsed).unwrap(), *description);
+            assert_eq!(public_line(&path).unwrap(), description.public_line);
+
+            if ssh_keygens_key.is_some() {
+                let output = std::process::Command::new("ssh-keygen")
+                    .arg("-y")
+                    .arg("-f")
+                    .arg(&path)
+                    .arg("-P")
+                    .arg(if with_passphrase { "open-sesame" } else { "" })
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                let read = PublicKey::from_openssh(String::from_utf8_lossy(&output.stdout).trim())
+                    .unwrap();
+                assert_eq!(
+                    read.fingerprint(HashAlg::Sha256).to_string(),
+                    description.sha256
+                );
+                checked_by_ssh_keygen += 1;
+            }
+        }
+        if checked_by_ssh_keygen == 0 {
+            eprintln!(
+                "SKIPPED: ssh-keygen -y on a hybrid key, as this machine's ssh-keygen makes no \
+                 ssh-mldsa44-ed25519 key (OpenSSH 10.6 or later; 10.4 and 10.5 make only the \
+                 experimental ssh-mldsa44-ed25519@openssh.com). testing/docker's hybrid server \
+                 logs in with one instead"
+            );
+        }
+    }
+
+    /// A hybrid key's passphrase and comment change in its OpenSSH file, as any key's.
+    #[test]
+    fn a_hybrid_keys_passphrase_and_comment_change() {
+        let dir = dir("hybrid-change");
+        let path = dir.path().join("id_mldsa44_ed25519");
+        let made = generate(
+            &path,
+            None,
+            &request(KeyKind::MlDsa44Ed25519, KeyFormats::default()),
+        )
+        .unwrap();
+        let secret = Secret::new("now-with-one");
+        change_passphrase(&path, None, Some(&secret)).unwrap();
+        let loaded = load_key(&path, Some(&secret)).unwrap();
+        assert!(loaded.encrypted);
+        assert_eq!(loaded.description.sha256, made.description.sha256);
+        let changed = change_comment(&path, Some(&secret), "renamed@here").unwrap();
+        assert_eq!(changed.comment, "renamed@here");
+        assert_eq!(changed.sha256, made.description.sha256);
+        let public = std::fs::read_to_string(public_path(&path)).unwrap();
+        assert!(public.trim().ends_with(" renamed@here"), "{public}");
+    }
+
+    /// PuTTY's format holds no hybrid key: asked for one, nothing is written; a hybrid key is
+    /// not converted to one.
+    #[test]
+    fn a_hybrid_key_is_never_written_as_putty() {
+        let dir = dir("hybrid-ppk");
+        let path = dir.path().join("id_mldsa44_ed25519");
+        let refused = generate(&path, None, &request(KeyKind::MlDsa44Ed25519, ALL));
+        assert_eq!(
+            refused,
+            Err(KeyFileError::NotForPutty {
+                algorithm: "ssh-mldsa44-ed25519".into()
+            })
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        generate(
+            &path,
+            None,
+            &request(KeyKind::MlDsa44Ed25519, KeyFormats::default()),
+        )
+        .unwrap();
+        let ppk = with_suffix(&path, ".ppk");
+        assert!(matches!(
+            save_as_ppk(&path, None, &ppk, request(KeyKind::Ed25519, ALL).ppk_kdf),
+            Err(KeyFileError::NotForPutty { .. })
+        ));
+        assert!(!ppk.exists());
+    }
+
+    /// A key OpenSSH 10.6 made is described as its `ssh-keygen -lv` describes it: type,
+    /// fingerprints and randomart (`tests/fixtures/mldsa44_ed25519`).
+    #[test]
+    fn a_hybrid_key_is_described_as_openssh_describes_it() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mldsa44_ed25519");
+        let read = |name: &str| std::fs::read_to_string(fixtures.join(name)).unwrap();
+        let key = PublicKey::from_openssh(read("id_mldsa44_ed25519.pub").trim()).unwrap();
+        let description = KeyDescription::of(&key).unwrap();
+        assert_eq!(description.key_type, KeyType::MlDsa44Ed25519);
+        let sha256 = read("sha256.txt");
+        let mut lines = sha256.lines();
+        let first = lines.next().unwrap();
+        assert_eq!(
+            first,
+            format!("512 {} t (MLDSA44-ED25519)", description.sha256)
+        );
+        let art: Vec<&str> = lines.collect();
+        assert_eq!(description.randomart.lines().collect::<Vec<_>>(), art);
+        let md5 = read("md5.txt");
+        assert_eq!(
+            md5.lines().next().unwrap(),
+            format!("512 {} t (MLDSA44-ED25519)", description.md5)
+        );
     }
 }

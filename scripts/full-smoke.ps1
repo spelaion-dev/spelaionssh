@@ -4,16 +4,23 @@ Runs the whole smoke test of the app on Windows (apps/desktop/smoke/run.mjs) aga
 testing/docker for the checked-out branch, and leaves the machine as it found it (SSH-194).
 
 .DESCRIPTION
-  scripts\full-smoke.ps1 [-NoBuild [-AllowStaleBuild]] [-KeepContainers] [-KeepArtifacts]
-                         [-BuildJobs N] [-DryRun] [-RemoveKeptContainers]
+  scripts\full-smoke.ps1 [-TestEnv <name>] [-NoBuild [-AllowStaleBuild]] [-KeepContainers]
+                         [-KeepArtifacts] [-BuildJobs N] [-DryRun] [-RemoveKeptContainers]
                          [run.mjs arguments: --list, --from, --only, --skip...]
 
+This script's parameters are named, never positional: -BuildJobs and -TestEnv take their value
+only when written as -BuildJobs N, -TestEnv <name>. Every other argument goes to run.mjs as it is and in its order, written
+as run.mjs takes it (--from "<step>", with two dashes), before or after this script's parameters.
+
 Ported from SpelaionDB's scripts/full-smoke.ps1. In order:
- 0. Takes the run lock (a named mutex, Global\spelaionssh-full-smoke): a second run while one is
-    going stops at once, because both would use the same ports and remove each other's
-    containers. If target/full-smoke/run.json is there and the run that wrote it is gone (it
-    was killed, so it never cleaned up), finishes that run's cleanup first, by the same rules
-    as below, and says so.
+ 0. Takes the lock of the compose project it uses (a named mutex,
+    Global\spelaionssh-testenv-<project>, which scripts\testenv.ps1's up and down take too): a
+    second run on the same project stops at once, because both would use the same servers (a
+    login's ~/.profile, the files a step leaves) and remove each other's containers, and nothing
+    recreates them under it. Runs on other projects go on at the same time, from other
+    checkouts (a second run in this checkout stops: it would share target/full-smoke). If
+    target/full-smoke/run.json is there and the run that wrote it is gone (it was killed, so it
+    never cleaned up), finishes that run's cleanup first, by the same rules as below, and says so.
  1. Checks the smoke's step names (run.mjs --list with the arguments), then builds the app the
     smoke drives (npm run smoke:build in apps/desktop), with CARGO_BUILD_JOBS=4 unless
     -BuildJobs or CARGO_BUILD_JOBS says otherwise. It records the commit and the state of the
@@ -24,10 +31,17 @@ Ported from SpelaionDB's scripts/full-smoke.ps1. In order:
     this worktree's path (9600-9899), recorded in build.json; the smoke gets the same one, and
     nothing starts while something else listens on it.
     -NoBuild reuses the app already built, and refuses when build.json says it was built from
-    another commit or another working tree, unless -AllowStaleBuild (then the summary warns).
- 2. Records every container and the compose project's networks in target/full-smoke/run.json,
-    then starts the testing/docker services the smoke reaches: those whose published host port
-    run.mjs names (today target and dockerhost), with what they depend on.
+    another commit or another working tree, or when the exe was written again since (built by
+    hand), unless -AllowStaleBuild (then the summary warns).
+ 2. With -TestEnv (or SPELAION_TESTENV): an environment of scripts\testenv.ps1, which this
+    script never starts, changes nor removes. It checks that the services the smoke reaches run
+    there (those whose published host port run.mjs names: today target and dockerhost), and
+    gives the smoke that environment's ports, keys and compose project (its test.env).
+    Without it: records every container and the compose project's networks in
+    target/full-smoke/run.json, then starts those services from this checkout's
+    testing/docker, with what they depend on. It refuses when that project's containers were
+    brought up from another folder: an `up` here would recreate them, with this checkout's keys,
+    under whoever uses them (SSH-267).
  3. Runs node smoke/run.mjs from apps/desktop with every argument this script does not know,
     its screenshots and log in target/full-smoke/artifacts-<time>, its output in
     target/full-smoke/smoke-<time>.log.
@@ -53,8 +67,9 @@ else (besides finishing an interrupted run's cleanup).
 -DryRun prints the plan (the build, the services, the removal rules, the smoke's command line
 and, through run.mjs --list, the steps it would run) and changes nothing. It takes no lock.
 
-The compose project is testing/docker's own (name: in compose.yaml, or COMPOSE_PROJECT_NAME),
-on its default ports, which run.mjs's defaults reach.
+Without -TestEnv, the compose project is testing/docker's own (name: in compose.yaml, or
+COMPOSE_PROJECT_NAME), on its default ports, which run.mjs's defaults reach.
+testing/docker/README.md ("Several environments at once") says which to use.
 
 .EXAMPLE
 powershell -NoProfile -File scripts\full-smoke.ps1
@@ -62,11 +77,16 @@ powershell -NoProfile -File scripts\full-smoke.ps1
 powershell -NoProfile -File scripts\full-smoke.ps1 -NoBuild -KeepContainers --only "close the session"
 .EXAMPLE
 powershell -NoProfile -File scripts\full-smoke.ps1 -DryRun --from "open a team folder"
+.EXAMPLE
+powershell -NoProfile -File scripts\full-smoke.ps1 -TestEnv ssh-267
 #>
 # Pure ASCII on purpose: Windows PowerShell 5.1 reads a UTF-8 file without a BOM as the ANSI
 # code page. Arguments are not affected: they arrive as UTF-16 and go to node through
 # CreateProcessW, so a step name with a non-ASCII character reaches run.mjs intact.
-[CmdletBinding()]
+# No parameter is positional: without PositionalBinding=$false, PowerShell gives the first
+# unnamed argument (the `--from` of `full-smoke.ps1 --from "<step>"`) to -BuildJobs, the one
+# parameter that is not a switch, and the run fails before it starts.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$NoBuild,
     [switch]$AllowStaleBuild,
@@ -75,13 +95,18 @@ param(
     [switch]$DryRun,
     [switch]$RemoveKeptContainers,
     [int]$BuildJobs = $(if ($env:CARGO_BUILD_JOBS) { [int]$env:CARGO_BUILD_JOBS } else { 4 }),
-    # Everything else goes to run.mjs as it is. PowerShell does not take `--from` for one of
-    # this script's parameters, so the smoke's flags are written as run.mjs takes them.
+    # An environment of scripts\testenv.ps1 to run against, used as it is.
+    [string]$TestEnv = $env:SPELAION_TESTENV,
+    # Everything else goes to run.mjs as it is, in any order with the parameters above.
+    # PowerShell does not take `--from` for one of this script's parameters, so the smoke's
+    # flags are written as run.mjs takes them.
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$SmokeArgs = @()
 )
 
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+
+. (Join-Path $PSScriptRoot 'testenv-lib.ps1')
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $desktop = Join-Path $root 'apps\desktop'
@@ -96,7 +121,6 @@ $runFile = Join-Path $stateDir 'run.json'
 $buildFile = Join-Path $stateDir 'build.json'
 $summaryFile = Join-Path $stateDir 'last-summary.txt'
 $logsKept = 10                     # of each kind (build-*.log, smoke-*.log)
-$lockName = 'spelaionssh-full-smoke'
 
 # What the run removed and what the summary should say. Defined before anything that may add
 # to them (Invoke-Program does on Ctrl+C).
@@ -247,9 +271,10 @@ function Get-NodeTool([string]$name) {
 
 # --- testing/docker ---------------------------------------------------------------------------
 
-# The services of compose.yaml with their profiles and published host ports. A line-based read
-# of the file's own layout (two-space service keys, "127.0.0.1:<host>:<container>" ports) is
-# enough here and needs neither Docker nor a YAML module, so -DryRun works without them.
+# The services of compose.yaml with their profiles and published host ports, the default ones
+# (run.mjs's defaults). A line-based read of the file's own layout (two-space service keys,
+# "127.0.0.1:${SPELAION_TESTENV_PORTS:-242}22:<container>" ports) is enough here and needs
+# neither Docker nor a YAML module, so -DryRun works without them.
 function Get-ComposeServices {
     $services = @()
     $current = $null
@@ -271,12 +296,15 @@ function Get-ComposeServices {
         if ($line -match '^\s+profiles:\s*\[([^\]]*)\]') {
             $current.Profiles = @($Matches[1] -split ',' | ForEach-Object { $_.Trim(" '`"") } | Where-Object { $_ })
         }
-        foreach ($m in [regex]::Matches($line, '127\.0\.0\.1:(\d+):\d+')) { $current.Ports += $m.Groups[1].Value }
+        foreach ($m in [regex]::Matches($line, '127\.0\.0\.1:(?:\$\{SPELAION_TESTENV_PORTS:-(\d{3})\})?(\d+):\d+')) {
+            $current.Ports += "$($m.Groups[1].Value)$($m.Groups[2].Value)"
+        }
     }
     return $services
 }
 
 function Get-ComposeProject {
+    if ($TestEnv) { return Get-TestEnvProject $TestEnv }
     # Compose reads COMPOSE_PROJECT_NAME before the file's name:.
     if ($env:COMPOSE_PROJECT_NAME) { return $env:COMPOSE_PROJECT_NAME }
     foreach ($line in [IO.File]::ReadAllLines($composeFile)) {
@@ -297,12 +325,12 @@ function Get-SmokeServices([object[]]$services) {
 
 # Every container on this machine, with the compose labels the removal rules read.
 function Get-Containers {
-    $format = '{{.ID}}|{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}'
+    $format = '{{.ID}}|{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.Label "com.docker.compose.project.working_dir"}}'
     $r = Invoke-Checked -What 'docker ps' -File 'docker' -Arguments @('ps', '-a', '--no-trunc', '--format', $format) -Quiet
     foreach ($line in ($r.Output -split "`r?`n")) {
         if (-not $line) { continue }
         $f = $line.Split('|')
-        [pscustomobject]@{ Id = $f[0]; Name = $f[1]; State = $f[2]; Project = $f[3]; Service = $f[4] }
+        [pscustomobject]@{ Id = $f[0]; Name = $f[1]; State = $f[2]; Project = $f[3]; Service = $f[4]; WorkingDir = $f[5] }
     }
 }
 
@@ -337,7 +365,7 @@ function Remove-RunTempFolder([string]$dir) {
 }
 
 # The temporary folders earlier runs of this worktree could not remove (WebView2 still held
-# them): the run lock says no other run is going, so none of them is in use by a run.
+# them): this checkout's run lock says no other run is going here, so none of them is in use.
 function Remove-OldTempFolders([string]$current) {
     foreach ($d in @(Get-ChildItem -LiteralPath $stateDir -Directory -Filter 'tmp-*' -ErrorAction SilentlyContinue)) {
         if ($d.FullName -ne $current) { Remove-RunTempFolder $d.FullName }
@@ -377,8 +405,42 @@ function Format-TreeState($state) {
     return "$short, clean"
 }
 
-function Get-AppWriteTime {
-    if (Test-Path -LiteralPath $appExe) { return (Get-Item -LiteralPath $appExe).LastWriteTimeUtc.ToString('o') }
+# When the exe was last written, as UTC ticks (a whole number), or $null when there is none.
+# build.json records it as a number: a time written as text comes back from ConvertFrom-Json
+# as a string in Windows PowerShell 5.1 but as a DateTime in pwsh 7, so text compared as text
+# never matched there.
+function Get-AppWriteTicks {
+    if (Test-Path -LiteralPath $appExe) { return [long](Get-Item -LiteralPath $appExe).LastWriteTimeUtc.Ticks }
+    return $null
+}
+
+# A recorded write time as UTC ticks, or $null when it cannot be read: build.json's
+# AppWriteTicks (a number), or AppWriteTime from a build.json of before it (round-trip text
+# ending in Z, which pwsh 7 hands back as a DateTime and 5.1 as a string).
+function ConvertTo-UtcTicks($value) {
+    if ($null -eq $value) { return $null }
+    if ($value -is [DateTimeOffset]) { return [long]$value.UtcTicks }
+    if ($value -is [DateTime]) {
+        if ($value.Kind -eq [DateTimeKind]::Unspecified) { return $null }
+        return [long]$value.ToUniversalTime().Ticks
+    }
+    if ($value -is [long] -or $value -is [int] -or $value -is [decimal] -or $value -is [double]) { return [long]$value }
+    $text = "$value"
+    if ($text -match '^\d+$') { return [long]$text }
+    $parsed = [DateTime]::MinValue
+    $styles = [Globalization.DateTimeStyles]::RoundtripKind
+    if ([DateTime]::TryParseExact($text, 'o', [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed) -and $parsed.Kind -ne [DateTimeKind]::Unspecified) {
+        return [long]$parsed.ToUniversalTime().Ticks
+    }
+    return $null
+}
+
+# The write time build.json recorded, as UTC ticks, or $null when it has none it can read.
+function Get-RecordedAppWriteTicks($built) {
+    foreach ($name in 'AppWriteTicks', 'AppWriteTime') {
+        $field = $built.PSObject.Properties[$name]
+        if ($field -and $null -ne $field.Value) { return ConvertTo-UtcTicks $field.Value }
+    }
     return $null
 }
 
@@ -431,8 +493,12 @@ function Test-BuildRecord {
     if ($env:SMOKE_CDP_PORT -and "$(Get-BuiltCdpPort)" -ne "$env:SMOKE_CDP_PORT") {
         return @{ State = 'stale'; Message = "the app was built with WebView2's port $(Get-BuiltCdpPort), but SMOKE_CDP_PORT is $env:SMOKE_CDP_PORT" }
     }
-    if ("$($built.AppWriteTime)" -ne "$(Get-AppWriteTime)") {
-        return @{ State = 'unknown'; Message = "spelaionssh-desktop.exe changed since this script built it (built again by hand?): build.json no longer says what it is" }
+    $recorded = Get-RecordedAppWriteTicks $built
+    if ($null -eq $recorded) {
+        return @{ State = 'unknown'; Message = "$buildFile does not say when this script wrote spelaionssh-desktop.exe, so whether it was built again since cannot be told" }
+    }
+    if ($recorded -ne (Get-AppWriteTicks)) {
+        return @{ State = 'stale'; Message = "spelaionssh-desktop.exe was written again since this script built it (built by hand?): build.json no longer says what it is" }
     }
     return @{ State = 'same'; Message = "the app was built from $(Format-TreeState $now), as checked out now" }
 }
@@ -576,7 +642,15 @@ function Complete-InterruptedRun {
     $notes.Add("an earlier run (started $($since.ToString('yyyy-MM-dd HH:mm:ss')), pid $($run.Pid)) was killed before its cleanup: its cleanup was finished first")
     Stop-OrphanedProcesses ([int]$run.Pid) $since
     if ($run.Started) {
-        Remove-RunContainers -Before @($run.Containers | Where-Object { $_ }) -BeforeNetworks @($run.Networks | Where-Object { $_ }) -Keep ([bool]$run.KeepContainers) -Log $smokeLog
+        # Its own compose project (a record of before it was written is testing/docker's).
+        $recorded = $run.PSObject.Properties['Project']
+        $ownProject = $project
+        if ($recorded -and $recorded.Value) { $script:project = "$($recorded.Value)" }
+        try {
+            Remove-RunContainers -Before @($run.Containers | Where-Object { $_ }) -BeforeNetworks @($run.Networks | Where-Object { $_ }) -Keep ([bool]$run.KeepContainers) -Log $smokeLog
+        } finally {
+            $script:project = $ownProject
+        }
     }
     Remove-RunTempFolder "$($run.TempDir)"
     # The summary tells the earlier run's removals from this run's.
@@ -585,23 +659,27 @@ function Complete-InterruptedRun {
     Remove-Item -LiteralPath $runFile -Force
 }
 
-# The run lock: a named mutex, held until the end of the cleanup. Windows releases it when the
-# process ends, also when it is killed. Global\ covers every session of this machine; Local\
-# is the fallback where Global\ is refused.
-function Enter-RunLock {
-    foreach ($name in "Global\$lockName", "Local\$lockName") {
-        try { $m = New-Object System.Threading.Mutex($false, $name) } catch [System.UnauthorizedAccessException] { continue }
-        try {
-            if ($m.WaitOne(0)) { return $m }
-        } catch [System.Threading.AbandonedMutexException] {
-            # Ours now; its last owner ended without releasing it (killed).
-            $notes.Add('the run lock was abandoned: an earlier run ended without its cleanup')
-            return $m
-        }
-        $m.Dispose()
-        return $null
-    }
-    throw "could not create the run lock ($lockName)"
+# The run locks, held until the end of the cleanup: the compose project's (testenv-lib.ps1,
+# Enter-TestEnvLock), and this checkout's, because two runs here would share target/full-smoke
+# (run.json, the build, the temporary folders) even against two environments.
+function Get-CheckoutLockName {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant())) } finally { $sha.Dispose() }
+    return "spelaionssh-full-smoke-$((([BitConverter]::ToString($hash)) -replace '-', '').Substring(0, 16).ToLowerInvariant())"
+}
+
+# The containers of the project that `docker compose up` made in another folder than this
+# checkout's testing/docker: an `up` here would recreate them, with this checkout's keys, under
+# whoever uses them.
+function Get-ForeignContainers([object[]]$containers) {
+    $here = Get-ComparablePath (Split-Path -Parent $composeFile)
+    @($containers | Where-Object { $_.Project -eq $project -and $_.WorkingDir -and (Get-ComparablePath $_.WorkingDir) -ne $here })
+}
+
+# The services the smoke reaches that do not run in the environment, by name.
+function Get-MissingEnvServices {
+    $running = @(Get-ProjectContainers $project | Where-Object { $_.State -eq 'running' } | ForEach-Object { $_.Service })
+    @($smokeServices | Where-Object { $running -notcontains $_.Name } | ForEach-Object { $_.Name })
 }
 
 # What run.mjs printed: a "STEP i/n #k <name>" line as each step starts, "SMOKE TEST FAILED at
@@ -633,8 +711,22 @@ function Get-SmokeSummary([string]$output) {
 
 $services = Get-ComposeServices
 $project = Get-ComposeProject
+$lockName = "spelaionssh-testenv-$project"
 $smokeServices = @(Get-SmokeServices $services)
 $composeBase = @('compose', '-f', $composeFile)
+# The environment's variables (its test.env): its ports, keys and compose project, for run.mjs.
+$envVariables = [ordered]@{}
+if ($TestEnv) {
+    if ($null -eq (Read-TestEnv $TestEnv)) {
+        Write-Host "ERROR: no environment '$TestEnv' in $(Get-TestEnvHome): bring it up first (scripts\testenv.ps1 up -Name $TestEnv)" -ForegroundColor Red
+        exit 2
+    }
+    $envVariables = Read-TestEnvVariables $TestEnv
+    if ($KeepContainers -or $RemoveKeptContainers) {
+        Write-Host 'ERROR: -KeepContainers and -RemoveKeptContainers are for the services this script starts; with -TestEnv it starts none (scripts\testenv.ps1 brings the environment up and down)' -ForegroundColor Red
+        exit 2
+    }
+}
 
 $smokeArguments = @($SmokeArgs | Where-Object { $null -ne $_ })
 $listOnly = $smokeArguments -contains '--list'
@@ -650,6 +742,11 @@ $tempEnvironment = @{ TEMP = $runTemp; TMP = $runTemp; SMOKE_CDP_PORT = "$cdpPor
 # What run.mjs is started with: the app this script built, the run's own artifacts folder, and
 # the compose project whose target the local containers' step opens.
 $smokeEnvironment = @{ SMOKE_APP = $appExe; SMOKE_ARTIFACTS = $artifacts; SMOKE_COMPOSE_PROJECT = $project; TEMP = $runTemp; TMP = $runTemp; SMOKE_CDP_PORT = "$cdpPort" }
+# An environment's own servers: its SMOKE_* variables (ports, keys), over any of this shell's
+# (another environment's test.env loaded here must not point the smoke at that one's servers).
+foreach ($k in @($envVariables.Keys)) {
+    if ($k -like 'SMOKE_*' -and -not $smokeEnvironment.ContainsKey($k)) { $smokeEnvironment[$k] = $envVariables[$k] }
+}
 
 # run.mjs prints UTF-8 (the interface's texts); the console shows it only in this code page.
 $oldEncoding = [Console]::OutputEncoding
@@ -661,7 +758,7 @@ if ($DryRun) {
     Write-Host "Dry run: nothing is built, started, run or removed, and no run lock is taken."
     Write-Host "Repository: $root ($branch at $commit)"
     Write-Phase 'Before anything'
-    Write-Host "  takes the run lock (mutex Global\$lockName): if another run holds it, stops at once."
+    Write-Host "  takes the lock of compose project '$project' (mutex Global\$lockName) and this checkout's ($(Get-CheckoutLockName)): if another run holds either, stops at once."
     $earlier = Read-RunFile
     if ($null -eq $earlier) {
         Write-Host "  no $runFile`: no interrupted run to clean up."
@@ -691,11 +788,27 @@ if ($DryRun) {
         Write-Host "  records the commit and the working tree it built in $buildFile (now: $(Format-TreeState (Get-TreeState)))"
         Write-Host "  log: $buildLog"
     }
-    if (-not $listOnly) {
+    if (-not $listOnly -and $TestEnv) {
+        Write-Phase "Services: environment '$TestEnv' (compose project '$project', $(Get-TestEnvDir $TestEnv))"
+        Write-Host "  starts, changes and removes nothing of it; checks that these run there:"
+        foreach ($s in $smokeServices) { Write-Host "    $($s.Name): run.mjs names its port $($s.Port)" }
+        Write-Host "  the smoke gets its variables: $(@($envVariables.Keys | Where-Object { $_ -like 'SMOKE_*' }) -join ' ')"
+        if ((Get-Command docker -ErrorAction SilentlyContinue) -and ((Invoke-Program -File 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}') -Quiet).Code -eq 0)) {
+            $missing = @(Get-MissingEnvServices)
+            if ($missing.Count) { Write-Host "  NOT RUNNING now: $($missing -join ' '): a real run stops (scripts\testenv.ps1 up -Name $TestEnv)" -ForegroundColor Red }
+        } else {
+            Write-Host "  Docker is not reachable now: a real run stops before starting anything."
+        }
+        Write-Phase 'Cleanup rules (always, also after a failure or Ctrl+C)'
+        Write-Host "  no container or network is removed: the environment is scripts\testenv.ps1's."
+        Write-Host "  temporary folder: the build and the smoke get $runTemp as TEMP and TMP, removed afterwards."
+    }
+    if (-not $listOnly -and -not $TestEnv) {
         Write-Phase "Services (compose project '$project')"
         Write-Host "  records what exists now in $runFile, so a killed run can be cleaned up by the next one"
         Write-Host "  docker compose -f testing/docker/compose.yaml up -d --build --wait $(($smokeServices | ForEach-Object { $_.Name }) -join ' ')"
         foreach ($s in $smokeServices) { Write-Host "    $($s.Name)$(if ($s.Profiles.Count) { " (profile $($s.Profiles -join ', '))" }): run.mjs names its port $($s.Port)" }
+        Write-Host "  refused when the project's containers were brought up from another folder than $(Split-Path -Parent $composeFile)"
         Write-Phase 'Cleanup rules (always, also after a failure or Ctrl+C)'
         if ($KeepContainers) {
             Write-Host "  -KeepContainers: containers and networks this run creates stay, recorded in $keptFile"
@@ -724,13 +837,15 @@ if ($DryRun) {
             $now = @(Get-Containers)
             $mine = @($now | Where-Object { $_.Project -eq $project })
             Write-Host "  now: $($now.Count) containers on this machine, $($mine.Count) of them in '$project' (these would be kept)."
+            $foreign = @(Get-ForeignContainers $now)
+            if ($foreign.Count) { Write-Host "  REFUSED now: '$project' was brought up from $($foreign[0].WorkingDir); a real run stops (use -TestEnv)" -ForegroundColor Red }
         } else {
             Write-Host "  Docker is not reachable now: a real run stops before starting anything."
         }
     }
     Write-Phase 'Smoke'
     Write-Host "  in apps\desktop: $([FullSmokeProcess]::CommandLine('node', @('smoke/run.mjs') + $smokeArguments))"
-    Write-Host "  with SMOKE_APP=$appExe SMOKE_ARTIFACTS=$artifacts SMOKE_COMPOSE_PROJECT=$project TEMP=TMP=$runTemp SMOKE_CDP_PORT=$cdpPort"
+    Write-Host "  with SMOKE_APP=$appExe SMOKE_ARTIFACTS=$artifacts SMOKE_COMPOSE_PROJECT=$project TEMP=TMP=$runTemp SMOKE_CDP_PORT=$cdpPort$(if ($TestEnv) { " and environment '$TestEnv''s SMOKE_* variables" })"
     $holder = Get-PortListener $cdpPort
     if ($holder) { Write-Host "  port $cdpPort is in use by $($holder): a real run refuses to start" -ForegroundColor Red }
     Write-Host "  log: $smokeLog; summary: $summaryFile"
@@ -757,13 +872,21 @@ if ($DryRun) {
 # --- the run ----------------------------------------------------------------------------------
 
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
-$lock = Enter-RunLock
-if ($null -eq $lock) {
-    Write-Host "ERROR: another full-smoke run is going on this machine (it holds the lock Global\$lockName)." -ForegroundColor Red
-    Write-Host "Two runs would use the same ports and remove each other's containers. Wait for it to end, then run again." -ForegroundColor Red
+$checkoutLock = Enter-NamedLock (Get-CheckoutLockName)
+if ($null -eq $checkoutLock) {
+    Write-Host "ERROR: another full-smoke run is going in this checkout ($root): two would share target\full-smoke. Wait for it to end." -ForegroundColor Red
     [Console]::OutputEncoding = $oldEncoding
     exit 3
 }
+$lock = Enter-TestEnvLock $project
+if ($null -eq $lock) {
+    Exit-TestEnvLock $checkoutLock
+    Write-Host "ERROR: compose project '$project' is in use: a full-smoke run on it, or scripts\testenv.ps1 bringing it up or down (it holds the lock $lockName)." -ForegroundColor Red
+    Write-Host "Two runs would use the same servers and remove each other's containers. Wait for it to end, or run against an environment of your own (-TestEnv, testing/docker/README.md)." -ForegroundColor Red
+    [Console]::OutputEncoding = $oldEncoding
+    exit 3
+}
+if ($lock.Abandoned) { $notes.Add('the run lock was abandoned: an earlier run ended without its cleanup') }
 
 $times = [ordered]@{}
 $summary = New-Object System.Collections.Generic.List[string]
@@ -783,6 +906,7 @@ function Save-RunFile {
     $state = [pscustomobject]@{
         Pid = $PID
         Start = $runStart.ToString('o')
+        Project = $project
         KeepContainers = [bool]$KeepContainers
         Started = $started
         Containers = @($before)
@@ -863,17 +987,28 @@ try {
             Dirty = $treeAfter.Dirty
             DirtyFiles = @($treeAfter.DirtyFiles)
             DirtyHash = $treeAfter.DirtyHash
-            AppWriteTime = Get-AppWriteTime
+            AppWriteTicks = Get-AppWriteTicks
             CdpPort = $cdpPort
             Built = (Get-Date).ToString('o')
         }
         ConvertTo-Json $record -Depth 3 | Set-Content -LiteralPath $buildFile -Encoding UTF8
     }
 
-    if (-not $listOnly) {
+    if (-not $listOnly -and $TestEnv) {
+        Write-Phase "Services: environment '$TestEnv' (compose project '$project'), used as it is"
+        if ((Invoke-Program -File 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}') -Quiet).Code -ne 0) { throw 'Docker is not running' }
+        $missing = @(Get-MissingEnvServices)
+        if ($missing.Count) { throw "environment '$TestEnv' does not run $($missing -join ' '): scripts\testenv.ps1 status -Name $TestEnv says why, and up -Name $TestEnv starts it" }
+        Add-Content -LiteralPath $smokeLog -Encoding UTF8 -Value "Environment '$TestEnv' (compose project $project, $(Get-TestEnvDir $TestEnv)), its services running: $(($smokeServices | ForEach-Object { $_.Name }) -join ' ')"
+    }
+    if (-not $listOnly -and -not $TestEnv) {
         Write-Phase "Services (compose project '$project'): $(($smokeServices | ForEach-Object { $_.Name }) -join ' ')"
         if ((Invoke-Program -File 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}') -Quiet).Code -ne 0) { throw 'Docker is not running' }
         $before = @(Get-Containers)
+        $foreign = @(Get-ForeignContainers $before)
+        if ($foreign.Count) {
+            throw "compose project '$project' was brought up from $($foreign[0].WorkingDir): an up here would recreate its containers, with this checkout's keys, under whoever uses them. Run against an environment instead: -TestEnv <name> (scripts\testenv.ps1, testing/docker/README.md)"
+        }
         $beforeNetworks = @(Get-ProjectNetworks $project)
         Add-Content -LiteralPath $smokeLog -Encoding UTF8 -Value (@('Containers before the run:') + @($before | ForEach-Object { "  $($_.Id.Substring(0, 12)) $($_.Name) $($_.State) $($_.Project)/$($_.Service)" }))
         $started = $true
@@ -954,7 +1089,7 @@ try {
         Write-Host "  (this summary is also in $summaryFile)"
     } catch { Write-Host "  could not write $summaryFile`: $($_.Exception.Message)" }
     [Console]::OutputEncoding = $oldEncoding
-    $lock.ReleaseMutex()
-    $lock.Dispose()
+    Exit-TestEnvLock $lock
+    Exit-TestEnvLock $checkoutLock
 }
 exit $exitCode

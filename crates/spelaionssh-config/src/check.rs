@@ -8,7 +8,9 @@
 //! used, a malformed variable, an invalid secret reference, a password written in a file or
 //! inside a `cmd:`, a private key anywhere in the folder or named inside the repository, and an
 //! `agents.toml` or a `tools.toml` in it (a server that tries to name a program fails as an
-//! unknown field). Warnings, which `--strict` makes errors: a broken `known_hosts` line, a
+//! unknown field), and a snippet that does not load (ADR-031: an unknown field, keys or a
+//! button among them, an unknown `${…}`, or a control character, a tab included, in its
+//! line). Warnings, which `--strict` makes errors: a broken `known_hosts` line, a
 //! guarded server with agent forwarding, and `legacy_algorithms` turned on.
 //!
 //! No message repeats a value that may be a secret: a password written by mistake is named,
@@ -32,6 +34,7 @@ use crate::invalid::{ServerProblem, TunnelProblem};
 use crate::model::{ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileFile, TUNNELS_DIR, find_profiles, route_of};
+use crate::team_snippets::TEAM_SNIPPETS_DIR;
 use crate::types::{TypesLayer, load_types, resolve_type};
 use crate::vars::{self, Piece};
 use crate::{ConnectionId, ConnectionKey, FolderRoot, NetworkOptions};
@@ -126,6 +129,8 @@ pub struct CheckReport {
     pub profiles: usize,
     /// Cluster files found, loaded or not.
     pub clusters: usize,
+    /// Snippet files found, loaded or not (ADR-031).
+    pub snippets: usize,
     /// Sorted by file, line and column.
     pub findings: Vec<Finding>,
 }
@@ -276,6 +281,18 @@ pub fn check_team_folder(root: &Path) -> Result<CheckReport, CheckError> {
         }
     }
 
+    // A team snippet is checked whole when it is read: its fields, its line and its variables.
+    // A server's values are checked against ADR-031's set when a line is sent, not here.
+    let (found_snippets, problems) =
+        crate::team_snippets::find_team_snippets(&check.layer, &team.join(TEAM_SNIPPETS_DIR));
+    check.problems(Severity::Error, &problems);
+    let snippet_count = found_snippets.len();
+    for entry in found_snippets {
+        if let Err(problem) = entry.state {
+            check.problems(Severity::Error, &[problem]);
+        }
+    }
+
     check.known_hosts();
     check.walk_folder();
 
@@ -290,6 +307,7 @@ pub fn check_team_folder(root: &Path) -> Result<CheckReport, CheckError> {
         servers: server_count,
         profiles: profile_count,
         clusters: cluster_count,
+        snippets: snippet_count,
         findings,
     })
 }
@@ -679,6 +697,16 @@ impl Check {
                         "agent access is written only in each person's own `ssh/agents.toml`: a \
                          team folder cannot turn it on",
                     ));
+                    if let Some((text, line)) = proposing_line(&path) {
+                        self.findings.push(Finding::at(
+                            Severity::Error,
+                            &path,
+                            Some(&text),
+                            Some(line),
+                            "agents proposing connections is turned on only in each person's \
+                             own `ssh/agents.toml` (ADR-035): a team folder cannot turn it on",
+                        ));
+                    }
                 }
                 if entry.file_name() == "tools.toml" {
                     self.findings.push(Finding::at(
@@ -686,7 +714,8 @@ impl Check {
                         &path,
                         None,
                         None,
-                        "a tool, and the program it starts, is written only in each person's own                          `ssh/tools.toml` (ADR-018): a team folder names tools, never programs",
+                        "a tool, and the program it starts, is written only in each person's own \
+                         `ssh/tools.toml` (ADR-018): a team folder names tools, never programs",
                     ));
                 }
                 if let Some((text, line)) = private_key_line(&path) {
@@ -850,6 +879,29 @@ fn known_hosts_problem(line: &str) -> Option<String> {
         )),
         None => Some("its key is not an SSH public key".into()),
     }
+}
+
+/// The line of an `agents.toml` that turns on agents proposing connections (ADR-035), and the
+/// file's text: `propose_connections` written at its top, whatever its value.
+fn proposing_line(path: &Path) -> Option<(String, Range<usize>)> {
+    let file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(LARGEST_FILE).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let key = line.trim_start();
+        if key
+            .strip_prefix("propose_connections")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+        {
+            let indent = line.len() - key.len();
+            let span = offset + indent..offset + line.trim_end().len();
+            return Some((text, span));
+        }
+        offset += line.len();
+    }
+    None
 }
 
 #[cfg(test)]

@@ -22,9 +22,11 @@
 //! - Nothing the person typed or ran is ever sent again by the core.
 
 mod actor;
+pub mod agent_shells;
 pub mod agents;
 mod agents_inside;
 mod answers;
+pub mod approval;
 pub mod at_hand;
 mod before_connect;
 mod charset;
@@ -48,6 +50,7 @@ pub mod onboarding;
 mod output;
 mod pacing;
 pub mod prompt;
+pub mod proposals;
 pub mod route;
 mod routes;
 pub mod runner;
@@ -81,10 +84,11 @@ pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompt
 pub use session::{
     AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,
     ConnectFailure, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
-    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostLineFailure, KeyFailure,
-    KeychainFailure, LegacySwitchFailure, LoginTried, ProgramHow, ProxyProblem, RouteFailure,
-    SavedContainerBy, SavedContainerProblem, SecretFailure, SecretProgram, SecretWhose, SessionId,
-    SessionKind, SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
+    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostKeyPart, HostLineFailure,
+    KeyFailure, KeychainFailure, LegacySwitchFailure, LoginPart, LoginTried, ProgramHow,
+    ProxyProblem, RouteFailure, SavedContainerBy, SavedContainerProblem, SecretFailure,
+    SecretProgram, SecretWhose, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
+    TerminalSize, ViewId,
 };
 pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;

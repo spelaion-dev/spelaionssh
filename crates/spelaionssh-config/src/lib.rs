@@ -59,6 +59,7 @@ mod naming;
 mod open_folders;
 mod problem;
 mod profiles;
+mod proposals;
 mod quick;
 mod references;
 mod save;
@@ -66,6 +67,7 @@ mod schema;
 mod schemes;
 mod settings;
 mod snippets;
+mod team_snippets;
 mod tools;
 mod transfer;
 mod tree;
@@ -78,6 +80,7 @@ pub use added_keys::{
 };
 pub use agents::{
     AGENTS_FILE, AgentTarget, AgentsWriteError, set_agent_access, set_agent_target_access,
+    set_propose_connections,
 };
 pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
@@ -97,7 +100,9 @@ pub use folder::{
     invalid_id_reason, personal_folder,
 };
 pub use import::{
-    ConnectionImport, ImportNote, ImportWritten, ImportedProfile, ImportedServer, save_import,
+    ConnectionImport, ForwardProblem, ImportNote, ImportWriteError, ImportWritten, ImportedProfile,
+    ImportedServer, JumpProblem, NoteReason, OpensshBlock, PathProblem, ProxyProblem, PuttySetting,
+    save_import,
 };
 pub use import_openssh::import_openssh;
 pub use import_putty::{
@@ -132,6 +137,13 @@ pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
 };
+pub use proposals::{
+    DestinationProblem, Inherited, ItemProblem, ItemRefusal, MAX_DESCRIPTION, MAX_FOLDER_DEPTH,
+    MAX_HOST, MAX_NAME, MAX_PROPOSED_PER_CALL, MAX_TAG, MAX_TAGS, MAX_WAITING, MAX_WORD,
+    PROPOSABLE_FIELDS, ProposalCheck, ProposalReview, ProposalRule, ProposedConnection,
+    ProposedUser, ReviewEnvironment, ReviewFlag, ReviewedConnection, check_destination,
+    check_proposal, check_proposed, default_destination,
+};
 pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};
 pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
@@ -158,6 +170,10 @@ pub use snippets::{
     SnippetsExport, ValueRefusal, ValuesFrom, check_snippet_line, delete_snippet, expand_snippet,
     export_snippets, import_snippets, load_snippets, parse_snippet, save_snippet, snippet_fields,
     snippet_schema, snippets_export_schema, value_refusal,
+};
+pub use team_snippets::{
+    TEAM_SNIPPET_SCHEMA_URL, TEAM_SNIPPETS_DIR, TeamSnippet, TeamSnippetError, TeamSnippetFile,
+    TeamSnippetKey, parse_team_snippet, team_snippet_schema,
 };
 pub use tools::{
     DEFAULT_TIME_LIMIT, MAX_TIME_LIMIT, OwnTool, PLACEHOLDERS, TOOLS_FILE, ToolDefinition,
@@ -467,12 +483,24 @@ pub struct AgentAccess {
     pub run_commands: bool,
     pub read_files: bool,
     pub write_files: bool,
+    /// Shells of the agent's own on the server, typed into and read as a screen (ADR-028): SSH
+    /// servers only, never a server's containers or a cluster's pods. Run commands does not
+    /// imply it, and it does not imply run commands.
+    #[serde(default)]
+    pub interactive_shells: bool,
+    /// Every `run_command`, `write_file` and `send_input` on the server waits for the person to
+    /// approve it in a running SpelaionSSH (ADR-034): a server itself only, never its
+    /// containers or a cluster's pods. Not a capability: it gives agents nothing, and a server
+    /// with only this is invisible to them.
+    #[serde(default)]
+    pub approve_in_app: bool,
 }
 
 impl AgentAccess {
-    /// Whether agents see the connection at all.
+    /// Whether agents see the connection at all. Approval in the app is no capability, so it
+    /// does not count.
     pub fn any(self) -> bool {
-        self.run_commands || self.read_files || self.write_files
+        self.run_commands || self.read_files || self.write_files || self.interactive_shells
     }
 }
 

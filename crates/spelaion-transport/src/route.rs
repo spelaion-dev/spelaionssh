@@ -19,9 +19,10 @@ use crate::auth::authenticate;
 use crate::hostkeys::{self, HostKeyTypes, KnownHosts};
 use crate::log::Log;
 use crate::{
-    AlgorithmKind, Algorithms, CommandProblem, ConnectProblem, ConnectionState, HopProblem,
-    HopSpec, HostInfo, Interaction, KnockSequence, LegacySwitch, LogEvent, NoCommonAlgorithm,
-    ProxySpec, RouteProblem, RouteSpec, RouteStage, SecretRequest, Target, TransportError, Via,
+    AlgorithmKind, Algorithms, CommandProblem, ConnectProblem, ConnectionState, HopKeys,
+    HopProblem, HopSpec, HostInfo, HostKeyProof, Interaction, KnockSequence, LegacySwitch,
+    LogEvent, Login, NoCommonAlgorithm, ProxySpec, RouteProblem, RouteSpec, RouteStage,
+    SecretRequest, Target, TransportError, Via,
 };
 
 /// How many questions a hop's handshake is waiting on a person to answer. The hop's connect
@@ -299,7 +300,8 @@ impl Lifecycle {
             Ok(value) => Ok(value),
             Err(
                 blocked @ (TransportError::HostKeyChanged { .. }
-                | TransportError::HostKeyRevoked { .. }),
+                | TransportError::HostKeyRevoked { .. }
+                | TransportError::HybridHostKeyMissing { .. }),
             ) => Err(blocked),
             Err(error) => Err(self.lost_before(hop).map_or(error, Loss::into_error)),
         }
@@ -363,6 +365,8 @@ pub(crate) struct HopHandler {
     lifecycle: Lifecycle,
     /// What the last key exchange agreed on (a rekey updates it).
     algorithms: Arc<Mutex<Option<Algorithms>>>,
+    /// What the host key it accepted proves (AUTH-10, ADR-029); a rekey checks it again.
+    host_key: Arc<Mutex<Option<HostKeyProof>>>,
     log: Log,
 }
 
@@ -483,7 +487,7 @@ impl client::Handler for HopHandler {
         // gives the question up (its dialog closes): the opening has failed, and the key is
         // not accepted. The check itself does not change.
         tokio::select! {
-            trusted = hostkeys::verify(
+            proved = hostkeys::verify(
                 &self.known,
                 &self.ui,
                 self.hop,
@@ -492,7 +496,13 @@ impl client::Handler for HopHandler {
                 key,
                 &self.outcome,
                 &self.log,
-            ) => Ok(trusted),
+            ) => {
+                let trusted = proved.is_some();
+                if let Some(proved) = proved {
+                    *self.host_key.lock().expect("lock poisoned") = Some(proved);
+                }
+                Ok(trusted)
+            }
             _ = self.lifecycle.wait_lost_before(self.hop) => Ok(false),
         }
     }
@@ -593,6 +603,10 @@ pub struct Route {
     algorithms: Option<Arc<Mutex<Option<Algorithms>>>>,
     /// What every hop's key exchange agreed on, from the first hop to the server (AUTH-10).
     hop_algorithms: Vec<Arc<Mutex<Option<Algorithms>>>>,
+    /// What every hop's host key proved and how the person logged in there, from the first hop
+    /// to the server (AUTH-10, ADR-029).
+    hop_host_keys: Vec<Arc<Mutex<Option<HostKeyProof>>>>,
+    hop_logins: Vec<Login>,
     /// Where the channels of remote forwards go (SSH-67).
     forwarded: Forwarded,
     /// Whether the last hop may use the person's agent (SSH-71).
@@ -675,17 +689,18 @@ impl Route {
             (true, false) => Switch::Off,
             (false, _) => Switch::NotForAHop,
         };
-        let hop_config = |hop: usize, hop_spec: &HopSpec| {
-            let types = hostkeys::host_key_types(known_hosts, &hop_spec.host, hop_spec.port);
+        let hop_config = |hop: usize, types: &HostKeyTypes| {
             Arc::new(client::Config {
                 keepalive_interval: spec.options.keepalive_interval,
                 keepalive_max: usize::try_from(spec.options.keepalive_count).unwrap_or(usize::MAX),
                 nodelay: true,
-                preferred: preferred(&types, switch(hop) == Switch::On),
+                preferred: preferred(types, switch(hop) == Switch::On),
                 ..Default::default()
             })
         };
         let mut negotiated = Vec::new();
+        let mut host_keys = Vec::new();
+        let mut logins = Vec::new();
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
         let forwarded: Forwarded = Arc::new(Mutex::new(std::collections::HashMap::new()));
@@ -699,9 +714,12 @@ impl Route {
             if hop > 0 || proxy.is_none() {
                 observe(RouteStage::Hop(hop));
             }
-            let config = hop_config(hop, hop_spec);
+            let types = hostkeys::host_key_types(known_hosts, &hop_spec.host, hop_spec.port);
+            let config = hop_config(hop, &types);
             let algorithms = Arc::new(Mutex::new(None));
             negotiated.push(algorithms.clone());
+            let host_key = Arc::new(Mutex::new(None));
+            host_keys.push(host_key.clone());
             let outcome = Arc::new(Mutex::new(None));
             // The questions of this hop's handshake (the unknown-host one) wait for the person:
             // their time is not counted against the connect timeout (SpelaionDB's ADR-007).
@@ -723,6 +741,7 @@ impl Route {
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
                 algorithms,
+                host_key,
                 log: log.clone(),
             };
             log.emit(|| LogEvent::Reaching {
@@ -836,20 +855,35 @@ impl Route {
                     Err(problem) => {
                         // The detailed reason (changed key, rejected…) is left by the handler.
                         let detailed = outcome.lock().expect("lock poisoned").take();
-                        return Err(detailed.unwrap_or(TransportError::Connect {
+                        // A pinned hybrid key was the only type asked: a server with no type
+                        // in common does not have it, which blocks as a changed key does.
+                        let missing = types
+                            .hybrid
+                            .as_ref()
+                            .filter(|_| problem.no_host_key_type_in_common())
+                            .map(|pin| TransportError::HybridHostKeyMissing {
+                                hop,
+                                host: hop_spec.host.clone(),
+                                file: pin.file.clone(),
+                                line: pin.line,
+                            });
+                        return Err(detailed.or(missing).unwrap_or(TransportError::Connect {
                             hop,
                             host: hop_spec.host.clone(),
                             problem,
                         }));
                     }
                 };
-                authenticate(&mut session, hop, hop_spec, &ui, &log).await?;
-                Ok(session)
+                let login = authenticate(&mut session, hop, hop_spec, &ui, &log).await?;
+                Ok((session, login))
             };
             // Boxed: the handshake is a large future, and callers that wait on a route deep in
             // their own futures overflowed the stack of a debug build.
             let session = match lifecycle.unless_lost(hop, Box::pin(open_hop)).await {
-                Ok(session) => session,
+                Ok((session, login)) => {
+                    logins.push(login);
+                    session
+                }
                 Err(error) => {
                     // A changed or revoked key the handler found is never hidden behind
                     // another reason.
@@ -858,6 +892,7 @@ impl Route {
                             e,
                             TransportError::HostKeyChanged { .. }
                                 | TransportError::HostKeyRevoked { .. }
+                                | TransportError::HybridHostKeyMissing { .. }
                         )
                     });
                     let error = changed.unwrap_or(error);
@@ -892,6 +927,8 @@ impl Route {
         );
         route.algorithms = negotiated.last().cloned();
         route.hop_algorithms = negotiated;
+        route.hop_host_keys = host_keys;
+        route.hop_logins = logins;
         route.forwarded = forwarded;
         route.agent_forwarding = agent_forwarding;
         route.x11 = x11;
@@ -905,6 +942,8 @@ impl Route {
             child: Mutex::new(child),
             algorithms: None,
             hop_algorithms: Vec::new(),
+            hop_host_keys: Vec::new(),
+            hop_logins: Vec::new(),
             forwarded: Arc::new(Mutex::new(std::collections::HashMap::new())),
             agent_forwarding: AgentForwarding::default(),
             x11: X11Slot::default(),
@@ -953,6 +992,23 @@ impl Route {
         self.hop_algorithms
             .iter()
             .map(|algorithms| algorithms.lock().expect("lock poisoned").clone())
+            .collect()
+    }
+
+    /// What each hop's host key proved and how the person logged in there, from the first hop
+    /// to the server (AUTH-10, ADR-029). Empty for a route that is only a proxy; a hop whose
+    /// host key is not known yet is `None`.
+    pub fn hop_keys(&self) -> Vec<Option<HopKeys>> {
+        self.hop_host_keys
+            .iter()
+            .zip(&self.hop_logins)
+            .map(|(host_key, login)| {
+                let host_key = host_key.lock().expect("lock poisoned").clone()?;
+                Some(HopKeys {
+                    host_key,
+                    login: login.clone(),
+                })
+            })
             .collect()
     }
 
@@ -1272,7 +1328,7 @@ pub(crate) fn is_legacy(name: &str) -> bool {
 /// With `legacy` (the route's server with its switch on, ADR-019) the legacy key exchanges and
 /// ciphers follow the modern ones, so a server that offers anything better never gets them.
 fn preferred(types: &HostKeyTypes, legacy: bool) -> Preferred {
-    let key = preferred_key_types(&types.pinned, &Preferred::DEFAULT.key);
+    let key = host_key_order(types, hostkeys::HYBRID_LINES_WRITTEN);
     let (mut kex, mut cipher) = (KEX_ORDER.to_vec(), CIPHER_ORDER.to_vec());
     if legacy {
         // Before the extension names, which are announcements and never chosen.
@@ -1353,8 +1409,41 @@ fn handshake_failed(error: &russh::Error, switch: Switch) -> ConnectProblem {
     }))
 }
 
-/// The host key types a hop asks its server for: russh's defaults, with those `known_hosts`
-/// pins for the host first. A server usually has several keys and a file often pins one
+/// The host key types a hop asks its server for (ADR-029):
+/// - a host whose deciding file pins a post-quantum hybrid key: that type alone. Its classical
+///   lines no longer authenticate it, and a server that cannot present the hybrid key finds
+///   no type in common, which blocks (`TransportError::HybridHostKeyMissing`);
+/// - a known host whose files pin only classical keys: the classical types, the pinned ones
+///   first, exactly as before hybrid keys were read;
+/// - a host with nothing pinned: the classical types, or, once `new_hosts_hybrid_first`
+///   (`hostkeys::HYBRID_LINES_WRITTEN`), the hybrid type first and the classical ones after.
+///
+/// `ssh-mldsa87-p384` is never asked for (`hostkeys::reads`).
+fn host_key_order(types: &HostKeyTypes, new_hosts_hybrid_first: bool) -> Vec<Algorithm> {
+    let defaults = &Preferred::DEFAULT.key;
+    let hybrid: Vec<Algorithm> = defaults
+        .iter()
+        .filter(|algorithm| hostkeys::is_hybrid(algorithm))
+        .cloned()
+        .collect();
+    let classical: Vec<Algorithm> = defaults
+        .iter()
+        .filter(|algorithm| hostkeys::reads(algorithm) && !hostkeys::is_hybrid(algorithm))
+        .cloned()
+        .collect();
+    if types.hybrid.is_some() {
+        return hybrid;
+    }
+    let classical = preferred_key_types(&types.pinned, &classical);
+    if types.pinned.is_empty() && new_hosts_hybrid_first {
+        hybrid.into_iter().chain(classical).collect()
+    } else {
+        classical
+    }
+}
+
+/// The classical host key types a hop asks its server for: the defaults, with those
+/// `known_hosts` pins for the host first. A server usually has several keys and a file often pins one
 /// (the one `ssh` first negotiated): asked in the default order, the server would present
 /// another, which is a blocking "host key changed" (as OpenSSH does, the pinned types go
 /// first). The pinned types keep the defaults' order among themselves, so the server presents
@@ -1740,6 +1829,130 @@ mod tests {
         types.iter().map(ToString::to_string).collect()
     }
 
+    /// Every host key type a host with no hybrid pin is asked for, in order: russh's defaults
+    /// without the hybrid ones.
+    const CLASSICAL_HOST_KEY_TYPES: [&str; 7] = [
+        "ssh-ed25519",
+        "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384",
+        "ecdsa-sha2-nistp521",
+        "rsa-sha2-512",
+        "rsa-sha2-256",
+        "ssh-rsa",
+    ];
+
+    fn hybrid_pin() -> Option<hostkeys::HybridPin> {
+        Some(hostkeys::HybridPin {
+            file: "known_hosts".into(),
+            line: 3,
+        })
+    }
+
+    /// ADR-029's order: a pinned hybrid key is asked for alone, its certificate form too when
+    /// an authority is trusted; a known classical host is asked as before; a new host is asked
+    /// for the hybrid type first only once hybrid lines may be written, which they may not yet.
+    /// `ssh-mldsa87-p384` is never asked for.
+    #[test]
+    fn a_pinned_hybrid_key_is_asked_for_alone() {
+        let pinned = HostKeyTypes {
+            pinned: vec![Algorithm::Ed25519, Algorithm::MlDsa44Ed25519],
+            certificates: false,
+            hybrid: hybrid_pin(),
+        };
+        for new_hosts_first in [false, true] {
+            assert_eq!(
+                names(&host_key_order(&pinned, new_hosts_first)),
+                ["ssh-mldsa44-ed25519"]
+            );
+        }
+        let offered = preferred(&pinned, false);
+        assert_eq!(names(&offered.key), ["ssh-mldsa44-ed25519"]);
+        assert!(offered.host_key_certificates.is_empty());
+        let with_authority = preferred(
+            &HostKeyTypes {
+                certificates: true,
+                ..pinned.clone()
+            },
+            true,
+        );
+        assert_eq!(names(&with_authority.key), ["ssh-mldsa44-ed25519"]);
+        assert_eq!(
+            with_authority
+                .host_key_certificates
+                .iter()
+                .map(|algorithm| algorithm.to_certificate_type())
+                .collect::<Vec<_>>(),
+            ["ssh-mldsa44-ed25519-cert"]
+        );
+
+        // A known classical host: exactly as before, its pinned type first.
+        let classical = HostKeyTypes {
+            pinned: vec![P256],
+            certificates: false,
+            hybrid: None,
+        };
+        for new_hosts_first in [false, true] {
+            let order = host_key_order(&classical, new_hosts_first);
+            assert_eq!(order[0], P256);
+            assert_eq!(order.len(), CLASSICAL_HOST_KEY_TYPES.len());
+            assert!(!order.iter().any(hostkeys::is_hybrid));
+        }
+
+        // A new host: the classical types today; the hybrid type first once it may be stored.
+        let new = HostKeyTypes::default();
+        assert_eq!(
+            names(&host_key_order(&new, false)),
+            CLASSICAL_HOST_KEY_TYPES
+        );
+        assert_eq!(
+            names(&host_key_order(&new, true)),
+            std::iter::once("ssh-mldsa44-ed25519")
+                .chain(CLASSICAL_HOST_KEY_TYPES)
+                .collect::<Vec<_>>()
+        );
+        const { assert!(!hostkeys::HYBRID_LINES_WRITTEN) };
+        assert_eq!(names(&preferred(&new, false).key), CLASSICAL_HOST_KEY_TYPES);
+
+        // russh knows ssh-mldsa87-p384; no hop ever asks for it.
+        assert!(
+            Preferred::DEFAULT
+                .key
+                .iter()
+                .any(|algorithm| algorithm.as_str() == "ssh-mldsa87-p384")
+        );
+        for types in [&pinned, &classical, &new] {
+            for new_hosts_first in [false, true] {
+                assert!(
+                    !names(&host_key_order(types, new_hosts_first))
+                        .contains(&"ssh-mldsa87-p384".to_owned())
+                );
+            }
+        }
+    }
+
+    /// No host key type in common is told apart from the other handshake failures, through a
+    /// hop's command too: it is what a server without the pinned hybrid key gives.
+    #[test]
+    fn no_host_key_type_in_common_is_told_apart() {
+        let nothing = |kind| russh::Error::NoCommonAlgo {
+            kind,
+            ours: vec!["ssh-mldsa44-ed25519".into()],
+            theirs: vec!["ssh-ed25519".into()],
+        };
+        let key = handshake_failed(&nothing(russh::AlgorithmKind::Key), Switch::Off);
+        assert!(key.no_host_key_type_in_common());
+        let through_a_command = ConnectProblem::CommandSaid {
+            problem: Box::new(key),
+            said: "bye".into(),
+        };
+        assert!(through_a_command.no_host_key_type_in_common());
+        let kex = handshake_failed(&nothing(russh::AlgorithmKind::Kex), Switch::Off);
+        assert!(!kex.no_host_key_type_in_common());
+        assert!(
+            !handshake_failed(&russh::Error::Disconnect, Switch::Off).no_host_key_type_in_common()
+        );
+    }
+
     #[test]
     fn pinned_key_types_come_first_in_the_default_order() {
         let defaults = &Preferred::DEFAULT.key;
@@ -1906,8 +2119,10 @@ mod tests {
             assert!(!name.ends_with("-cbc"), "{name} is offered");
             assert!(!matches!(name, "none" | "clear"), "{name} is offered");
         }
-        // Host key types and compression are russh's, as before.
-        assert_eq!(offered.key, defaults.key);
+        // Host key types: russh's classical ones, as before hybrid keys were read (ADR-029: a new
+        // host is not asked for one until SpelaionDB reads hybrid lines); compression russh's.
+        assert_eq!(names(&offered.key), CLASSICAL_HOST_KEY_TYPES);
+        assert!(offered.host_key_certificates.is_empty());
         assert_eq!(
             strings(&offered.compression),
             strings(&defaults.compression)

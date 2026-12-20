@@ -1,12 +1,13 @@
 import type { TFunction } from "i18next";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, type SnippetLineItem, type SnippetRefusal } from "../bindings";
+import { commands, type SnippetLineItem, type SnippetRefusal_Serialize as SnippetRefusal, type TeamSnippetRefusalItem_Serialize } from "../bindings";
 import { chosenInOrder, labelsOf, stillChosen, type Target, targetsOf } from "../commandBar";
 import { errorText } from "../errorText";
+import { problemText } from "../problems";
 import { snippetLineSaid } from "../reasons";
 import { sayText } from "../sessionState";
-import { type Destination, refusedSnippetText, type Snippet, sessionsFor } from "../snippets";
+import { type Destination, type Offered, offeredKey, refusedSnippetText, sessionsFor, sourceOf } from "../snippets";
 import { Dialog } from "./Dialog";
 import { Segmented } from "./Segmented";
 
@@ -32,6 +33,8 @@ export function refusalText(t: TFunction<"shell">, refusal: SnippetRefusal): str
       return t("snippets.gone");
     case "refused":
       return refusedSnippetText(t, refusal.refused);
+    case "team":
+      return teamRefusalText(t, refusal.reason);
     default: {
       const unknown: never = refusal;
       return unknown;
@@ -39,18 +42,40 @@ export function refusalText(t: TFunction<"shell">, refusal: SnippetRefusal): str
   }
 }
 
-/** Sends a snippet (SSH-73, WORK-9) to the session in front, every member of its input group,
- *  or the sessions ticked, showing first the line each will get, its `${server.…}` replaced
- *  by that session's own values. The core makes the lines and sends them, as the command bar
- *  sends (never round a group); a production server is named and asked about before anything
- *  goes. `sessions` changes whenever a session opens, closes or changes state. */
+/** Why a team folder's snippet may not be used now (ADR-031), as the configuration decided. */
+function teamRefusalText(t: TFunction<"shell">, reason: TeamSnippetRefusalItem_Serialize): string {
+  switch (reason.kind) {
+    case "notFound":
+      return t("snippets.teamGone");
+    case "unreachable":
+      return t("snippets.teamUnreachable", { folder: reason.folder });
+    case "untrusted":
+      return t("snippets.teamUntrusted", { folder: reason.folder });
+    case "needsReview":
+      return t("snippets.teamNeedsReview", { folder: reason.folder });
+    case "doesNotLoad":
+      return t("snippets.fileProblem", { detail: problemText(t, reason.problem) });
+    default: {
+      const unknown: never = reason;
+      return unknown;
+    }
+  }
+}
+
+/** Sends a snippet (SSH-73, WORK-9), the person's own or a trusted team folder's (ADR-031), to
+ *  the session in front, every member of its input group, or the sessions ticked, showing
+ *  first the line each will get, its `${server.…}` replaced by that session's own values. The
+ *  core makes the lines and sends them, as the command bar sends (never round a group); a
+ *  production server is named and asked about before anything goes. A team snippet is sent by
+ *  its key: the core reads the line that was reviewed. `sessions` changes whenever a session
+ *  opens, closes or changes state. */
 export function SnippetDialog({
-  snippet,
+  offered,
   front,
   sessions,
   onClose,
 }: {
-  snippet: Snippet;
+  offered: Offered;
   /** The session of the pane in front, if there is one. */
   front: number | null;
   sessions: string;
@@ -58,6 +83,9 @@ export function SnippetDialog({
 }) {
   const { t } = useTranslation("shell");
   const id = useId();
+  const snippet = offered.snippet;
+  const source = sourceOf(offered);
+  const sourceKey = `${offeredKey(offered)}\n${source.kind === "own" ? source.line : ""}`;
   const [targets, setTargets] = useState<readonly Target[]>([]);
   const [group, setGroup] = useState<readonly number[]>([]);
   const [destination, setDestination] = useState<Destination>(front === null ? "chosen" : "session");
@@ -88,7 +116,7 @@ export function SnippetDialog({
       return;
     }
     let gone = false;
-    void commands.previewSnippet(to, snippet.line).then((result) => {
+    void commands.previewSnippet(to, source).then((result) => {
       if (gone) return;
       if (result.status === "error") {
         setPreview({ kind: "refused", text: errorText(t, "send", result.error) });
@@ -101,11 +129,11 @@ export function SnippetDialog({
     return () => {
       gone = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `to` is new each render: its ids, `toKey`, are what matter
-  }, [toKey, snippet.line, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `to` and `source` are new each render: `toKey` and `sourceKey` are what matter
+  }, [toKey, sourceKey, t]);
 
   const send = async (agreed: boolean) => {
-    const result = await commands.sendSnippet(to, snippet.line, agreed);
+    const result = await commands.sendSnippet(to, source, agreed);
     if (result.status === "error") {
       setStatus({ kind: "said", text: errorText(t, "send", result.error) });
       return;
@@ -162,6 +190,7 @@ export function SnippetDialog({
 
   return (
     <Dialog title={t("snippets.sendTitle", { name: snippet.name })} size="md" onCancel={onClose}>
+      {offered.kind === "team" && <p className="field-help">{t("snippets.teamFrom", { folder: offered.snippet.folderName })}</p>}
       {snippet.description && <p className="dialog-text">{snippet.description}</p>}
       <div className="field">
         <Segmented label={t("snippets.sendTo")} value={destination} options={options} onChange={setDestination} />

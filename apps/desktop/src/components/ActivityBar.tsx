@@ -11,7 +11,8 @@ type Item = View | "settings";
 /** The views of the side panel, one button each; the active one is pressed. Pressing it again
  *  hides the panel. Transfers says how many still have work to do (SSH-55). This machine's
  *  containers are there only where it has Docker or Podman (SSH-183). MCP agents shows what
- *  agents did (SSH-261), always, right above Settings. Settings sits at the
+ *  agents did (SSH-261), always, right above Settings, and how many proposals of connections
+ *  wait for the person's review (SSH-276). Settings sits at the
  *  bottom and opens their tab. The bar is a toolbar with one tab stop (SSH-210): ↑ ↓ Home End
  *  move within it, and Tab leaves it for the side panel. */
 export function ActivityBar({
@@ -21,6 +22,7 @@ export function ActivityBar({
   runningForwards,
   localEngine,
   localKubectl,
+  waitingProposals,
   onPress,
   onSettings,
 }: {
@@ -33,6 +35,9 @@ export function ActivityBar({
   localEngine: boolean;
   /** This machine has the settings' `kubectl` (SSH-101): the person's clusters have a view. */
   localKubectl: boolean;
+  /** How many agents' proposals of connections wait for the person's review (ADR-035): a mark
+   *  on MCP agents while any do. */
+  waitingProposals: number;
   onPress: (view: View) => void;
   onSettings: () => void;
 }) {
@@ -48,7 +53,10 @@ export function ActivityBar({
       : t("forwards.title");
   const containers = t("views.localContainers");
   const kubernetes = t("views.kubernetes");
-  const agents = t("views.agents");
+  const agents =
+    waitingProposals > 0
+      ? t("views.agentsProposals", { count: waitingProposals.toLocaleString(i18n.language) })
+      : t("views.agents");
   const settings = t("settings.title");
   // The one tab stop: the button last focused, else the open view's, else the first.
   const [focused, setFocused] = useState<Item | null>(null);
@@ -167,6 +175,11 @@ export function ActivityBar({
         onClick={() => onPress("agents")}
       >
         <Icon name="agents" size="lg" />
+        {waitingProposals > 0 && (
+          <span className="activity-count" aria-hidden="true">
+            {waitingProposals > 99 ? "99+" : waitingProposals}
+          </span>
+        )}
       </button>
       <button
         type="button"

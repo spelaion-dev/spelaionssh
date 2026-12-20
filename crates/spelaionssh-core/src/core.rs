@@ -54,9 +54,9 @@ impl PersonAction {
         match error {
             TransportError::HostKeyRejected { .. } => Some(Self::AcceptKey),
             TransportError::Auth { .. } | TransportError::Cancelled => Some(Self::GiveSecret),
-            TransportError::HostKeyChanged { .. } | TransportError::HostKeyRevoked { .. } => {
-                Some(Self::CheckKey)
-            }
+            TransportError::HostKeyChanged { .. }
+            | TransportError::HostKeyRevoked { .. }
+            | TransportError::HybridHostKeyMissing { .. } => Some(Self::CheckKey),
             TransportError::Connect { .. }
             | TransportError::Timeout { .. }
             | TransportError::Proxy { .. }
@@ -215,6 +215,12 @@ pub(crate) struct Shared {
     typing: Arc<crate::pacing::Typing>,
     /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
     agent_idle_ms: AtomicU64,
+    /// Agents' shells of their own (ADR-028): never in `directory`, so never a session of the
+    /// person's, never viewed, never in an input group.
+    agent_shells: crate::agent_shells::AgentShells,
+    /// The servers with a call waiting for the person's approval, and how long it waits
+    /// (ADR-034).
+    approvals: crate::approval::Approvals,
     directory: Mutex<Directory>,
 }
 
@@ -318,9 +324,21 @@ impl Core {
                 next_view: AtomicU64::new(1),
                 typing: Arc::new(crate::pacing::Typing::new()),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
+                agent_shells: crate::agent_shells::AgentShells::default(),
+                approvals: crate::approval::Approvals::default(),
                 directory: Mutex::new(Directory::default()),
             }),
         }
+    }
+
+    /// Agents' shells of their own (ADR-028), apart from the person's sessions.
+    pub(crate) fn agent_shells(&self) -> &crate::agent_shells::AgentShells {
+        &self.shared.agent_shells
+    }
+
+    /// The calls waiting for the person's approval (ADR-034).
+    pub(crate) fn approvals(&self) -> &crate::approval::Approvals {
+        &self.shared.approvals
     }
 
     /// Runs `read` with the files as last loaded; the lock is never held across an `.await`.
@@ -2120,6 +2138,44 @@ impl Core {
             sent,
             not_connected,
         })
+    }
+
+    /// The line of the team snippet `key` (ADR-031) each of `sessions` would get, as
+    /// [`Core::preview_snippet`] makes it. The line is the configuration's, never the window's:
+    /// the snippet's folder must be trusted and the snippet as it was trusted, or nothing is made
+    /// ([`SnippetSendError::Team`](crate::snippets::SnippetSendError::Team)).
+    pub fn preview_team_snippet(
+        &self,
+        sessions: &[SessionId],
+        key: &spelaionssh_config::TeamSnippetKey,
+    ) -> Result<Vec<crate::snippets::SnippetLine>, crate::snippets::SnippetSendError> {
+        let line = self.team_snippet_line(key)?;
+        self.preview_snippet(sessions, &line)
+    }
+
+    /// Sends the team snippet `key` (ADR-031) as [`Core::send_snippet`] sends a line: its line
+    /// is the one the person reviewed, read from the configuration now, and only while its
+    /// folder is trusted and it is as it was trusted. Otherwise no session gets anything.
+    pub fn send_team_snippet(
+        &self,
+        sessions: &[SessionId],
+        key: &spelaionssh_config::TeamSnippetKey,
+        sending: Sending,
+    ) -> Result<LineSent, crate::snippets::SnippetSendError> {
+        let line = self.team_snippet_line(key)?;
+        self.send_snippet(sessions, &line, sending)
+    }
+
+    /// The reviewed line of the team snippet `key`, or why it may not be used.
+    fn team_snippet_line(
+        &self,
+        key: &spelaionssh_config::TeamSnippetKey,
+    ) -> Result<String, crate::snippets::SnippetSendError> {
+        self.shared
+            .config()
+            .team_snippet(key)
+            .map(|snippet| snippet.line)
+            .map_err(crate::snippets::SnippetSendError::Team)
     }
 
     /// Each chosen session's line, and the names of those whose connection asks first; or why

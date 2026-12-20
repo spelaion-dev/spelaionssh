@@ -1,7 +1,7 @@
 // What a terminal says of paths (src/terminalPath.ts, SSH-58, FILE-7).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LONGEST_PATH, SNIPPET_SHELLS, reportedDirectory, resolvedPath, snippet, textAsPath } from "../src/terminalPath.ts";
+import { LONGEST_PATH, reportedDirectory, resolvedPath, textAsPath } from "../src/terminalPath.ts";
 
 test("an OSC 7 report names its directory, its escapes decoded as UTF-8", () => {
   assert.equal(reportedDirectory("file://web-1/home/ana"), "/home/ana");
@@ -52,15 +52,4 @@ test("a relative path is taken from the shell's directory, else from where the e
   assert.equal(resolvedPath("~/notes.txt", "/srv", "/home/ana"), "notes.txt");
   // Another account's home is not looked up: it is a name in the shell's directory.
   assert.equal(resolvedPath("~bob/x", "/srv", "/home/ana"), "/srv/~bob/x");
-});
-
-test("each shell has a snippet that reports OSC 7", () => {
-  for (const shell of SNIPPET_SHELLS) {
-    const text = snippet(shell);
-    assert.ok(text.includes(String.raw`\033]7;file://%s%s\007`), shell);
-    assert.match(text, /__spelaion_cwd/, shell);
-  }
-  assert.match(snippet("bash"), /PROMPT_COMMAND=/);
-  assert.match(snippet("zsh"), /add-zsh-hook precmd/);
-  assert.match(snippet("sh"), /^PS1=/m);
 });

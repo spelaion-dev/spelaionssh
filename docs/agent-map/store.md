@@ -19,7 +19,14 @@ keyed as `recent_connection` is, in the order they were pinned; a server's move 
 and its recent row to its new key (`moved`, one transaction) and its deletion drops both
 (`forget`). The files panel's sizes, migration 6 (SSH-266): `workspace_window`'s
 `files_width` and `files_local_share`, NULL for the default, and anything that cannot be a size
-(`FilesPanel::checked`) written and read as NULL. Each adds its tables as a new migration. Retention (ADR-013: a setting)
+(`FilesPanel::checked`) written and read as NULL. Proposals of connections, migration 7 (SSH-275, ADR-035): `proposal` (waiting, then accepted
+or refused once: a trigger refuses any other change, and a delete), `proposal_item` (each
+checked item as JSON, by its number in the agent's call; never changed or deleted),
+`proposal_origin` (the mark of a connection added from one, keyed as `recent_connection` is,
+moved by `moved` and dropped by `forget`), and `audit_entry.proposal`. `add_proposal` counts
+the waiting items, stores the proposal and appends its call's audit entry in one transaction;
+`answer_proposal` changes the state, writes the marks and appends the answer's entry together.
+Its tests are `tests/proposals.rs`. Each adds its tables as a new migration. Retention (ADR-013: a setting)
 will need a migration that replaces the delete trigger with a rule of its own.
 
 ## How it is built

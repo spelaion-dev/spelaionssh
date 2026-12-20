@@ -60,6 +60,8 @@ fn only(run: bool, read: bool, write: bool) -> AgentAccess {
         run_commands: run,
         read_files: read,
         write_files: write,
+        interactive_shells: false,
+        approve_in_app: false,
     }
 }
 
@@ -345,6 +347,59 @@ fn an_entry_that_names_nothing_it_may_gives_nothing_to_anyone() {
     }
 }
 
+/// Interactive shells (ADR-028) are turned on alone, beside a server itself: run commands does
+/// not imply them, nor they run commands. An entry that turns them on for a server's containers
+/// or a cluster's pods makes the file give nothing to anyone.
+#[test]
+fn interactive_shells_are_turned_on_alone_and_only_beside_a_server_itself() {
+    let fx = Fixture::new();
+    fx.agents(
+        "schema_version = 1\n\n[[access]]\nserver = \"lab/sandbox\"\ninteractive_shells = true\n\n\
+         [[access]]\nserver = \"prod/db\"\nrun_commands = true\n",
+    );
+    let config = fx.config();
+    let shells = AgentAccess {
+        interactive_shells: true,
+        approve_in_app: false,
+        ..AgentAccess::default()
+    };
+    assert_eq!(config.agent_access(&personal("lab/sandbox")), shells);
+    assert_eq!(
+        config.agent_access(&personal("prod/db")),
+        only(true, false, false)
+    );
+    assert_eq!(
+        config.agent_container_access(&personal("lab/sandbox")),
+        AgentAccess::default()
+    );
+    let resolved = config
+        .resolve_with(&personal("lab/sandbox"), &|_| None)
+        .unwrap();
+    assert_eq!(resolved.agent_access, shells);
+    for entry in [
+        "server = \"lab/sandbox\"\ncontainers = true\ninteractive_shells = true\n",
+        "cluster = \"shop\"\ninteractive_shells = true\n",
+    ] {
+        let fx = Fixture::new();
+        write(fx.personal.path(), "clusters/shop.toml", CLUSTER);
+        fx.agents(&format!(
+            "schema_version = 1\n\n[[access]]\nserver = \"prod/db\"\ninteractive_shells = true\n\n\
+             [[access]]\n{entry}"
+        ));
+        let config = fx.config();
+        assert!(
+            config
+                .agents_problem()
+                .is_some_and(|problem| problem.to_string().contains("interactive_shells")),
+            "{entry}"
+        );
+        assert_eq!(
+            config.agent_access(&personal("prod/db")),
+            AgentAccess::default()
+        );
+    }
+}
+
 #[test]
 fn a_cluster_file_cannot_turn_agent_access_on() {
     let fx = Fixture::new();
@@ -404,4 +459,59 @@ fn turning_containers_and_clusters_on_and_off_keeps_every_other_entry() {
         config.agent_cluster_access(&cluster("shop")),
         only(false, false, false)
     );
+}
+
+/// Approval in the app (ADR-034) goes beside a server itself only, and gives agents nothing on
+/// its own: a server with only it is invisible. Set for a server's containers or a cluster's
+/// pods, the file gives nothing to anyone. Two entries for a server never loosen each other.
+#[test]
+fn approval_in_the_app_goes_beside_a_server_itself_and_gives_nothing_alone() {
+    let fx = Fixture::new();
+    fx.agents(
+        "schema_version = 1\n\n[[access]]\nserver = \"lab/sandbox\"\nrun_commands = true\n\n\
+         [[access]]\nserver = \"lab/sandbox\"\napprove_in_app = true\n\n\
+         [[access]]\nserver = \"prod/db\"\napprove_in_app = true\n",
+    );
+    let config = fx.config();
+    assert_eq!(
+        config.agent_access(&personal("lab/sandbox")),
+        AgentAccess {
+            approve_in_app: true,
+            ..only(true, false, false)
+        }
+    );
+    let resolved = config
+        .resolve_with(&personal("lab/sandbox"), &|_| None)
+        .unwrap();
+    assert!(resolved.agent_access.approve_in_app);
+    assert!(!config.agent_access(&personal("prod/db")).any());
+    assert!(
+        config
+            .agent_connections()
+            .iter()
+            .all(|(key, _)| key != &personal("prod/db")),
+        "approval alone lists a server"
+    );
+    for entry in [
+        "server = \"lab/sandbox\"\ncontainers = true\nrun_commands = true\napprove_in_app = true\n",
+        "cluster = \"shop\"\nrun_commands = true\napprove_in_app = true\n",
+    ] {
+        let fx = Fixture::new();
+        write(fx.personal.path(), "clusters/shop.toml", CLUSTER);
+        fx.agents(&format!(
+            "schema_version = 1\n\n[[access]]\nserver = \"prod/db\"\nrun_commands = true\n\n\
+             [[access]]\n{entry}"
+        ));
+        let config = fx.config();
+        assert!(
+            config
+                .agents_problem()
+                .is_some_and(|problem| problem.to_string().contains("approve_in_app")),
+            "{entry}"
+        );
+        assert_eq!(
+            config.agent_access(&personal("prod/db")),
+            AgentAccess::default()
+        );
+    }
 }

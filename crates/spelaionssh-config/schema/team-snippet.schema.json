@@ -1,0 +1,39 @@
+{
+  "$id": "https://spelaion.dev/schema/ssh/team-snippet.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpelaionSSH team snippet",
+  "description": "A team folder's snippet: one file under its `snippets/`.",
+  "type": "object",
+  "properties": {
+    "description": {
+      "description": "For people. Not pinned.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "line": {
+      "description": "The line sent, followed by Enter: one line with no control character (no tab), with\n`${server.name}`, `${server.host}`, `${server.port}`, `${server.user}` and\n`${server.tags}` for each session's own server, and `$$` for a `$`.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The name shown to people, and searched; the file's name when absent. Pinned by trust.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema_version": {
+      "description": "The version of this file's format. A file of a newer version is refused.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "line"
+  ]
+}

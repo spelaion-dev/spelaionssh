@@ -17,8 +17,8 @@ use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey, PublicKeyOrCertifi
 
 use crate::log::Log;
 use crate::{
-    CertificateProblem, HopProblem, HostInfo, HostKeyVerdict, HostLineProblem, Interaction,
-    LogEvent, TransportError,
+    CertificateProblem, HopProblem, HostInfo, HostKeyProof, HostKeyVerdict, HostLineProblem,
+    Interaction, LogEvent, TransportError,
 };
 
 /// Where fingerprints are looked up and stored.
@@ -118,6 +118,9 @@ enum HostFile {
     Trusted,
     /// It pins other keys for the host: the first is on this line.
     Changed(usize),
+    /// It pins a post-quantum hybrid key for the host, on this line, and the server presented a
+    /// key that is not one (ADR-029): its classical lines no longer authenticate the host.
+    HybridMissing(usize),
     /// A line it cannot read, or a certificate its authority signed that is not valid.
     Refused(usize, HostLineProblem),
 }
@@ -242,6 +245,26 @@ fn host_name(host: &str, port: u16) -> String {
     }
 }
 
+/// Whether a post-quantum hybrid key may be written to the app's own `known_hosts` (ADR-029,
+/// point 2). Not until a SpelaionDB release verifies such a line by ADR-029's rule: SpelaionDB
+/// reads that file, and a hybrid line there cuts it off the host. Until then a new host is not
+/// asked for a hybrid key (`route::host_key_order`), and one presented anyway is never stored.
+pub(crate) const HYBRID_LINES_WRITTEN: bool = false;
+
+/// Whether `algorithm` is a post-quantum hybrid host key type this build accepts (ADR-029):
+/// `ssh-mldsa44-ed25519` alone. A host whose deciding file pins one is asked for it alone.
+pub(crate) fn is_hybrid(algorithm: &Algorithm) -> bool {
+    matches!(algorithm, Algorithm::MlDsa44Ed25519)
+}
+
+/// Whether this build reads keys of `algorithm`: every type russh knows except
+/// `ssh-mldsa87-p384`, which no OpenSSH release has yet and whose name may still change
+/// (ADR-029). A line of it is read as one of a type this build does not read: it pins its host
+/// but never trusts a key, and as an authority or a revocation it checks nothing.
+pub(crate) fn reads(algorithm: &Algorithm) -> bool {
+    !matches!(algorithm, Algorithm::MlDsa87P384)
+}
+
 /// The markers a `known_hosts` line can begin with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Marker {
@@ -270,16 +293,16 @@ impl Entry<'_> {
             return Err(HostLineProblem::InvalidEntry);
         };
         match russh::keys::parse_public_key_base64(encoded) {
-            Ok(key) if key.algorithm().to_string() == kind => Ok(key),
+            Ok(key) if reads(&key.algorithm()) && key.algorithm().to_string() == kind => Ok(key),
             _ => Err(HostLineProblem::InvalidKey),
         }
     }
 
     /// A well-written line of a key type this program does not read: the type it names is
-    /// none this program knows, and its key decodes to that same type's name followed by
-    /// the key's fields, SSH strings that end where the key ends. An OpenSSH 10.6 client
-    /// writes such a line, an `ssh-mldsa44-ed25519` host key, beside a server's classical
-    /// one on its own.
+    /// none this program reads ([`reads`]), and its key decodes to that same type's name
+    /// followed by the key's fields, SSH strings that end where the key ends. SSH-240 read an
+    /// OpenSSH 10.6 client's `ssh-mldsa44-ed25519` lines so, before this build read that type
+    /// (ADR-029); a future type's line, or an `ssh-mldsa87-p384` one, is read so today.
     ///
     /// Such a line names a key no server can present here, since every host key type a hop
     /// offers is one this program reads: it pins a key, never the one presented, and
@@ -290,7 +313,7 @@ impl Entry<'_> {
         let (Some(kind), Some(encoded)) = (self.kind, self.encoded) else {
             return false;
         };
-        if kind.parse::<Algorithm>().is_ok() || self.key().is_ok() {
+        if kind.parse::<Algorithm>().is_ok_and(|known| reads(&known)) || self.key().is_ok() {
             return false;
         }
         let Ok(blob) = BASE64.decode(encoded.as_bytes()) else {
@@ -348,13 +371,25 @@ pub(crate) fn entries(content: &str) -> impl Iterator<Item = Entry<'_>> {
 }
 
 /// What `known_hosts` says a hop should ask its server for.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct HostKeyTypes {
     /// The key types pinned for the host in the file `verify` decides with (the first that
-    /// pins one), so the server can be asked to present a key that file can verify.
+    /// pins one), so the server can be asked to present a key that file can verify. Only
+    /// types this build reads.
     pub(crate) pinned: Vec<Algorithm>,
     /// Some file trusts an authority for the host: ask for host certificates too.
     pub(crate) certificates: bool,
+    /// The deciding file pins a post-quantum hybrid key for the host (ADR-029): the hop asks
+    /// for that type alone, and a server that cannot present it is blocked, naming this line.
+    pub(crate) hybrid: Option<HybridPin>,
+}
+
+/// Where a host's post-quantum hybrid key is pinned: the first such line of the file that
+/// decides for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HybridPin {
+    pub(crate) file: PathBuf,
+    pub(crate) line: usize,
 }
 
 /// What the hop should ask for. Nothing pinned when no file pins a key for the host, or when
@@ -370,6 +405,10 @@ pub(crate) fn host_key_types(known: &KnownHosts, host: &str, port: u16) -> HostK
         types.certificates |= file_types.certificates;
         if !decided && let Some(pinned) = file_types.pinned {
             types.pinned = pinned;
+            types.hybrid = file_types.hybrid.map(|line| HybridPin {
+                file: file.file.clone(),
+                line,
+            });
             decided = true;
         }
     }
@@ -382,6 +421,8 @@ struct FileTypes {
     /// none. A line `check_contents` refuses makes the file decide too, with what it has.
     pinned: Option<Vec<Algorithm>>,
     certificates: bool,
+    /// The first line that pins a hybrid key for the host, whose key reads as one.
+    hybrid: Option<usize>,
 }
 
 fn types_in(content: &str, host: &str, port: u16) -> FileTypes {
@@ -389,6 +430,7 @@ fn types_in(content: &str, host: &str, port: u16) -> FileTypes {
     let mut named = false;
     let mut certificates = false;
     let mut pinned = Vec::new();
+    let mut hybrid = None;
     for entry in entries(content) {
         match host_matches(entry.patterns, &host) {
             Ok(false) => continue,
@@ -402,9 +444,13 @@ fn types_in(content: &str, host: &str, port: u16) -> FileTypes {
             Ok(Marker::Pin) => {
                 named = true;
                 if let Some(kind) = entry.kind.and_then(|k| k.parse::<Algorithm>().ok())
+                    && reads(&kind)
                     && !pinned.contains(&kind)
                 {
                     pinned.push(kind);
+                }
+                if hybrid.is_none() && entry.key().is_ok_and(|key| is_hybrid(&key.algorithm())) {
+                    hybrid = Some(entry.line);
                 }
             }
             Ok(Marker::CertAuthority) => certificates = true,
@@ -415,6 +461,7 @@ fn types_in(content: &str, host: &str, port: u16) -> FileTypes {
     FileTypes {
         pinned: named.then_some(pinned),
         certificates,
+        hybrid,
     }
 }
 
@@ -503,6 +550,7 @@ fn now() -> u64 {
 fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -> HostFile {
     let name = host_name(host, port);
     let mut first_pin = None;
+    let mut first_hybrid = None;
     let mut matched = false;
     let mut authority = None;
     for entry in entries(content) {
@@ -532,6 +580,9 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -
         match marker {
             Marker::Pin => {
                 first_pin.get_or_insert(entry.line);
+                if is_hybrid(&recorded.algorithm()) {
+                    first_hybrid.get_or_insert(entry.line);
+                }
                 matched |= recorded.key_data() == presented.key.key_data();
             }
             Marker::CertAuthority => {
@@ -546,6 +597,16 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &Presented) -
             }
             Marker::Revoked => {}
         }
+    }
+    // A file that pins a hybrid key for the host takes nothing else from its server (ADR-029):
+    // not its classical key, though a line here pins it, nor a classical key's certificate.
+    // Otherwise whoever can forge the classical signature would leave the hybrid type out of
+    // the server's offer, and the hybrid key would protect against nothing. The hop asks for
+    // the hybrid type alone, so a server that presents another type breaks the negotiation.
+    if let Some(line) = first_hybrid
+        && !is_hybrid(&presented.key.algorithm())
+    {
+        return HostFile::HybridMissing(line);
     }
     // A certificate whose authority this file trusts decides, whatever the file pins (as
     // OpenSSH does); one this file's authorities did not sign is checked as its plain key.
@@ -606,8 +667,8 @@ fn read_file(file: &Path, hop: usize, host: &str) -> Result<Option<String>, Tran
         })
 }
 
-/// Checks a hop's key. Returns `true` if it is accepted; otherwise leaves the reason in
-/// `outcome` (russh only accepts a boolean).
+/// Checks a hop's key. Returns what it proved, for the padlock (AUTH-10), if it is accepted;
+/// otherwise `None`, and leaves the reason in `outcome` (russh only accepts a boolean).
 /// Tells `log` what was decided ([`LogEvent::HostKey`]): the key, and the file and line that
 /// trusted or blocked it.
 #[allow(clippy::too_many_arguments)]
@@ -620,7 +681,7 @@ pub(crate) async fn verify(
     key: &PublicKeyOrCertificate,
     outcome: &Mutex<Option<TransportError>>,
     log: &Log,
-) -> bool {
+) -> Option<HostKeyProof> {
     let verdict = Mutex::new(None);
     let accepted = decide_key(known, ui, hop, host, port, key, outcome, &verdict).await;
     log.emit(|| {
@@ -678,7 +739,7 @@ async fn decide_key(
     key: &PublicKeyOrCertificate,
     outcome: &Mutex<Option<TransportError>>,
     verdict: &Mutex<Option<HostKeyVerdict>>,
-) -> bool {
+) -> Option<HostKeyProof> {
     let say = |said: HostKeyVerdict| {
         verdict.lock().expect("lock poisoned").get_or_insert(said);
     };
@@ -692,13 +753,19 @@ async fn decide_key(
                 file: file.clone(),
                 line: *line,
             },
+            TransportError::HybridHostKeyMissing { file, line, .. } => {
+                HostKeyVerdict::HybridMissing {
+                    file: file.clone(),
+                    line: *line,
+                }
+            }
             TransportError::HostKeyRejected { .. } => HostKeyVerdict::Rejected,
             other => HostKeyVerdict::Refused {
                 message: other.to_string(),
             },
         });
         *outcome.lock().expect("lock poisoned") = Some(error);
-        false
+        None
     };
     let presented = Presented::new(key);
 
@@ -734,6 +801,7 @@ async fn decide_key(
         }
     }
 
+    let proved = || Some(proof(&contents, host, port, &presented));
     let decide = |read: &Read| -> Decision {
         let Read { file, content, .. } = read;
         match check_contents(content, host, port, &presented) {
@@ -749,6 +817,15 @@ async fn decide_key(
             HostFile::Unknown => Decision::Unknown,
             HostFile::Changed(line) => {
                 stop(TransportError::HostKeyChanged {
+                    hop,
+                    host: host.to_string(),
+                    file: file.clone(),
+                    line,
+                });
+                Decision::Stopped
+            }
+            HostFile::HybridMissing(line) => {
+                stop(TransportError::HybridHostKeyMissing {
                     hop,
                     host: host.to_string(),
                     file: file.clone(),
@@ -778,29 +855,44 @@ async fn decide_key(
         match decide(file) {
             Decision::Trusted => pinned_by_a_team = true,
             Decision::Unknown => {}
-            Decision::Stopped => return false,
+            Decision::Stopped => return None,
         }
     }
     if pinned_by_a_team {
-        return true;
+        return proved();
     }
     // Then the user's and the app's: the first that names the host decides.
     for file in contents.iter().filter(|read| !read.team) {
         match decide(file) {
-            Decision::Trusted => return true,
+            Decision::Trusted => return proved(),
             Decision::Unknown => {}
-            Decision::Stopped => return false,
+            Decision::Stopped => return None,
         }
     }
 
     // Unknown. A certificate no trusted authority signed is asked as its plain key, and that
-    // key is what is stored (as OpenSSH does).
+    // key is what is stored (as OpenSSH does). A hybrid key is not, while SpelaionDB cannot
+    // read it in the file it shares (ADR-029, point 2): no hop asks a new host for one, so a
+    // server that presents one anyway is refused before the person is asked.
+    if is_hybrid(&presented.key.algorithm()) && !HYBRID_LINES_WRITTEN {
+        return stop(TransportError::Hop {
+            hop,
+            host: host.to_string(),
+            problem: HopProblem::FingerprintNotStored {
+                file: known.app_file.clone(),
+                detail: "a post-quantum hybrid host key is not stored until SpelaionDB reads \
+                         such a line (ADR-029)"
+                    .into(),
+            },
+        });
+    }
     let info = HostInfo {
         hop,
         host: host.to_string(),
         port,
         algorithm: presented.key.algorithm().to_string(),
         fingerprint: presented.key.fingerprint(HashAlg::Sha256).to_string(),
+        post_quantum: is_hybrid(&presented.key.algorithm()),
     };
     if !ui.confirm_unknown_host(&info).await {
         return stop(TransportError::HostKeyRejected {
@@ -821,7 +913,61 @@ async fn decide_key(
     say(HostKeyVerdict::Accepted {
         stored_in: known.app_file.clone(),
     });
-    true
+    proved()
+}
+
+/// What an accepted key proves (AUTH-10, ADR-029), from every file read for the host. A
+/// certificate counts as one only when an authority trusted for the host signed it; otherwise
+/// it was trusted as its plain key. An authority with a classical key trusted for the host in
+/// any file read takes the post-quantum from a hybrid key: its classical signature could vouch
+/// for any key. That is said even of an authority in a file that did not decide this time,
+/// which errs on the side of not calling a key post-quantum.
+fn proof(contents: &[Read], host: &str, port: u16, presented: &Presented) -> HostKeyProof {
+    let name = host_name(host, port);
+    let authorities: Vec<PublicKey> = contents
+        .iter()
+        .flat_map(|read| {
+            entries(&read.content)
+                .filter(|entry| {
+                    entry.marker == Ok(Marker::CertAuthority)
+                        && host_matches(entry.patterns, &name) == Ok(true)
+                })
+                .filter_map(|entry| entry.key().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let classical_authority = authorities
+        .iter()
+        .any(|authority| !is_hybrid(&authority.algorithm()));
+    let algorithm = presented.key.algorithm();
+    let signed = presented.certificate.as_ref().filter(|cert| {
+        authorities
+            .iter()
+            .any(|authority| authority.key_data() == cert.signature_key())
+    });
+    let (hybrid, certificate) = match signed {
+        Some(cert) => {
+            let authority = cert.signature_key().algorithm();
+            (
+                is_hybrid(&algorithm) && is_hybrid(&authority),
+                Some(authority.to_string()),
+            )
+        }
+        None => (is_hybrid(&algorithm), None),
+    };
+    let algorithm = algorithm.to_string();
+    match (certificate, hybrid && classical_authority) {
+        (_, true) => HostKeyProof::ClassicalAuthorityTrusted { algorithm },
+        (None, false) => HostKeyProof::Key {
+            algorithm,
+            post_quantum: hybrid,
+        },
+        (Some(authority), false) => HostKeyProof::Certificate {
+            algorithm,
+            authority,
+            post_quantum: hybrid,
+        },
+    }
 }
 
 /// Appends `host key-type key` to the app's own file (never another), creating it and its
@@ -1022,7 +1168,7 @@ mod tests {
 
     /// A post-quantum hybrid host key, as an OpenSSH 10.6 client writes it beside a server's
     /// classical one: ssh-key 0.7.0-rc.13's fixture `mldsa44_ed25519_1.pub` (Apache-2.0 or
-    /// MIT), whose type this build of russh does not read.
+    /// MIT). This build reads it (ADR-029).
     const HYBRID: &str = include_str!("../tests/fixtures/openssh/mldsa44_ed25519_1.pub");
 
     /// The hybrid key's line for `hosts`, as the file has it: type, key and comment.
@@ -1035,59 +1181,197 @@ mod tests {
         HYBRID.split_whitespace().nth(1).unwrap()
     }
 
+    /// The hybrid key as a server presents it.
+    fn hybrid_presented() -> Presented {
+        plain(hybrid_key())
+    }
+
+    /// A new key pair of `algorithm`, from the system's generator.
+    fn random(algorithm: Algorithm) -> PrivateKey {
+        PrivateKey::random(&mut russh::keys::key::safe_rng(), algorithm).unwrap()
+    }
+
     #[test]
-    fn the_fixture_is_a_type_this_build_does_not_read() {
+    fn the_fixture_is_a_hybrid_key_this_build_reads() {
+        let key = key(hybrid_key());
+        assert_eq!(key.algorithm(), Algorithm::MlDsa44Ed25519);
+        assert!(super::is_hybrid(&key.algorithm()) && super::reads(&key.algorithm()));
         assert!(HYBRID.starts_with("ssh-mldsa44-ed25519 "));
-        assert!(parse_public_key_base64(hybrid_key()).is_err());
-        assert!("ssh-mldsa44-ed25519".parse::<Algorithm>().is_err());
-    }
-
-    /// A hybrid line beside the classical one the server presents: the classical one trusts
-    /// the host, as before the line was added, whichever comes first.
-    #[test]
-    fn a_hybrid_line_beside_the_pinned_key_leaves_it_trusted() {
-        let pin = format!("server ssh-ed25519 {ED}\n");
-        for content in [
-            format!("{}{pin}", hybrid("server")),
-            format!("{pin}{}", hybrid("server")),
-            format!("{pin}{}", hybrid("[server]:22,other")),
-        ] {
-            assert_eq!(check(&content, "server", 22, ED), HostFile::Trusted);
+        // russh knows ssh-mldsa87-p384, and this build does not read it (ADR-029).
+        let p384 = "ssh-mldsa87-p384".parse::<Algorithm>().unwrap();
+        assert!(!super::reads(&p384) && !super::is_hybrid(&p384));
+        for classical in [Algorithm::Ed25519, P256, Algorithm::Rsa { hash: None }] {
+            assert!(super::reads(&classical) && !super::is_hybrid(&classical));
         }
-        // A hybrid line for another host does not name this one.
-        assert_eq!(check(&hybrid("other"), "server", 22, ED), HostFile::Unknown);
     }
 
-    /// A hybrid line pins a key, never the one presented: alone, or beside another classical
-    /// key, the host's key has changed, and the line named is the file's first pin.
+    /// The pinned hybrid key is the only key that authenticates its host (ADR-029): the
+    /// classical key beside it, though a line pins it, is a downgrade and blocks, naming the
+    /// hybrid line, whichever comes first and however the host is named.
     #[test]
-    fn a_hybrid_line_pins_the_host_and_never_trusts_what_it_presents() {
+    fn a_pinned_hybrid_key_refuses_the_classical_key_beside_it() {
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        for (content, hybrid_line) in [
+            (format!("{}{pin}", hybrid("server")), 1),
+            (format!("{pin}{}", hybrid("server")), 2),
+            (format!("{pin}{}", hybrid("other,server")), 2),
+            (format!("# old\n{pin}{}", hybrid("*")), 3),
+        ] {
+            assert_eq!(
+                check(&content, "server", 22, ED),
+                HostFile::HybridMissing(hybrid_line),
+                "{content:?}"
+            );
+            assert_eq!(
+                check_contents(&content, "server", 22, &hybrid_presented()),
+                HostFile::Trusted,
+                "{content:?}"
+            );
+        }
+        // Alone, the classical key presented is refused the same way.
         assert_eq!(
             check(&hybrid("server"), "server", 22, ED),
+            HostFile::HybridMissing(1)
+        );
+        // A hybrid line for another host, or another port, does not name this one.
+        assert_eq!(check(&hybrid("other"), "server", 22, ED), HostFile::Unknown);
+        let ported = format!("{pin}{}", hybrid("[server]:2222"));
+        assert_eq!(check(&ported, "server", 22, ED), HostFile::Trusted);
+    }
+
+    /// Another hybrid key than the one pinned is a changed key, and so is a hybrid key the file
+    /// does not pin presented to a host pinned only by its classical key.
+    #[test]
+    fn another_hybrid_key_is_a_changed_key() {
+        let other = random(Algorithm::MlDsa44Ed25519);
+        let other = Presented::new(&PublicKeyOrCertificate::PublicKey {
+            key: other.public_key().clone(),
+            hash_alg: None,
+        });
+        assert_eq!(
+            check_contents(&hybrid("server"), "server", 22, &other),
             HostFile::Changed(1)
         );
-        let with_other = format!("{}server ssh-ed25519 {OTHER}\n", hybrid("server"));
-        assert_eq!(check(&with_other, "server", 22, ED), HostFile::Changed(1));
-        let other_first = format!("server ssh-ed25519 {OTHER}\n{}", hybrid("server"));
-        assert_eq!(check(&other_first, "server", 22, ED), HostFile::Changed(1));
-        // As types to ask for, it names the host and pins no type this build can ask for.
+        let classical = format!("server ssh-ed25519 {ED}\n");
         assert_eq!(
-            types_in(&hybrid("server"), "server", 22).pinned,
-            Some(vec![])
-        );
-        let both = format!("{}server ssh-ed25519 {ED}\n", hybrid("server"));
-        assert_eq!(
-            types_in(&both, "server", 22).pinned,
-            Some(vec![Algorithm::Ed25519])
+            check_contents(&classical, "server", 22, &hybrid_presented()),
+            HostFile::Changed(1)
         );
     }
 
-    /// Lines that only look like one of a type this build does not read still refuse: the
-    /// key presented, or a broken key, written under a type name no one knows; a known type
-    /// whose key does not decode; a hybrid key under a known type's name, or under another
-    /// unknown name; a type with no key.
+    /// What the hop asks a host whose file pins a hybrid key: the deciding file's first hybrid
+    /// line is where its absence is named. A file that only names the host's classical key, or
+    /// pins an unread type, has none.
     #[test]
-    fn a_line_that_only_looks_like_an_unread_type_still_refuses() {
+    fn a_hybrid_pin_is_found_on_its_line() {
+        let both = format!("server ssh-ed25519 {ED}\n{}", hybrid("server"));
+        let types = types_in(&both, "server", 22);
+        assert_eq!(
+            types.pinned,
+            Some(vec![Algorithm::Ed25519, Algorithm::MlDsa44Ed25519])
+        );
+        assert_eq!(types.hybrid, Some(2));
+        assert_eq!(types_in(&hybrid("other"), "server", 22).hybrid, None);
+        // A hybrid authority or revocation pins nothing.
+        for marker in ["@cert-authority", "@revoked"] {
+            let line = format!("{marker} {}", hybrid("server"));
+            assert_eq!(types_in(&line, "server", 22).hybrid, None, "{marker}");
+        }
+        let classical = format!("server ssh-ed25519 {ED}\n");
+        assert_eq!(types_in(&classical, "server", 22).hybrid, None);
+    }
+
+    /// `ssh-mldsa87-p384` is read as a type this build does not read (ADR-029): a line of it
+    /// pins its host and never trusts a key, as an authority or a revocation it checks nothing,
+    /// and it is never a type to ask for.
+    #[test]
+    fn an_mldsa87_line_is_read_as_an_unread_type() {
+        let p384 = random("ssh-mldsa87-p384".parse().unwrap());
+        let line = format!("server {}\n", openssh(&p384));
+        assert!(line.starts_with("server ssh-mldsa87-p384 "));
+        let itself = Presented::new(&PublicKeyOrCertificate::PublicKey {
+            key: p384.public_key().clone(),
+            hash_alg: None,
+        });
+        // Even the very key the line holds is not trusted by it.
+        assert_eq!(
+            check_contents(&line, "server", 22, &itself),
+            HostFile::Changed(1)
+        );
+        assert_eq!(check(&line, "server", 22, ED), HostFile::Changed(1));
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        assert_eq!(
+            check(&format!("{line}{pin}"), "server", 22, ED),
+            HostFile::Trusted
+        );
+        let types = types_in(&format!("{line}{pin}"), "server", 22);
+        assert_eq!(types.pinned, Some(vec![Algorithm::Ed25519]));
+        assert_eq!(types.hybrid, None);
+        assert_eq!(types_in(&line, "server", 22).pinned, Some(vec![]));
+        // As an authority it vouches for no certificate it signed; as a revocation it revokes
+        // nothing.
+        let host_key = keypair(1);
+        let cert = certificate(&host_key, &p384, VALID);
+        let authority = format!("@cert-authority {line}");
+        assert_eq!(
+            check_contents(&authority, "server", 22, &presented(&cert)),
+            HostFile::Unknown
+        );
+        let revoked = format!("@revoked {line}");
+        assert_eq!(
+            revoked_in(&revoked, "server", 22, &[p384.public_key().key_data()]),
+            None
+        );
+    }
+
+    /// A hybrid key's certificate is trusted wherever a certificate is, even signed by a
+    /// classical authority (the padlock, SSH-221, says that is not post-quantum). A host that
+    /// pins a hybrid key takes no classical key's certificate, from any authority.
+    #[test]
+    fn a_hybrid_pin_takes_only_a_hybrid_keys_certificate() {
+        let ca = keypair(2);
+        let hybrid_host = random(Algorithm::MlDsa44Ed25519);
+        let hybrid_cert = certificate(&hybrid_host, &ca, VALID);
+        let classical_cert = certificate(&keypair(1), &ca, VALID);
+        let authority = format!("@cert-authority server {}\n", openssh(&ca));
+        let pinned = format!("{authority}{}", hybrid("server"));
+        assert_eq!(
+            check_contents(&pinned, "server", 22, &presented(&hybrid_cert)),
+            HostFile::Trusted
+        );
+        assert_eq!(
+            check_contents(&pinned, "server", 22, &presented(&classical_cert)),
+            HostFile::HybridMissing(2)
+        );
+        // With no hybrid pin, the authority trusts both, as before.
+        for cert in [&hybrid_cert, &classical_cert] {
+            assert_eq!(
+                check_contents(&authority, "server", 22, &presented(cert)),
+                HostFile::Trusted
+            );
+        }
+    }
+
+    /// A hybrid key marked `@revoked` is refused; a hybrid revocation of another key revokes
+    /// nothing else.
+    #[test]
+    fn a_revoked_hybrid_key_is_found() {
+        let revoked = format!("@revoked {}", hybrid("server"));
+        assert_eq!(
+            revoked_in(&revoked, "server", 22, &[key(hybrid_key()).key_data()]),
+            Some(Revocation::Revoked(1))
+        );
+        assert_eq!(
+            revoked_in(&revoked, "server", 22, &[key(ED).key_data()]),
+            None
+        );
+    }
+
+    /// Lines that only look like a hybrid one still refuse: the classical key presented, or a
+    /// broken key, written under the hybrid type's name; a hybrid key under a classical type's
+    /// name or under ssh-mldsa87-p384's; a hybrid type with no key; one cut short.
+    #[test]
+    fn a_line_that_only_looks_like_a_hybrid_one_still_refuses() {
         let pin = format!("server ssh-ed25519 {ED}\n");
         let hybrid_key = hybrid_key();
         for line in [
@@ -1101,6 +1385,7 @@ mod tests {
                 "server ssh-mldsa44-ed25519 {}\n",
                 &hybrid_key[..hybrid_key.len() - 8]
             ),
+            format!("server ssh-mldsa44-ed25519 {}\n", &hybrid_key[..36]),
         ] {
             for content in [format!("{pin}{line}"), format!("{line}{pin}")] {
                 assert!(
@@ -1109,52 +1394,29 @@ mod tests {
                 );
             }
         }
-        // Its type's name whole, then a field whose length runs past the key's end: it is
-        // cut, and refused, as a known type's cut key is. And one with bytes left over that
-        // are not a field.
-        let short = format!("server ssh-mldsa44-ed25519 {}\n", &hybrid_key[..36]);
-        assert!(matches!(
-            check(&format!("{pin}{short}"), "server", 22, ED),
-            HostFile::Refused(2, _)
-        ));
-        let mut blob = data_encoding::BASE64.decode(hybrid_key.as_bytes()).unwrap();
-        blob.extend_from_slice(&[0, 0, 1]);
-        let trailing = format!(
-            "server ssh-mldsa44-ed25519 {}\n",
-            data_encoding::BASE64.encode(&blob)
-        );
-        assert!(matches!(
-            check(&format!("{pin}{trailing}"), "server", 22, ED),
-            HostFile::Refused(2, _)
-        ));
     }
 
-    /// A hybrid line as an authority or a revocation checks nothing: it neither trusts a
-    /// certificate nor revokes a key this build reads, and does not stop a pin.
+    /// A type no build reads yet (a future one), written well, still pins its host and never
+    /// trusts a key, as SSH-240 read hybrid lines before this build read them.
     #[test]
-    fn a_hybrid_authority_or_revocation_checks_nothing() {
+    fn a_future_types_line_pins_the_host_and_never_trusts_what_it_presents() {
+        let name = b"ssh-future-key";
+        let mut blob = Vec::new();
+        for field in [&name[..], &[1u8; 40][..]] {
+            blob.extend_from_slice(&u32::try_from(field.len()).unwrap().to_be_bytes());
+            blob.extend_from_slice(field);
+        }
+        let line = format!(
+            "server ssh-future-key {}\n",
+            data_encoding::BASE64.encode(&blob)
+        );
+        assert_eq!(check(&line, "server", 22, ED), HostFile::Changed(1));
         let pin = format!("server ssh-ed25519 {ED}\n");
-        let revoked = format!("@revoked {}", hybrid("server"));
         assert_eq!(
-            revoked_in(&revoked, "server", 22, &[key(ED).key_data()]),
-            None
-        );
-        assert_eq!(
-            check(&format!("{revoked}{pin}"), "server", 22, ED),
+            check(&format!("{line}{pin}"), "server", 22, ED),
             HostFile::Trusted
         );
-        // A broken revoked line under the hybrid type's name still refuses.
-        let broken = "@revoked server ssh-mldsa44-ed25519 AAAA\n";
-        assert!(matches!(
-            revoked_in(broken, "server", 22, &[key(ED).key_data()]),
-            Some(Revocation::Unreadable(1, _))
-        ));
-        let authority = format!("@cert-authority {}", hybrid("server"));
-        assert_eq!(check(&authority, "server", 22, ED), HostFile::Unknown);
-        assert_eq!(
-            check(&format!("{authority}{pin}"), "server", 22, ED),
-            HostFile::Trusted
-        );
+        assert_eq!(types_in(&line, "server", 22).pinned, Some(vec![]));
     }
 
     #[test]
@@ -1563,14 +1825,16 @@ mod tests {
             host_key_types(&known, "server", 22),
             HostKeyTypes {
                 pinned: vec![P256],
-                certificates: false
+                certificates: false,
+                hybrid: None,
             }
         );
         assert_eq!(
             host_key_types(&known, "elsewhere", 22),
             HostKeyTypes {
                 pinned: vec![RSA],
-                certificates: true
+                certificates: true,
+                hybrid: None,
             }
         );
         assert_eq!(
@@ -1606,6 +1870,17 @@ mod tests {
         presented: &PublicKeyOrCertificate,
         accepts: bool,
     ) -> (Result<(), TransportError>, usize) {
+        let (result, asked) = proof_with(known, presented, accepts).await;
+        (result.map(drop), asked)
+    }
+
+    /// What `verify` says of `presented` for `server` on port 22: what the key proves (AUTH-10),
+    /// or the error; and how many times the person (who answers `accepts`) was asked.
+    async fn proof_with(
+        known: &KnownHosts,
+        presented: &PublicKeyOrCertificate,
+        accepts: bool,
+    ) -> (Result<crate::HostKeyProof, TransportError>, usize) {
         let person = std::sync::Arc::new(Person {
             accepts,
             asked: std::sync::Mutex::new(0),
@@ -1613,12 +1888,9 @@ mod tests {
         let ui: std::sync::Arc<dyn crate::Interaction> = person.clone();
         let outcome = std::sync::Mutex::new(None);
         let log = crate::log::Log::default();
-        let result = if super::verify(known, &ui, 0, "server", 22, presented, &outcome, &log).await
-        {
-            Ok(())
-        } else {
-            Err(outcome.into_inner().unwrap().expect("a refusal says why"))
-        };
+        let result = super::verify(known, &ui, 0, "server", 22, presented, &outcome, &log)
+            .await
+            .ok_or_else(|| outcome.into_inner().unwrap().expect("a refusal says why"));
         let asked = *person.asked.lock().unwrap();
         (result, asked)
     }
@@ -1901,6 +2173,297 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&known.app_file).unwrap(),
             format!("{user_content}\n{line}")
+        );
+    }
+
+    // --- Post-quantum hybrid keys (ADR-029) ------------------------------------------------
+
+    fn hybrid_key_presented() -> PublicKeyOrCertificate {
+        PublicKeyOrCertificate::PublicKey {
+            key: key(hybrid_key()),
+            hash_alg: None,
+        }
+    }
+
+    /// The person's `known_hosts` as OpenSSH 10.6 leaves it, the classical key and the hybrid
+    /// key it learned beside it: the hybrid key authenticates the host, with no question, and
+    /// the classical key is refused, naming the hybrid line. Nothing is written anywhere.
+    #[tokio::test]
+    async fn a_hybrid_key_openssh_pinned_is_the_only_one_accepted() {
+        let dir = Dir::new("hybrid-pinned");
+        let content = format!("server ssh-ed25519 {ED}\n{}", hybrid("server"));
+        let user = dir.write("user", &content);
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(user.clone()),
+            app_file: dir.0.join("app"),
+        };
+        assert_eq!(
+            host_key_types(&known, "server", 22).hybrid,
+            Some(super::HybridPin {
+                file: user.clone(),
+                line: 2
+            })
+        );
+        accepted(verify_with(&known, &hybrid_key_presented(), true).await, 0);
+        let (result, asked) = verify_with(&known, &ed(), true).await;
+        match result {
+            Err(TransportError::HybridHostKeyMissing { file, line, .. }) => {
+                assert_eq!((file, line), (user.clone(), 2));
+            }
+            other => panic!("the classical key must be refused, got {other:?}"),
+        }
+        assert_eq!(asked, 0, "a missing hybrid key is never asked about");
+        assert_eq!(std::fs::read_to_string(&user).unwrap(), content);
+        assert!(!known.app_file.exists());
+    }
+
+    /// A team's file that pins a hybrid key refuses the classical key, even when the person's
+    /// own file trusts it: every team's file is checked first.
+    #[tokio::test]
+    async fn a_teams_hybrid_pin_cannot_be_outvoted_by_a_classical_one() {
+        let dir = Dir::new("hybrid-team");
+        let team = dir.write("team", hybrid("server"));
+        let user = dir.write("user", format!("server ssh-ed25519 {ED}\n"));
+        let known = KnownHosts {
+            team_files: vec![team_file(team.clone())],
+            user_file: Some(user),
+            app_file: dir.0.join("app"),
+        };
+        assert!(matches!(
+            verify_with(&known, &ed(), true).await,
+            (Err(TransportError::HybridHostKeyMissing { file, line: 1, .. }), 0) if file == team
+        ));
+        accepted(verify_with(&known, &hybrid_key_presented(), true).await, 0);
+    }
+
+    /// Nothing hybrid is written to the app's own file while SpelaionDB cannot read it
+    /// (ADR-029, point 2): an unknown host that presents a hybrid key anyway is refused before
+    /// the person is asked, and no file is created.
+    #[tokio::test]
+    async fn an_unknown_hosts_hybrid_key_is_never_stored() {
+        const {
+            assert!(
+                !super::HYBRID_LINES_WRITTEN,
+                "ADR-029's point 2 still waits"
+            )
+        };
+        let dir = Dir::new("hybrid-unknown");
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: dir.0.join("app").join("known_hosts"),
+        };
+        let (result, asked) = verify_with(&known, &hybrid_key_presented(), true).await;
+        assert!(
+            matches!(
+                &result,
+                Err(TransportError::Hop {
+                    problem: crate::HopProblem::FingerprintNotStored { .. },
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        assert_eq!(asked, 0);
+        assert!(!known.app_file.exists());
+        // A classical key is asked and learned, as before.
+        accepted(verify_with(&known, &ed(), true).await, 1);
+        assert_eq!(
+            std::fs::read_to_string(&known.app_file).unwrap(),
+            format!("server ssh-ed25519 {ED}\n")
+        );
+    }
+
+    // --- what an accepted key proves (AUTH-10, SSH-221) --------------------------------------
+
+    /// What `verify` says a key proves, with the user's file holding `content`; it must be
+    /// accepted without a question.
+    async fn proves(content: &str, presented: &PublicKeyOrCertificate) -> crate::HostKeyProof {
+        // A folder of its own for each call: the tests run at the same time.
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = Dir::new(&format!("proof-{call}"));
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(dir.write("user", content)),
+            app_file: dir.0.join("missing"),
+        };
+        let (result, asked) = proof_with(&known, presented, false).await;
+        assert_eq!(asked, 0, "{content}");
+        result.unwrap_or_else(|e| panic!("refused with {content}: {e}"))
+    }
+
+    fn as_certificate(cert: &Certificate) -> PublicKeyOrCertificate {
+        PublicKeyOrCertificate::Certificate(cert.clone())
+    }
+
+    fn hybrid_type() -> String {
+        Algorithm::MlDsa44Ed25519.to_string()
+    }
+
+    /// A pinned key is post-quantum when it is a hybrid key, and only then.
+    #[tokio::test]
+    async fn a_pinned_key_is_post_quantum_only_when_hybrid() {
+        assert_eq!(
+            proves(&format!("server ssh-ed25519 {ED}\n"), &ed()).await,
+            crate::HostKeyProof::Key {
+                algorithm: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+        assert_eq!(
+            proves(&hybrid("server"), &hybrid_key_presented()).await,
+            crate::HostKeyProof::Key {
+                algorithm: hybrid_type(),
+                post_quantum: true,
+            }
+        );
+        // OpenSSH 10.6's file, the classical key beside the hybrid one: the hybrid one it is.
+        let both = format!("server ssh-ed25519 {ED}\n{}", hybrid("server"));
+        assert!(proves(&both, &hybrid_key_presented()).await.post_quantum());
+        // A classical authority for another host takes nothing away.
+        let elsewhere = format!(
+            "@cert-authority other {}\n{}",
+            openssh(&keypair(2)),
+            hybrid("server")
+        );
+        assert!(
+            proves(&elsewhere, &hybrid_key_presented())
+                .await
+                .post_quantum()
+        );
+    }
+
+    /// A certificate is post-quantum only when both its key and its authority's are hybrid.
+    #[tokio::test]
+    async fn a_certificate_is_post_quantum_only_with_a_hybrid_authority() {
+        let classical_ca = keypair(2);
+        let hybrid_ca = random(Algorithm::MlDsa44Ed25519);
+        let hybrid_host = random(Algorithm::MlDsa44Ed25519);
+        let trusting = |ca: &PrivateKey| format!("@cert-authority server {}\n", openssh(ca));
+
+        // A hybrid key's certificate from a classical authority (the hybrid test server's).
+        let cert = certificate(&hybrid_host, &classical_ca, VALID);
+        assert_eq!(
+            proves(&trusting(&classical_ca), &as_certificate(&cert)).await,
+            crate::HostKeyProof::Certificate {
+                algorithm: hybrid_type(),
+                authority: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+        // The same key's from a hybrid authority.
+        let cert = certificate(&hybrid_host, &hybrid_ca, VALID);
+        assert_eq!(
+            proves(&trusting(&hybrid_ca), &as_certificate(&cert)).await,
+            crate::HostKeyProof::Certificate {
+                algorithm: hybrid_type(),
+                authority: hybrid_type(),
+                post_quantum: true,
+            }
+        );
+        // A classical key's from a hybrid authority.
+        let cert = certificate(&keypair(1), &hybrid_ca, VALID);
+        assert_eq!(
+            proves(&trusting(&hybrid_ca), &as_certificate(&cert)).await,
+            crate::HostKeyProof::Certificate {
+                algorithm: "ssh-ed25519".into(),
+                authority: hybrid_type(),
+                post_quantum: false,
+            }
+        );
+    }
+
+    /// A classical authority trusted for the host could vouch for any key: a pinned hybrid key,
+    /// or a hybrid certificate from a hybrid authority, is then not post-quantum, wherever the
+    /// authority's line is.
+    #[tokio::test]
+    async fn a_classical_authority_trusted_for_the_host_takes_the_post_quantum_away() {
+        let classical_ca = keypair(2);
+        let hybrid_ca = random(Algorithm::MlDsa44Ed25519);
+        let classical = format!("@cert-authority server {}\n", openssh(&classical_ca));
+        let under = crate::HostKeyProof::ClassicalAuthorityTrusted {
+            algorithm: hybrid_type(),
+        };
+        // The pinned hybrid key, presented, beside the classical authority.
+        let pinned = format!("{classical}{}", hybrid("server"));
+        assert_eq!(proves(&pinned, &hybrid_key_presented()).await, under);
+        // An authority for every host counts too.
+        let any = format!(
+            "@cert-authority * {}\n{}",
+            openssh(&classical_ca),
+            hybrid("server")
+        );
+        assert_eq!(proves(&any, &hybrid_key_presented()).await, under);
+        // A hybrid certificate from a hybrid authority, with a classical one trusted beside it.
+        let hybrid_host = random(Algorithm::MlDsa44Ed25519);
+        let cert = certificate(&hybrid_host, &hybrid_ca, VALID);
+        let both = format!(
+            "@cert-authority server {}\n{classical}",
+            openssh(&hybrid_ca)
+        );
+        assert_eq!(
+            proves(&both, &as_certificate(&cert)).await,
+            crate::HostKeyProof::ClassicalAuthorityTrusted {
+                algorithm: hybrid_type(),
+            }
+        );
+        // In another file than the one that pins the key: a team's that vouches for the host.
+        let dir = Dir::new("proof-team");
+        let known = KnownHosts {
+            team_files: vec![TeamFile {
+                file: dir.0.join("team"),
+                text: classical.clone(),
+            }],
+            user_file: Some(dir.write("user", hybrid("server"))),
+            app_file: dir.0.join("missing"),
+        };
+        let (result, _) = proof_with(&known, &hybrid_key_presented(), false).await;
+        assert_eq!(result.unwrap(), under);
+        // A classical key under the classical authority is said for its own key.
+        let classical_pin = format!("{classical}server ssh-ed25519 {ED}\n");
+        assert_eq!(
+            proves(&classical_pin, &ed()).await,
+            crate::HostKeyProof::Key {
+                algorithm: "ssh-ed25519".into(),
+                post_quantum: false,
+            }
+        );
+    }
+
+    /// A certificate no trusted authority signed is trusted as its plain key: said as the key,
+    /// not as a certificate.
+    #[tokio::test]
+    async fn a_certificate_trusted_by_its_pinned_key_is_said_as_the_key() {
+        let hybrid_ca = random(Algorithm::MlDsa44Ed25519);
+        let hybrid_host = random(Algorithm::MlDsa44Ed25519);
+        let cert = certificate(&hybrid_host, &hybrid_ca, VALID);
+        let pin = format!("server {}\n", openssh(&hybrid_host));
+        assert_eq!(
+            proves(&pin, &as_certificate(&cert)).await,
+            crate::HostKeyProof::Key {
+                algorithm: hybrid_type(),
+                post_quantum: true,
+            }
+        );
+    }
+
+    /// Nothing is proved by a key that was not accepted.
+    #[tokio::test]
+    async fn a_refused_key_proves_nothing() {
+        let dir = Dir::new("proof-refused");
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(dir.write("user", format!("server ssh-ed25519 {OTHER}\n"))),
+            app_file: dir.0.join("missing"),
+        };
+        assert!(proof_with(&known, &ed(), true).await.0.is_err());
+        assert!(
+            proof_with(&known, &hybrid_key_presented(), true)
+                .await
+                .0
+                .is_err()
         );
     }
 }

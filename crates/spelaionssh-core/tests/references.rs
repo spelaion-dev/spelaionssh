@@ -377,6 +377,7 @@ async fn an_agent_never_gets_what_a_failing_password_program_wrote() {
             ConnectionKey::personal(ConnectionId::new("leaky")),
             "id",
             CommandLimits::default(),
+            spelaionssh_core::approval::Withdrawal::never(),
         )
         .await;
     let Err(AgentError::Failed { message }) = &refused else {

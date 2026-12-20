@@ -36,7 +36,7 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-config/tests/local_shell.rs: agents_never_get_a_local_shell_whatever_agents_toml_says`
 - A server agents may not use is never reached: nothing connects to it.
   - `crates/spelaionssh-core/tests/agents_run.rs: a_server_agents_may_not_use_is_never_reached`
-- Each capability (run commands, read files, write files) is checked alone.
+- Each capability (run commands, read files, write files, interactive shells) is checked alone.
   - `crates/spelaionssh-config/tests/agents.rs: each_capability_is_turned_on_alone_for_the_server_named`
   - `crates/spelaionssh-core/tests/agents.rs: each_capability_is_checked_alone`
   - `crates/spelaionssh-mcp/tests/files.rs: each_file_tool_is_refused_without_its_capability_and_audited_with_its_path`
@@ -90,16 +90,154 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-core/tests/agents.rs: a_team_server_the_person_names_is_still_used_only_once_trusted`
   - `crates/spelaionssh-mcp/tests/policy.rs: what_needs_a_person_is_refused_with_what_to_do_never_asked`
 
-## It never asks, and never asks through the client
+## An agent proposes connections; only the person adds them
+
+ADR-035, MCP-9. An agent may propose new SSH and Telnet servers for the person's own folder;
+nothing is written until the person accepts them in the app.
+
+- Proposing is off until the person turns it on in their own `ssh/agents.toml`
+  (`propose_connections`); a repository's file cannot turn it on, and `spelaionssh check`
+  refuses it in a team folder. While it is off every call is refused with what to do, and
+  audited.
+  - `crates/spelaionssh-config/tests/proposals.rs: proposing_is_off_until_the_persons_own_file_turns_it_on_and_a_repository_cannot`
+  - `crates/spelaionssh-config/tests/check.rs: a_team_folder_cannot_turn_on_agents_proposing_connections`
+  - `crates/spelaionssh-core/tests/proposals.rs: a_call_while_proposing_is_off_is_refused_with_what_to_do_and_audited`
+- A proposal writes no file: nothing reaches the configuration until the person accepts it in
+  the app, and neither the CLI nor `spelaionssh mcp` can accept one (no tool and no command
+  answers a proposal).
+  - `apps/cli/tests/proposals.rs: a_client_proposes_connections_and_only_the_person_can_add_them`
+- Only the allowed fields are proposed; a field that runs a program, holds or names a secret,
+  weakens an algorithm or touches agent access is refused with its name, and so is any field
+  not on the list, `protocol = "local"`, and a `password` of every reference kind. Each item is
+  checked alone, by its number in the call; no refusal repeats a value the agent sent.
+  - `crates/spelaionssh-config/tests/proposals.rs: a_field_off_the_list_is_refused_with_its_name`
+  - `crates/spelaionssh-config/tests/proposals.rs: a_password_of_each_reference_kind_is_refused`
+  - `crates/spelaionssh-config/tests/proposals.rs: each_item_is_checked_alone_and_a_duplicate_in_the_call_is_refused`
+  - `crates/spelaionssh-config/tests/proposals.rs: each_value_is_bounded_and_of_its_kind`
+- Nothing an agent writes reads a variable it was not allowed: no `${env:…}`, and `${user.…}`
+  only in `user` and `identity_file`; every other `$` is written as `$$`. The key is only ever
+  one `${user.<name>}` variable, never a path; a folder path never climbs out (`..`), names a
+  folder file (`_`) or starts at the root.
+  - `crates/spelaionssh-config/tests/proposals.rs: no_text_an_agent_writes_reads_a_variable_it_was_not_allowed`
+  - `crates/spelaionssh-config/tests/proposals.rs: identity_file_is_a_variable_naming_a_key_never_a_path`
+  - `crates/spelaionssh-config/tests/proposals.rs: a_folder_path_that_climbs_or_names_a_folder_file_is_refused`
+- A call's result says nothing of the person's configuration: proposing a host they have, a
+  name they use or a profile they lack gets the same words as any other.
+  - `crates/spelaionssh-core/tests/proposals.rs: a_probe_for_what_the_person_has_reads_like_any_other`
+  - `apps/cli/tests/proposals.rs: a_client_proposes_connections_and_only_the_person_can_add_them`
+- The review shows every inherited value that sends or runs something before anything is
+  written (a password reference, agent or X11 forwarding, login commands, a command, a tool
+  before connecting, forwards with the session, a tool that opens), each with its folder file,
+  and flags a duplicate of the person's connections and a profile, type or variable they lack.
+  - `crates/spelaionssh-config/tests/proposals.rs: the_review_shows_every_inherited_value_that_sends_or_runs_something`
+  - `crates/spelaionssh-config/tests/proposals.rs: the_review_flags_duplicates_and_what_the_person_lacks`
+- Accepting writes only new files, with ids the core chose, and never replaces one. An
+  accepted connection is invisible to agents until the person turns access on; its host key is
+  asked of the person in the app like any other's. An item put in the store by hand is checked
+  again and never written.
+  - `crates/spelaionssh-config/tests/proposals.rs: ids_are_the_cores_and_accepting_writes_only_new_files_with_no_agent_access`
+  - `crates/spelaionssh-core/tests/proposals.rs: only_the_person_accepts_and_an_accepted_connection_is_invisible_to_agents`
+  - `crates/spelaionssh-core/tests/proposals.rs: an_item_added_to_the_store_by_hand_is_checked_again_and_never_written`
+- Each call and each answer is audited, the call in the same transaction as its proposal (a
+  `password` an agent wrote is kept as `***`); each limit (100 per call, 500 waiting) refuses
+  with a clear result. A proposal is answered once and no program changes it after.
+  - `crates/spelaionssh-core/tests/proposals.rs: each_call_is_audited_with_its_items_and_what_was_refused_and_no_password_is_kept`
+  - `crates/spelaionssh-core/tests/proposals.rs: the_101st_item_refuses_the_call_whole_and_the_501st_waiting_is_refused`
+  - `crates/spelaionssh-core/tests/proposals.rs: a_refused_proposal_writes_nothing_and_its_answer_is_audited`
+  - `crates/spelaionssh-store/tests/proposals.rs: a_proposal_is_recorded_with_its_call_and_the_501st_waiting_is_refused`
+  - `crates/spelaionssh-store/tests/proposals.rs: a_proposal_is_answered_once_and_no_program_changes_it_after`
+- A connection added from a proposal is marked in the store, not in any file: the mark follows
+  a move made in the app and goes with the connection. It is information, not a barrier; the
+  audit is the record.
+  - `crates/spelaionssh-store/tests/proposals.rs: the_mark_of_a_proposal_follows_a_move_and_goes_with_the_connection`
+
+## It asks nothing but an approval in the app, and never through the client
 
 - What needs the person is refused with what to do in SpelaionSSH, at once: an unknown host
   key, a key whose passphrase is kept nowhere, a missing variable, a changed team server
-  (MCP-4).
+  (MCP-4). The one question there is, the approval of a call on a server where the person
+  turned it on, is asked in the app (below), and carries nothing else.
   - `crates/spelaionssh-mcp/tests/policy.rs: what_needs_a_person_is_refused_with_what_to_do_never_asked`
 - It never asks the person through the agent's client (MCP elicitation), even a client that
   offers to: accepting a host key or typing a passphrase there is not the person checking it in
   the app.
   - `apps/cli/tests/mcp.rs: no_password_reaches_the_agent_and_nothing_is_asked_through_its_client`
+
+## Approval in the app, where the person turns it on (ADR-034)
+
+On a server with `approve_in_app`, every `run_command`, `write_file` and `send_input` waits for
+the person to approve it in a running SpelaionSSH. The app opens a local endpoint (a named pipe
+on Windows that refuses remote clients, a Unix socket in the personal folder elsewhere, never a
+network listener) and writes a new random key to `ssh/approval.key`, readable only by the
+person; `spelaionssh mcp` connects to it for each call that needs approval. The endpoint's
+answer is the whole barrier, so each rule below has a test that tries to get a call through
+without it.
+
+- It is off by default and a server's alone: never for its containers or a cluster's pods,
+  where the file gives nothing and the core refuses to write it. It is not a capability and
+  gives agents nothing alone. Turning it off on a guarded server lets calls through unapproved,
+  so it asks twice, as turning a capability on does (MCP-8).
+  - `crates/spelaionssh-config/tests/agents.rs: approval_in_the_app_goes_beside_a_server_itself_and_gives_nothing_alone`
+  - `crates/spelaionssh-core/tests/agents_access.rs: approval_in_the_app_is_a_servers_alone_and_turning_it_off_on_a_guarded_one_asks_twice`
+  - `crates/spelaionssh-core/tests/approval.rs: approval_alone_gives_agents_nothing`
+  - `apps/desktop/scripts/agents.test.mjs: approval in the app is a server's box alone, and turning it off on a guarded one asks twice`
+- With no app running, nothing runs: the call is refused with what to do, and nothing connects
+  to the server.
+  - `crates/spelaionssh-core/src/approval/tests.rs: with_no_app_nothing_is_approved`
+  - `crates/spelaionssh-core/tests/approval.rs: with_no_app_a_call_on_a_server_that_asks_never_reaches_it`
+- Only the person's approval of that very call lets it through; a refusal runs nothing. The
+  request and the answer are audited (`approve_in_app`) before the call's own entry and its
+  result.
+  - `crates/spelaionssh-core/src/approval/tests.rs: the_persons_answer_goes_to_the_request_it_was_for`
+  - `crates/spelaionssh-core/tests/approval.rs: only_the_persons_approval_lets_a_call_reach_the_server`
+  - `crates/spelaionssh-mcp/tests/approval.rs: a_call_waits_for_the_persons_answer_and_only_an_approval_lets_it_through`
+- No answer within two minutes is a refusal, and an approval that comes afterwards runs
+  nothing.
+  - `crates/spelaionssh-core/src/approval/tests.rs: no_answer_in_time_is_refused_and_a_late_approval_runs_nothing`
+  - `crates/spelaionssh-core/tests/approval.rs: no_answer_within_the_time_runs_nothing`
+- A call the client withdraws (it cancels the call, or closes the server's input) closes its
+  question and is audited as withdrawn; an approval that comes afterwards, or at the same
+  moment as the withdrawal, runs nothing.
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_withdrawn_call_closes_its_question_and_an_approval_afterwards_runs_nothing`
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_approval_that_comes_with_the_withdrawal_runs_nothing`
+  - `crates/spelaionssh-core/tests/approval.rs: a_call_withdrawn_before_the_answer_runs_nothing_even_approved_afterwards`
+  - `crates/spelaionssh-mcp/tests/approval.rs: a_call_the_client_cancels_is_withdrawn_and_an_approval_afterwards_runs_nothing`
+  - `crates/spelaionssh-mcp/tests/approval.rs: a_client_that_goes_away_withdraws_its_call_at_once`
+- An app that closes while a call waits approves nothing, and takes its key with it.
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_app_that_closes_mid_request_approves_nothing_and_takes_its_key`
+- One question at a time per server: a second call while one waits is refused at once, and
+  never asked.
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_second_request_on_a_server_while_one_is_open_is_refused_at_once`
+  - `crates/spelaionssh-core/tests/approval.rs: a_second_call_on_the_server_while_one_waits_is_refused_and_not_asked`
+- Both sides prove they hold the key before anything of the call crosses, and the key never
+  crosses: an endpoint without it learns nothing of the call, and a client without it asks
+  nothing. Every request and answer after that is sealed under a key of that connection alone
+  and names its request: an answer for another request, forged, replayed from another
+  connection or sent back is refused, and approves nothing. A line too long is refused before
+  it is all read.
+  - `crates/spelaionssh-core/src/approval/wire.rs: an_endpoint_without_the_key_is_caught_before_anything_of_the_call_is_sent`
+  - `crates/spelaionssh-core/src/approval/wire.rs: a_client_without_the_key_is_refused_by_the_app`
+  - `crates/spelaionssh-core/src/approval/wire.rs: a_frame_forged_replayed_from_another_connection_or_sent_back_is_refused`
+  - `crates/spelaionssh-core/src/approval/wire.rs: a_line_longer_than_the_limit_is_refused_before_it_is_all_read`
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_endpoint_without_the_key_gets_nothing_of_the_call`
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_answer_for_another_request_forged_or_replayed_approves_nothing`
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_client_that_does_not_prove_the_key_or_does_not_seal_its_request_asks_nothing`
+- The app holds the endpoint as its first holder: a second program on the same address is
+  refused and leaves the first one's key alone, and the agents page says this app does not
+  answer there. The key is new at every start, prints as `***`, and each request's id is
+  random.
+  - `crates/spelaionssh-core/src/approval/endpoint.rs: a_second_holder_of_the_address_is_refused`
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_second_app_of_the_same_folder_is_refused_and_leaves_the_first_ones_key`
+  - `crates/spelaionssh-core/src/approval/wire.rs: the_key_prints_as_stars_and_its_file_reads_back`
+  - `crates/spelaionssh-core/src/approval/wire.rs: ids_are_random_and_of_one_form`
+- For `send_input` the person sees the shell's screen as the agent last read it, and the
+  approval holds for that screen: if it changed before the answer, nothing is sent and the
+  agent is told. Approved input is typed; refused input is not.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: input_approved_in_the_app_holds_for_the_screen_the_person_saw`
+- The card shows exactly what would run, takes no focus and has no default button, so a key
+  typed into a terminal never answers it; approved, the command runs and the agent gets its
+  output; refused, it runs nothing.
+  - `apps/desktop/smoke/run.mjs: an agent's command waits for the person's approval in the app: one approved, one refused (SSH-217)`
 
 ## Secrets never reach the agent or the audit
 
@@ -146,6 +284,68 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-mcp/tests/policy.rs: a_second_call_within_the_idle_time_does_not_log_in_again`
   - `crates/spelaionssh-mcp/tests/files.rs: a_file_calls_connection_is_kept_for_the_agents_next_call`
 
+## An agent's shell is its own, and narrow (ADR-028)
+
+Interactive shells are the fourth capability: a shell of the agent's own on an SSH server, typed
+into and read as a screen. They are kept as narrow as below, and each rule has a test that tries
+to get around it against testing/docker's target.
+
+- Interactive shells are turned on alone, beside a server itself: run commands does not give
+  them, nor they run commands. Turned on for a server's containers or a cluster's pods, the file
+  gives nothing to anyone, and the core refuses to write it there, even confirmed twice. A
+  guarded server asks twice for them, as for any capability (MCP-8).
+  - `crates/spelaionssh-config/tests/agents.rs: interactive_shells_are_turned_on_alone_and_only_beside_a_server_itself`
+  - `crates/spelaionssh-core/tests/agents_access.rs: interactive_shells_ask_twice_on_a_guarded_server_and_never_reach_containers_or_pods`
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_containers_or_a_clusters_entry_cannot_turn_shells_on`
+- Another server, another spelling of a server's id, a server with run commands only and a
+  Telnet device get no shell; a server agents may not use reads like one that does not exist.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: another_server_a_container_or_a_telnet_device_gets_no_shell`
+- An agent's shell is never a session of the person's: it is not among the person's sessions
+  and in no input group, and an agent names only its own shells (`shell-N`): no session's id,
+  number or other spelling reads or types into a person's session.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: an_agent_never_reaches_a_session_of_the_persons`
+  - `crates/spelaionssh-core/src/agent_shells.rs: a_shell_is_named_only_by_its_own_form`
+- None of the server's `[session]` settings reach it, each turned on for the server: no agent
+  socket, no `DISPLAY`, no session variable, no login command and no `command` on the screen, no
+  forward listening, the login directory instead of `start_directory`; the terminal is
+  `xterm-256color`, 120 by 40, whatever the server's `[terminal]` says.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_shell_is_typed_into_and_read_and_no_session_setting_reaches_it`
+- Input is text and named keys only: text holding an escape, a carriage return or any control
+  character but a newline (sent as Enter) or a tab, and a key not on the list, are refused whole
+  before anything is sent, and audited with their size, never their text.
+  - `crates/spelaionssh-core/src/agent_shells.rs: text_with_a_control_character_or_a_key_off_the_list_is_refused_whole`
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_raw_escape_or_a_control_character_is_refused_and_nothing_is_sent`
+  - `crates/spelaionssh-mcp/tests/shells.rs: a_client_opens_types_into_reads_and_closes_a_shell_of_its_own`
+- The audit keeps an input's size and keys, and a line of its text only when the line came back
+  on the screen where it was typed with nothing else changed. A password typed at a prompt that
+  does not echo, a prompt that echoes something else, a full-screen program, a screen that
+  changed elsewhere: in doubt the text is never kept.
+  - `crates/spelaionssh-core/src/agent_shells.rs: a_text_counts_as_shown_only_where_it_was_typed_and_nothing_else_changed`
+  - `crates/spelaionssh-core/src/agent_shells.rs: the_size_of_an_input_says_no_text`
+  - `crates/spelaionssh-core/src/agent_shells.rs: the_audit_message_keeps_only_the_text_that_came_back`
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_password_typed_at_a_prompt_that_does_not_echo_is_never_in_the_audit`
+- No secret of SpelaionSSH is typed into an agent's shell: what reaches it is the agent's
+  checked input and the core's own answers to the program's terminal queries (where the
+  cursor is), made from the screen.
+  - `crates/spelaionssh-core/src/agent_shells.rs: the_terminal_answers_where_the_cursor_is_from_the_screen`
+- At most two shells on a server and four in all: one more is refused with the limit, and
+  audited.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_third_shell_on_a_server_and_a_fifth_in_all_are_refused`
+- An open shell holds its connection (the kept connection's idle time starts once its last
+  shell closed), and a shell with no input and no read for ten minutes is closed.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: an_open_shell_holds_its_connection_and_an_idle_one_is_closed`
+- A connection that drops ends its shells: the agent is told at its next call, what it types
+  then is refused, never kept to send later, and nothing reconnects; a new shell is a new login
+  with nothing of the old one in it.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_dropped_connection_ends_its_shells_and_nothing_is_sent_again`
+- A shell whose server the person takes shells away from is refused at its next call and
+  closed.
+  - `crates/spelaionssh-core/tests/agent_shells.rs: a_shell_whose_access_is_turned_off_is_refused_and_closed`
+- Every call is audited before its result, a refused one too, and no screen is in the audit. A
+  read is marked as data from a remote server, says it is the 40 lines on the screen and nothing
+  else, and that `run_command` gives a command's whole output.
+  - `crates/spelaionssh-mcp/tests/shells.rs: a_client_opens_types_into_reads_and_closes_a_shell_of_its_own`
+
 ## Every call is recorded before its result
 
 - Every call, allowed or refused, is appended to the audit before its result is returned. If
@@ -176,6 +376,18 @@ with `SPELAION_TEST_REQUIRE=1`.
   it cannot make a model ignore it.
 - **The machine the MCP server runs on.** It runs as the person, reads their personal folder
   and their keychain like the app; another program running as them is out of scope.
-- **A persistent shell for agents, and approving each command in the app.** Neither exists;
-  SSH-66 decides whether they will.
+- **A remote client of the approval pipe.** The app creates the pipe refusing remote clients
+  (`reject_remote_clients`); one machine cannot connect to it from another, so no test does.
+  The key holds anyway: a client that does not prove it asks nothing.
+- **Another program running as the person and the approval key.** It can read
+  `ssh/approval.key` and answer as the app would, as it can read the keychain: the machine the
+  MCP server runs on is out of scope (above).
+- **A client that stops waiting without saying so.** It cannot be told apart from one still
+  waiting: what the person approves then runs, and its result goes to the client.
+- **Whether a program turned echo off.** It cannot be observed over SSH (the terminal's modes
+  live on the server); the audit judges by the screen, and in doubt leaves the text out. A
+  program that echoes what is typed at it, a secret included, puts it on the screen and so in
+  the audit: give the agent's account what it needs without a password, or not at all.
+- **What scrolled off an agent's shell.** The screen copy keeps no history; `run_command` is the
+  tool for a command's whole output.
 - **A list of allowed commands.** It does not exist, and would be a convenience, not a barrier.

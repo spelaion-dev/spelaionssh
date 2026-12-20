@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentServersItem, AuditEntryItem, AuditOutcomeItem, AuditToolItem } from "../bindings";
+import type { AgentServersItem, AuditEntryItem, AuditOutcomeItem, AuditToolItem, WaitingProposalItem } from "../bindings";
 import { commands } from "../bindings";
 import { folderName, type ServerRef, serverKey } from "../agents";
 import {
@@ -21,6 +21,7 @@ import {
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
 import { Icon } from "./Icons";
+import { ProposalReviewDialog } from "./ProposalReview";
 
 /** What the view knows of the servers, cluster entries and latest call: read when it opens and
  *  on Refresh. */
@@ -40,8 +41,18 @@ const SEARCH_WAIT_MS = 200;
  *  may use, and when the last call was), then the calls, newest first, as compact rows that open
  *  in place; filtered and searched by the core, 200 at a time with "Load more". It reads the
  *  audit when it opens and on Refresh only: nothing polls or watches the file. What agents may
- *  do is turned on in Settings → MCP agents, which its header opens. */
-export function AgentsPanel({ onHide, onSettings }: { onHide: () => void; onSettings: () => void }) {
+ *  do is turned on in Settings → MCP agents, which its header opens. Above the calls, the
+ *  agents' proposals of connections waiting for the person (SSH-276, ADR-035 §6): the client as
+ *  it named itself, when, how many; one opens its review. */
+export function AgentsPanel({
+  proposals,
+  onHide,
+  onSettings,
+}: {
+  proposals: readonly WaitingProposalItem[];
+  onHide: () => void;
+  onSettings: () => void;
+}) {
   const { t, i18n } = useTranslation("shell");
   const id = useId();
   const [overview, setOverview] = useState<Overview>({ kind: "loading" });
@@ -52,6 +63,7 @@ export function AgentsPanel({ onHide, onSettings }: { onHide: () => void; onSett
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [failure, setFailure] = useState<string | null>(null);
   const [refreshed, setRefreshed] = useState(0);
+  const [reviewing, setReviewing] = useState<number | null>(null);
   // Only the latest question's answer is shown: an older one, answered late, is dropped.
   const asked = useRef(0);
 
@@ -125,6 +137,20 @@ export function AgentsPanel({ onHide, onSettings }: { onHide: () => void; onSett
         return t("agents.toolListContainers");
       case "listPods":
         return t("agents.toolListPods");
+      case "proposeConnections":
+        return t("agents.toolProposeConnections");
+      case "answerProposal":
+        return t("agents.toolAnswerProposal");
+      case "openShell":
+        return t("agents.toolOpenShell");
+      case "sendInput":
+        return t("agents.toolSendInput");
+      case "readScreen":
+        return t("agents.toolReadScreen");
+      case "closeShell":
+        return t("agents.toolCloseShell");
+      case "approveInApp":
+        return t("agents.toolApproveInApp");
       default: {
         const unknown: never = which;
         return unknown;
@@ -294,6 +320,34 @@ export function AgentsPanel({ onHide, onSettings }: { onHide: () => void; onSett
           <Icon name="hideSidePanel" />
         </button>
       </div>
+      {proposals.length > 0 && (
+        <section className="agents-proposals" aria-labelledby={`${id}-proposals`}>
+          <h3 id={`${id}-proposals`} className="at-hand-heading">
+            {t("agentsView.proposals")}
+          </h3>
+          <ul className="agents-view-list">
+            {proposals.map((proposal) => (
+              <li key={proposal.id} className="agents-proposal">
+                <button
+                  type="button"
+                  className="agents-view-call"
+                  aria-haspopup="dialog"
+                  aria-label={t("agentsView.reviewProposal", { client: proposal.client, count: String(proposal.connections) })}
+                  onClick={() => setReviewing(proposal.id)}
+                >
+                  <span className="agents-view-tool">{proposal.client}</span>
+                  <span className="agents-view-time" title={exact.format(new Date(proposal.receivedAtMs ?? 0))}>
+                    {relativeTime(proposal.receivedAtMs ?? 0, now, i18n.language)}
+                  </span>
+                  <span className="agents-view-where">{t("agentsView.proposedCount", { count: String(proposal.connections) })}</span>
+                  <span className="badge tone-amber">{t("agentsView.toReview")}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {reviewing !== null && <ProposalReviewDialog id={reviewing} onClose={() => setReviewing(null)} />}
       {status()}
       <div className="agents-view">
         <div className="agents-view-filters">

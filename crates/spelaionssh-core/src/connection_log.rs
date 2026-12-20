@@ -112,6 +112,7 @@ impl Recorder {
                 }
                 | FailureKind::HostKeyChanged { .. }
                 | FailureKind::HostKeyRevoked { .. }
+                | FailureKind::HybridHostKeyMissing { .. }
                 | FailureKind::HostKeyRejected { .. }
                 | FailureKind::Authentication { .. }
                 | FailureKind::Unreachable { .. }

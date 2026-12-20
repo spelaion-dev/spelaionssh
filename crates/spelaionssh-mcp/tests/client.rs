@@ -86,6 +86,21 @@ fn text(result: &CallToolResult) -> String {
         .collect()
 }
 
+/// ADR-031: an agent never gets a snippet, a team folder's or the person's. No tool's name,
+/// description or input names one, so no tool lists, reads or sends one.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_tool_reaches_a_snippet() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = connect(dir.path(), CommandLimits::default()).await;
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(!tools.is_empty());
+    for tool in &tools {
+        let described = serde_json::to_string(tool).unwrap().to_lowercase();
+        assert!(!described.contains("snippet"), "{described}");
+    }
+    client.cancel().await.ok();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_lists_and_runs_a_command_through_two_hops() {
     let Some(dir) = personal() else {

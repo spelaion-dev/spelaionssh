@@ -6,6 +6,7 @@ import type {
   AgentKindItem,
   AuthorityKeyProblemItem,
   ContainerNameProblemItem,
+  DestinationRuleItem,
   EnvironmentNameItem,
   HostsProblemItem,
   IdProblemItem,
@@ -51,6 +52,24 @@ export function idProblemSaid(problem: IdProblemItem): StateText {
       return bare(`errors.idProblem.${problem}`);
     default: {
       const unknown: never = problem;
+      return unknown;
+    }
+  }
+}
+
+/** Why a destination typed in a proposal's review cannot hold its connections (ADR-035). */
+export function destinationRuleSaid(rule: DestinationRuleItem): StateText {
+  switch (rule.kind) {
+    case "absolute":
+    case "underscore":
+    case "tooDeep":
+      return bare(`proposals.destinationRule.${rule.kind}`);
+    case "notAFolder":
+      return idProblemSaid(rule.problem);
+    case "other":
+      return { key: "errors.asGiven", values: { detail: rule.rule } };
+    default: {
+      const unknown: never = rule;
       return unknown;
     }
   }
@@ -301,6 +320,14 @@ export function reasonSaid(reason: ReasonItem): StateText {
       return { key, values: { connection: reason.connection }, lists: { problem: [invalidConnectionText(reason.problem)] } };
     case "notImportable":
       return { key, values: { file: reason.file }, lists: { problem: [importProblemText(reason.problem)] } };
+    case "importProfileNotWritten":
+      return { key, values: { profile: reason.profile } };
+    case "noProposal":
+      return bare(key);
+    case "proposalAnswered":
+      return { key, values: {}, lists: { state: [bare(`proposals.state.${reason.state}`)] } };
+    case "proposalDestination":
+      return { key, values: { destination: reason.destination }, lists: { rule: [destinationRuleSaid(reason.rule)] } };
     case "invalidCluster":
       return { key, values: { cluster: reason.cluster }, lists: { problem: [invalidClusterText(reason.problem, idProblemSaid)] } };
     case "localShellNotServer":
@@ -379,6 +406,10 @@ export function reasonSaid(reason: ReasonItem): StateText {
       return { key, values: { detail: reason.detail }, lists: { agent: [agentSaid(reason.agent)] } };
     case "agentNotHere":
       return { key, values: {}, lists: { agent: [agentSaid(reason.agent)] } };
+    case "agentCannotHoldHybrid":
+      return { key, values: { algorithm: reason.algorithm }, lists: { agent: [agentSaid(reason.agent)] } };
+    case "keyNotForPutty":
+      return { key, values: { algorithm: reason.algorithm } };
     case "hostLineGone":
       return { key, values: { file: reason.file, line: String(reason.line) } };
     case "invalidHosts":
@@ -386,6 +417,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "invalidAuthorityKey":
       return { key, values: {}, lists: { why: [authorityKeySaid(reason.problem)] } };
     case "notTheAppsFile":
+    case "startupFileNotLogin":
       return { key, values: { file: reason.file } };
     case "stateFolder":
     case "stateOpen":
@@ -442,6 +474,9 @@ export function reasonSaid(reason: ReasonItem): StateText {
             values: { server: reason.server },
             lists: { environment: [environmentSaid(reason.environment)] },
           };
+    case "shellsOnAServerOnly":
+    case "approvalOnAServerOnly":
+      return { key, values: { target: reason.target } };
     case "notAsked":
       return { key, values: { what: reason.what } };
     case "invalidContainerName":
@@ -450,8 +485,9 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "engineDidNotStart":
       return { key, values: { engine: reason.engine, detail: reason.detail } };
     case "engineNotHere":
-    case "engineStopped":
       return { key, values: { engine: reason.engine } };
+    case "engineNoAnswer":
+      return { key, values: { engine: reason.engine, seconds: String(reason.seconds) } };
     case "kubeBadName":
       return { key, values: { name: reason.name }, lists: { what: [kubeNameSaid(reason.what)] } };
     case "kubectlTimedOut":

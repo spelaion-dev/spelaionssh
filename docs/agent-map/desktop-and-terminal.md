@@ -117,8 +117,9 @@ scheme at once (`TerminalController::setScheme`), so a scheme edited in Settings
 shows in the open sessions that use it as it is edited. A name the person lacks says so in the
 tab. The server editor's Terminal section and Settings' Terminal (the default) choose one.
 The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
-menu ("Show files"), or a tab of its own with no terminal, from a server's menu in the tree
-("Open files"; `TabSession` `noTerminal`). Either opens its own SFTP channel through the core
+menu ("Show files"; hidden again from the same menu or the × at the end of the panel's bar,
+SSH-277, which gives the terminal the focus back), or a tab of its own with no terminal, from
+a server's menu in the tree ("Open files"; `TabSession` `noTerminal`). Either opens its own SFTP channel through the core
 (`files_open`, on the route's connection, or a new one for a tab with no session), and closes it
 when it goes. The page holds only listings and paths: a file's contents never pass through it.
 Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder of 50,000
@@ -140,8 +141,15 @@ for from the terminal's menu; states of the page only, kept while the explorer i
   from the core's buffer reads the reports it replays, so it ends on the latest one.
 - **Following** is a checkbox in the explorer's bar. Each report moves the explorer while it
   is on. Before the shell has reported, the explorer shows a snippet to add to its startup
-  file (`snippet` for bash, zsh and sh), checked in bash 5, zsh 5 and BusyBox ash. Nothing is
+  file for bash, zsh and sh, checked in bash 5, zsh 5 and BusyBox ash. Its text is the core's
+  (`StartupShell::snippet`, through `follow_snippet`): the page never holds a copy. Nothing is
   ever typed into the shell for it.
+- **Add to my startup file** (SSH-279), beside Copy, only for a server's own files (not a
+  container's): `AddToStartupDialog` shows the shell (switchable), the file and the core's exact
+  addition, then `files_add_to_startup_file` asks the core (`Files::add_to_startup_file`),
+  which decides and writes everything; the page shows "Added to…" or "already has it" inline
+  under the snippet, and an error inside the dialog. Files opened as another account are
+  refused by the core.
 - **"Open in files" and "Download"** are in the terminal's menu when the server has files
   (`hasFiles`); they show the explorer if it is hidden. The selection is a path when it is one
   line (`textAsPath`), and is resolved by `resolvedPath`:
@@ -156,7 +164,10 @@ for from the terminal's menu; states of the page only, kept while the explorer i
   same way, so a file's path opens its folder.
 
 The smoke test follows a `cd` with the sh snippet in testing/docker's target, opens a name it
-printed and downloads it.
+printed and downloads it. Where it checks that nothing is typed into a shell, it runs a `cat`
+reading the shell's input meanwhile (`stty -icanon`, so a line with no Enter counts too) and
+counts its bytes; it never compares the screen before and after, which a login still drawing
+its banner and prompt changes with nothing typed (SSH-288).
 Files dropped on a terminal (SSH-150, FILE-10): `components/TerminalDrop.tsx`, inside
 `TerminalWithFiles`, listens to Tauri's drop (`onDragDropEvent`). A drop is the terminal's when
 the element under it is a `.terminal-host` inside its tab split; the explorer's own listener
@@ -211,6 +222,15 @@ says which one, so a split or a duplicate opens the same container again on the 
 connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
 `scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
 lost, so the smoke step waits for the prompt before typing.
+The first split of a tab renders its pane inside `Panes` instead of bare, so React mounts the
+pane's subtree again, the containers panel with it, and the panel lists the containers again.
+When the panel opens its filter takes the focus (the list is not there until the listing
+arrives); when a listing arrives the list takes the focus only from the panel or from nowhere.
+Mounted again by a split, the panel focuses its filter first and the new pane's terminal, later
+in the page, takes the focus after it. Taking it from the new shell's terminal, as it once did, sent the rest
+of what was being typed there to the list (SSH-260: in 2 Linux smoke runs of about 390, "echo
+in" ran and the rest of the line was lost). The smoke step checks that the shell still has the
+focus once the panel has listed again.
 A container's tab moves to another window with its container (`MovedTab.container`), and is
 left out of the saved workspace like a quick connection: restored, it would be the host's.
 A container's files (SSH-97, CONT-5): the panel's "Files" opens a pane or tab with no terminal
@@ -323,6 +343,44 @@ latest question's answer is shown. It reads when it opens and on Refresh: no pol
 watcher, no event. The smoke step appends 450 calls to the person's `ssh/state.db` with
 `node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal),
 filters and opens one; `guide-shots.mjs` pictures the view.
+Agents' proposals of connections (SSH-276, ADR-035 §6): `src-tauri/src/proposals.rs` holds the
+core's `Proposals` (opened once, at setup) and its commands, `waiting_proposals`,
+`proposal_review`, `accept_proposal`, `refuse_proposal`, `proposal_marks` and
+`clear_proposal_mark`; `agents::set_propose_connections` is the switch in Settings' MCP agents
+(`AgentsPage.tsx`, saved at once through the core). A thread compares the waiting proposals'
+ids every 2 s and emits `ProposalsChanged` when they change, since `spelaionssh mcp` is another
+program; it opens nothing. `App.tsx` keeps the waiting list for the activity bar's count and
+`AgentsPanel.tsx`'s list above the calls; `ProposalReview.tsx` is the review, built like the
+importers' preview. Every decision is the core's review: which connections are flagged and
+ticked, the ids, the destination's rules (a bad one is the typed `proposalDestination` reason,
+shown under the field), what is written. `src/proposals.ts` words the flags, the summary at the
+top, what a connection reaches and what adding did (`scripts/proposals.test.mjs`), each
+`NotAdded` in both languages as `importFrom.ts` words the import's report. The tree reads
+`proposal_marks` for its small mark (`Sidebar.tsx`), and the editor shows the line and Clear
+the mark (`ConnectionDialog.tsx`). The smoke step turns the switch on, proposes two batches
+through the built `spelaionssh mcp` (`smoke/agent.mjs`; `smoke/build.mjs` builds the CLI too,
+`SMOKE_CLI` to name another), reviews one (a duplicate of `changed`, a password inherited from
+the destination's `_folder.toml`), adds the ticked and refuses the other.
+Approval in the app (SSH-217, ADR-034): `src-tauri/src/approvals.rs` opens the core's
+`ApprovalEndpoint` at start (`ApprovalsState::start`, inside the app's runtime, which keeps its
+tasks) and closes it at `RunEvent::Exit`; `approval_endpoint` says whether this app answers
+(`taken` when another program holds the address: the agents page says so), `waiting_approvals`
+lists the questions and `answer_approval` passes the person's answer (`false` when the
+question already ended). Each notice emits `ApprovalsChanged`, and a new question asks every
+window not in front for attention (`request_user_attention`, informational), never the focus.
+`components/Approvals.tsx`, beside `Prompts` in `App.tsx`, draws one card per question at the
+bottom right, above every layer (`--z-toast`), with exactly what would run or be sent and, for
+input, the shell's screen as the server sent it; it is not a dialog, takes no focus, and its
+Approve and Refuse are both plain buttons, so no key typed elsewhere answers it. The agents
+page's server place has the box "Approve each in the app" (`SERVER_SWITCHES`, `Switch` in
+`agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, with a
+line saying calls will run unapproved. The smoke step turns it on for a server, approves one
+command sent through the built `spelaionssh mcp` (`startAgent` in `smoke/agent.mjs`) and
+refuses another. `spelaionssh mcp` asks nothing, so the server's login must be kept: the
+follow login's key where testing/docker gives it, else (CI's Windows runner, its own OpenSSH
+with cmd) the smoke's user with its password given once in the app as the named secret
+`keychain:smoke-approve`, removed at the end. Its commands are the shell table's `approved`
+and `refused`.
 Cluster entries in the tree (SSH-199, CONT-11): `ConnectionTree::clusters` lists each layer's
 entries with a state the configuration answers (`ClusterStateItem`: ready, untrusted, to review,
 missing values, invalid with its typed `InvalidClusterItem` (SSH-250, worded by
@@ -348,8 +406,11 @@ Beside a session's status a padlock says what it agreed (AUTH-10, the owner's de
 2026-12-08), from `SessionEvent::KeyExchanges`, the legacy algorithms and the listing: closed
 and green when every hop's key exchange is post-quantum, closed and amber with an exclamation
 mark when one is not (`lockedWarning`, drawn in `Icons.tsx` over Lucide's lock, so the two
-closed padlocks differ in shape too), open and red when the session uses a legacy algorithm; its `title` names what was agreed and
-says what it means. It is the icon alone, as the owner asked: no text beside it; its name is
+closed padlocks differ in shape too), open and red when the session uses a legacy algorithm; its `title` says what the
+colour means, then a line per hop with its key exchange, host key and the person's login, each
+post-quantum or not as the core said it (`KeyExchangeItem.hostKey`, `.login`, SSH-221), and,
+when the core's `postQuantumThroughout` says so, that the session is post-quantum throughout.
+The colour stays the key exchanges' alone (ADR-029). It is the icon alone, as the owner asked: no text beside it; its name is
 its `aria-label`. It takes no room from the terminal: a banner per pane was
 tried first and failed the smoke test's pane sizes on the Windows runner, whose OpenSSH
 agrees a classical exchange. Nothing dismisses or configures it. A legacy algorithm keeps
@@ -370,8 +431,8 @@ through App's `openAtHand`:
 a team folder's server with changes to review shows `ReviewChanges` first and opens once
 something was accepted; any other opens as from the tree. Whether there are changes is asked of
 the core when the server is opened (`team_folder_review`, `openingOf`), never read from the
-window's tree, which is read again only when the files' watcher says so (every 2 s) and so may
-say a change just accepted is still there (SSH-242). Not built: the taskbar's jump list and
+window's tree, which may still say a change just accepted is there (SSH-242): a change on disk
+reaches it only at the files' watcher's next look (every 2 s). Not built: the taskbar's jump list and
 the dock's menu, which need `unsafe` code or a dependency nobody has reviewed: ADR-032 has
 them wait for a signed package identity on Windows and a Tauri API on macOS, and brings the
 setting that keeps recent servers out of those places with them.
@@ -390,12 +451,13 @@ double click. The capability grants only `core:window:allow-minimize`,
 tab stop and the first region of `regions.ts`. The smoke test checks no decorations and no menu
 bar (Windows: `GetMenu`; Linux: the window's inside as tall as the page), maximise and restore
 (Windows only: xvfb has no window manager), the search and the Servers menu. Windows 11's snap
-layouts flyout on the maximise button is not there (SSH-237).
+layouts flyout on the maximise button is not there (ADR-037).
 
 Input groups chosen in the window (SSH-43, WORK-4, ADR-009): the core holds the groups and
 repeats what is typed; the page never fans out keys. `join_group(session, group, agreed)` and
 `leave_group` (`sessions.rs`) beside `input_groups` (`kube.rs`), which every window reads again
-at each `groupChanged`. Members are chosen from a tab's menu ("New input group with this tab"
+at each `groupChanged`, and once its listener has registered (`followGroups`, SSH-285): a group
+made while a window opened, before it listened, is announced to nobody there. Members are chosen from a tab's menu ("New input group with this tab"
 puts all its panes in a new group; "Add to input group N" joins a group of any window), the
 palette (`group_tab`, `leave_group`), and a folder's menu in the tree ("Put its open sessions in
 an input group": the connected sessions of its connections, at any depth, in every window;
@@ -414,8 +476,14 @@ the production servers, and only its yes sends with `agreed`. ↑ ↓ walk `comm
 output passes through it.
 
 Snippets (SSH-73, `src/snippets.ts`, `components/SnippetDialog.tsx`,
-`components/SnippetsPage.tsx`, `src-tauri/src/snippets.rs`): App loads `list_snippets` and
-again when Settings' Snippets changes them. The palette lists the snippets whose names match
+`components/SnippetsPage.tsx`, `src-tauri/src/snippets.rs`): App loads `list_snippets` at the
+start, again on `connectionsChanged` (a pull, trusting a folder, accepting its review) and when
+Settings' Snippets changes them. `SnippetLibrary::team` holds the trusted team folders'
+snippets (ADR-031): read only in Settings, offered in the palette as "Send team snippet: …"
+(an `Offered` of kind `team`), never bound to keys, pinned or given to the runner.
+`preview_snippet` and `send_snippet` take a `SnippetSourceItem`: `own` carries the person's
+line, `team` only the folder and id, so the page never hands the core a team's line;
+`SnippetRefusal::Team` says why one may not be used now. The palette lists the snippets whose names match
 once something is typed; choosing one opens `SnippetDialog` (the session in front, its input
 group from `input_group_of`, or ticked sessions, with `preview_snippet`'s line for each before
 Send). A snippet's button (`.snippet-bar`, above the workspace) or keys send it to the session
@@ -526,7 +594,12 @@ only for the personal folder and hides host, route, session, files and forwards 
   `team_folder_review` and `accept_team_changes` pass the person's choice and the items they
   were shown to the configuration, which decides. `watch` compares the configuration's
   `files_fingerprint` every two seconds on a thread of its own and emits
-  `ConnectionsChanged` to every window when it differs. A team folder's connection opens only
+  `ConnectionsChanged` to every window when it differs. A command that changes the open team
+  folders or their trust (`open_team_folder`, `close_team_folder`, `set_team_folder_read_only`,
+  `trust_team_folder`, `accept_team_changes`) emits it itself once it succeeds: the main
+  window's own copy of the tree (`useAtHand`, which names the folder a cluster's review shows)
+  would otherwise miss a folder opened a moment ago, for up to the watcher's two seconds. A
+  team folder's connection opens only
   (no edit, move, duplicate or delete: `NotPersonal`); `open_session` and
   `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
   `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
@@ -680,7 +753,9 @@ only for the personal folder and hides host, route, session, files and forwards 
   `save_import` under a folder named after the source. A file that is not the source's is
   `ReasonItem::NotImportable` with an `ImportProblemItem` (a registry line's
   `RegistryLineItem`, XML's or the system's words kept as they were said), worded by
-  `importProblemText`. `components/ImportFrom.tsx` is the one dialog, given its
+  `importProblemText`. The report's lines are `NoteReasonItem`s (SSH-248), worded by
+  `noteReasonText`; a file not written carries its `CommandError`, worded by `errorDetail`.
+  `components/ImportFrom.tsx` is the one dialog, given its
   `source`; `src/importFrom.ts` is its logic and each source's texts
   (`scripts/importFrom.test.mjs`). The smoke imports only the config crate's made-up fixtures,
   always by path: an empty path on the owner's machine would read their real files.
@@ -752,7 +827,12 @@ only for the personal folder and hides host, route, session, files and forwards 
   of the person's variables (`set_variable`). The list shows each key's type and size
   (`keyFile.keyType`). The generator's choices, defaults, proposed names and checks are
   `src/keysPage.ts`, tested in `scripts/keys.test.mjs`; the smoke test makes an ECDSA P-384 key
-  with a passphrase and loads it back. Passphrases cross as `SecretText` and an empty one is none. Their fields
+  with a passphrase and loads it back, and a post-quantum hybrid key (SSH-220).
+  The hybrid key (ADR-029, `KeyKindItem::Mldsa44Ed25519`) is offered beside Ed25519, never the
+  default; its help says where it works. Its type has no `.ppk` (`offersPpk`, `formatsFor`), a
+  loaded one is not saved as PuTTY's (`loadedActions`), and a key whose file reads as hybrid
+  (`KeyFileItem::Read::hybrid`, `KeyDescriptionItem::hybrid`) is never offered to Pageant
+  (`loadableInto`) and says why, with KeePassXC (`HYBRID_AGENTS`). Passphrases cross as `SecretText` and an empty one is none. Their fields
   are not controlled: read when the dialog is submitted and emptied (`takeField`), never in
   React state, whether the dialog is confirmed or cancelled; `scripts/keys.test.mjs` fails if
   any password field of the page has a `value` (SSH-223).
@@ -779,7 +859,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   the same channel with the offset 2^64 − 1, which no batch has) and typed states. `attach_view` and
   `terminal_input` are `#[command(raw)]` (a channel of raw bytes, a raw request body, which
   tauri-specta cannot type); their wrappers are `src/terminalIpc.ts`. `open_session` reloads
-  the files first (`Core::reload`), so a connection just added opens.
+  the files first (`Core::reload`), so a connection just added opens. A window reads
+  `list_sessions` only once its `SessionEvent` listener has registered (`followSessions` in
+  `src/openSessions.ts`, SSH-289); a part of a session an event changed while that reply was on
+  its way keeps the event's value, since the reply and the events travel apart.
 - `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
   `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other
   (`emit_to` its label); `answer_prompt` and `pending_prompts` take the window from the call,
@@ -943,7 +1026,9 @@ before the prompt) and reads its output, then closes each. An input group across
 (SSH-43): a duplicate of the session moves to a new window, the first window's tab starts a
 group and the new window's joins it from its tab menu, both show the marker in their pane and
 tab, a line typed in the new window is answered in both terminals, and each leaves with its
-marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
+marker's button. The core lists a duplicate's session before its tab holds it (`open_session`
+replies after recording the server as recent), and a tab with no session yet does not move:
+the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Screenshots and a log go to `smoke/out` (CI keeps them).
 - Its steps are one list (`steps()` in `run.mjs`), each `{ name, needs, run }`; `smoke/steps.mjs`
   reads `--list`, `--from`, `--only` and `--skip` (SSH-194, ported from SpelaionDB's
   `e2e/steps.mjs`, but over a list, so no source is rewritten). With no flag every step runs
@@ -966,7 +1051,10 @@ marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
   session's smoke drove another's app. The script builds with a free port picked from the
   worktree's path (or `SMOKE_CDP_PORT`), records it in `build.json` and runs with it, and
   `drivers.mjs` refuses to start the app while something already answers on its port. Pure
-  ASCII, so Windows PowerShell 5.1 reads it.
+  ASCII, so Windows PowerShell 5.1 reads it. It runs in pwsh 7 too, whose `ConvertFrom-Json`
+  turns text that looks like a date into a `DateTime` (5.1 leaves it a string): `build.json`
+  records the exe's write time as UTC ticks, a number, and `-NoBuild` refuses an exe written
+  again since, as it refuses another commit or working tree.
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
@@ -975,6 +1063,14 @@ marker's button. Screenshots and a log go to `smoke/out` (CI keeps them).
 - `smoke/drivers.mjs`: CDP (Windows; the environment variable too, for a workstation) or WebDriver (Linux, `tauri-driver`, started by the script with the test's environment,
   which the app inherits); `smoke/page.mjs`: finding things as a person does (a button by its
   text, a field by its label) and waiting for what the app shows.
+- CDP's keys and text (`Input.insertText`, `Input.dispatchKeyEvent`) are answered once the page
+  has handled them. Right after a tab moved back and its window closed, WebView2 on a Windows
+  runner sometimes holds `Input.insertText` (SSH-287), though the window is visible, focused and
+  drawing frames and the page answers everything else; the text goes through when a screenshot
+  is taken. Key events there were never held. `inputAnswered` takes one screenshot for keys
+  unanswered after 3 s and logs it. Never send keys again to get past a hang: they would be
+  typed twice. A window that covers the first one does not hide its page: WebView2 keeps it
+  `visible`, even minimized.
 - The settings it writes force English and the DOM renderer: the test reads texts and the
   terminal's rows.
 - `WEBVIEW2_USER_DATA_FOLDER` gives it a profile of its own: a profile in use by another copy of
@@ -1025,16 +1121,20 @@ The app updates itself from the project's GitHub releases; `docs/releasing.md`, 
   told would close, closes every session through the core, installs and restarts. A failure
   is `UpdateRefused` (the signature) or `UpdateFailed`; the check's, `UpdateCheckFailed`.
 - The plugin is registered only when the build's configuration has `plugins.updater`, which only
-  `tauri.update.conf.json` gives (merged by the release workflow and the update test): `npm
+  `tauri.update.conf.json` gives (merged by the release workflow): `npm
   run tauri build` and the smoke build have no updater (`UpdateCheckItem::NotConfigured`). The
   page has no permission on the plugin's own commands.
 - Pre-releases: the settings' `[updates] prereleases` makes the check read the project's list of
   releases and pass the newest manifest to the plugin (`newest_manifest`, tested); otherwise the
   plugin reads the stable manifest of `tauri.update.conf.json`.
-- `--features update-test` (like `measure`, never in a release): at start the app checks and
-  installs, writing each step to `spelaionssh-update-test.jsonl` in the system's temporary
-  folder, which `scripts/update-e2e.mjs` reads. Its configuration lets the updater use HTTP to
-  127.0.0.1; `release.mjs update-config` refuses that for a release.
+- The signature check is tested in `update.rs`'s own tests, with no build (SSH-259): the
+  plugin set up from `tauri.update.conf.json` in `tauri::test`'s mock app, trusting the
+  throwaway key of `scripts/fixtures/update-probe.*`; `Update::verify` (what `download` and
+  `install` call) must accept the probe and refuse it changed, signed by another key
+  (`update-probe.other-key.sig`), or announced as another version, each as `UpdateRefused`.
+  They run only on Linux (`cargo test -p spelaionssh-desktop --lib`, CI's Rust job). No run
+  installs an update any more: the release's end-to-end update test and its `update-test`
+  build were dropped (`docs/releasing.md`, "What is tested, and what is not").
 - The page: `src/updates.ts` (tested by `scripts/updates.test.mjs`), `components/Updates.tsx`
   (the notice over the tabs, the update dialog, the Updates category of Settings). The main
   window checks once at start when the settings say so.

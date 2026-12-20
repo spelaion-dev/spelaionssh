@@ -247,6 +247,10 @@ fn the_kept_json_schemas_are_the_generated_ones() {
         ("settings.schema.json", settings_schema()),
         ("snippet.schema.json", spelaionssh_config::snippet_schema()),
         (
+            "team-snippet.schema.json",
+            spelaionssh_config::team_snippet_schema(),
+        ),
+        (
             "snippets-export.schema.json",
             spelaionssh_config::snippets_export_schema(),
         ),

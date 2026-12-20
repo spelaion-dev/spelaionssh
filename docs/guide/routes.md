@@ -105,9 +105,9 @@ connection that needs one asks again.
 ### The keys page
 
 **Settings → Keys and agents** (also **Keys and agents** in the palette) lists your key files:
-the ones servers name, the default ones (`~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`) and those
-you added with **Add a key file**. For each, its type and size (**Ed25519**, **ECDSA P-384**,
-**RSA 3072**), its public fingerprint, the servers that use it,
+the ones servers name, the default ones (`~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`,
+`id_mldsa44_ed25519`) and those you added with **Add a key file**. For each, its type and size
+(**Ed25519**, **ECDSA P-384**, **RSA 3072**, **ML-DSA-44 + Ed25519**), its public fingerprint, the servers that use it,
 whether it is unlocked (**Lock**), whether it is in an agent, and whether its passphrase is in
 the keychain (**Forget passphrase**). From there:
 
@@ -115,13 +115,17 @@ the keychain (**Forget passphrase**). From there:
   program that can reach the agent can then log in with it.
 - **Generate a key…** makes a new key:
   - **Type:** **Ed25519** (the default, and the one to choose unless a server needs another),
-    **ECDSA** on the P-256, P-384 or P-521 curve, or **RSA** of 2048, 3072 (the default) or
-    4096 bits. Nothing smaller, and no DSA.
+    **Post-quantum hybrid** (`ssh-mldsa44-ed25519`: ML-DSA-44 and Ed25519 together), **ECDSA**
+    on the P-256, P-384 or P-521 curve, or **RSA** of 2048, 3072 (the default) or 4096 bits.
+    Nothing smaller, and no DSA. The hybrid key works with OpenSSH 10.6 or later, Bitvise 9.67
+    or later and Go's SSH, not with older OpenSSH, Dropbear, libssh or PuTTY. It logs in from
+    its file, or from an agent that holds it: it is never offered to Pageant or KeePassXC, which
+    cannot, and it is not saved as PuTTY's `.ppk`.
   - **Comment:** `user@computer` is proposed.
   - **Passphrase**, typed twice; the eye shows what you typed. With both fields empty, the
     dialog warns that anyone with a copy of the file can log in with it, and you must confirm.
-  - **Where to write it**, with **Browse…**: `~/.ssh/id_ed25519`, `id_ecdsa` or `id_rsa` by
-    type, or the first free `_2`, `_3`….
+  - **Where to write it**, with **Browse…**: `~/.ssh/id_ed25519`, `id_mldsa44_ed25519`,
+    `id_ecdsa` or `id_rsa` by type, or the first free `_2`, `_3`….
   - **Files to write:** the private key as OpenSSH (on by default) and as PuTTY's `.ppk`
     (version 3), the public key as OpenSSH's `.pub` (on by default) and as RFC 4716's
     `.rfc4716.pub`.
@@ -211,10 +215,19 @@ connected session's status, a padlock says what the route agreed:
   equipment);
 - open and red: the session uses a legacy algorithm.
 
-Pointing at it names each hop's exchange and says what it means; the tab's tooltip and the
-connection log say it too. It never blocks anything. The green padlock is about the key
-exchange only: host keys and your own keys are still classical, so it does not mean a
-connection is safe against a quantum computer.
+Pointing at it says what the colour means, then, for each hop, its key exchange, the host key
+the server proved itself with and how you logged in, each post-quantum or not:
+
+- a host key or a key of yours is post-quantum when it is a hybrid key (`ssh-mldsa44-ed25519`);
+- a certificate is post-quantum only when the authority that signed it has a hybrid key too,
+  and a host key is not post-quantum while a classical certificate authority is trusted for
+  that host, since that authority could vouch for any key;
+- a password, or the server's questions, has no key of yours, and says so.
+
+Only when every part of every hop is post-quantum does it add that the session is post-quantum
+throughout; a password counts neither for nor against. The colour is the key exchanges' alone,
+and the tab's tooltip and the connection log name them too. It never blocks anything, and it
+never means a connection is safe against a quantum computer.
 
 ## The connection log
 

@@ -157,6 +157,19 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `save_snippet`, `delete_snippet`, `export_snippets` and `import_snippets` (free ids only) write
   whole files atomically. Schemas: `snippet.schema.json`, `snippets-export.schema.json`.
   `tests/snippets.rs`.
+- `team_snippets.rs` (ADR-031): a team folder's `snippets/`, walked as `servers/` is, into
+  `Config::team_snippets` (`TeamSnippetEntry`, sorted by key; none for a folder out of reach).
+  A security barrier. `TeamSnippetFile` has no `keys` nor `button`: `parse_team_snippet` names
+  either at its line (as `UnknownField`) before serde's own refusal, then refuses a tab and
+  whatever `check_snippet_line` refuses. Trust: `TrustedFolder::snippets`, a snapshot of every
+  field but the description (the name is pinned, unlike a server's); `ReviewItem::Snippet(id)`
+  in `folder_review_snapshot`, `trust_folder` and `accept_items` (never in `accept_review`, a
+  server's). `Config::team_snippet(key)` is the gate the core's send goes through:
+  `Unreachable`, `DoesNotLoad`, `Untrusted`, `NeedsReview` in that order. `check.rs` counts and
+  fails them (`CheckReport::snippets`). Schema: `team-snippet.schema.json`.
+  `tests/team_snippets.rs` tries the ways round it (an untrusted, unreachable or forged-trust
+  folder, a changed line, swapped names, a change after the review was shown, keys, a button,
+  a tab, a program, agent access), and `tests/check.rs`'s `snippets` fixture the check.
 - `[session] login_commands` (SSH-73, TERM-11): `Field::SessionLoginCommands`, inherited as a
   whole list, SSH only, variables replaced (`texts_mut`), each line checked in resolution.
   `tests/login_commands.rs`.
@@ -183,7 +196,31 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   the root the app names a team folder by. A file that does not load turns access off for
   every server and is a problem. `Config::agent_access` (off for a server that is not
   there), `Config::agent_connections`, and `resolve_with` sets `ResolvedConnection::
-  agent_access`. Nothing in a team folder is read for it.
+  agent_access`. Nothing in a team folder is read for it. Its top-level `propose_connections`
+  (ADR-035, SSH-275) is `Config::agents_may_propose` (off when the file does not load) and is
+  written by `set_propose_connections`, which keeps the rest as written; `check` refuses it in
+  a team folder's `agents.toml` at its line (`proposing_line`). `interactive_shells` (SSH-216,
+  ADR-028) is the fourth field of `AgentAccess` (`#[serde(default)]`): `target_of` refuses it
+  beside `containers` or a `cluster` (the file then gives nothing to anyone), and
+  `set_agent_target_access` never writes it for an `AgentTarget::Containers` or `Cluster`. A
+  proposal refuses it by name, like the other capabilities. `approve_in_app` (SSH-217,
+  ADR-034) is the fifth field, and not a capability: `AgentAccess::any()` leaves it out (alone
+  it gives nothing, and an entry is written when `any() || approve_in_app`), `target_of`
+  refuses it beside `containers` or a `cluster` and the writer never writes it there, as
+  `interactive_shells`. `access()` ORs it across a server's entries.
+- `proposals.rs` (SSH-275, ADR-035): what an agent may propose, and the person's review.
+  `check_proposal` checks each JSON item alone (`check_proposed`) against the allowlist
+  (`PROPOSABLE_FIELDS`, every other field refused by name with a `ProposalRule`), the bounds,
+  host, user, key-variable, profile, type and folder-path rules, and refuses a duplicate of
+  an earlier item; nothing of the person's configuration is read there.
+  `ProposedConnection::server_file` writes `$` as `$$` in every text that reads variables;
+  `to_item` is what the store keeps, checked again whenever it is read back.
+  `Config::review_proposal(destination, items, environment)` chooses free ids under the
+  destination (`free_id`), puts the servers into a copy of the configuration
+  (`with_personal_servers`) and flags each: inherited values that send or run something (with
+  their folder file), duplicates of the person's connections, unknown profile, type or
+  variable, no type. `ProposalReview::import` gives `save_import` the ticked ones. Its tests,
+  `tests/proposals.rs`, try to get around each rule.
 - `transfer.rs` (SSH-74): `Config::personal_items` (the chosen personal servers' texts, the
   personal folder files above them, the personal profiles they name), `check_item` (a text
   checked as its file would load, at its place) and `write_item` (atomic). Paths go through
@@ -235,7 +272,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
 - `import.rs` (CONN-7): what every import gives, `ConnectionImport { servers, profiles,
   notes }`, `profile_name` (an equal profile is shared, a different one with the same name
   gets a number) and `save_import`, which writes profiles first, then servers, keeping any
-  file already there, and skips a server whose profile failed.
+  file already there, and skips a server whose profile failed (`ImportWriteError`). Each
+  note's `reason` is a `NoteReason` (SSH-248), with its parts (`PathProblem`, `JumpProblem`,
+  `ProxyProblem`, `ForwardProblem`, `PuttySetting`, `OpensshBlock`): the source's words as
+  it wrote them, never a sentence; its `Display` is the command line's English, which the
+  tests read. A new note is a new variant, worded by the window in both languages.
 - `import_openssh.rs` (SSH-69, CONN-7): `import_openssh(text, folder)` parses an OpenSSH
   `config` into blocks (global, `Host` patterns, `Match`) with `ssh`'s first-value rule per
   host (`effective`) without touching the disk. `hops_of` turns a `ProxyJump` into

@@ -55,6 +55,11 @@ fn assert_found(report: &CheckReport, expected: &[(Severity, &str, Option<usize>
             "{found:#?}"
         );
         assert!(finding.3.contains(part), "`{part}` not in {found:#?}");
+        assert!(
+            !finding.3.contains("  "),
+            "a run of spaces in `{}`: a string broken across lines without a `\\`",
+            finding.3
+        );
     }
 }
 
@@ -65,7 +70,55 @@ fn a_good_team_folder_has_nothing_to_say() {
     let report = check("good");
     assert_found(&report, &[]);
     assert_eq!((report.servers, report.profiles), (3, 1));
+    assert_eq!(report.snippets, 1);
     assert!(!report.fails(true));
+}
+
+#[test]
+fn a_team_snippet_with_keys_a_button_an_unknown_variable_or_a_control_character_fails() {
+    // ADR-031: a team cannot take over a key or pin a button, cannot name a program nor turn
+    // agent access on (unknown fields), and its line is one line with no tab and only the
+    // snippet's own variables. Each is named at its file and line.
+    let report = check("snippets");
+    assert_eq!(report.snippets, 8);
+    assert_found(
+        &report,
+        &[
+            (
+                Error,
+                "snippets/agent-access.toml",
+                Some(3),
+                "unknown field `agents`",
+            ),
+            (
+                Error,
+                "snippets/button.toml",
+                Some(3),
+                "a team folder's snippet cannot have `button`",
+            ),
+            (
+                Error,
+                "snippets/keys.toml",
+                Some(4),
+                "a team folder's snippet cannot have `keys`",
+            ),
+            (Error, "snippets/line-break.toml", Some(2), "line break"),
+            (
+                Error,
+                "snippets/program.toml",
+                Some(3),
+                "unknown field `program`",
+            ),
+            (Error, "snippets/tab.toml", Some(2), "has a tab"),
+            (
+                Error,
+                "snippets/variable.toml",
+                Some(3),
+                "`${HOME}` is not a snippet's variable",
+            ),
+        ],
+    );
+    assert!(report.fails(false));
 }
 
 #[test]
@@ -107,6 +160,29 @@ fn an_agents_file_in_the_team_folder_is_an_error() {
     );
 }
 
+/// ADR-035: agents proposing connections is turned on only in each person's own file. A team
+/// folder's `agents.toml` saying it is refused at its line, beside the file itself.
+#[test]
+fn a_team_folder_cannot_turn_on_agents_proposing_connections() {
+    assert_found(
+        &check("agents-propose"),
+        &[
+            (
+                Error,
+                "agents.toml",
+                None,
+                "agent access is written only in each person's own `ssh/agents.toml`",
+            ),
+            (
+                Error,
+                "agents.toml",
+                Some(4),
+                "agents proposing connections is turned on only in each person's own",
+            ),
+        ],
+    );
+}
+
 /// ADR-018: a team folder names tools, never programs. A `tools.toml` in it is an error, and
 /// a server that tries to name a program fails on the unknown field; one that only names a
 /// tool, with its port, is fine and needs no user (it opens in the tool).
@@ -125,7 +201,8 @@ fn a_team_folder_cannot_define_a_tool_or_name_a_program() {
                 Error,
                 "tools.toml",
                 None,
-                "a tool, and the program it starts, is written only in each person's own",
+                "a tool, and the program it starts, is written only in each person's own \
+                 `ssh/tools.toml` (ADR-018): a team folder names tools, never programs",
             ),
         ],
     );

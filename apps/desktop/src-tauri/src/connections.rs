@@ -1147,10 +1147,16 @@ pub async fn delete_connection(key: ConnectionKeyItem, app: tauri::AppHandle) ->
 /// Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
 /// it is never offered as a place to save, and nothing in it is changed from here.
 #[command]
-pub async fn set_team_folder_read_only(root: String, read_only: bool) -> CmdResult<()> {
+pub async fn set_team_folder_read_only(
+    root: String,
+    read_only: bool,
+    app: tauri::AppHandle,
+) -> CmdResult<()> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     spelaionssh_config::set_team_folder_read_only(&personal, &FolderRoot::new(root), read_only)
-        .map_err(folder_error)
+        .map_err(folder_error)?;
+    changed_here(&app);
+    Ok(())
 }
 
 pub(crate) fn root_text(root: &FolderRoot) -> String {
@@ -1175,10 +1181,22 @@ pub struct FieldChangeItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ReviewItemKind {
-    Server { id: String },
-    FolderFile { path: String },
-    Profile { name: String },
-    Cluster { id: String },
+    Server {
+        id: String,
+    },
+    FolderFile {
+        path: String,
+    },
+    Profile {
+        name: String,
+    },
+    Cluster {
+        id: String,
+    },
+    /// A snippet of `snippets/` (ADR-031).
+    Snippet {
+        id: String,
+    },
     ConnectionTypes,
     KnownHosts,
 }
@@ -1203,6 +1221,7 @@ impl From<ItemReview> for ReviewItemView {
                 ReviewItem::FolderFile(path) => ReviewItemKind::FolderFile { path },
                 ReviewItem::Profile(name) => ReviewItemKind::Profile { name },
                 ReviewItem::Cluster(id) => ReviewItemKind::Cluster { id },
+                ReviewItem::Snippet(id) => ReviewItemKind::Snippet { id },
                 ReviewItem::ConnectionTypes => ReviewItemKind::ConnectionTypes,
                 ReviewItem::KnownHosts => ReviewItemKind::KnownHosts,
             },
@@ -1228,6 +1247,7 @@ impl From<ReviewItemView> for ItemReview {
                 ReviewItemKind::FolderFile { path } => ReviewItem::FolderFile(path),
                 ReviewItemKind::Profile { name } => ReviewItem::Profile(name),
                 ReviewItemKind::Cluster { id } => ReviewItem::Cluster(id),
+                ReviewItemKind::Snippet { id } => ReviewItem::Snippet(id),
                 ReviewItemKind::ConnectionTypes => ReviewItem::ConnectionTypes,
                 ReviewItemKind::KnownHosts => ReviewItem::KnownHosts,
             },
@@ -1256,28 +1276,33 @@ fn trust_error(error: TrustError) -> CommandError {
 /// next start: its connections are listed, and nothing of it is used until it is trusted.
 /// Returns its root.
 #[command]
-pub async fn open_team_folder(path: String) -> CmdResult<String> {
+pub async fn open_team_folder(path: String, app: tauri::AppHandle) -> CmdResult<String> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let root = spelaionssh_config::open_team_folder(&personal, Path::new(path.trim()))
         .map_err(folder_error)?;
+    changed_here(&app);
     Ok(root_text(&root))
 }
 
 /// Closes an open team folder: it is listed no more, and its trust is kept.
 #[command]
-pub async fn close_team_folder(root: String) -> CmdResult<()> {
+pub async fn close_team_folder(root: String, app: tauri::AppHandle) -> CmdResult<()> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    spelaionssh_config::close_team_folder(&personal, &FolderRoot::new(root)).map_err(folder_error)
+    spelaionssh_config::close_team_folder(&personal, &FolderRoot::new(root))
+        .map_err(folder_error)?;
+    changed_here(&app);
+    Ok(())
 }
 
 /// Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
 /// personal folder.
 #[command]
-pub async fn trust_team_folder(root: String) -> CmdResult<()> {
+pub async fn trust_team_folder(root: String, app: tauri::AppHandle) -> CmdResult<()> {
     load()?
         .trust_folder(&FolderRoot::new(root))
-        .map(|_| ())
-        .map_err(trust_error)
+        .map_err(trust_error)?;
+    changed_here(&app);
+    Ok(())
 }
 
 /// Every item of a trusted team folder that is not as it was then, field by field.
@@ -1298,12 +1323,17 @@ pub async fn team_folder_review(root: String) -> CmdResult<Vec<ReviewItemView>> 
 /// Accepts the items the person was shown, each exactly as shown: if one is no longer so,
 /// nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
 #[command]
-pub async fn accept_team_changes(root: String, items: Vec<ReviewItemView>) -> CmdResult<()> {
+pub async fn accept_team_changes(
+    root: String,
+    items: Vec<ReviewItemView>,
+    app: tauri::AppHandle,
+) -> CmdResult<()> {
     let shown: Vec<ItemReview> = items.into_iter().map(Into::into).collect();
     load()?
         .accept_items(&FolderRoot::new(root), &shown)
-        .map(|_| ())
-        .map_err(trust_error)
+        .map_err(trust_error)?;
+    changed_here(&app);
+    Ok(())
 }
 
 /// Every few seconds, tells every window when a file of the connections changed on disk (a
@@ -1332,6 +1362,15 @@ pub fn watch(app: tauri::AppHandle) {
     if let Err(error) = spawned {
         eprintln!("could not watch the connections' files: {error}");
     }
+}
+
+/// Tells every window at once that the open team folders, or their trust, changed from here:
+/// each reads the tree again now, not at the watcher's next look. A window that keeps its own
+/// copy of the tree (the main window's, for the title bar's Servers menu and for naming a folder
+/// to review) would otherwise miss a folder opened a moment ago.
+fn changed_here(app: &tauri::AppHandle) {
+    use tauri_specta::Event as _;
+    let _ = ConnectionsChanged.emit(app);
 }
 
 /// How often the files are compared.

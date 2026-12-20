@@ -118,6 +118,7 @@ fn call(connection: ConnectionKey, capability: Capability, request: &str) -> Age
         Capability::RunCommands => AuditAction::RunCommand,
         Capability::ReadFiles => AuditAction::ReadFile,
         Capability::WriteFiles => AuditAction::WriteFile,
+        Capability::InteractiveShells => AuditAction::OpenShell,
     };
     AgentCall {
         client: "test-agent 1.0".into(),

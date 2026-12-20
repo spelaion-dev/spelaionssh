@@ -42,6 +42,8 @@ infra/                          a git repository
     │   └── bastion-eu.toml
     ├── clusters/               Kubernetes entries: a context, a namespace, which pods
     │   └── payments.toml
+    ├── snippets/               the team's saved lines, reviewed as servers are (ADR-031)
+    │   └── restart-app.toml
     ├── known_hosts             the team's reviewed server keys (shared)
     ├── connection-types.toml   the team's environment types (shared)
     └── connections/            SpelaionDB's database connections; SpelaionSSH does not read them
@@ -433,8 +435,37 @@ thing: a server itself (`server`), the containers of a server's Docker or Podman
 theirs the server. An entry that names both a server and a cluster, or neither, or puts
 `containers` beside a cluster, makes the whole file not load, and then no agent gets anything.
 
+The capabilities are `run_commands`, `read_files`, `write_files` and `interactive_shells`, each
+`false` unless the entry says `true`. `interactive_shells` (ADR-028) gives agents shells of
+their own on an SSH server: a terminal of 120 by 40 they type into and whose screen they read,
+at most two on a server and four in all, closed after ten minutes with no input and no read.
+None of the server's `[session]` settings reach such a shell (no agent or X11 forwarding, no
+login commands, no forward with the session, no `command`, `env` or `start_directory`), and no
+secret of yours is ever typed into it: a program that asks for a password there gets what the
+agent types, so give the agent's account what it needs without a password, or not at all. Run
+commands does not imply it, nor it run commands. It goes beside a server itself only: put
+beside `containers = true` or a `cluster`, it makes the whole file not load.
+
+`approve_in_app` (default `false`, ADR-034) makes every command, file written and input typed
+by an agent on that server wait for your approval in a running SpelaionSSH: "Approve each in
+the app" in Settings → MCP agents. The app shows the server, the agent's client, and exactly
+what would run or be sent (for input, the shell's screen too); nothing runs until you approve
+it, and it is refused when no SpelaionSSH is running, when you do not answer within two
+minutes, or when the agent gives the call up. Reading is not asked. It is not a capability: it
+gives agents nothing alone. It goes beside a server itself only, like `interactive_shells`, and
+turning it off on a guarded server asks twice. While the app runs it keeps a key for this in
+`ssh/approval.key` (and, outside Windows, `ssh/approval.sock`), gone when it quits.
+
+At its top, `propose_connections` (default `false`) lets agents propose new connections for
+your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in Settings → MCP
+agents. A proposal writes nothing: it waits in the local store until you review it in the app,
+where each connection is shown with what it would inherit that sends or runs something, and
+only the ones you tick are written, with agent access off. A team folder's `agents.toml` is
+never read, so it cannot turn this on either.
+
 ```toml
 schema_version = 1
+propose_connections = true
 
 [[access]]
 folder = "/home/ana/work/infra"
@@ -446,6 +477,8 @@ server = "lab/sandbox"          # no folder: a personal server
 run_commands = true
 read_files = true
 write_files = true
+interactive_shells = true       # shells of the agent's own (ADR-028)
+approve_in_app = true           # each command, file and input waits for you in the app
 
 [[access]]
 server = "lab/sandbox"
@@ -513,20 +546,22 @@ and the command line never do.
 
 Written by the app. For each team folder you trust, a snapshot of every server and folder
 file (every field but the display name and the description), every network profile, every
-cluster (the same), of `known_hosts` entry by entry and of the environment types' safeguards (not their names or
+cluster (the same), every snippet (every field but the description: **its name is pinned**,
+ADR-031), of `known_hosts` entry by entry and of the environment types' safeguards (not their names or
 tones). After a `git pull`, a server whose file, a `_folder.toml` above it, its network
 profile in the folder, the environment types or the folder's `known_hosts` differ from their
 snapshots is not used: what changed is shown to you field by field (`servers/prod/web.toml:
 host`, before and after, as written: no variable replaced; `known_hosts: bastion` for each
 entry gone or new), and accepting it records the new snapshots of that server's items only
 (and of the folder's `known_hosts`). A cluster is held back the same way when its own file or
-the environment types differ. A new server, folder file, profile or cluster is a change too. A
+the environment types differ, and a snippet when its own file does. A new server, folder file,
+profile, cluster or snippet is a change too. A
 repository cannot write
 this file, and a folder trusted in SpelaionDB is asked about again here. A file of the folder
 that does not load is not recorded: once it loads, it is new.
 
-The app also reviews a whole folder at once (SSH-84): every server, folder file, profile and
-cluster that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
+The app also reviews a whole folder at once (SSH-84): every server, folder file, profile,
+cluster and snippet that changed, is new or is gone, the environment types' safeguards and `known_hosts`, each an
 item you accept on its own or all together. Accepting an item records that item's snapshot
 and nothing else, and only as you were shown it: if its file changed again while you read
 it, nothing is accepted and you read it again. A file that does not load is not an item: it
@@ -892,7 +927,44 @@ button = true                 # optional: a button above the terminal
 - Settings' Snippets adds, changes and deletes them, exports every one to a file and imports
   one: an export is `schema_version = 1` and a `[[snippet]]` per snippet, with its `id` and its
   fields. Importing adds the ones whose ids are free and leaves the rest as they are.
-- A team folder's snippets wait for ADR-031.
+
+### A team folder's snippets
+
+A team shares its routine lines in the team folder's `snippets/` (ADR-031), one file per
+snippet, its id its path there without `.toml`:
+
+```toml
+#:schema https://spelaion.dev/schema/ssh/team-snippet.schema.json
+schema_version = 1
+name = "Restart the app"      # shown and searched; the file's name when absent. Pinned
+description = "On the server in front."   # optional; not pinned
+line = "sudo systemctl restart app # on ${server.host}"
+```
+
+- Its fields are those four and no other. **No `keys` and no `button`**: a team cannot take over
+  a key the person presses for something else, and such a field is an error at its line. To put
+  a team's line on a key, copy it into your own snippets (the copy does not follow later
+  changes to the team's file).
+- Its `line` has the same variables, and the same set for a value someone else wrote, as a
+  person's own snippet, and **no control character at all, not even a tab**: at a shell's
+  prompt a tab asks for completion, so what runs could differ from the line reviewed.
+- **Reviewed as servers are.** Trusting the folder pins every snippet's fields but its
+  description, its name included: what the person reads when choosing what to send, so
+  swapping the names of a harmless snippet and a destructive one is a change to review. A
+  snippet that is new or changed is shown field by field in the folder's review, and is neither
+  listed nor sent until it is accepted. A file that does not load is listed with its problem.
+  Nothing of an untrusted folder, or one out of reach, is offered.
+- A trusted team snippet is listed in Settings' Snippets (read only, with its folder) and in the
+  palette ("Send team snippet: …"), and sent as the person's own are: to the session in front,
+  every member of its input group or the sessions ticked, after the window shows each one's
+  line, a production server asked about first. The app sends it by its folder and id, never by
+  its text: the core reads the line from the files at that moment and sends it only while the
+  snippet is as it was trusted. It is not offered in the command runner.
+- An agent never gets a snippet, a team's or the person's: no MCP tool lists, reads or sends
+  one.
+- `spelaionssh check` fails a snippet that does not load: an unknown field (`keys`, `button`, a
+  program, agent access), an unknown `${…}`, or a control character in its line, naming the file
+  and its line.
 
 ## Session log
 

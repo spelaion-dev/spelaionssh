@@ -328,6 +328,10 @@ pub enum ReasonItem {
     KeyNoComment {
         path: String,
     },
+    /// PuTTY's format holds no key of this type (a post-quantum hybrid key, ADR-029).
+    KeyNotForPutty {
+        algorithm: String,
+    },
     /// Only a key the page lists is loaded into an agent.
     KeyNotListed {
         path: String,
@@ -349,6 +353,11 @@ pub enum ReasonItem {
     /// The agent is not looked for on this system.
     AgentNotHere {
         agent: AgentKindItem,
+    },
+    /// The agent cannot hold a post-quantum hybrid key (ADR-029): it was not sent.
+    AgentCannotHoldHybrid {
+        agent: AgentKindItem,
+        algorithm: String,
     },
 
     // Known hosts.
@@ -473,6 +482,22 @@ pub enum ReasonItem {
     /// On Windows PuTTY keeps its sessions in the registry, which is imported only through an
     /// export of it (`.reg`).
     PuttyNeedsExport,
+    /// An imported server goes through the network profile `profile`, which was not written:
+    /// the server is not written either.
+    ImportProfileNotWritten {
+        profile: String,
+    },
+    /// There is no such proposal of agents (ADR-035).
+    NoProposal,
+    /// The proposal was answered before: how.
+    ProposalAnswered {
+        state: crate::proposals::ProposalStateItem,
+    },
+    /// The destination typed in a proposal's review cannot hold its connections: which, and why.
+    ProposalDestination {
+        destination: String,
+        rule: crate::proposals::DestinationRuleItem,
+    },
     /// A snippet, or a file of snippets, is not one the app takes.
     InvalidSnippet {
         problem: SnippetProblemItem,
@@ -507,6 +532,14 @@ pub enum ReasonItem {
     NeedsSecondConfirmation {
         server: String,
         environment: Option<EnvironmentNameItem>,
+    },
+    /// Interactive shells asked for a server's containers or a cluster's pods (ADR-028).
+    ShellsOnAServerOnly {
+        target: String,
+    },
+    /// Approval in the app asked for a server's containers or a cluster's pods (ADR-034).
+    ApprovalOnAServerOnly {
+        target: String,
     },
 
     // Values a connection asks for.
@@ -546,8 +579,10 @@ pub enum ReasonItem {
     EngineNotHere {
         engine: String,
     },
-    EngineStopped {
+    /// This machine's engine did not answer in time, and was stopped (SSH-284).
+    EngineNoAnswer {
         engine: String,
+        seconds: u32,
     },
     EngineDidNotStart {
         engine: String,
@@ -633,6 +668,11 @@ pub enum ReasonItem {
     /// replaced.
     UploadNotProtected {
         path: String,
+    },
+    /// A shell's startup file (`~/.bashrc`) is written only as the server's login user: these
+    /// files are a container's or another account's (SSH-279).
+    StartupFileNotLogin {
+        file: String,
     },
     /// A folder being downloaded lists a name that cannot be a file's name here.
     UnsafeName {
@@ -1107,6 +1147,7 @@ pub fn key_file(error: KeyFileError) -> ReasonItem {
             max,
         },
         KeyFileError::NoComment { path } => ReasonItem::KeyNoComment { path },
+        KeyFileError::NotForPutty { algorithm } => ReasonItem::KeyNotForPutty { algorithm },
     }
 }
 
@@ -1140,6 +1181,11 @@ pub fn agent(error: AgentError) -> Reasoned {
         .into(),
         AgentError::NotHere { agent } => ReasonItem::AgentNotHere {
             agent: agent.into(),
+        }
+        .into(),
+        AgentError::CannotHoldHybrid { agent, algorithm } => ReasonItem::AgentCannotHoldHybrid {
+            agent: agent.into(),
+            algorithm,
         }
         .into(),
     }
@@ -1275,10 +1321,21 @@ pub fn agent_access(error: AgentAccessError) -> ReasonItem {
             server,
             environment: environment.map(Into::into),
         },
-        AgentAccessError::Write(error) => match error {
-            spelaionssh_config::AgentsWriteError::Broken(problem) => file_does_not_load(&problem),
-            spelaionssh_config::AgentsWriteError::Io { file, source } => io(&file, &source),
-        },
+        AgentAccessError::ShellsOnAServerOnly { target } => {
+            ReasonItem::ShellsOnAServerOnly { target }
+        }
+        AgentAccessError::ApprovalOnAServerOnly { target } => {
+            ReasonItem::ApprovalOnAServerOnly { target }
+        }
+        AgentAccessError::Write(error) => agents_write(error),
+    }
+}
+
+/// The person's `ssh/agents.toml` was not written: it does not load, or the system refused it.
+pub fn agents_write(error: spelaionssh_config::AgentsWriteError) -> ReasonItem {
+    match error {
+        spelaionssh_config::AgentsWriteError::Broken(problem) => file_does_not_load(&problem),
+        spelaionssh_config::AgentsWriteError::Io { file, source } => io(&file, &source),
     }
 }
 
@@ -1305,8 +1362,9 @@ pub fn container(error: ContainerError) -> Reasoned {
             engine: engine.program().to_owned(),
         }
         .into(),
-        ContainerError::EngineStopped { engine } => ReasonItem::EngineStopped {
+        ContainerError::NoAnswer { engine } => ReasonItem::EngineNoAnswer {
             engine: engine.program().to_owned(),
+            seconds: small64(spelaionssh_core::containers::LOCAL_LIMIT.as_secs()),
         }
         .into(),
         ContainerError::EngineDidNotStart { engine, detail } => ReasonItem::EngineDidNotStart {
@@ -1470,6 +1528,7 @@ pub fn files(error: FilesError) -> Reasoned {
         .into(),
         FilesError::NotARegularFile { path, .. } => ReasonItem::NotARegularFile { path }.into(),
         FilesError::UploadNotProtected { path } => ReasonItem::UploadNotProtected { path }.into(),
+        FilesError::StartupFileNotLogin { file } => ReasonItem::StartupFileNotLogin { file }.into(),
         FilesError::UnsafeName { folder, name } => ReasonItem::UnsafeName { folder, name }.into(),
         FilesError::TimedOut { path } => ReasonItem::FileTimedOut { path }.into(),
         FilesError::Local { path, message } => ReasonItem::Io {
@@ -2418,6 +2477,14 @@ mod tests {
                 },
             ),
             (
+                key_file(KeyFileError::NotForPutty {
+                    algorithm: "ssh-mldsa44-ed25519".into(),
+                }),
+                ReasonItem::KeyNotForPutty {
+                    algorithm: "ssh-mldsa44-ed25519".into(),
+                },
+            ),
+            (
                 key_file(KeyFileError::WrongPassphrase {
                     path: "/h/.ssh/id_ed25519".into(),
                 }),
@@ -2449,6 +2516,16 @@ mod tests {
                 })),
                 ReasonItem::AgentNotHere {
                     agent: AgentKindItem::Pageant,
+                },
+            ),
+            (
+                reason(agent(AgentError::CannotHoldHybrid {
+                    agent: spelaionssh_core::AgentKind::Pageant,
+                    algorithm: "ssh-mldsa44-ed25519".into(),
+                })),
+                ReasonItem::AgentCannotHoldHybrid {
+                    agent: AgentKindItem::Pageant,
+                    algorithm: "ssh-mldsa44-ed25519".into(),
                 },
             ),
             (
@@ -2635,6 +2712,15 @@ mod tests {
         assert_eq!(
             reason(kube(KubeError::TimedOut)),
             ReasonItem::KubectlTimedOut { seconds: 30 }
+        );
+        assert_eq!(
+            reason(container(ContainerError::NoAnswer {
+                engine: spelaionssh_core::containers::ContainerEngine::Docker
+            })),
+            ReasonItem::EngineNoAnswer {
+                engine: "docker".into(),
+                seconds: 20
+            }
         );
         assert_eq!(reason(open_all(OpenAllError::NoPods)), ReasonItem::NoPods);
         assert_eq!(

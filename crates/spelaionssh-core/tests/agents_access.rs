@@ -94,18 +94,24 @@ const READ: AgentAccess = AgentAccess {
     run_commands: false,
     read_files: true,
     write_files: false,
+    interactive_shells: false,
+    approve_in_app: false,
 };
 
 const RUN: AgentAccess = AgentAccess {
     run_commands: true,
     read_files: false,
     write_files: false,
+    interactive_shells: false,
+    approve_in_app: false,
 };
 
 const NOTHING: AgentAccess = AgentAccess {
     run_commands: false,
     read_files: false,
     write_files: false,
+    interactive_shells: false,
+    approve_in_app: false,
 };
 
 #[test]
@@ -269,6 +275,7 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         connection: Some(ConnectionRef::personal(id)),
         cluster: None,
         inside: None,
+        proposal: None,
         action,
         request: "uptime".into(),
         outcome,
@@ -330,6 +337,111 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         .await
         .unwrap();
     assert_eq!(older, lab);
+}
+
+const SHELLS: AgentAccess = AgentAccess {
+    run_commands: false,
+    read_files: false,
+    write_files: false,
+    interactive_shells: true,
+    approve_in_app: false,
+};
+
+/// Interactive shells (ADR-028) are a capability of their own: asked twice on a guarded
+/// server like the others, written beside the server alone, and never for its containers or a
+/// cluster's pods, whoever asks.
+#[test]
+fn interactive_shells_ask_twice_on_a_guarded_server_and_never_reach_containers_or_pods() {
+    use spelaionssh_config::{AgentTarget, ClusterKey};
+    let fx = Fixture::new();
+    let prod = personal("prod-db");
+    assert!(matches!(
+        fx.core
+            .set_agent_access(&prod, SHELLS, GuardedConfirmation::NotGiven),
+        Err(AgentAccessError::NeedsSecondConfirmation { .. })
+    ));
+    assert!(fx.file().is_empty(), "{}", fx.file());
+    // Shells added to commands already on is turning something on: asked again.
+    fx.core
+        .set_agent_access(&prod, RUN, GuardedConfirmation::GivenTwice)
+        .unwrap();
+    fx.reload();
+    let both = AgentAccess {
+        interactive_shells: true,
+        approve_in_app: false,
+        ..RUN
+    };
+    assert!(matches!(
+        fx.core
+            .set_agent_access(&prod, both, GuardedConfirmation::NotGiven),
+        Err(AgentAccessError::NeedsSecondConfirmation { .. })
+    ));
+    fx.core
+        .set_agent_access(&prod, both, GuardedConfirmation::GivenTwice)
+        .unwrap();
+    fx.reload();
+    assert_eq!(fx.access(&prod), both);
+    assert!(
+        fx.file().contains("interactive_shells = true"),
+        "{}",
+        fx.file()
+    );
+    // A lab server asks once; turning shells off never asks.
+    fx.core
+        .set_agent_access(&personal("lab"), SHELLS, GuardedConfirmation::NotGiven)
+        .unwrap();
+    fx.core
+        .set_agent_access(&prod, RUN, GuardedConfirmation::NotGiven)
+        .unwrap();
+    fx.reload();
+    assert_eq!(fx.access(&personal("lab")), SHELLS);
+    assert_eq!(fx.access(&prod), RUN);
+    // Never for a server's containers or a cluster's pods, even confirmed twice.
+    write(
+        fx.personal.path(),
+        "clusters/lab.toml",
+        "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\n",
+    );
+    fx.reload();
+    let before = fx.file();
+    for target in [
+        AgentTarget::Containers(personal("lab")),
+        AgentTarget::Cluster(ClusterKey::personal("lab")),
+    ] {
+        for confirmation in [
+            GuardedConfirmation::NotGiven,
+            GuardedConfirmation::GivenTwice,
+        ] {
+            assert!(matches!(
+                fx.core
+                    .set_agent_target_access(&target, SHELLS, confirmation),
+                Err(AgentAccessError::ShellsOnAServerOnly { .. })
+            ));
+        }
+    }
+    assert_eq!(fx.file(), before);
+    // The config's writer drops it there too, so the file always loads.
+    spelaionssh_config::set_agent_target_access(
+        fx.personal.path(),
+        &AgentTarget::Containers(personal("lab")),
+        AgentAccess {
+            interactive_shells: true,
+            approve_in_app: false,
+            ..RUN
+        },
+    )
+    .unwrap();
+    fx.reload();
+    assert!(fx.core.agent_servers().problem.is_none());
+    let lab = fx
+        .core
+        .agent_servers()
+        .servers
+        .into_iter()
+        .find(|server| server.key == personal("lab"))
+        .unwrap();
+    assert_eq!(lab.containers, RUN);
+    assert_eq!(lab.access, SHELLS);
 }
 
 #[test]
@@ -413,4 +525,82 @@ fn a_guarded_servers_containers_and_a_guarded_cluster_ask_twice() {
         ),
         Err(AgentAccessError::UnknownCluster(_))
     ));
+}
+
+/// Approval in the app (ADR-034) is a server's alone, and loosening it on a guarded server is
+/// confirmed twice like turning a capability on: with it off, an agent's calls run with nobody
+/// looking.
+#[test]
+fn approval_in_the_app_is_a_servers_alone_and_turning_it_off_on_a_guarded_one_asks_twice() {
+    use spelaionssh_config::{AgentTarget, ClusterKey};
+    let fx = Fixture::new();
+    let prod = personal("prod-db");
+    let asked = AgentAccess {
+        approve_in_app: true,
+        ..RUN
+    };
+    fx.core
+        .set_agent_access(&prod, asked, GuardedConfirmation::GivenTwice)
+        .unwrap();
+    fx.reload();
+    assert_eq!(fx.access(&prod), asked);
+    assert!(fx.file().contains("approve_in_app = true"), "{}", fx.file());
+    // Turning approval off, the capability kept, asks twice.
+    assert!(matches!(
+        fx.core
+            .set_agent_access(&prod, RUN, GuardedConfirmation::NotGiven),
+        Err(AgentAccessError::NeedsSecondConfirmation { .. })
+    ));
+    fx.reload();
+    assert_eq!(fx.access(&prod), asked);
+    // Turning it on never asks, nor does a lab server turning it off.
+    fx.core
+        .set_agent_access(&personal("lab"), asked, GuardedConfirmation::NotGiven)
+        .unwrap();
+    fx.core
+        .set_agent_access(&personal("lab"), RUN, GuardedConfirmation::NotGiven)
+        .unwrap();
+    // Kept with no capability, so a capability turned off and on again finds it still asked.
+    fx.core
+        .set_agent_access(
+            &personal("lab"),
+            AgentAccess {
+                approve_in_app: true,
+                ..NOTHING
+            },
+            GuardedConfirmation::NotGiven,
+        )
+        .unwrap();
+    fx.reload();
+    assert_eq!(
+        fx.access(&personal("lab")),
+        AgentAccess {
+            approve_in_app: true,
+            ..NOTHING
+        }
+    );
+    // Never for a server's containers or a cluster's pods, even confirmed twice.
+    write(
+        fx.personal.path(),
+        "clusters/lab.toml",
+        "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\n",
+    );
+    fx.reload();
+    let before = fx.file();
+    for target in [
+        AgentTarget::Containers(personal("lab")),
+        AgentTarget::Cluster(ClusterKey::personal("lab")),
+    ] {
+        for confirmation in [
+            GuardedConfirmation::NotGiven,
+            GuardedConfirmation::GivenTwice,
+        ] {
+            assert!(matches!(
+                fx.core
+                    .set_agent_target_access(&target, asked, confirmation),
+                Err(AgentAccessError::ApprovalOnAServerOnly { .. })
+            ));
+        }
+    }
+    assert_eq!(fx.file(), before);
 }

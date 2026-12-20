@@ -9,6 +9,12 @@
 //! (`server = "web"`), the containers of a server's Docker or Podman (`server = "web"` with
 //! `containers = true`), or the pods of a cluster entry (`cluster = "shop"`). Access to a
 //! server never reaches its containers, nor theirs the server.
+//!
+//! `interactive_shells` (ADR-028) goes beside a server itself only: a server's containers and
+//! a cluster's pods never get an agent's shell, and an entry that turns it on for them makes
+//! the file give nothing to anyone. `approve_in_app` (ADR-034) goes beside a server itself only
+//! too: it is the person's second look at what an agent runs on that server, and an entry that
+//! sets it for containers or pods names nothing it may, so the file gives nothing to anyone.
 
 use std::io;
 use std::path::Path;
@@ -26,6 +32,9 @@ pub const AGENTS_FILE: &str = "ssh/agents.toml";
 #[serde(deny_unknown_fields)]
 struct AgentsFile {
     schema_version: u32,
+    /// Agents may propose new connections, which the person reviews in the app (ADR-035).
+    #[serde(default)]
+    propose_connections: bool,
     #[serde(default)]
     access: Vec<AccessEntry>,
 }
@@ -52,6 +61,13 @@ struct AccessEntry {
     read_files: bool,
     #[serde(default)]
     write_files: bool,
+    /// Shells of the agent's own (ADR-028): beside a server itself only.
+    #[serde(default)]
+    interactive_shells: bool,
+    /// Every command, file written and input typed waits for the person's approval in the app
+    /// (ADR-034): beside a server itself only.
+    #[serde(default)]
+    approve_in_app: bool,
 }
 
 /// What one entry of agent access is about, each turned on alone (CONT-12).
@@ -68,8 +84,12 @@ pub enum AgentTarget {
 /// `ssh/agents.toml` as loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AgentsState {
-    /// Read, or no file (no access anywhere).
-    Loaded(Vec<(AgentTarget, AgentAccess)>),
+    /// Read, or no file (no access anywhere, and no proposing).
+    Loaded {
+        entries: Vec<(AgentTarget, AgentAccess)>,
+        /// `propose_connections` (ADR-035): off when the file does not say it.
+        propose: bool,
+    },
     /// It does not load: no agent gets anything until it does.
     Broken(FileProblem),
 }
@@ -78,15 +98,28 @@ impl AgentsState {
     /// What agents may do on `target`: off unless the person's file turns it on.
     pub(crate) fn access(&self, target: &AgentTarget) -> AgentAccess {
         match self {
-            AgentsState::Loaded(entries) => entries
+            AgentsState::Loaded { entries, .. } => entries
                 .iter()
                 .filter(|(entry, _)| entry == target)
                 .fold(AgentAccess::default(), |all, (_, access)| AgentAccess {
                     run_commands: all.run_commands || access.run_commands,
                     read_files: all.read_files || access.read_files,
                     write_files: all.write_files || access.write_files,
+                    interactive_shells: all.interactive_shells || access.interactive_shells,
+                    // Any entry for the server that asks for approval makes it asked: two
+                    // entries never loosen each other.
+                    approve_in_app: all.approve_in_app || access.approve_in_app,
                 }),
             AgentsState::Broken(_) => AgentAccess::default(),
+        }
+    }
+
+    /// Whether agents may propose new connections (ADR-035): only when the person's own file
+    /// loads and turns it on.
+    pub(crate) fn may_propose(&self) -> bool {
+        match self {
+            AgentsState::Loaded { propose, .. } => *propose,
+            AgentsState::Broken(_) => false,
         }
     }
 }
@@ -96,7 +129,10 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return AgentsState::Loaded(Vec::new());
+            return AgentsState::Loaded {
+                entries: Vec::new(),
+                propose: false,
+            };
         }
         Err(error) => {
             return AgentsState::Broken(FileProblem::unreadable(&file, &error));
@@ -126,16 +162,34 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
             run_commands: entry.run_commands,
             read_files: entry.read_files,
             write_files: entry.write_files,
+            interactive_shells: entry.interactive_shells,
+            approve_in_app: entry.approve_in_app,
         };
         entries.push((target, access));
     }
-    AgentsState::Loaded(entries)
+    AgentsState::Loaded {
+        entries,
+        propose: parsed.propose_connections,
+    }
 }
 
 /// What an entry is about, or why it names nothing it may: exactly one of `server` and
-/// `cluster`, and `containers` only beside a server. A file that breaks this does not load, so
-/// no agent gets anything from it.
+/// `cluster`, `containers` only beside a server, and `interactive_shells` and `approve_in_app`
+/// only beside a server itself (ADR-028, ADR-034). A file that breaks this does not load, so no
+/// agent gets anything from it.
 fn target_of(entry: &AccessEntry) -> Result<AgentTarget, &'static str> {
+    if entry.interactive_shells && (entry.containers || entry.cluster.is_some()) {
+        return Err(
+            "turns on `interactive_shells` for containers or pods: agents get shells of \
+                    their own on a server itself only",
+        );
+    }
+    if entry.approve_in_app && (entry.containers || entry.cluster.is_some()) {
+        return Err(
+            "sets `approve_in_app` for containers or pods: the app approves an agent's \
+                    commands on a server itself only",
+        );
+    }
     let folder = entry.folder.as_deref().map(folder_root);
     match (&entry.server, &entry.cluster) {
         (Some(server), None) => {
@@ -180,6 +234,59 @@ pub enum AgentsWriteError {
     },
 }
 
+/// Turns on or off whether agents may propose new connections (ADR-035), as
+/// `propose_connections` at the top of the person's `ssh/agents.toml`, created if missing.
+/// Every entry and every comment is kept as written; a file that does not load is refused,
+/// never overwritten. Turning it on writes nothing else and asks nothing: every proposal is
+/// reviewed by the person in the app before any file is written.
+pub fn set_propose_connections(personal: &Path, on: bool) -> Result<(), AgentsWriteError> {
+    let file = personal.join(AGENTS_FILE);
+    let io_error = |source| AgentsWriteError::Io {
+        file: file.clone(),
+        source,
+    };
+    let mut document = editable(personal, &file)?;
+    if on {
+        document["propose_connections"] = toml_edit::value(true);
+    } else {
+        document.remove("propose_connections");
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(io_error)?;
+    }
+    crate::atomic::replace(&file, document.to_string().as_bytes()).map_err(io_error)
+}
+
+/// The person's file as a document to edit, with its `schema_version`: refused when it does not
+/// load, so nothing the person wrote is lost.
+fn editable(personal: &Path, file: &Path) -> Result<toml_edit::DocumentMut, AgentsWriteError> {
+    if let AgentsState::Broken(problem) = load_agents(personal) {
+        return Err(AgentsWriteError::Broken(problem));
+    }
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(source) => {
+            return Err(AgentsWriteError::Io {
+                file: file.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let mut document: toml_edit::DocumentMut =
+        text.parse().map_err(|error: toml_edit::TomlError| {
+            AgentsWriteError::Broken(FileProblem::new(
+                file,
+                ProblemKind::Invalid,
+                error.message().to_owned(),
+            ))
+        })?;
+    if !document.contains_key("schema_version") {
+        document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
+    }
+    Ok(document)
+}
+
 /// Sets what agents may do on the server `key` itself: [`set_agent_target_access`] for
 /// [`AgentTarget::Server`].
 pub fn set_agent_access(
@@ -205,25 +312,17 @@ pub fn set_agent_target_access(
         file: file.clone(),
         source,
     };
-    if let AgentsState::Broken(problem) = load_agents(personal) {
-        return Err(AgentsWriteError::Broken(problem));
-    }
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(io_error(error)),
+    // An agent's shell and approval in the app are a server's alone (ADR-028, ADR-034): never
+    // written for its containers or a cluster, which would make the file give nothing to anyone.
+    let access = match target {
+        AgentTarget::Server(_) => access,
+        AgentTarget::Containers(_) | AgentTarget::Cluster(_) => AgentAccess {
+            interactive_shells: false,
+            approve_in_app: false,
+            ..access
+        },
     };
-    let mut document: toml_edit::DocumentMut =
-        text.parse().map_err(|error: toml_edit::TomlError| {
-            AgentsWriteError::Broken(FileProblem::new(
-                &file,
-                ProblemKind::Invalid,
-                error.message().to_owned(),
-            ))
-        })?;
-    if !document.contains_key("schema_version") {
-        document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
-    }
+    let mut document = editable(personal, &file)?;
     let same = |table: &toml_edit::Table| {
         let text = |name: &str| {
             table
@@ -249,7 +348,9 @@ pub fn set_agent_target_access(
     {
         entries.retain(|table| !same(table));
     }
-    if access.any() {
+    // An entry that only asks for approval is kept: turning a capability off and on again
+    // finds the server still asked.
+    if access.any() || access.approve_in_app {
         let mut table = toml_edit::Table::new();
         let folder = match target {
             AgentTarget::Server(key) | AgentTarget::Containers(key) => key.folder.as_ref(),
@@ -270,6 +371,8 @@ pub fn set_agent_target_access(
             ("run_commands", access.run_commands),
             ("read_files", access.read_files),
             ("write_files", access.write_files),
+            ("interactive_shells", access.interactive_shells),
+            ("approve_in_app", access.approve_in_app),
         ] {
             if on {
                 table[name] = toml_edit::value(true);

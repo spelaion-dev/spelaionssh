@@ -142,5 +142,9 @@ outside the team.
 ## Development environment
 - Several sessions build at once: give each worktree its own target
   (`CARGO_TARGET_DIR=<worktree>/target`) and delete it when the item is done.
+- Test servers: use the shared environment `testing` as it is, or bring up one of your own
+  with `scripts/testenv.ps1` and bring it down with `-Purge` when the item is done
+  (`testing/docker/README.md`, "Several environments at once"). Never `docker compose up` a
+  project another session uses: it recreates its servers, with other keys, under its tests.
 - Experiments live under `spikes/`, each with its own Cargo workspace, outside the root's.
   They are throwaway code: nothing in the product depends on one.

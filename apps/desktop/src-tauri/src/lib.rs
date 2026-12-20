@@ -7,6 +7,7 @@
 //! `npm run check` fails on a command declared otherwise.
 
 mod agents;
+mod approvals;
 mod at_hand;
 mod clusters;
 mod command_bar;
@@ -31,6 +32,7 @@ mod panics;
 mod problems;
 mod profiles;
 mod prompts;
+mod proposals;
 mod reasons;
 mod refusals;
 mod runner;
@@ -81,6 +83,16 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             agents::set_agent_access,
             agents::agent_audit,
             agents::mcp_setup,
+            approvals::approval_endpoint,
+            approvals::waiting_approvals,
+            approvals::answer_approval,
+            proposals::waiting_proposals,
+            proposals::proposal_review,
+            proposals::accept_proposal,
+            proposals::refuse_proposal,
+            proposals::proposal_marks,
+            proposals::clear_proposal_mark,
+            agents::set_propose_connections,
             at_hand::at_hand,
             at_hand::pin_connection,
             at_hand::unpin_connection,
@@ -100,6 +112,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::files_rename,
             files::files_delete,
             files::files_set_permissions,
+            files::follow_snippet,
+            files::files_add_to_startup_file,
             edits::edit_open,
             edits::edit_resolve,
             edits::edit_close,
@@ -246,6 +260,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .events(tauri_specta::collect_events![
             settings::SettingsChanged,
             at_hand::AtHandChanged,
+            proposals::ProposalsChanged,
+            approvals::ApprovalsChanged,
             connections::ConnectionsChanged,
             sessions::SessionEvent,
             prompts::PromptEvent,
@@ -328,8 +344,11 @@ pub fn run() {
             // The pinned and recent servers (SSH-137).
             app.manage(at_hand::AtHandState::start());
             connections::watch(app.handle().clone());
-            #[cfg(feature = "update-test")]
-            update::run_test(app.handle().clone());
+            // The connections agents propose (SSH-276), noticed while the app runs.
+            app.manage(proposals::ProposalsState::start());
+            proposals::watch(app.handle().clone());
+            // Agents' calls the person approves in the app (SSH-217), asked while it runs.
+            app.manage(approvals::ApprovalsState::start(app.handle()));
             // The first window, at the interface size of the settings, as every other.
             windows::build_window(app.handle(), "main")?;
             Ok(())
@@ -344,6 +363,10 @@ pub fn run() {
                     workspace.flush();
                 }
                 x_server::at_exit(handle);
+                // A call waiting for the person's answer gets none, and the key goes.
+                if let Some(approvals) = handle.try_state::<approvals::ApprovalsState>() {
+                    approvals.close();
+                }
                 // The edits' local copies go with the app (SSH-56).
                 use tauri::Manager as _;
                 if let Some(Some(core)) = handle
