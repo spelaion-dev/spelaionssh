@@ -65,10 +65,13 @@
 //   SMOKE_HOST, SMOKE_PORT the SSH server (default 127.0.0.1, 24222)
 //   SMOKE_ALIAS           another name of the same server, for the changed key (default localhost)
 //   SMOKE_USER, SMOKE_PASSWORD  (default spelaion, spelaion-test)
-//   SMOKE_KEY             a private key with a passphrase (default testing/docker/keys/id_ed25519_pass)
+//   SMOKE_KEYS            testing/docker's generated keys: the defaults of the two below, and the
+//                         keys of the hybrid server, dockerhost and kubehost steps (default
+//                         testing/docker/keys; an environment of scripts/testenv.ps1 has its own)
+//   SMOKE_KEY             a private key with a passphrase (default SMOKE_KEYS/id_ed25519_pass)
 //   SMOKE_FOLLOW_USER, SMOKE_FOLLOW_KEY  a login of the server whose `~/.profile` the SSH-279 step
 //                         writes (removed before and after), and its key without a passphrase
-//                         (default spelaion-follow, testing/docker/keys/id_ed25519)
+//                         (default spelaion-follow, SMOKE_KEYS/id_ed25519)
 //   SMOKE_PASSPHRASE      its passphrase (default spelaion-test)
 //   SMOKE_COMMAND, SMOKE_EXPECT  a command whose output holds what its line does not
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
@@ -105,6 +108,8 @@ const windows = process.platform === "win32";
 // The steps to run (SSH-194), read before anything starts: `--list` and a wrong step name change
 // nothing.
 const plan = choose(process.argv.slice(2));
+// testing/docker's generated keys: its own folder, or an environment's (scripts/testenv.ps1).
+const keys = resolve(process.env.SMOKE_KEYS ?? join(root, "testing", "docker", "keys"));
 
 const config = {
   app: process.env.SMOKE_APP ?? join(root, "target", "debug", windows ? "spelaionssh-desktop.exe" : "spelaionssh-desktop"),
@@ -120,10 +125,10 @@ const config = {
   alias: process.env.SMOKE_ALIAS ?? "localhost",
   user: process.env.SMOKE_USER ?? "spelaion",
   password: process.env.SMOKE_PASSWORD ?? "spelaion-test",
-  key: process.env.SMOKE_KEY ?? join(root, "testing", "docker", "keys", "id_ed25519_pass"),
+  key: process.env.SMOKE_KEY ?? join(keys, "id_ed25519_pass"),
   passphrase: process.env.SMOKE_PASSPHRASE ?? "spelaion-test",
   followUser: process.env.SMOKE_FOLLOW_USER ?? "spelaion-follow",
-  followKey: process.env.SMOKE_FOLLOW_KEY ?? join(root, "testing", "docker", "keys", "id_ed25519"),
+  followKey: process.env.SMOKE_FOLLOW_KEY ?? join(keys, "id_ed25519"),
   command: process.env.SMOKE_COMMAND ?? "echo smoke-$((40 + 2))",
   expect: process.env.SMOKE_EXPECT ?? "smoke-42",
   shell: process.env.SMOKE_SHELL ?? (process.env.SMOKE_COMMAND?.includes("^") ? "cmd" : "sh"),
@@ -1941,15 +1946,15 @@ function listening(host, port) {
  *  skipped. */
 async function hybridHostKeyPadlock(page) {
   const [host, port] = (process.env.SMOKE_HYBRID ?? "127.0.0.1:24270").split(":");
-  const pub = join(root, "testing", "docker", "keys", "hostkeys", "hybrid", "ssh_host_mldsa44_ed25519_key.pub");
+  const pub = join(keys, "hostkeys", "hybrid", "ssh_host_mldsa44_ed25519_key.pub");
   if (!(await listening(host, port)) || !existsSync(pub)) {
-    log(`SKIPPED: no hybrid host key server answers at ${host}:${port} with its key in testing/docker/keys (SMOKE_HYBRID)`);
+    log(`SKIPPED: no hybrid host key server answers at ${host}:${port} with its key in ${keys} (SMOKE_HYBRID, SMOKE_KEYS)`);
     return;
   }
   const hybridKey = readFileSync(pub, "utf8").split(/\s+/).slice(0, 2).join(" ");
   const knownHosts = join(dirs.personal, "known_hosts");
   writeFileSync(knownHosts, `${readFileSync(knownHosts, "utf8")}${hostName(host, port)} ${hybridKey}\n`);
-  const key = join(root, "testing", "docker", "keys", "id_ed25519");
+  const key = join(keys, "id_ed25519");
   writeFileSync(
     join(dirs.personal, "servers", "hybrid.toml"),
     `schema_version = 1\nname = "Smoke hybrid"\nhost = "${host}"\nport = ${port}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${key}'\n`,
@@ -1997,7 +2002,7 @@ async function containersPanel(page) {
     log(`SKIPPED: no host of containers answers at ${host}:${port} (SMOKE_DOCKER)`);
     return;
   }
-  const key = join(root, "testing", "docker", "keys", "id_ed25519");
+  const key = join(keys, "id_ed25519");
   writeFileSync(
     join(dirs.personal, "servers", "docker.toml"),
     `schema_version = 1\nname = "Smoke docker"\nhost = "${host}"\nport = ${port}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${key}'\n`,
@@ -2220,7 +2225,7 @@ async function workloadPanes(page) {
     log(`SKIPPED: no host with kubectl answers at ${host}:${port} (SMOKE_KUBE, testing/docker's --profile kube)`);
     return;
   }
-  const key = join(root, "testing", "docker", "keys", "id_ed25519");
+  const key = join(keys, "id_ed25519");
   writeFileSync(
     join(dirs.personal, "servers", "kube.toml"),
     `schema_version = 1
