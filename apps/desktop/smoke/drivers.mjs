@@ -36,6 +36,33 @@ const KEYS = {
   F6: { code: 117, webdriver: "" },
 };
 
+/** Sends keys or text (`send`) and waits for the answer, which WebView2 gives once the page has
+ *  handled them. On a Windows runner, right after a tab moved back and its window closed,
+ *  WebView2 sometimes holds `Input.insertText` (SSH-287: 2 runs in 5): the window is visible,
+ *  focused and drawing frames, the page answers every other call, and the text goes through
+ *  only when a screenshot is taken (20 s later in run 50481348942, when the failure's own
+ *  screenshot was). Key events sent there instead were never held (6 runs in 6). So a call
+ *  still unanswered after `screenshotAfterMs` gets one screenshot (`takeScreenshot`) and is waited for as
+ *  before. The keys are never sent again: nothing is typed twice. */
+export async function inputAnswered(what, send, takeScreenshot, log, screenshotAfterMs = 3_000) {
+  const answer = send();
+  const stop = new AbortController();
+  const held = await Promise.race([
+    answer.then(
+      () => false,
+      () => false,
+    ),
+    sleep(screenshotAfterMs, true, { signal: stop.signal }).catch(() => false),
+  ]);
+  stop.abort();
+  if (!held) return answer;
+  log(`${what} unanswered after ${screenshotAfterMs} ms: a screenshot taken for the page`);
+  await takeScreenshot().catch((error) => log(`the screenshot failed: ${error.message}`));
+  const result = await answer;
+  log(`${what} answered after the screenshot`);
+  return result;
+}
+
 /** Polls `probe` until it returns a value that is not undefined, or fails after `ms`. */
 async function until(what, ms, probe) {
   const deadline = Date.now() + ms;
@@ -207,6 +234,8 @@ export async function cdp({ app, env, port, log }) {
     return undefined;
   };
   const call = (method, params = {}) => callOn(ws, method, params);
+  const input = (method, params) =>
+    inputAnswered(`CDP ${method}`, () => call(method, params), () => call("Page.captureScreenshot", { format: "png" }), log);
   const focus = async (selector) => {
     const found = await call("Runtime.evaluate", {
       expression: `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.focus(); return true; })()`,
@@ -223,12 +252,12 @@ export async function cdp({ app, env, port, log }) {
     },
     async typeInto(selector, text) {
       await focus(selector);
-      await call("Input.insertText", { text });
+      await input("Input.insertText", { text });
     },
     async pressEnter(selector) {
       await focus(selector);
       for (const type of ["keyDown", "keyUp"]) {
-        await call("Input.dispatchKeyEvent", {
+        await input("Input.dispatchKeyEvent", {
           type,
           key: "Enter",
           code: "Enter",
@@ -241,7 +270,7 @@ export async function cdp({ app, env, port, log }) {
       const { code } = KEYS[key];
       await focus(selector);
       for (const type of ["rawKeyDown", "keyUp"]) {
-        await call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) });
+        await input("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) });
       }
     },
     async screenshot(file) {

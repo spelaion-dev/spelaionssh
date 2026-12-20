@@ -1058,6 +1058,14 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
 - `smoke/drivers.mjs`: CDP (Windows; the environment variable too, for a workstation) or WebDriver (Linux, `tauri-driver`, started by the script with the test's environment,
   which the app inherits); `smoke/page.mjs`: finding things as a person does (a button by its
   text, a field by its label) and waiting for what the app shows.
+- CDP's keys and text (`Input.insertText`, `Input.dispatchKeyEvent`) are answered once the page
+  has handled them. Right after a tab moved back and its window closed, WebView2 on a Windows
+  runner sometimes holds `Input.insertText` (SSH-287), though the window is visible, focused and
+  drawing frames and the page answers everything else; the text goes through when a screenshot
+  is taken. Key events there were never held. `inputAnswered` takes one screenshot for keys
+  unanswered after 3 s and logs it. Never send keys again to get past a hang: they would be
+  typed twice. A window that covers the first one does not hide its page: WebView2 keeps it
+  `visible`, even minimized.
 - The settings it writes force English and the DOM renderer: the test reads texts and the
   terminal's rows.
 - `WEBVIEW2_USER_DATA_FOLDER` gives it a profile of its own: a profile in use by another copy of
