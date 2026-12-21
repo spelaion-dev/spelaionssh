@@ -8,34 +8,29 @@ import type {
   AgentTargetItem,
   ApprovalEndpointItem,
   EnvironmentNameItem,
-  McpSetupItem,
 } from "../bindings";
 import { commands } from "../bindings";
 import {
   accessAt,
   asksTwice,
-  INSIDE_CAPABILITIES,
-  SERVER_SWITCHES,
-  type Switch,
-  CLIENTS,
-  type Client,
   capabilitiesOf,
   clusterTarget,
   folderName,
   has,
+  INSIDE_CAPABILITIES,
   matching,
-  PLACES,
-  type Place,
-  type ServerRef,
+  SERVER_SWITCHES,
   serverKey,
+  type ServerRef,
   serverTarget,
-  snippet,
+  type Switch,
   withCapability,
 } from "../agents";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+import { PageBanner, PagePanel } from "./FullPage";
 
 type State =
   | { readonly kind: "loading" }
@@ -59,15 +54,28 @@ type Confirming = {
   readonly step: "first" | "second";
 };
 
-/** The agents page (SSH-64, SSH-232, MCP-2, MCP-5, MCP-6, MCP-8, CONT-12), a category of
- *  Settings: what agents may do on each server, in its containers and in each cluster entry's
- *  pods, written to the person's `ssh/agents.toml` by the core; and how to add SpelaionSSH's
- *  server to an MCP client; and whether agents may propose new connections (ADR-035 §3), off by
- *  default, which the person reviews in the MCP agents view. The audit of every call is the MCP agents view of the side panel
- *  (SSH-261), which `onShowActivity` opens. A guarded server or cluster is asked about twice
- *  before a capability is turned on, or before the approval of each call in the app (ADR-034)
- *  is turned off, and the core refuses it otherwise. */
-export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
+/** Servers or cluster entries under one folder: a team folder's, by its root, or the person's
+ *  own (`null`), which come last, as SpelaionDB's MCP page lists its connections. */
+type Group<T> = { readonly folder: string | null; readonly items: readonly T[] };
+
+function groupsOf<T extends ServerRef>(items: readonly T[]): Group<T>[] {
+  const folders: (string | null)[] = [];
+  for (const item of items) {
+    const folder = item.folder ?? null;
+    if (folder !== null && !folders.includes(folder)) folders.push(folder);
+  }
+  if (items.some((item) => item.folder == null)) folders.push(null);
+  return folders.map((folder) => ({ folder, items: items.filter((item) => (item.folder ?? null) === folder) }));
+}
+
+/** The MCP agents page's Security (SSH-64, SSH-232, MCP-2, MCP-6, MCP-8, CONT-12, ADR-035 §3),
+ *  laid out as SpelaionDB's MCP page's: whether agents may propose new connections, and what
+ *  agents may do on each server, in its containers and in each cluster entry's pods, grouped by
+ *  folder, written to the person's `ssh/agents.toml` by the core. Agents get nothing by default.
+ *  A guarded server or cluster is asked about twice before a capability is turned on, or before
+ *  the approval of each call in the app (ADR-034) is turned off, and the core refuses it
+ *  otherwise. */
+export function McpSecurity() {
   const { t } = useTranslation("shell");
   const [state, setState] = useState<State>({ kind: "loading" });
   const [query, setQuery] = useState("");
@@ -167,18 +175,6 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
     cluster.folder == null
       ? t("agents.clusterNamed", { id: cluster.id })
       : t("agents.teamServer", { id: t("agents.clusterNamed", { id: cluster.id }), folder: folderName(cluster.folder) });
-  const placeName = (place: Place): string => {
-    switch (place) {
-      case "server":
-        return t("agents.onTheServer");
-      case "containers":
-        return t("agents.inItsContainers");
-      default: {
-        const unknown: never = place;
-        return unknown;
-      }
-    }
-  };
   /** How the page names what a switch is about, in a sentence. */
   const aboutName = (about: About): string => {
     switch (about.kind) {
@@ -207,8 +203,17 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
       }
     }
   };
-  const guardedLine = (environment: EnvironmentNameItem | null | undefined) =>
-    environment == null ? t("agents.guardedUnknown") : t("agents.guarded", { environment: environmentName(t, environment) });
+  /** The type column: the environment type, and whether turning agents on asks twice. */
+  const typeCell = (guarded: boolean, environment: EnvironmentNameItem | null | undefined) => {
+    if (guarded) {
+      return (
+        <span className="mcp-access-guarded">
+          {environment == null ? t("agents.guardedUnknown") : t("agents.guarded", { environment: environmentName(t, environment) })}
+        </span>
+      );
+    }
+    return environment == null ? <span className="muted">—</span> : <span>{environmentName(t, environment)}</span>;
+  };
   /** The boxes a switch shows: a server itself has its own shells and the approval of each call
    *  in the app; its containers and a cluster's pods never (ADR-028, ADR-034). */
   const boxesOf = (about: About): readonly Switch[] => {
@@ -224,6 +229,16 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
       }
     }
   };
+
+  if (state.kind === "loading") return <p className="muted">{t("agents.loading")}</p>;
+  if (state.kind === "failed") {
+    return (
+      <PageBanner tone="danger" role="alert">
+        {state.message}
+      </PageBanner>
+    );
+  }
+  const { listing } = state;
   /** The boxes of one thing agents may be allowed in. */
   const boxes = (about: About, access: AgentAccessItem, key: string) => (
     <div className="agents-capabilities">
@@ -246,142 +261,143 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
       })}
     </div>
   );
-
-  if (state.kind === "loading") return <p className="field-help">{t("agents.loading")}</p>;
-  if (state.kind === "failed") {
-    return (
-      <p className="settings-banner" role="alert">
-        <Icon name="error" />
-        <span>{state.message}</span>
-      </p>
-    );
-  }
-  const { listing } = state;
   const typeName = (name: EnvironmentNameItem) => environmentName(t, name);
   const shown = matching(listing.servers, query, typeName);
   const shownClusters = matching(listing.clusters, query, typeName);
+  /** A folder's row over its servers or cluster entries. */
+  const folderRow = (folder: string | null, columns: number) => (
+    <tr className="mcp-folder-row">
+      <th colSpan={columns} scope="rowgroup">
+        {folder === null ? <span>{t("mcpPage.security.personal")}</span> : <span title={folder}>{folderName(folder)}</span>}
+      </th>
+    </tr>
+  );
+  const search = (
+    <div className="tree-filter mcp-access-filter">
+      <Icon name="search" />
+      <input
+        className="tree-filter-input"
+        type="search"
+        aria-label={t("agents.search")}
+        placeholder={t("agents.search")}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+    </div>
+  );
 
   return (
-    <div className="agents">
-      <p className="field-help">{t("agents.intro")}</p>
-      <p className="settings-banner agents-boundary" role="note">
-        <Icon name="info" />
-        <span>{t("agents.boundary")}</span>
-      </p>
+    <div className="mcp-security">
       {listing.problem !== null && (
-        <p className="settings-banner" role="alert">
-          <Icon name="error" />
-          <span>{t("agents.fileProblem", { detail: listing.problem })}</span>
-        </p>
+        <PageBanner tone="danger" role="alert">
+          {t("agents.fileProblem", { detail: listing.problem })}
+        </PageBanner>
       )}
       {failure !== null && (
-        <p className="settings-banner" role="alert">
-          <Icon name="error" />
-          <span>{failure}</span>
-        </p>
+        <PageBanner tone="danger" role="alert">
+          {failure}
+        </PageBanner>
       )}
       {endpointProblem !== null && (
-        <p className="settings-banner" role="status">
-          <Icon name="info" />
-          <span>{endpointProblem}</span>
-        </p>
+        <PageBanner tone="warning" role="status">
+          {endpointProblem}
+        </PageBanner>
       )}
 
-      <label className="check-field agents-propose">
-        <input
-          type="checkbox"
-          className="checkbox"
-          checked={listing.proposeConnections}
-          disabled={listing.problem !== null}
-          onChange={(event) => void setProposing(event.target.checked)}
-        />
-        <span className="check-text">
-          <span>{t("agents.proposeConnections")}</span>
-          <span className="field-help">{t("agents.proposeConnectionsHelp")}</span>
-        </span>
-      </label>
+      <PagePanel title={t("mcpPage.security.proposeTitle")} titleId={`${id}-propose`}>
+        <div className="page-panel-body">
+          <label className="check-field agents-propose">
+            <input
+              type="checkbox"
+              className="checkbox"
+              checked={listing.proposeConnections}
+              disabled={listing.problem !== null}
+              onChange={(event) => void setProposing(event.target.checked)}
+            />
+            <span className="check-text">
+              <span className="mcp-switch-label">{t("agents.proposeConnections")}</span>
+              <span className="muted">{t("agents.proposeConnectionsHelp")}</span>
+            </span>
+          </label>
+        </div>
+      </PagePanel>
 
-      <section className="host-group" aria-labelledby={`${id}-servers`}>
-        <h4 id={`${id}-servers`} className="host-group-title">
-          {t("agents.servers")}
-        </h4>
-        {listing.servers.length === 0 ? (
-          <p className="field-help">{t("agents.noServers")}</p>
-        ) : (
-          <>
-            <div className="tree-filter known-hosts-filter">
-              <Icon name="search" />
-              <input
-                id={`${id}-search`}
-                className="tree-filter-input"
-                type="search"
-                aria-label={t("agents.search")}
-                placeholder={t("agents.search")}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
-            {shown.length === 0 ? (
-              <p className="field-help">{t("agents.noMatch")}</p>
-            ) : (
-              <ul className="host-list">
-                {shown.map((server) => (
-                  <li key={serverKey(server)} className="host-row agents-row">
-                    <div className="host-text">
-                      <span className="host-hosts">{serverName(server)}</span>
-                      {server.guarded && <span className="host-where">{guardedLine(server.environment)}</span>}
-                    </div>
-                    <div className="agents-places">
-                      {PLACES.map((place) => (
-                        <div key={place} className="agents-place">
-                          <span className="agents-place-name">{placeName(place)}</span>
-                          {boxes(
-                            place === "server" ? { kind: "server", server } : { kind: "containers", server },
-                            accessAt(server, place),
-                            `${serverKey(server)}-${place}`,
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </li>
+      <PagePanel title={t("mcpPage.security.serversTitle")} titleId={`${id}-servers`} action={listing.servers.length + listing.clusters.length > 0 ? search : undefined}>
+        <p className="muted page-panel-note">{t("agents.intro")}</p>
+        <p className="muted page-panel-note">{t("agents.boundary")}</p>
+        <table className="mcp-access" aria-labelledby={`${id}-servers`}>
+          <thead>
+            <tr>
+              <th scope="col">{t("mcpPage.security.server")}</th>
+              <th scope="col">{t("agents.onTheServer")}</th>
+              <th scope="col">{t("agents.inItsContainers")}</th>
+              <th scope="col">{t("mcpPage.security.type")}</th>
+            </tr>
+          </thead>
+          {listing.servers.length === 0 || shown.length === 0 ? (
+            <tbody>
+              <tr>
+                <td colSpan={4} className="muted">
+                  {listing.servers.length === 0 ? t("agents.noServers") : t("agents.noMatch")}
+                </td>
+              </tr>
+            </tbody>
+          ) : (
+            groupsOf(shown).map((group) => (
+              <tbody key={group.folder ?? ""} data-folder={group.folder ?? ""}>
+                {folderRow(group.folder, 4)}
+                {group.items.map((server) => (
+                  <tr key={serverKey(server)} className="agents-row" data-server={server.id}>
+                    <td>
+                      <div className="mcp-access-name">{server.id}</div>
+                    </td>
+                    <td>{boxes({ kind: "server", server }, accessAt(server, "server"), `${serverKey(server)}-server`)}</td>
+                    <td>{boxes({ kind: "containers", server }, accessAt(server, "containers"), `${serverKey(server)}-containers`)}</td>
+                    <td>{typeCell(server.guarded, server.environment)}</td>
+                  </tr>
                 ))}
-              </ul>
-            )}
-          </>
-        )}
-      </section>
+              </tbody>
+            ))
+          )}
+        </table>
+      </PagePanel>
 
-      <section className="host-group" aria-labelledby={`${id}-clusters`}>
-        <h4 id={`${id}-clusters`} className="host-group-title">
-          {t("agents.clusters")}
-        </h4>
-        <p className="field-help">{t("agents.clustersHelp")}</p>
-        {listing.clusters.length === 0 ? (
-          <p className="field-help">{t("agents.noClusters")}</p>
-        ) : shownClusters.length === 0 ? (
-          <p className="field-help">{t("agents.noMatch")}</p>
-        ) : (
-          <ul className="host-list">
-            {shownClusters.map((cluster) => (
-              <li key={serverKey(cluster)} className="host-row agents-row">
-                <div className="host-text">
-                  <span className="host-hosts">{clusterName(cluster)}</span>
-                  {cluster.guarded && <span className="host-where">{guardedLine(cluster.environment)}</span>}
-                </div>
-                {boxes({ kind: "cluster", cluster }, cluster.access, `cluster-${serverKey(cluster)}`)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <ClientSetup />
-      <p className="field-help agents-activity">
-        <span>{t("agents.activityMoved")}</span>
-        <button type="button" className="button" onClick={onShowActivity}>
-          {t("agents.showActivity")}
-        </button>
-      </p>
+      <PagePanel title={t("mcpPage.security.clustersTitle")} titleId={`${id}-clusters`}>
+        <p className="muted page-panel-note">{t("agents.clustersHelp")}</p>
+        <table className="mcp-access" aria-labelledby={`${id}-clusters`}>
+          <thead>
+            <tr>
+              <th scope="col">{t("mcpPage.security.cluster")}</th>
+              <th scope="col">{t("mcpPage.security.inItsPods")}</th>
+              <th scope="col">{t("mcpPage.security.type")}</th>
+            </tr>
+          </thead>
+          {listing.clusters.length === 0 || shownClusters.length === 0 ? (
+            <tbody>
+              <tr>
+                <td colSpan={3} className="muted">
+                  {listing.clusters.length === 0 ? t("agents.noClusters") : t("agents.noMatch")}
+                </td>
+              </tr>
+            </tbody>
+          ) : (
+            groupsOf(shownClusters).map((group) => (
+              <tbody key={group.folder ?? ""} data-folder={group.folder ?? ""}>
+                {folderRow(group.folder, 3)}
+                {group.items.map((cluster) => (
+                  <tr key={serverKey(cluster)} className="agents-row" data-cluster={cluster.id}>
+                    <td>
+                      <div className="mcp-access-name">{cluster.id}</div>
+                    </td>
+                    <td>{boxes({ kind: "cluster", cluster }, cluster.access, `cluster-${serverKey(cluster)}`)}</td>
+                    <td>{typeCell(cluster.guarded, cluster.environment)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            ))
+          )}
+        </table>
+      </PagePanel>
 
       {confirming !== null && (
         <Dialog
@@ -432,81 +448,5 @@ export function AgentsPage({ onShowActivity }: { onShowActivity: () => void }) {
         </Dialog>
       )}
     </div>
-  );
-}
-
-/** How to add SpelaionSSH's server to the common MCP clients. */
-function ClientSetup() {
-  const { t } = useTranslation("shell");
-  const [setup, setSetup] = useState<McpSetupItem | null>(null);
-  const [client, setClient] = useState<Client>("claudeCode");
-  const [copied, setCopied] = useState(false);
-  const id = useId();
-  useEffect(() => {
-    void commands.mcpSetup().then((result) => {
-      if (result.status === "ok") setSetup(result.data);
-    });
-  }, []);
-  if (setup === null) return null;
-  const clientName = (which: Client): string => {
-    switch (which) {
-      case "claudeCode":
-        return t("agents.clientClaudeCode");
-      case "claudeDesktop":
-        return t("agents.clientClaudeDesktop");
-      case "codex":
-        return t("agents.clientCodex");
-      default: {
-        const unknown: never = which;
-        return unknown;
-      }
-    }
-  };
-  const text = snippet(client, setup);
-  return (
-    <section className="host-group" aria-labelledby={`${id}-clients`}>
-      <h4 id={`${id}-clients`} className="host-group-title">
-        {t("agents.clients")}
-      </h4>
-      <p className="field-help">{t("agents.clientsHelp")}</p>
-      {!setup.found && <p className="field-help">{t("agents.programNotFound")}</p>}
-      <div className="field settings-field">
-        <label htmlFor={`${id}-client`}>{t("agents.client")}</label>
-        <select
-          id={`${id}-client`}
-          className="input"
-          value={client}
-          onChange={(event) => {
-            const chosen = CLIENTS.find((which) => which === event.target.value);
-            if (chosen) {
-              setClient(chosen);
-              setCopied(false);
-            }
-          }}
-        >
-          {CLIENTS.map((which) => (
-            <option key={which} value={which}>
-              {clientName(which)}
-            </option>
-          ))}
-        </select>
-      </div>
-      <pre className="paste-preview agents-snippet">{text}</pre>
-      <div>
-        <button
-          type="button"
-          className="button"
-          onClick={() =>
-            void navigator.clipboard.writeText(text).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
-          }
-        >
-          {copied ? t("agents.copied") : t("agents.copy")}
-        </button>
-      </div>
-      <p className="field-help">{t("agents.approvalHelp")}</p>
-    </section>
   );
 }

@@ -2,9 +2,9 @@
 
 The activity bar, on the window's edge, shows or hides the side panel's views: **Connections**,
 **Transfers**, **Forwards**, **This machine's containers** (only where this computer has Docker
-or Podman) and, at the bottom, **MCP agents** (what agents did, [Agents](agents.md#the-activity))
-and **Settings**. Pressing the active view's button again hides the
-side panel; **Ctrl+B** does the same outside a terminal. The side panel can sit on the right
+or Podman) and, at the bottom, **MCP agents** (a page of its own in place of the side panel and
+the sessions, [Agents](agents.md)) and **Settings**. Pressing the active view's button again
+hides the side panel; **Ctrl+B** does the same outside a terminal. The side panel can sit on the right
 (**Settings → Appearance → Side panel**).
 
 <picture>

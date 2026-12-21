@@ -1113,7 +1113,7 @@ impl McpServer {
                        profile's name) and env. No password or other secret, no command, forward \
                        or tool, no agent access. Each item is checked alone: one that breaks a \
                        rule is refused with its number and why, and the rest are proposed. The \
-                       person turns proposing on in SpelaionSSH → Settings → MCP agents."
+                       person turns proposing on in SpelaionSSH → MCP agents → Security."
     )]
     async fn propose_connections(
         &self,

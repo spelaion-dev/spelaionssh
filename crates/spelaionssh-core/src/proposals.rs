@@ -187,7 +187,7 @@ impl Core {
         self.with_config(spelaionssh_config::Config::agents_may_propose)
     }
 
-    /// Turns on or off whether agents may propose new connections (Settings → MCP agents), in
+    /// Turns on or off whether agents may propose new connections (MCP agents → Security), in
     /// the person's `ssh/agents.toml`. It asks nothing: turning it on writes nothing else, and
     /// every proposal is reviewed. The caller reloads the configuration afterwards.
     pub fn set_propose_connections(

@@ -1,7 +1,7 @@
-// The MCP agents view's logic (SSH-261, MCP-5): which page of the audit to ask the core for,
-// how a page joins the rows already shown, what the status line counts, and how a call's time
-// reads. The audit itself is read, filtered and searched by the core (`agent_audit`): this only
-// says what to ask and shows what comes back.
+// The MCP agents page's Activity logic (SSH-261, MCP-5): which page of the audit to ask the core
+// for, how a page joins the rows already shown, and how a call's time reads. The audit itself is
+// read, filtered and searched by the core (`agent_audit`): this only says what to ask and shows
+// what comes back.
 import type {
   AgentClusterItem,
   AgentServerItem,
@@ -97,20 +97,6 @@ export function nextCursor(shown: readonly AuditEntryItem[]): number | null {
 export function withPage(shown: readonly AuditEntryItem[], page: readonly AuditEntryItem[]): AuditEntryItem[] {
   const seen = new Set(shown.map((entry) => entry.sequence));
   return [...shown, ...page.filter((entry) => !seen.has(entry.sequence))];
-}
-
-/** How many servers and cluster entries agents may do something on: a server counts when
- *  anything is turned on, on it or in its containers. */
-export function openToAgents(listing: Pick<AgentServersItem, "servers" | "clusters">): {
-  readonly servers: number;
-  readonly clusters: number;
-} {
-  const any = (access: { runCommands: boolean; readFiles: boolean; writeFiles: boolean; interactiveShells: boolean }) =>
-    access.runCommands || access.readFiles || access.writeFiles || access.interactiveShells;
-  return {
-    servers: listing.servers.filter((server) => any(server.access) || any(server.containers)).length,
-    clusters: listing.clusters.filter((cluster) => any(cluster.access)).length,
-  };
 }
 
 const UNITS: readonly { readonly unit: Intl.RelativeTimeFormatUnit; readonly seconds: number }[] = [

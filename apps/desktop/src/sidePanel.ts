@@ -1,6 +1,7 @@
 // What the side panel shows: a state of the page only, so a discriminated union (AGENTS.md).
 // The connections, the transfers (SSH-55), the forwards (SSH-68), or this machine's
-// containers (SSH-183), or the person's clusters (SSH-101), or what agents did (SSH-261).
+// containers (SSH-183), or the person's clusters (SSH-101), or the MCP agents page (SSH-261),
+// which stands in place of the side panel and the workspace, as SpelaionDB's MCP page does.
 
 export type SidePanel =
   | { readonly kind: "connections" }
@@ -22,7 +23,8 @@ export const KUBERNETES: SidePanel = { kind: "kubernetes" };
 export const AGENTS: SidePanel = { kind: "agents" };
 export const HIDDEN: SidePanel = { kind: "hidden" };
 
-/** Ctrl+B: hides the panel, or brings back the connections. */
+/** Ctrl+B: hides the panel, or brings back the connections; from the MCP agents page, which has
+ *  no side panel, the connections. */
 export function toggled(panel: SidePanel): SidePanel {
   switch (panel.kind) {
     case "connections":
@@ -30,8 +32,9 @@ export function toggled(panel: SidePanel): SidePanel {
     case "forwards":
     case "containers":
     case "kubernetes":
-    case "agents":
       return HIDDEN;
+    case "agents":
+      return CONNECTIONS;
     case "hidden":
       return CONNECTIONS;
     default: {
@@ -41,9 +44,10 @@ export function toggled(panel: SidePanel): SidePanel {
   }
 }
 
-/** A view's button pressed: that view, or the panel hidden when it was the one shown. */
+/** A view's button pressed: that view, or the panel hidden when it was the one shown. Leaving
+ *  the MCP agents page by its own button shows the connections again, as SpelaionDB's does. */
 export function pressed(panel: SidePanel, view: View): SidePanel {
-  if (panel.kind === view) return HIDDEN;
+  if (panel.kind === view) return view === "agents" ? CONNECTIONS : HIDDEN;
   switch (view) {
     case "connections":
       return CONNECTIONS;

@@ -95,6 +95,7 @@ const ICONS = {
   import: Import,
   hideSidePanel: PanelLeftClose,
   info: Info,
+  warning: TriangleAlert,
   keyRefused: ShieldAlert,
   link: Link,
   locked: Lock,

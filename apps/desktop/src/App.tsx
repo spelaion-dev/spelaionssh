@@ -48,7 +48,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { PodsPanel } from "./components/PodsPanel";
-import { AgentsPanel } from "./components/AgentsPanel";
+import { McpPage, type McpSection } from "./components/McpPage";
 import { groupMark, hostOf, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
@@ -105,7 +105,7 @@ import { followSettings, type Settings, type SettingsCategory } from "./settings
 import { followSessions, withListed } from "./openSessions";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { AGENTS, CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
+import { CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled, type View } from "./sidePanel";
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
@@ -141,6 +141,8 @@ const THIS_MACHINE_KUBE_PANEL: PodsOf = { kind: "local" };
 export default function App({ initial }: { initial: SettingsState_Serialize | null }) {
   const { t } = useTranslation("shell");
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
+  /** The MCP agents page's section, kept while the app runs. */
+  const [mcpSection, setMcpSection] = useState<McpSection>("configuration");
   const transfers = useTransfers();
   const forwards = useForwards();
   const tools = useTools();
@@ -742,6 +744,18 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void listening.then((unlisten) => unlisten());
     };
   }, []);
+  /** A view's button or shortcut pressed. The MCP agents page opens on its Activity while
+   *  proposals wait, since the button's mark counts them. */
+  const pressView = (view: View) => {
+    if (view === "agents" && panel.kind !== "agents" && proposals.length > 0) setMcpSection("activity");
+    setPanel((current) => pressed(current, view));
+  };
+  // Opening or switching a tab (from the title bar's Servers, the palette, a shortcut…) leaves
+  // the MCP agents page for the workspace, as SpelaionDB's MCP page does.
+  const tabCount = tabs.tabs.length;
+  useEffect(() => {
+    setPanel((current) => (current.kind === "agents" ? CONNECTIONS : current));
+  }, [tabs.active, tabCount]);
   const kubectlSettings = settings ? JSON.stringify([settings.kubectl, settings.kubeconfig]) : null;
   useEffect(() => {
     if (kubectlSettings === null) return;
@@ -1277,7 +1291,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         if (localKubectl) setPanel((current) => pressed(current, "kubernetes"));
         return;
       case "agents_panel":
-        setPanel((current) => pressed(current, "agents"));
+        pressView("agents");
         return;
       case "full_screen":
         void commands.toggleFullScreen();
@@ -1500,7 +1514,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         localEngine={localEngine}
         localKubectl={localKubectl}
         waitingProposals={proposals.length}
-        onPress={(view) => setPanel((current) => pressed(current, view))}
+        onPress={pressView}
         onSettings={() => openSettings()}
       />
       {panel.kind === "connections" && (
@@ -1539,8 +1553,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => setPanel(HIDDEN)}
         />
       )}
-      {panel.kind === "agents" && <AgentsPanel proposals={proposals} onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
-      <main className="main" aria-label={t("sessions.label")}>
+      {panel.kind === "agents" && <McpPage proposals={proposals} section={mcpSection} onSection={setMcpSection} />}
+      {/* The MCP agents page stands in place of the workspace, which stays as it is behind it. */}
+      <main className="main" aria-label={t("sessions.label")} hidden={panel.kind === "agents"}>
         {(() => {
           const offer = offered(update);
           return offer !== null && !noticeLater && installing === null ? (
@@ -1651,7 +1666,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     <div className="pane-session">
                       <TabContent
                         tab={pane}
-                        visible={id === tabs.active && shown}
+                        visible={id === tabs.active && shown && panel.kind !== "agents"}
                         focused={paneId === focused}
                         states={states}
                         legacy={legacy}
@@ -1845,10 +1860,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             }
             onSchemesChanged={reloadSchemes}
             onSnippetsChanged={reloadSnippets}
-            onShowAgentsActivity={() => {
-              setSettingsOpen(null);
-              setPanel(AGENTS);
-            }}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />

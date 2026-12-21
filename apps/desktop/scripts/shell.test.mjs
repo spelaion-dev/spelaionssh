@@ -24,13 +24,13 @@ test("Ctrl+B hides the side panel and brings it back", () => {
   assert.equal(toggled(HIDDEN), CONNECTIONS);
   assert.equal(toggled(CONTAINERS), HIDDEN);
   assert.equal(toggled(KUBERNETES), HIDDEN);
-  assert.equal(toggled(AGENTS), HIDDEN);
+  assert.equal(toggled(AGENTS), CONNECTIONS);
 });
 
-test("the MCP agents view is a view of the side panel, hidden when pressed again (SSH-261)", () => {
+test("the MCP agents page stands in place of the side panel and leaves for the connections when pressed again", () => {
   assert.equal(pressed(CONNECTIONS, "agents"), AGENTS);
   assert.equal(pressed(HIDDEN, "agents"), AGENTS);
-  assert.equal(pressed(AGENTS, "agents"), HIDDEN);
+  assert.equal(pressed(AGENTS, "agents"), CONNECTIONS);
   assert.equal(pressed(AGENTS, "transfers").kind, "transfers");
 });
 

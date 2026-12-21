@@ -27,7 +27,6 @@ import { UpdateStatus } from "./Updates";
 import { SchemeEditor } from "./SchemeEditor";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
-import { AgentsPage } from "./AgentsPage";
 import { ToolsPage } from "./ToolsPage";
 import { SnippetsPage } from "./SnippetsPage";
 
@@ -50,7 +49,6 @@ export function SettingsDialog({
   onSchemeDraft,
   onSchemesChanged,
   onSnippetsChanged,
-  onShowAgentsActivity,
 }: {
   settings: Settings;
   problem: string | null;
@@ -69,8 +67,6 @@ export function SettingsDialog({
   onSchemesChanged: () => void;
   /** The snippets were saved, deleted or imported (SSH-73): the window loads them again. */
   onSnippetsChanged: () => void;
-  /** MCP agents' "Show the activity": the side panel's MCP agents view, Settings closed. */
-  onShowAgentsActivity: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -131,8 +127,6 @@ export function SettingsDialog({
         return t("settings.shortcuts");
       case "updates":
         return t("settings.updates");
-      case "agents":
-        return t("settings.agents");
       case "tools":
         return t("settings.tools");
       case "snippets":
@@ -562,7 +556,6 @@ export function SettingsDialog({
       case "values":
         return <UserValues />;
       case "knownHosts":
-      case "agents":
       case "tools":
       case "snippets":
         // Not settings of `ssh/settings.toml`: these pages are drawn on their own below.
@@ -654,8 +647,6 @@ export function SettingsDialog({
           </h3>
           {category === "knownHosts" ? (
             <KnownHostsPage query={knownHostsQuery} />
-          ) : category === "agents" ? (
-            <AgentsPage onShowActivity={onShowAgentsActivity} />
           ) : category === "tools" ? (
             <ToolsPage />
           ) : category === "snippets" ? (
