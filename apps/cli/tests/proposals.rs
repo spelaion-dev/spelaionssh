@@ -86,7 +86,7 @@ async fn a_client_proposes_connections_and_only_the_person_can_add_them() {
     let off = propose(&client, serde_json::json!([{ "host": "web-9.example" }])).await;
     assert_eq!(off.is_error, Some(true), "{}", text(&off));
     assert!(
-        text(&off).contains("Settings → MCP agents"),
+        text(&off).contains("MCP agents → Security"),
         "{}",
         text(&off)
     );

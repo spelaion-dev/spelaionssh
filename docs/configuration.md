@@ -448,7 +448,7 @@ beside `containers = true` or a `cluster`, it makes the whole file not load.
 
 `approve_in_app` (default `false`, ADR-034) makes every command, file written and input typed
 by an agent on that server wait for your approval in a running SpelaionSSH: "Approve each in
-the app" in Settings → MCP agents. The app shows the server, the agent's client, and exactly
+the app" in the MCP agents page's Security. The app shows the server, the agent's client, and exactly
 what would run or be sent (for input, the shell's screen too); nothing runs until you approve
 it, and it is refused when no SpelaionSSH is running, when you do not answer within two
 minutes, or when the agent gives the call up. Reading is not asked. It is not a capability: it
@@ -457,8 +457,8 @@ turning it off on a guarded server asks twice. While the app runs it keeps a key
 `ssh/approval.key` (and, outside Windows, `ssh/approval.sock`), gone when it quits.
 
 At its top, `propose_connections` (default `false`) lets agents propose new connections for
-your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in Settings → MCP
-agents. A proposal writes nothing: it waits in the local store until you review it in the app,
+your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in the MCP agents
+page's Security. A proposal writes nothing: it waits in the local store until you review it in the app,
 where each connection is shown with what it would inherit that sends or runs something, and
 only the ones you tick are written, with agent access off. A team folder's `agents.toml` is
 never read, so it cannot turn this on either.

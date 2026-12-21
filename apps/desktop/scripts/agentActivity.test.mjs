@@ -6,7 +6,6 @@ import {
   auditFilter,
   NO_FILTER,
   nextCursor,
-  openToAgents,
   pageOf,
   relativeTime,
   whereOfCluster,
@@ -101,20 +100,6 @@ test("Load more asks for what is older than the last call shown, and adds each c
     [450, 449, 448, 447, 446],
   );
   assert.equal(nextCursor(shown), 446);
-});
-
-test("the status line counts servers and clusters with anything turned on, containers too", () => {
-  const counted = openToAgents({
-    servers: [
-      server("a", null, { ...none, runCommands: true }),
-      server("b", null, none, { ...none, readFiles: true }),
-      server("c"),
-      server("d", null, { ...none, interactiveShells: true }),
-    ],
-    clusters: [cluster("x", null, { ...none, writeFiles: true }), cluster("y")],
-  });
-  assert.deepEqual(counted, { servers: 3, clusters: 1 });
-  assert.deepEqual(openToAgents({ servers: [], clusters: [] }), { servers: 0, clusters: 0 });
 });
 
 test("a call's time reads relative, in the interface's language", () => {

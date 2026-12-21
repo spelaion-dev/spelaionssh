@@ -1,5 +1,5 @@
 //! Connections agents propose, reviewed and added by the person (ADR-035 §6 and §8, SSH-276):
-//! the waiting proposals the MCP agents view lists, a proposal's review for a destination,
+//! the waiting proposals the MCP agents page lists, a proposal's review for a destination,
 //! adding the ticked connections or refusing the proposal, and the mark of a connection added
 //! from one. Every rule is the core's (`spelaionssh_core::proposals`): what is flagged, what is
 //! ticked by default, which id a connection gets, what is written. These commands only
@@ -55,7 +55,7 @@ impl ProposalsState {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct ProposalsChanged;
 
-/// A proposal waiting for the person's review, as the MCP agents view lists it.
+/// A proposal waiting for the person's review, as the MCP agents page lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitingProposalItem {

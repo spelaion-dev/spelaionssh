@@ -11,6 +11,7 @@ export function Segmented<T extends string>({
   options,
   onChange,
   describedBy,
+  className,
 }: {
   /** The group's accessible name: the visible label beside it, when there is one. */
   label: string;
@@ -19,6 +20,8 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
   /** The id of the help text under it. */
   describedBy?: string | undefined;
+  /** A class besides `segment-control` (a page's sections). */
+  className?: string | undefined;
 }) {
   const group = useRef<HTMLDivElement>(null);
   const chosen = options.findIndex(([option]) => option === value);
@@ -34,7 +37,7 @@ export function Segmented<T extends string>({
   return (
     <div
       ref={group}
-      className="segment-control"
+      className={className ? `segment-control ${className}` : "segment-control"}
       role="radiogroup"
       aria-label={label}
       aria-describedby={describedBy}

@@ -99,8 +99,8 @@ you will see while the installers are not signed, and how a release is made, are
 ## For AI agents (MCP)
 
 `spelaionssh mcp` gives an agent the servers you turned on for agents, and only what you
-allowed on each. **Settings → MCP agents → Add to an MCP client** shows how to add it to Claude
-Code, Claude Desktop or Codex; from a terminal, for Claude Code:
+allowed on each. **MCP agents → Configuration**, in the activity bar, shows how to add it to
+Claude Code, Claude Desktop or Codex; from a terminal, for Claude Code:
 
 ```bash
 claude mcp add spelaionssh -- spelaionssh mcp

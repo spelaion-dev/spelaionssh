@@ -125,7 +125,7 @@ pub enum AgentError {
     /// The person has not turned on agents proposing connections (ADR-035).
     #[error(
         "agents may not propose connections: the person turns on \"Agents may propose new \
-         connections\" in SpelaionSSH → Settings → MCP agents"
+         connections\" in SpelaionSSH → MCP agents → Security"
     )]
     ProposingOff,
     /// A call proposes more connections than one call may: refused whole.

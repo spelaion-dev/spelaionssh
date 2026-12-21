@@ -106,5 +106,6 @@ source does not update itself.
 
 ## MCP agents
 
-What agents may do on each server, how to add the MCP server to a client, and the way to their
-activity in the side panel ([Agents (MCP)](agents.md)).
+Settings has no MCP agents of its own: what agents may do on each server, how to add the MCP
+server to a client and what agents did are all on the **MCP agents** page of the activity bar
+([Agents (MCP)](agents.md)).

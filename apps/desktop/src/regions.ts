@@ -16,7 +16,8 @@ export function stepRegion(at: number, count: number, step: 1 | -1): number | nu
 
 /** What a region is, in the page: the elements that are one, in the window's order. Those
  *  inside the focused pane are found within it, so another pane's or tab's never count. */
-const WINDOW_REGIONS = [".title-bar", ".activity-bar", "aside.sidebar", ".tab-strip[role=tablist]", ".welcome"];
+// A full page (the MCP agents page) stands where the side panel and the workspace were.
+const WINDOW_REGIONS = [".title-bar", ".activity-bar", "aside.sidebar", ".full-page", ".tab-strip[role=tablist]", ".welcome"];
 const PANE_REGIONS = ".xterm, .files, .containers-panel";
 // A split tab's focused pane; a tab that is not split is one pane with no frame of its own.
 const FOCUSED_PANE = ".tab-panel:not([hidden]) .pane[data-focused]";

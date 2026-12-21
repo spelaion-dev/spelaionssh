@@ -5876,7 +5876,7 @@ export type WaitingItem =
 /**  The server takes no more sessions on its connection; it starts when one is free. */
 { kind: "noFreeSession"; message: string };
 
-/**  A proposal waiting for the person's review, as the MCP agents view lists it. */
+/**  A proposal waiting for the person's review, as the MCP agents page lists it. */
 export type WaitingProposalItem = {
 	id: number,
 	/**  The agent's client, as it named itself. */

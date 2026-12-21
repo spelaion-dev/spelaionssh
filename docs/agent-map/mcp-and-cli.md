@@ -53,7 +53,7 @@ the core refuses one off the list, so the refusal is audited with its shell; `re
 result is headed by `SCREEN_NOTE`, says `waited` (`text_found`, `quiet`, `timed_out`,
 `not_asked`), and its description says it reads the 40 lines and nothing else. The shells are
 per `spelaionssh mcp` process (its own `Core`), so the limits of 2 per server and 4 in all are
-per client. Their end-to-end test is `tests/shells.rs`. The agents page shows the fourth box on
+per client. Their end-to-end test is `tests/shells.rs`. The MCP agents page shows the fourth box on
 a server itself only (`INSIDE_CAPABILITIES` for containers and clusters).
 
 Approval in the app (SSH-217, ADR-034): on a server with `approve_in_app`, `run_command`,
@@ -77,18 +77,19 @@ Each is a thin call of the core's `agent_*` in `agents_inside.rs`, gated by the 
 `containers = true` or `cluster = …` entries, which are turned on apart from the server; the
 person's `kubectl` and kubeconfig come from their `ssh/settings.toml` (`McpServer::kubernetes`).
 Their test is `tests/inside.rs`, against dockerhost and the k3s with `--profile kube`. The
-agents page turns them on (SSH-232): each server's switches on the server and in its
-containers, and a Clusters section, all through `Core::set_agent_target_access` (the Tauri
-command `set_agent_access` takes an `AgentTargetItem`); the audit, in the side panel's MCP
-agents view (SSH-261), filters by server or cluster entry and shows where each call ran.
+MCP agents page's Security turns them on (SSH-232): each server's switches on the server and in
+its containers, and a panel of cluster entries, all through `Core::set_agent_target_access` (the
+Tauri command `set_agent_access` takes an `AgentTargetItem`); the audit, in its Activity
+(SSH-261), filters by server or cluster entry and shows where each call ran.
 
-The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
-`src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
+The app's MCP agents page (SSH-64, SSH-299) is a full page of the activity bar, laid out as
+SpelaionDB's MCP page (`McpPage.tsx`, logic in `src/agents.ts`, commands in
+`src-tauri/src/agents.rs`). Its Security (`McpSecurity.tsx`): a box per capability per server,
 written by `Core::set_agent_access`; a guarded server asks twice in the page and the core
-refuses it without `GuardedConfirmation::GivenTwice`; a snippet for Claude Code, Claude
-Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is there,
-`mcp_setup`). The audit is the side panel's MCP agents view (SSH-261, `AgentsPanel.tsx`,
-`docs/agent-map/desktop-and-terminal.md`), which Settings links to: `Core::agent_audit` with
+refuses it without `GuardedConfirmation::GivenTwice`. Its Configuration: a snippet for Claude
+Code, Claude Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is
+there, `mcp_setup`), copied and never written to a client's file. Its Activity
+(SSH-261, `McpActivity.tsx`, `docs/agent-map/desktop-and-terminal.md`): `Core::agent_audit` with
 the store's `AuditQuery`, filtered by server or cluster, tool and outcome, searched by `search`
 (a `LIKE` over the request, the message and the server's or cluster's id, its `%`, `_` and `!`
 escaped) and paged by `older_than`, the sequence of the last entry shown.

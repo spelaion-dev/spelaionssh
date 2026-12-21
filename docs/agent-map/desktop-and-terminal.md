@@ -42,8 +42,8 @@ hosts…" opens Settings' Known hosts searching for that host (SSH-132: `known_h
 `components/KnownHostsPage.tsx`, `src/knownHosts.ts`): the app's accepted keys and trusted
 host certificate authorities, each removed after a question that shows the line, an authority
 added; revoked keys; the person's own file and each team folder's, read-only. The commands take
-no path, only a line and its text, so the page cannot name another file. Settings' MCP agents
-(SSH-64, `agents.rs`, `components/AgentsPage.tsx`, `src/agents.ts`) turns each capability on
+no path, only a line and its text, so the page cannot name another file. The MCP agents page's
+Security (SSH-64, SSH-299, `agents.rs`, `components/McpSecurity.tsx`, `src/agents.ts`) turns each capability on
 per server, apart in its containers, and per cluster entry (SSH-232: `AgentTargetItem`)
 through the core; a guarded server or cluster asks twice, and `confirmed_twice` only says the
 page asked: the core refuses a guarded server without it (`docs/agent-map/mcp-and-cli.md`). The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
@@ -335,29 +335,36 @@ settings, and drives the tree from the keyboard (the arrows, Enter, Shift+F10 fo
 without a `kubectl` or the cluster it says it was skipped. The host's step double-clicks a pod
 and uses its menu's Files and Open all pods of trio.
 Not here: a pod's files (SSH-97).
-The MCP agents view (SSH-261, MCP-5): `components/AgentsPanel.tsx`, the side panel's view
-"MCP agents" (`SidePanel` `agents`), always in the activity bar right above Settings, and the
-palette's `agents_panel` (Ctrl+Shift+Y). It is the app's one audit list: Settings' MCP agents
-keeps the capabilities and the client setup and leads here ("Show the activity", which closes
-Settings). A status line from `agent_servers` (servers and cluster entries with anything turned
-on, `openToAgents`) and the latest entry; then `agent_audit`'s calls, newest first, as rows that
-open in place. Every filter and the text search go to the core in `AuditFilterItem`
+The MCP agents page (SSH-299, SSH-261, MCP-5): the app's one full page, laid out as SpelaionDB's
+MCP page (`components/McpPage.tsx` with `FullPage.tsx`'s header, banners and panels and the
+`Segmented` sections). The activity bar's "MCP agents" (`SidePanel` `agents`, always right above
+Settings) and the palette's `agents_panel` (Ctrl+Shift+Y) open it: `App.tsx` draws it instead of
+a side panel and sets `hidden` on `<main>`, so the sessions stay mounted and their terminals are
+told they are not visible (`refit` does nothing without a size); a change of the tab in front or
+of the number of tabs leaves it for the connections, and so does its button again (`pressed`,
+`toggled`). The section is kept in `App.tsx`; with proposals waiting the button opens Activity.
+Settings has no MCP agents category. Configuration: `mcp_setup` and `snippet` per client, copied,
+never written to a client's file. Security: `McpSecurity.tsx` (below). Activity:
+`McpActivity.tsx`, the waiting approvals (`useWaitingApprovals` and `ApprovalBody` of
+`Approvals.tsx`, the cards' own answer), the waiting proposals, and the app's one audit list.
+The header's state is the latest audit entry (`agent_audit` with `limit: 1`): the last call, or
+none. Then `agent_audit`'s calls, newest first, as a table. Every filter and the text search go to the core in `AuditFilterItem`
 (`search` is a `LIKE` with its wildcards escaped in the store); "Load more" asks for what is
 `olderThan` the last row shown, the store's sequence, a cursor that stays right while
 `spelaionssh mcp` appends. The page asks for one more than a page (`AUDIT_PAGE` + 1) to know
 whether there is more (`src/agentActivity.ts`, `scripts/agentActivity.test.mjs`), and only the
 latest question's answer is shown. It reads when it opens and on Refresh: no polling, no file
 watcher, no event. The smoke step appends 450 calls to the person's `ssh/state.db` with
-`node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal),
-filters and opens one; `guide-shots.mjs` pictures the view.
+`node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal)
+and filters; `guide-shots.mjs` pictures the page's three sections.
 Agents' proposals of connections (SSH-276, ADR-035 §6): `src-tauri/src/proposals.rs` holds the
 core's `Proposals` (opened once, at setup) and its commands, `waiting_proposals`,
 `proposal_review`, `accept_proposal`, `refuse_proposal`, `proposal_marks` and
-`clear_proposal_mark`; `agents::set_propose_connections` is the switch in Settings' MCP agents
-(`AgentsPage.tsx`, saved at once through the core). A thread compares the waiting proposals'
+`clear_proposal_mark`; `agents::set_propose_connections` is the switch in the MCP agents page's
+Security (`McpSecurity.tsx`, saved at once through the core). A thread compares the waiting proposals'
 ids every 2 s and emits `ProposalsChanged` when they change, since `spelaionssh mcp` is another
 program; it opens nothing. `App.tsx` keeps the waiting list for the activity bar's count and
-`AgentsPanel.tsx`'s list above the calls; `ProposalReview.tsx` is the review, built like the
+`McpActivity.tsx`'s list above the calls; `ProposalReview.tsx` is the review, built like the
 importers' preview. Every decision is the core's review: which connections are flagged and
 ticked, the ids, the destination's rules (a bad one is the typed `proposalDestination` reason,
 shown under the field), what is written. `src/proposals.ts` words the flags, the summary at the

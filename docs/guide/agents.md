@@ -4,11 +4,23 @@ AI agents reach your servers through SpelaionSSH's MCP server, `spelaionssh mcp`
 client can start. **Agents get nothing by default**: a server is invisible to them until you
 turn on what they may do on it, and every call is audited before its result is returned.
 
+## The MCP agents page
+
+**MCP agents**, at the bottom of the activity bar (its plug, right above Settings, or
+**Ctrl+Shift+Y**), opens a page of its own in place of the side panel and the sessions, laid out
+like SpelaionDB's MCP page. Its header says when an agent last called (the client and the exact
+time on hover), or **No calls yet**: the app does not run the server, each AI client starts its
+own. Below it, three sections: **Configuration** (adding the server to an AI client),
+**Activity** (what waits for you and what agents did) and **Security** (what agents may do).
+Your sessions carry on behind it: opening or switching a tab goes back to them, and so does
+pressing **MCP agents** again, which shows the connections.
+
 ## Turning it on per server
 
-**Settings → MCP agents** lists every server, personal and of the team folders, with **Find a
-server or a cluster**. For each, three switches on the server, and the same three apart for its
-containers:
+**Security** lists every server, personal and of the team folders, each folder's under its
+name and your own under **Personal**, with **Find a server or a cluster**. For each, its
+switches **On the server** and the same three apart **In its containers**, and its environment
+type:
 
 - **Run commands:** a command on a channel of its own, without a terminal and without input,
   returning its output, error output and exit status.
@@ -27,7 +39,7 @@ A local shell of this computer is never offered to agents.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-page-dark.png">
-  <img src="images/agents-page-light.png" alt="The MCP agents page of Settings" width="1280">
+  <img src="images/agents-page-light.png" alt="The MCP agents page's Security" width="1280">
 </picture>
 
 ## What an agent can do
@@ -46,9 +58,9 @@ on:
 | List clusters and pods, run a command, read or write a file in a pod | the same, in one of the pods a cluster entry means, when you turned it on for that cluster |
 | Propose connections | up to 100 new SSH or Telnet servers for your own folder, which you review and add in the app; only when you turned proposing on |
 
-A server's containers and a cluster's pods are turned on apart from the server itself: on the
-agents page, each server has its switches "On the server" and "In its containers", and the
-Clusters section lists each cluster entry with its own. They are written to your own
+A server's containers and a cluster's pods are turned on apart from the server itself: in
+**Security**, each server has its switches "On the server" and "In its containers", and **What
+agents can do in each cluster's pods** lists each cluster entry with its own. They are written to your own
 `ssh/agents.toml` like this:
 
 ```toml
@@ -95,7 +107,7 @@ server asks twice before you turn it off.
 
 An agent can bring you new connections, for example every machine of an inventory it read
 through another MCP server, instead of you typing them in. It is off until you turn it on:
-**Agents may propose new connections**, in **Settings → MCP agents**, saved at once as
+**Agents may propose new connections**, in **MCP agents → Security**, saved at once as
 `propose_connections = true` at the top of your own `ssh/agents.toml`. A team folder can never
 turn it on.
 
@@ -107,9 +119,10 @@ or variable you do not have. Only what you tick is added, as new files; nothing 
 
 ### Reviewing a proposal
 
-While a proposal waits, **MCP agents** in the activity bar shows how many are waiting, and its
-view lists them above the calls: the client that proposed them, as it named itself, when, and
-how many connections. Nothing opens on its own: click one to review it.
+While a proposal waits, **MCP agents** in the activity bar shows how many are waiting, and the
+page opens on its **Activity**, which lists them above the recorded calls: the client that
+proposed them, as it named itself, when, and how many connections. Nothing opens on its own:
+click **Review** to review one.
 
 The review is laid out like an import's preview. The connections are grouped by the folder they
 would go in, each with its box, ticked unless the review flagged it. Each shows its name and id,
@@ -141,36 +154,38 @@ your answer, is in the activity.
 
 ## Adding it to an MCP client
 
-**Add to an MCP client**, in **Settings → MCP agents**, shows how to add SpelaionSSH's server to
-the client that runs your agent: choose the **Client** (**Claude Code (command line)**,
-**Claude Desktop (claude_desktop_config.json)** or **Codex (~/.codex/config.toml)**) and
-**Copy** what it shows. If the `spelaionssh` program is not beside the app, the page says so:
-install it where the client can find it, or write its full path.
+**Configuration** shows how to add SpelaionSSH's server to the client that runs your agent. At
+the left, the **AI clients**: **Claude Code** (its command line), **Claude Desktop**
+(`claude_desktop_config.json`) and **Codex** (`~/.codex/config.toml`), with the program they
+will run, the `spelaionssh` beside the app. At the right, the chosen one's manual configuration,
+with what to do with it, and **Copy**. SpelaionSSH writes no client's file. If the `spelaionssh`
+program is not beside the app, the page says so: install it where the client can find it, or
+write its full path.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/agents-configuration-dark.png">
+  <img src="images/agents-configuration-light.png" alt="The MCP agents page's Configuration" width="1280">
+</picture>
 
 A client may ask you to approve each tool call, and some cancel calls they cannot get approved.
 Whether to allow the tools without asking is your choice, in the client's own settings.
 
 ## The activity
 
-**MCP agents**, in the activity bar (its plug, right above Settings, or **Ctrl+Shift+Y**),
-shows in the side panel every call of an agent, allowed or refused, recorded before its result
-was returned. **Settings → MCP agents** leads there with **Show the activity**.
-
-Under the header, one line says how many servers and clusters agents may use and when the last
-call was, or **No calls yet**. Below it, the calls, newest first: the tool, the server or cluster
-(and the container or pod), the outcome (**Done**, **Failed** or **Refused**) and how long ago;
-the exact time shows on hover. Click a call to see what it asked, which client made it and the
-outcome's message.
+**Activity** shows, at the top while any wait, the agents' calls waiting for your approval (the
+same **Approve** and **Refuse** as the cards) and their proposals of connections waiting for
+review. Below, **Recorded calls**: every call of an agent, allowed or refused, recorded before
+its result was returned, newest first, as a table: the time, the folder, the server or cluster,
+the container or pod, the tool, what it asked with the outcome's message, the outcome (**Done**,
+**Failed** or **Refused**) and the client, as it named itself.
 
 **Search requests, servers and messages** finds calls by any of the three, and the three lists
 filter by **Tool**, **Outcome** and server or cluster. The latest 200 calls that match are
-shown; **Load more** adds the 200 before them. The view reads the audit when it opens and when
-you press **Refresh**; nothing is read in the background.
+shown; **Load more** adds the 200 before them. The page reads the audit when it opens and when
+you press **Refresh**; nothing is read in the background. The audit cannot be cleared or
+exported from the app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-activity-dark.png">
-  <img src="images/agents-activity-light.png" alt="The MCP agents view of the side panel" width="1280">
+  <img src="images/agents-activity-light.png" alt="The MCP agents page's Activity" width="1280">
 </picture>
-
-The header's **MCP agents settings** opens **Settings → MCP agents**, where what agents may do
-is turned on.

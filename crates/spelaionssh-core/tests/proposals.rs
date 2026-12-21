@@ -101,7 +101,7 @@ async fn a_call_while_proposing_is_off_is_refused_with_what_to_do_and_audited() 
     let refused = fx.propose(&hosts(1)).await.unwrap_err();
     assert_eq!(*refused, AgentError::ProposingOff);
     assert!(
-        refused.to_string().contains("Settings → MCP agents"),
+        refused.to_string().contains("MCP agents → Security"),
         "{refused}"
     );
     let calls = fx.calls().await;

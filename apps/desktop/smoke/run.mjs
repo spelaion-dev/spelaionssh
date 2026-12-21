@@ -23,8 +23,10 @@
 // save. The window draws its own title bar, with no menu bar (SSH-235). A pinned server (SSH-137) is at the top of the side panel and first in the palette,
 // which opens it with the keyboard alone, its team folder's change reviewed first. A server's
 // forward with `with_session` (SSH-174) listens once its session connects, and stops when the
-// tab closes. And agents (SSH-64, SSH-232): a server's capability, its containers' and a
-// cluster's, each turned on in the settings, are written apart to the person's `ssh/agents.toml`, and the audit view is shown. And a local shell (SSH-108): the
+// tab closes. And agents (SSH-64, SSH-232, SSH-299): the MCP agents page stands in place of the
+// side panel and the workspace; its Configuration gives each client's configuration, and in its
+// Security a server's capability, its containers' and a cluster's are written apart to the
+// person's `ssh/agents.toml`; its Activity shows the audit. And a local shell (SSH-108): the
 // system's own shell opens in a pane beside the remote session and in a tab, and answers. And a
 // terminal's paths (SSH-58): the explorer beside it follows its shell's `cd` once the shell has the
 // snippet the explorer shows, and a name selected in it opens in the explorer and downloads to the
@@ -33,11 +35,11 @@
 // the explorer adds it to `~/.profile` over its file channel once confirmed, and a new shell's
 // `cd` is followed. And a clean exit (SSH-263): `exit` in one pane of two closes that
 // pane, the other still answering, and in the last pane closes its tab. And agents' proposals
-// (SSH-276): turned on in the settings, two batches proposed through `spelaionssh mcp` are marked
+// (SSH-276): turned on in the MCP agents page, two batches proposed through `spelaionssh mcp` are marked
 // and listed; the review flags a duplicate and an inherited password, the destination moves, the
 // ticked are added with their mark and no agent access, and the other proposal is refused. And
 // approving agents' commands in the app (SSH-217, ADR-034): turned on for a server in the
-// settings, a command an agent sends through `spelaionssh mcp` waits for the card, which takes no
+// MCP agents page, a command an agent sends through `spelaionssh mcp` waits for the card, which takes no
 // focus and has no default button; one approved runs and returns its output, one refused runs
 // nothing.
 //
@@ -221,6 +223,9 @@ function u32(n) {
 function hostName(host, port) {
   return port === 22 ? host : `[${host}]:${port}`;
 }
+
+/** The activity bar's MCP agents, which opens the MCP agents page. */
+const MCP_BUTTON = `document.querySelector('.activity-button[aria-controls="agents-panel"]')`;
 
 /** The team folder's server, before a pull changes its host. */
 const TEAM_HOST_BEFORE = "smoke-before.invalid";
@@ -2505,7 +2510,7 @@ async function oneTabStop(page) {
     ["Home", "Appearance / Appearance"],
     ["ArrowDown", "Terminal / Terminal"],
     ["ArrowUp", "Appearance / Appearance"],
-    ["End", "MCP agents / MCP agents"],
+    ["End", "Updates / Updates"],
     ["Home", "Appearance / Appearance"],
   ];
   for (const [key, expected] of categories) {
@@ -2990,12 +2995,38 @@ async function externalTool(page) {
   await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
 }
 
+/** Opens the MCP agents page from the activity bar, in place of the side panel and the
+ *  workspace, and shows its `section` (Configuration, Activity or Security). */
+async function openMcpPage(page, section) {
+  if (!(await driver.evaluate(`!!document.querySelector('#agents-panel')`))) await driver.evaluate(`${MCP_BUTTON}.click()`);
+  await page.waitFor(
+    "the MCP agents page, the side panel and the workspace gone",
+    `!!document.querySelector('#agents-panel.full-page') && !document.querySelector('aside.sidebar') && document.querySelector('main.main')?.hidden === true && ${MCP_BUTTON}.getAttribute('aria-pressed') === 'true'`,
+  );
+  const segment = await page.mark(
+    `the page's ${section}`,
+    `[...document.querySelectorAll('#agents-panel .page-sections [role=radio]')].find((b) => b.textContent.trim() === ${JSON.stringify(section)})`,
+  );
+  await driver.evaluate(`document.querySelector(${JSON.stringify(segment)}).click()`);
+  await page.waitFor(`the page's ${section} shown`, `document.querySelector(${JSON.stringify(segment)})?.getAttribute('aria-checked') === 'true'`);
+}
+
+/** The activity bar's MCP agents pressed again: the page leaves for the connections and the
+ *  workspace, as SpelaionDB's MCP page does. */
+async function leaveMcpPage(page) {
+  await driver.evaluate(`${MCP_BUTTON}.click()`);
+  await page.waitFor(
+    "the MCP agents page left for the connections and the workspace",
+    `!document.querySelector('#agents-panel') && !!document.querySelector('#connections-panel') && document.querySelector('main.main')?.hidden === false`,
+  );
+}
+
 /** The steps, in the order a full run takes them (smoke/steps.mjs reads `needs`). */
-/** SSH-261: the MCP agents view of the side panel, opened from Settings' MCP agents. The
- *  audit gets 450 calls, appended to the person's `ssh/state.db` as `spelaionssh mcp` appends
- *  them (another program, the app running); the view shows the status line and the calls 200 at
- *  a time with Load more, searches with `%` taken literally, filters by outcome past a page, and
- *  a row opens in place. Pressed again, the activity bar's button hides it. */
+/** SSH-261: the MCP agents page's Activity. The audit gets 450 calls, appended to the person's
+ *  `ssh/state.db` as `spelaionssh mcp` appends them (another program, the app running); the
+ *  page's state shows the last call, and the table the calls 200 at a time with Load more,
+ *  searched with `%` taken literally and filtered by outcome past a page, each row with its
+ *  request, client and message. Pressed again, the activity bar's button leaves the page. */
 async function agentsActivity(page) {
   const { DatabaseSync } = await import("node:sqlite");
   const file = join(dirs.personal, "ssh", "state.db");
@@ -3014,26 +3045,21 @@ async function agentsActivity(page) {
   db.exec("COMMIT");
   db.close();
 
-  await page.clickButton("Show the activity");
-  await page.waitFor("Settings closed, the MCP agents view open", `!document.querySelector('dialog[open]') && !!document.querySelector('#agents-panel')`);
-  const opener = await page.mark(
-    "the activity bar's MCP agents, pressed",
-    `(() => { const b = document.querySelector('.activity-button[aria-controls="agents-panel"]'); return b?.getAttribute('aria-pressed') === 'true' ? b : null; })()`,
-  );
+  await openMcpPage(page, "Activity");
   await page.waitFor(
-    "the status line: the server and the cluster turned on, and the last call",
-    `(() => { const t = document.querySelector('#agents-panel .agents-view-status')?.innerText ?? ''; return t.includes('Servers open to agents: 1') && t.includes('Clusters: 1') && t.includes('Last call') && t; })()`,
+    "the page's state: the last call",
+    `(() => { const t = document.querySelector('#agents-panel .mcp-server-state')?.innerText ?? ''; return t.startsWith('Last call') && t; })()`,
   );
-  const rows = `document.querySelectorAll('#agents-panel .agents-view-row').length`;
+  const rows = `document.querySelectorAll('#agents-panel .mcp-call').length`;
   const more = `[...document.querySelectorAll('#agents-panel button')].find((b) => b.textContent.trim() === 'Load more' && !b.disabled)`;
   const count = async (what, expected) => {
     await page.waitFor(what, `${rows} === ${expected}`);
   };
   await count("the latest 200 calls", 200);
-  const newest = await driver.evaluate(`document.querySelector('#agents-panel .agents-view-row')?.innerText ?? ''`);
+  const newest = await driver.evaluate(`document.querySelector('#agents-panel .mcp-call')?.innerText ?? ''`);
   if (!newest.includes("Run a command") || !newest.includes("changed") || !newest.includes("Done")) throw new Error(`the newest call reads "${newest}"`);
   await page.shot("17-agents-activity");
-  await page.accessible("the MCP agents view");
+  await page.accessible("the MCP agents page's Activity");
   await driver.evaluate(`${more}.click()`);
   await count("400 calls after Load more", 400);
   await driver.evaluate(`${more}.click()`);
@@ -3041,7 +3067,7 @@ async function agentsActivity(page) {
   if (await driver.evaluate(`!!${more}`)) throw new Error("Load more is still offered with every call shown");
 
   // The search goes to the core: `%` is only itself.
-  const search = await page.mark("the view's search", `document.querySelector('#agents-panel input[type=search]')`);
+  const search = await page.mark("the page's search", `document.querySelector('#agents-panel input[type=search]')`);
   const setSearch = (text) =>
     driver.evaluate(
       `(() => { const e = document.querySelector(${JSON.stringify(search)});
@@ -3049,7 +3075,7 @@ async function agentsActivity(page) {
                 e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`,
     );
   await setSearch("%");
-  await page.waitFor("only the call with a %", `${rows} === 1 && document.querySelector('#agents-panel .agents-view-row')?.innerText.includes('Done')`);
+  await page.waitFor("only the call with a %", `${rows} === 1 && document.querySelector('#agents-panel .mcp-call')?.innerText.includes('Done')`);
   await setSearch("call-44");
   // call-44 and call-440 to call-449.
   await count("the calls whose request has call-44", 11);
@@ -3057,36 +3083,31 @@ async function agentsActivity(page) {
   await count("the latest 200 again", 200);
 
   // A filter past a page: 225 calls were refused.
-  const outcome = await page.mark("the view's Outcome", `document.querySelector('#agents-panel select[aria-label="Outcome"]')`);
+  const outcome = await page.mark("the page's Outcome", `document.querySelector('#agents-panel select[aria-label="Outcome"]')`);
   await driver.evaluate(
     `(() => { const e = document.querySelector(${JSON.stringify(outcome)});
               Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'refused');
               e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
   );
-  await page.waitFor("200 refused calls", `${rows} === 200 && [...document.querySelectorAll('#agents-panel .agents-view-row')].every((r) => r.innerText.includes('Refused'))`);
+  await page.waitFor("200 refused calls", `${rows} === 200 && [...document.querySelectorAll('#agents-panel .mcp-call')].every((r) => r.innerText.includes('Refused'))`);
   await driver.evaluate(`${more}.click()`);
   await count("all 225 refused calls", 225);
 
-  // A row opens in place: the request, the client and the outcome's message.
-  const row = await page.mark("the first call's row", `document.querySelector('#agents-panel .agents-view-call')`);
-  await driver.evaluate(`document.querySelector(${JSON.stringify(row)}).click()`);
+  // A row says the request, the client and the outcome's message.
   await page.waitFor(
-    "the call opened in place",
-    `(() => { const t = document.querySelector('#agents-panel .agents-view-detail')?.innerText ?? ''; return document.querySelector(${JSON.stringify(row)}).getAttribute('aria-expanded') === 'true' && t.includes('echo call-448') && t.includes('Client: smoke-client 1') && t.includes('running commands is not turned on') && t; })()`,
+    "the newest refused call's request, client and message",
+    `(() => { const t = document.querySelector('#agents-panel .mcp-call')?.innerText ?? ''; return t.includes('echo call-448') && t.includes('smoke-client 1') && t.includes('running commands is not turned on') && t; })()`,
   );
-  log("the MCP agents view shows the status line and the audit, 200 calls at a time, searched and filtered by the core");
+  log("the MCP agents page shows the last call and the audit, 200 calls at a time, searched and filtered by the core");
 
-  // Pressed again, the view hides; then the connections, as the steps after this one expect.
-  await driver.evaluate(`document.querySelector(${JSON.stringify(opener)}).click()`);
-  await page.waitFor("the MCP agents view hidden", `!document.querySelector('#agents-panel')`);
-  await page.clickButton("Connections", { label: true });
-  await page.waitFor("the connections", `!!document.querySelector('#connections-panel')`);
+  // Pressed again, the page leaves for the connections, as the steps after this one expect.
+  await leaveMcpPage(page);
 }
 
 /** SSH-276, ADR-035 §6: an agent's proposal of connections, which only the person adds. The
- *  switch in Settings → MCP agents turns proposing on (written to `ssh/agents.toml`); then
- *  `spelaionssh mcp` proposes two batches, and the activity bar's MCP agents marks them and its
- *  view lists them. The review shows a duplicate of the person's own server and, the
+ *  switch in the MCP agents page's Security turns proposing on (written to `ssh/agents.toml`);
+ *  then `spelaionssh mcp` proposes two batches, and the activity bar's MCP agents marks them and
+ *  the page opens on its Activity, which lists them. The review shows a duplicate of the person's own server and, the
  *  destination changed to a folder of theirs whose `_folder.toml` sends a password, that
  *  password inherited; the ticked ones are added there, marked in the tree, with agent access
  *  off; the other proposal is refused. */
@@ -3095,11 +3116,10 @@ async function agentProposals(page) {
   mkdirSync(join(dirs.personal, "servers", "agents-dest", "vault"), { recursive: true });
   writeFileSync(join(dirs.personal, "servers", "agents-dest", "vault", "_folder.toml"), 'schema_version = 1\npassword = { secret = "keychain:directory" }\n');
 
-  await page.clickButton("Settings", { label: true });
-  await page.clickButton("MCP agents");
+  await openMcpPage(page, "Security");
   const propose = await page.mark(
     "the switch Agents may propose new connections",
-    `[...document.querySelectorAll('dialog[open] label.agents-propose')].find((l) => l.textContent.includes('Agents may propose new connections'))?.querySelector('input[type=checkbox]')`,
+    `[...document.querySelectorAll('#agents-panel label.agents-propose')].find((l) => l.textContent.includes('Agents may propose new connections'))?.querySelector('input[type=checkbox]')`,
   );
   if (await driver.evaluate(`document.querySelector(${JSON.stringify(propose)}).checked`)) throw new Error("proposing was on before the person turned it on");
   await driver.evaluate(`document.querySelector(${JSON.stringify(propose)}).click()`);
@@ -3109,7 +3129,7 @@ async function agentProposals(page) {
   for (let waited = 0; !on() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
   if (!on()) throw new Error(`the switch did not write propose_connections to ssh/agents.toml: ${readFileSync(agentsFile, "utf8")}`);
   await page.shot("17-agents-propose");
-  await page.clickButton("Close settings", { label: true });
+  await leaveMcpPage(page);
 
   const results = await proposeAsAnAgent({ cli: config.cli, env }, [
     [
@@ -3123,20 +3143,20 @@ async function agentProposals(page) {
   if (results[0].proposed !== 3 || results[1].proposed !== 1) throw new Error(`proposed: ${JSON.stringify(results)}`);
   if (existsSync(join(dirs.personal, "servers", "from-agents"))) throw new Error("a proposal wrote a file");
 
-  // The activity bar marks them, and its view lists them.
-  const button = `document.querySelector('.activity-button[aria-controls="agents-panel"]')`;
+  // The activity bar marks them, and the page opens on its Activity, which lists them.
+  const button = MCP_BUTTON;
   await page.waitFor(
     "the activity bar's MCP agents marked with two proposals",
     `${button}?.querySelector('.activity-count')?.textContent.trim() === '2' && ${button}.getAttribute('aria-label').includes('2 proposals waiting')`,
   );
   await driver.evaluate(`${button}.click()`);
   const first = await page.mark(
-    "the proposal of three connections in the MCP agents view",
+    "the proposal of three connections in the MCP agents page's Activity",
     `[...document.querySelectorAll('#agents-panel .agents-proposal button')].find((b) => b.getAttribute('aria-label') === 'Review the connections smoke-agent 1 proposed (3)')`,
   );
   await page.waitFor("both proposals listed", `document.querySelectorAll('#agents-panel .agents-proposal').length === 2`);
   await page.shot("17-agents-proposals");
-  await page.accessible("the MCP agents view with proposals");
+  await page.accessible("the MCP agents page with proposals");
 
   // The review: the duplicate is flagged and not ticked.
   await driver.evaluate(`document.querySelector(${JSON.stringify(first)}).click()`);
@@ -3202,7 +3222,7 @@ async function agentProposals(page) {
 }
 
 /** SSH-217, ADR-034: a server whose agents' commands the person approves in the app. Its run
- *  commands and Approve each in the app are ticked in Settings → MCP agents; a command an agent
+ *  commands and Approve each in the app are ticked in the MCP agents page's Security; a command an agent
  *  sends through `spelaionssh mcp` then waits for the card, which shows exactly that command,
  *  takes no focus and has no default button. Approved, it runs and the agent gets its output;
  *  refused, the agent is told and nothing runs. `spelaionssh mcp` asks nothing, so the server
@@ -3224,7 +3244,7 @@ async function approveInApp(page) {
   const box = (label) =>
     page.mark(
       `the box ${label}`,
-      `[...document.querySelectorAll('dialog[open] input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`,
+      `[...document.querySelectorAll('#agents-panel input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`,
     );
   const tick = async (label, on) => {
     const found = await box(label);
@@ -3240,12 +3260,13 @@ async function approveInApp(page) {
     }
   };
   const turnOff = async () => {
-    await page.clickButton("Settings", { label: true });
-    await page.clickButton("MCP agents");
+    await openMcpPage(page, "Security");
     await tick("Approve each in the app on agent-approve", false);
     await tick("Run commands on agent-approve", false);
     await written("turning the server's access off", (text) => !text.includes("agent-approve"));
+    await leaveMcpPage(page);
     if (kept) {
+      await page.clickButton("Settings", { label: true });
       await page.clickButton("Variables and secrets");
       await page.waitForDialog("Kept");
       const remove = await page.mark(
@@ -3257,8 +3278,8 @@ async function approveInApp(page) {
         "the named secret smoke-approve removed",
         `[...document.querySelectorAll('dialog[open] .field')].find((f) => f.querySelector('label')?.textContent.startsWith('smoke-approve'))?.textContent.includes('Not given') || undefined`,
       );
+      await page.clickButton("Close settings", { label: true });
     }
-    await page.clickButton("Close settings", { label: true });
   };
   let agent = null;
   let kept = false;
@@ -3288,15 +3309,13 @@ async function approveInApp(page) {
       await page.closeTab("Smoke approve", { asks: true });
     }
 
-    await page.clickButton("Settings", { label: true });
-    await page.clickButton("MCP agents");
-    await page.waitForDialog("agent-approve");
+    await openMcpPage(page, "Security");
+    await page.waitFor("agent-approve on the page", `document.querySelector('#agents-panel')?.innerText.includes('agent-approve') || undefined`);
     await tick("Run commands on agent-approve", true);
     await tick("Approve each in the app on agent-approve", true);
     await written("approving each in the app", (text) => /server = "agent-approve"[\s\S]*run_commands = true[\s\S]*approve_in_app = true/.test(text));
     await page.shot("17-agents-approve-in-app");
-    await page.clickButton("Close settings", { label: true });
-    await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+    await leaveMcpPage(page);
 
     agent = await startAgent({ cli: config.cli, env });
     const card = `document.querySelector('.approval-card')`;
@@ -4204,14 +4223,28 @@ function steps() {
       },
     },
     {
-      name: "agent access is turned on in the settings, and the audit is shown",
+      name: "agent access is turned on in the MCP agents page, and the audit is shown",
       run: async (page) => {
-        await page.clickButton("Settings", { label: true });
-        await page.clickButton("MCP agents");
-        await page.waitForDialog("own permissions are the boundary");
+        // The page's Configuration first: the clients, the chosen one's configuration to copy.
+        await openMcpPage(page, "Configuration");
+        await page.waitFor(
+          "Claude Code's configuration, which runs spelaionssh mcp",
+          `(() => { const t = document.querySelector('#agents-panel .mcp-code pre')?.textContent ?? ''; return t.startsWith('claude mcp add spelaionssh --') && t.endsWith(' mcp') && t; })()`,
+        );
+        const codex = await page.mark("the client Codex", `[...document.querySelectorAll('#agents-panel .mcp-client-row')].find((b) => b.querySelector('.mcp-client-name')?.textContent.trim() === 'Codex')`);
+        await driver.evaluate(`document.querySelector(${JSON.stringify(codex)}).click()`);
+        await page.waitFor(
+          "Codex's table",
+          `document.querySelector(${JSON.stringify(codex)})?.getAttribute('aria-pressed') === 'true' && document.querySelector('#agents-panel .mcp-code pre')?.textContent.startsWith('[mcp_servers.spelaionssh]') || undefined`,
+        );
+        await page.shot("17-agents-configuration");
+        await page.accessible("the MCP agents page's Configuration");
+
+        await openMcpPage(page, "Security");
+        await page.waitFor("the boundary on the page", `document.querySelector('#agents-panel')?.innerText.includes('own permissions are the boundary') || undefined`);
         const runOn = await page.mark(
           "the box Run commands on changed",
-          `[...document.querySelectorAll('dialog[open] input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === 'Run commands on changed')`,
+          `[...document.querySelectorAll('#agents-panel input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === 'Run commands on changed')`,
         );
         await driver.evaluate(`document.querySelector(${JSON.stringify(runOn)}).click()`);
         await page.waitFor("the box ticked", `document.querySelector(${JSON.stringify(runOn)})?.checked || undefined`);
@@ -4223,7 +4256,7 @@ function steps() {
         for (const label of ["Read files on the containers of changed", "Run commands on the pods of cluster shop"]) {
           const box = await page.mark(
             `the box ${label}`,
-            `[...document.querySelectorAll('dialog[open] input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`,
+            `[...document.querySelectorAll('#agents-panel input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`,
           );
           await driver.evaluate(`document.querySelector(${JSON.stringify(box)}).click()`);
           await page.waitFor(`${label} ticked`, `document.querySelector(${JSON.stringify(box)})?.checked || undefined`);
@@ -4237,10 +4270,9 @@ function steps() {
         };
         for (let waited = 0; !apart() && waited < 5000; waited += 100) await new Promise((done) => setTimeout(done, 100));
         if (!apart()) throw new Error(`the containers' and the cluster's access were not written apart: ${readFileSync(agentsFile, "utf8")}`);
-        // SSH-261: the audit is not in Settings any more, only the way to the side panel's view.
-        await page.waitForDialog("is in the MCP agents view of the activity bar");
+        // Settings has no MCP agents of its own any more: the page holds it all.
         await page.shot("17-agents");
-        await page.accessible("Settings' agents");
+        await page.accessible("the MCP agents page's Security");
         await agentsActivity(page);
       },
     },
