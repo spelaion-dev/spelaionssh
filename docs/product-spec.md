@@ -226,6 +226,12 @@ into several of them, and move files between their machines and the servers.
   is in, through the queue, with nothing to open first. The terminal shows where they will go
   before they are dropped; where the shell does not report its directory, the drop asks where.
   Nothing is typed into the shell.
+- **FILE-11** Compare the two folders shown side by side, this computer's and the server's,
+  subfolders included, and synchronise them one way, to the server or to this computer. The
+  list of what would be copied, replaced and deleted is shown first, and each entry can be
+  left out; nothing is deleted unless it is asked for, and a guarded server asks again. What
+  runs is what was shown: an entry that changed since is skipped and said. Nothing starts by
+  itself: no watching, and no two-way synchronisation.
 
 ### Containers and Kubernetes (CONT)
 - **CONT-1** For any SSH connection, a panel lists the host's containers (name, image,

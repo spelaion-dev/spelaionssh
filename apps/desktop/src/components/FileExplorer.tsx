@@ -13,6 +13,7 @@ import type {
 import { commands, events } from "../bindings";
 import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
+import { isFinished } from "../transfers";
 import { shownKeys } from "../keymap";
 import {
   type Entry,
@@ -36,6 +37,7 @@ import { draggedShare, filesSizes, localShare, pixels, shareSeparator, steppedSh
 import { Dialog } from "./Dialog";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
+import { CompareDialog } from "./CompareDialog";
 import { LocalPane } from "./LocalPane";
 import { Menu, type MenuItem } from "./Menu";
 import { Splitter } from "./Splitter";
@@ -211,6 +213,10 @@ export function FileExplorer({
   const id = useId();
   /** This machine's files beside the server's (SSH-54), and the folder they show. */
   const [localShown, setLocalShown] = useState(false);
+  /** The folder this computer's pane shows, once it has one. */
+  const [localFolder, setLocalFolder] = useState<string | null>(null);
+  /** The two folders being compared, as they were when it was asked. */
+  const [comparing, setComparing] = useState<{ readonly local: string; readonly remote: string } | null>(null);
   // This machine's list and the server's share the panel (SSH-266): half each until the person
   // drags the splitter between them; the share is the window's, kept with its layout.
   const sides = useRef<HTMLDivElement>(null);
@@ -226,8 +232,9 @@ export function FileExplorer({
   /** Where a drag (the pointer's, or files from the system) would drop now. */
   const [over, setOver] = useState<DropTarget | null>(null);
   /** The transfers this explorer queued, by kind: when an upload ends the server's folder is
-   *  listed again, when a download ends the local pane's. */
-  const ours = useRef(new Map<number, "upload" | "download">());
+   *  listed again, when a download ends the local pane's, and both when a synchronisation
+   *  stops, done or not: it may have changed either by then. */
+  const ours = useRef(new Map<number, "upload" | "download" | "sync">());
 
   // Its own channel, for as long as it is open.
   useEffect(() => {
@@ -306,9 +313,15 @@ export function FileExplorer({
   useEffect(() => {
     const listening = events.transferChanged.listen(({ payload }) => {
       const kind = ours.current.get(payload.id);
-      if (payload.state.kind !== "done" || kind === undefined) return;
-      ours.current.delete(payload.id);
+      if (kind === undefined) return;
+      if (kind === "sync" ? !isFinished(payload.state) : payload.state.kind !== "done") return;
+      // A failed one may be tried again.
+      if (payload.state.kind !== "failed") ours.current.delete(payload.id);
       switch (kind) {
+        case "sync":
+          void reload(pathNow.current, true);
+          setLocalReload((n) => n + 1);
+          return;
         case "upload":
           void reload(pathNow.current, true);
           return;
@@ -790,6 +803,20 @@ export function FileExplorer({
         >
           <Icon name="connections" />
         </button>
+        {localShown && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("files.compare")}
+            title={t("files.compare")}
+            disabled={handle === null || localFolder === null}
+            onClick={() => {
+              if (localFolder !== null) setComparing({ local: localFolder, remote: path });
+            }}
+          >
+            <Icon name="compare" />
+          </button>
+        )}
         {terminal && (
           <button
             type="button"
@@ -851,6 +878,7 @@ export function FileExplorer({
           share={share}
           dropFolder={over?.side === "local" ? (over.name ?? "") : null}
           onDragStart={(source, entry, event) => beginDrag(source, entry, event)}
+          onFolder={setLocalFolder}
         />
       )}
       {localShown && sidesRoom && (
@@ -1023,6 +1051,21 @@ export function FileExplorer({
             </button>
           </div>
         </Dialog>
+      )}
+      {comparing !== null && handle !== null && (
+        <CompareDialog
+          handle={handle}
+          local={comparing.local}
+          remote={comparing.remote}
+          server={name}
+          onClose={() => setComparing(null)}
+          onQueued={(transfer) => {
+            ours.current.set(transfer, "sync");
+            setComparing(null);
+            setProblem(null);
+            setQueued(t("compare.queued"));
+          }}
+        />
       )}
       {ask && handle !== null && ask.kind === "exists" && <ExistsDialog text={ask.text} onCancel={() => setAsk(null)} onChoose={ask.go} />}
       {ask && handle !== null && ask.kind !== "exists" && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
@@ -1273,8 +1316,9 @@ function canDownload(entry: Entry): boolean {
   return entry.readable && (entry.kind === "file" || entry.kind === "folder");
 }
 
-/** Something is already where a download goes: replace it, continue it from what is there, or
- *  skip what exists. Cancel, which has the focus, queues nothing. */
+/** Something is already where a transfer goes: replace it, always or only when the new one is
+ *  newer, save the new one under another name, continue it from what is there, or skip what
+ *  exists. Cancel, which has the focus, queues nothing. */
 export function ExistsDialog({
   text,
   onCancel,
@@ -1286,7 +1330,7 @@ export function ExistsDialog({
 }) {
   const { t } = useTranslation("shell");
   return (
-    <Dialog title={t("files.existsTitle")} size="md" onCancel={onCancel}>
+    <Dialog title={t("files.existsTitle")} size="lg" onCancel={onCancel}>
       <p className="dialog-text">{text}</p>
       <div className="dialog-actions">
         <button type="button" className="button" data-autofocus onClick={onCancel}>
@@ -1297,6 +1341,12 @@ export function ExistsDialog({
         </button>
         <button type="button" className="button" onClick={() => onChoose("resume")}>
           {t("files.existsResume")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("rename")}>
+          {t("files.existsRename")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("newerOnly")}>
+          {t("files.existsNewerOnly")}
         </button>
         <button type="button" className="button button-primary" onClick={() => onChoose("replace")}>
           {t("files.existsReplace")}

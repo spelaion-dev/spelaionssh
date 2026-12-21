@@ -241,6 +241,58 @@ async fn a_server_without_sftp_is_browsed_and_transferred_by_commands_and_scp() 
     let inner = files.list_all(&at("tree/inner")).await.expect("listed");
     assert_eq!(inner.len(), 20);
 
+    // What to do when a file exists, without SFTP too: beside it, or only a newer one.
+    let choices = local.path().join("choices");
+    std::fs::create_dir(&choices).unwrap();
+    std::fs::write(choices.join("a.txt"), "one").unwrap();
+    let modified = |seconds: u64| {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(choices.join("a.txt"))
+            .unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    let mut sizes = Vec::new();
+    for (exists, text, seconds) in [
+        (WhenExists::Rename, "one", 1_000_000),
+        (WhenExists::Rename, "three", 1_000_000),
+        (WhenExists::NewerOnly, "not newer", 1_000_000),
+        (WhenExists::NewerOnly, "a newer one", 4_000_000_000),
+    ] {
+        std::fs::write(choices.join("a.txt"), text).unwrap();
+        modified(seconds);
+        let id = core.transfers().add(
+            key.clone(),
+            files.clone(),
+            Job::Upload {
+                local: choices.clone(),
+                remote: at("choices"),
+            },
+            exists,
+        );
+        core.transfers().settled().await;
+        let state = core.transfers().state(id);
+        assert!(
+            matches!(state, Some(TransferState::Done { .. })),
+            "{state:?}"
+        );
+        let mut there: Vec<(Vec<u8>, Option<u64>)> = files
+            .list_all(&at("choices"))
+            .await
+            .expect("listed")
+            .into_iter()
+            .map(|entry| (entry.name, entry.metadata.size))
+            .collect();
+        there.sort();
+        sizes.push(there);
+    }
+    let entry = |name: &str, size: u64| (name.as_bytes().to_vec(), Some(size));
+    assert_eq!(sizes[0], [entry("a.txt", 3)]);
+    assert_eq!(sizes[1], [entry("a (2).txt", 5), entry("a.txt", 3)]);
+    assert_eq!(sizes[2], sizes[1], "a file that is not newer stays out");
+    assert_eq!(sizes[3], [entry("a (2).txt", 5), entry("a.txt", 11)]);
+
     files
         .remove_tree(&RemotePath::from(base.as_str()))
         .await

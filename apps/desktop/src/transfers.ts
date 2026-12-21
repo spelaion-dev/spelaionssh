@@ -1,7 +1,7 @@
 // The transfers panel's logic that needs no window (SSH-55, FILE-4): a transfer's state as
 // text, its progress and speed, what can be done to it, and the queue kept as the core says.
 // The core runs every transfer; the page only shows its state and asks for changes.
-import type { TransferItem_Serialize, TransferStateItem_Serialize } from "./bindings";
+import type { SyncProblemItem, TransferItem_Serialize, TransferStateItem_Serialize } from "./bindings";
 import { sizeText } from "./explorer.ts";
 
 export type Transfer = TransferItem_Serialize;
@@ -36,6 +36,16 @@ export function stateText(state: TransferState, locale: string): Text {
         ? { key: "transfers.state.pausedNoTotal", values: { done: sizeText(state.done, locale) } }
         : { key: "transfers.state.paused", values: { done: sizeText(state.done, locale), total: sizeText(state.total, locale) } };
     case "done":
+      if (state.sync !== null) {
+        const { deleted, skipped, timesNotKept } = state.sync;
+        const values = { files: state.files.toLocaleString(locale), deleted: deleted.toLocaleString(locale), bytes: sizeText(state.bytes, locale) };
+        return skipped + timesNotKept === 0
+          ? { key: "transfers.state.syncDone", values }
+          : {
+              key: "transfers.state.syncDoneInPart",
+              values: { ...values, skipped: skipped.toLocaleString(locale), times: timesNotKept.toLocaleString(locale) },
+            };
+      }
       // A file is one; a folder says how many files it had.
       return state.files === 1
         ? { key: "transfers.state.done", values: { bytes: sizeText(state.bytes, locale) } }
@@ -46,6 +56,8 @@ export function stateText(state: TransferState, locale: string): Text {
           return { key: "transfers.state.connectionLost", values: { path: state.failure.path, server: state.failure.server } };
         case "channelClosed":
           return { key: "transfers.state.channelClosed", values: { path: state.failure.path, server: state.failure.server } };
+        case "syncInPart":
+          return { key: "transfers.state.syncInPart", values: { failed: state.failure.failed.toLocaleString(locale) } };
         case "other":
           return { key: "transfers.state.failed", values: { message: state.failure.message } };
         default: {
@@ -57,6 +69,29 @@ export function stateText(state: TransferState, locale: string): Text {
       return { key: "transfers.state.cancelled", values: {} };
     default: {
       const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** Whether a synchronisation left entries it did not do as listed, which the panel shows when
+ *  asked. */
+export function hasProblems(state: TransferState): boolean {
+  if (state.kind === "done") return state.sync !== null && state.sync.skipped + state.sync.timesNotKept > 0;
+  return state.kind === "failed" && state.failure.kind === "syncInPart";
+}
+
+/** An entry a synchronisation did not do as listed, as a sentence. */
+export function problemText(problem: SyncProblemItem): Text {
+  switch (problem.what.kind) {
+    case "changed":
+    case "notEmpty":
+    case "timeNotKept":
+      return { key: `transfers.problem.${problem.what.kind}`, values: { path: problem.path } };
+    case "failed":
+      return { key: "transfers.problem.failed", values: { path: problem.path, message: problem.what.message } };
+    default: {
+      const unknown: never = problem.what;
       return unknown;
     }
   }

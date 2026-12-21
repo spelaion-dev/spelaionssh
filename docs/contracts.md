@@ -740,7 +740,7 @@ impl Files {
   `resume` (also a failed one, from what is already there), `cancel`, `list`, `state`,
   `subscribe` (every `TransferEvent`), `clear_finished`. `TransferState` is the one lifecycle:
   `Queued { waiting }`, `Running { done, total, bytes_per_second }`, `Paused`, `Done`,
-  `Failed`, `Cancelled`.
+  `Failed`, `Cancelled`. A `Job::Sync` is only made by `Core::start_sync` (below).
   - At most `RUNNING_PER_CONNECTION` (2) run at once per server's connection, each on its own
     SFTP channel asked as the app's work: a full connection makes it wait at the head of the
     queue (`Waiting::NoFreeSession`), never fail and never log in again (ADR-021).
@@ -750,7 +750,10 @@ impl Files {
     name, with the mode any new file gets there. A resumed download appends to the file it
     left while that is a regular file with one link and no longer than the source; any other
     existing file gets its prefix copied into a new file renamed over it.
-  - `WhenExists` is the window's answer for the batch: replace, skip or resume. An upload is
+  - `WhenExists` is the window's answer for the batch: replace, skip, resume, rename (the new
+    one gets the first free `name (2).ext`, never an existing name) or newer only (replaced
+    when both times are known and the source's is later). A paused or failed transfer goes on
+    with the same answer. An upload is
     staged in a private folder of its own beside its target (`.spelaion-upload-*`, mode 0700,
     its file made with `O_EXCL` and no mode asked, so it gets the folder's group and the
     server's umask) and renamed over the target once whole. A resumed upload continues from
@@ -761,6 +764,25 @@ impl Files {
     A staging that stops being the upload's own is never written, published or removed:
     `FilesError::UploadNotProtected`.
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
+- **Comparing and synchronising two folders** (FILE-11): `compare::compare(files, local,
+  remote, read)` reads both trees and gives a `Comparison`: its `rows` in tree order, each
+  `Found` on one side, on both (different or the same) or `SetAside` with why. Dropping its
+  future stops it. Size and modification time decide, to the second (`by_size` and
+  `server_without_times` say when only the size could). A link is never followed, a server's
+  name that is not one plain name here is set aside, and a folder that could not be read whole
+  is set aside with everything in it, on both sides: it is never "empty".
+  - `sync::Review` holds what the person chooses: `choose(direction, delete)` and
+    `leave_out(row, out)`, each a new `revision`. It says what is done with every row and the
+    `totals`. No direction is chosen at first, and no deletion.
+  - `Core::start_sync(key, files, review, revision, deletions_confirmed)` queues it as one
+    `Job::Sync`. It refuses a revision that is not the review's (`NotAsShown`) and, without the
+    confirmation, deletions on a guarded server or one whose type cannot be told
+    (`MustConfirmGuarded`).
+  - Only the listed steps run. Each looks at both sides again before it touches anything, and
+    a copy once more before its file takes its name: what is not as it was compared is skipped
+    (`SyncTrouble::Changed`). Deletions come after every copy and only when none failed; a
+    folder goes only once empty. `Transfers::sync_problems` lists what was skipped or failed,
+    and a retry does only what failed.
 - **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
   the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of
   those files. The program's fixed path is found first (`test -x`); `sudo -n` is tried on

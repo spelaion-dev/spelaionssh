@@ -211,7 +211,8 @@
       "duplicateFolder": "duplicar la carpeta",
       "deleteFolder": "eliminar la carpeta",
       "readFolder": "leer los valores predeterminados de la carpeta",
-      "saveFolder": "guardar los valores predeterminados de la carpeta"
+      "saveFolder": "guardar los valores predeterminados de la carpeta",
+      "compareFolders": "comparar las carpetas"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -2203,12 +2204,12 @@
     "download": "Descargar",
     "queued": "{{name}} está en cola hacia {{local}}: lo verás en Transferencias.",
     "existsTitle": "Ya está ahí",
-    "existsBody": "{{local}} ya existe. ¿Lo reemplazas por {{name}} del servidor, lo continúas desde lo que hay o conservas lo que existe y lo saltas?",
+    "existsBody": "{{local}} ya existe. ¿Lo reemplazas por {{name}} del servidor, lo reemplazas solo si el del servidor es más reciente, guardas el del servidor al lado con otro nombre, lo continúas desde lo que hay o conservas lo que existe y lo saltas?",
     "existsSkip": "Saltar lo que existe",
     "existsResume": "Continuarlo",
     "existsReplace": "Reemplazar",
-    "existsBodyUpload": "{{remote}} ya existe en el servidor. ¿Lo reemplazas por {{name}} de este equipo, lo continúas desde lo que hay o conservas lo que existe y lo saltas?",
-    "existsBodyUploadMany": "{{count}} de ellos ya existen en {{folder}} en el servidor. ¿Los reemplazas, los continúas desde lo que hay o conservas lo que existe y los saltas?",
+    "existsBodyUpload": "{{remote}} ya existe en el servidor. ¿Lo reemplazas por {{name}} de este equipo, lo reemplazas solo si el de este equipo es más reciente, lo subes al lado con otro nombre, lo continúas desde lo que hay o conservas lo que existe y lo saltas?",
+    "existsBodyUploadMany": "{{count}} de ellos ya existen en {{folder}} en el servidor. ¿Los reemplazas, reemplazas solo los más antiguos que los de este equipo, los subes al lado con otros nombres, los continúas desde lo que hay o conservas lo que existe y los saltas?",
     "uploadQueued": "{{remote}} está en cola para subirse: lo verás en Transferencias.",
     "uploadQueuedMany": "{{count}} elementos están en cola para subirse a {{folder}}: los verás en Transferencias.",
     "localToggle": "Archivos de este equipo",
@@ -2252,7 +2253,80 @@
     "snippetAdded": "Añadido a {{file}}. Abre un shell nuevo para seguir al terminal.",
     "snippetAlreadyThere": "{{file}} ya lo tiene, así que no se ha escrito nada. Abre un shell nuevo para seguir al terminal.",
     "finding": "Buscando {{path}}…",
-    "notDownloadable": "{{path}} no es un archivo ni una carpeta: no se descarga."
+    "notDownloadable": "{{path}} no es un archivo ni una carpeta: no se descarga.",
+    "existsRename": "Renombrar",
+    "existsNewerOnly": "Solo más recientes",
+    "compare": "Comparar las dos carpetas…"
+  },
+  "compare": {
+    "title": "Comparar las dos carpetas",
+    "folders": "{{local}} en este equipo y {{remote}} en {{server}}",
+    "reading": "Leyendo las dos carpetas: {{entries}} entradas…",
+    "how": "Los archivos se comparan por tamaño y fecha de modificación, al segundo: no se lee su contenido.",
+    "howWithoutTimes": "Este servidor no da fechas de modificación utilizables, así que los archivos se comparan solo por tamaño: no se lee su contenido.",
+    "bySize": "{{files}} de ellos no tienen una fecha utilizable en un lado y se comparan solo por tamaño.",
+    "direction": "Sentido",
+    "toServer": "Al servidor",
+    "toComputer": "A este equipo",
+    "delete": "Eliminar lo que el origen no tiene",
+    "deleteThere": "Eliminar del servidor lo que este equipo no tiene",
+    "deleteHere": "Eliminar de este equipo lo que el servidor no tiene",
+    "show": "Mostrar",
+    "shown": {
+      "differences": "Todas las diferencias ({{count}})",
+      "onlyHere": "Solo en este equipo ({{count}})",
+      "onlyThere": "Solo en el servidor ({{count}})",
+      "different": "Distintos ({{count}})",
+      "same": "Iguales ({{count}})",
+      "setAside": "Sin comparar ({{count}})"
+    },
+    "here": "Este equipo",
+    "there": "El servidor",
+    "what": "Al sincronizar",
+    "entries": "Lo que tienen las dos carpetas",
+    "noDifferences": "No hay diferencias.",
+    "none": "No hay nada aquí.",
+    "found": {
+      "folders": "en los dos lados",
+      "folderHere": "solo en este equipo",
+      "folderThere": "solo en el servidor",
+      "onlyHere": "solo en este equipo",
+      "onlyThere": "solo en el servidor",
+      "different": "distintos",
+      "same": "iguales"
+    },
+    "setAside": {
+      "link": "Un enlace simbólico: nunca se sigue",
+      "special": "No es un archivo ni una carpeta",
+      "fileAndFolder": "Un archivo en un lado y una carpeta en el otro",
+      "nameNotHere": "Este equipo no puede tener un archivo con este nombre",
+      "nameNotThere": "No se le puede dar este nombre al servidor",
+      "onlyCaseDiffers": "Su nombre solo se distingue de otro en las mayúsculas",
+      "listedTwice": "El servidor dio este nombre dos veces",
+      "unfinished": "Lo que dejó una transferencia sin terminar",
+      "notReadHere": "No se pudo leer en este equipo: {{message}}",
+      "notReadThere": "No se pudo leer en el servidor: {{message}}"
+    },
+    "action": {
+      "nothing": "Nada",
+      "makeFolder": "Crear",
+      "copy": "Copiar",
+      "replace": "Reemplazar",
+      "delete": "Eliminar"
+    },
+    "leftOut": "Se deja fuera",
+    "plan": {
+      "choose": "Elige un sentido para ver lo que se haría.",
+      "nothing": "No hay nada que sincronizar.",
+      "copies": "Carpetas creadas: {{folders}} · archivos copiados: {{copied}} · reemplazados: {{replaced}} · {{bytes}}",
+      "withDeletions": "Carpetas creadas: {{folders}} · archivos copiados: {{copied}} · reemplazados: {{replaced}} · eliminados: {{deleted}} · {{bytes}}"
+    },
+    "notAsShown": "La lista ha cambiado desde que se mostró. Revísala y empieza de nuevo.",
+    "start": "Sincronizar",
+    "guardedTitle": "¿Eliminar de un servidor protegido?",
+    "guardedBody": "{{server}} es un servidor que pregunta antes. Entradas que se eliminarán de {{remote}} en él: {{entries}}. No se puede deshacer.",
+    "guardedConfirm": "Sincronizar y eliminar",
+    "queued": "La sincronización está en cola: la verás en Transferencias."
   },
   "transfers": {
     "clearFinished": "Quitar las terminadas",
@@ -2276,7 +2350,20 @@
       "failed": "Falló: {{message}}",
       "connectionLost": "Falló: {{path}}: se perdió la conexión con {{server}}",
       "channelClosed": "Falló: {{path}}: {{server}} cerró el canal de los archivos",
-      "cancelled": "Cancelada"
+      "cancelled": "Cancelada",
+      "syncDone": "Terminada · {{files}} archivos copiados · {{deleted}} eliminados · {{bytes}}",
+      "syncDoneInPart": "Terminada · {{files}} archivos copiados · {{deleted}} eliminados · {{skipped}} saltados · {{times}} sin su fecha · {{bytes}}",
+      "syncInPart": "Falló: {{failed}} entradas no se pudieron hacer. No se elimina nada hasta que esté hecha cada copia; Reintentar hace lo que falta"
+    },
+    "syncName": "Sincronizar {{name}}",
+    "problems": "Lo que no se hizo",
+    "showProblems": "Mostrar lo que no se hizo",
+    "hideProblems": "Ocultar lo que no se hizo",
+    "problem": {
+      "changed": "{{path}}: se saltó, cambió después de la comparación",
+      "notEmpty": "{{path}}: no se eliminó, contiene algo que no estaba en la lista",
+      "timeNotKept": "{{path}}: se copió, pero no se pudo poner su fecha: al comparar de nuevo saldrá distinto",
+      "failed": "{{path}}: {{message}}"
     }
   },
   "containers": {

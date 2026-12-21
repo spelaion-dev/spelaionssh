@@ -21,8 +21,12 @@ use russh_sftp::protocol::{
     StatusCode,
 };
 use spelaionssh_config::{ConnectionId, ConnectionKey};
+use spelaionssh_core::compare::compare;
 use spelaionssh_core::files::{Files, FilesError, RemotePath};
-use spelaionssh_core::transfers::{Job, TransferId, TransferState, Transfers, WhenExists};
+use spelaionssh_core::sync::{Direction, Review};
+use spelaionssh_core::transfers::{
+    Job, SyncTrouble, TransferId, TransferState, Transfers, WhenExists,
+};
 use spelaionssh_core::{Config, Core, KnownHosts, NonInteractive};
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -121,6 +125,8 @@ struct Disk {
     writes: Vec<(Vec<u8>, u64)>,
     /// Reads of files in a staging folder.
     staged_reads: usize,
+    /// The time it gives every file, whatever time it was asked to set.
+    clock: u32,
 }
 
 type Shared = Arc<Mutex<Disk>>;
@@ -141,6 +147,7 @@ impl Disk {
             created_with: Vec::new(),
             writes: Vec::new(),
             staged_reads: 0,
+            clock: 0,
         };
         match flavor {
             Flavor::Posix => {
@@ -236,8 +243,8 @@ impl Disk {
             uid: Some(uid),
             gid: Some(gid),
             permissions: Some(permissions),
-            atime: Some(0),
-            mtime: Some(0),
+            atime: Some(self.clock),
+            mtime: Some(self.clock),
             ..FileAttributes::empty()
         }
     }
@@ -954,6 +961,42 @@ async fn an_upload_into_a_team_folder_keeps_its_group_and_the_server_s_umask() {
     assert_eq!(attributes.permissions, None, "no mode asked for");
     drop(disk);
     assert!(setup.stages(b"/srv/team").is_empty(), "nothing left");
+}
+
+// --- A server that keeps its own times -----------------------------------------------------
+
+/// A synchronised file whose time the server does not take (FILE-11): the file is copied, and
+/// the job says that comparing again will show it as different.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_synchronised_file_whose_time_is_not_kept_is_said() {
+    let setup = setup(Flavor::Posix).await;
+    setup.disk().clock = 1_000_000;
+    let files = setup.files().await;
+    setup.local_file("notes.txt", b"team notes");
+    let comparison = compare(
+        files.clone(),
+        setup.local.path().to_owned(),
+        RemotePath::from("/srv/team"),
+        Arc::default(),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("{error}"));
+    let mut review = Review::new(Arc::new(comparison));
+    review.choose(Direction::ToServer, false);
+    let id = setup
+        .core
+        .start_sync(&setup.key, files, &review, review.revision(), false)
+        .unwrap();
+    let state = finished(setup.transfers(), id).await;
+    assert!(
+        matches!(state, TransferState::Done { files: 1, sync: Some(counts), .. } if counts.times_not_kept == 1),
+        "{state:?}"
+    );
+    let problems = setup.transfers().sync_problems(id);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].path, "notes.txt");
+    assert_eq!(problems[0].what, SyncTrouble::TimeNotKept);
+    assert_eq!(setup.data(b"/srv/team/notes.txt").unwrap(), b"team notes");
 }
 
 // --- Another account at the worst moment ---------------------------------------------------

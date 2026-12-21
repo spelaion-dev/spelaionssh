@@ -211,7 +211,8 @@
       "duplicateFolder": "duplicate the folder",
       "deleteFolder": "delete the folder",
       "readFolder": "read the folder's defaults",
-      "saveFolder": "save the folder's defaults"
+      "saveFolder": "save the folder's defaults",
+      "compareFolders": "compare the folders"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -2203,12 +2204,12 @@
     "download": "Download",
     "queued": "{{name}} is queued to {{local}}: Transfers shows it.",
     "existsTitle": "It is already there",
-    "existsBody": "{{local}} already exists. Replace it with {{name}} from the server, continue it from what is there, or keep what exists and skip it?",
+    "existsBody": "{{local}} already exists. Replace it with {{name}} from the server, replace it only if the server's is newer, save the server's beside it under another name, continue it from what is there, or keep what exists and skip it?",
     "existsSkip": "Skip what exists",
     "existsResume": "Continue it",
     "existsReplace": "Replace",
-    "existsBodyUpload": "{{remote}} already exists on the server. Replace it with {{name}} from this computer, continue it from what is there, or keep what exists and skip it?",
-    "existsBodyUploadMany": "{{count}} of them already exist in {{folder}} on the server. Replace them, continue them from what is there, or keep what exists and skip them?",
+    "existsBodyUpload": "{{remote}} already exists on the server. Replace it with {{name}} from this computer, replace it only if this computer's is newer, upload it beside it under another name, continue it from what is there, or keep what exists and skip it?",
+    "existsBodyUploadMany": "{{count}} of them already exist in {{folder}} on the server. Replace them, replace only the ones older than this computer's, upload beside them under other names, continue them from what is there, or keep what exists and skip them?",
     "uploadQueued": "{{remote}} is queued to upload: Transfers shows it.",
     "uploadQueuedMany": "{{count}} items are queued to upload to {{folder}}: Transfers shows them.",
     "localToggle": "This computer's files",
@@ -2252,7 +2253,80 @@
     "snippetAdded": "Added to {{file}}. Open a new shell to follow the terminal.",
     "snippetAlreadyThere": "{{file}} already has it, so nothing was written. Open a new shell to follow the terminal.",
     "finding": "Looking for {{path}}…",
-    "notDownloadable": "{{path}} is not a file or a folder: it is not downloaded."
+    "notDownloadable": "{{path}} is not a file or a folder: it is not downloaded.",
+    "existsRename": "Rename",
+    "existsNewerOnly": "Newer only",
+    "compare": "Compare the two folders…"
+  },
+  "compare": {
+    "title": "Compare the two folders",
+    "folders": "{{local}} on this computer, and {{remote}} on {{server}}",
+    "reading": "Reading the two folders: {{entries}} entries…",
+    "how": "Files are compared by size and modification time, to the second: their contents are not read.",
+    "howWithoutTimes": "This server gives no usable modification times, so files are compared by size alone: their contents are not read.",
+    "bySize": "{{files}} of them have no usable time on one side and are compared by size alone.",
+    "direction": "Direction",
+    "toServer": "To the server",
+    "toComputer": "To this computer",
+    "delete": "Delete what the source does not have",
+    "deleteThere": "Delete from the server what this computer does not have",
+    "deleteHere": "Delete from this computer what the server does not have",
+    "show": "Show",
+    "shown": {
+      "differences": "All the differences ({{count}})",
+      "onlyHere": "Only on this computer ({{count}})",
+      "onlyThere": "Only on the server ({{count}})",
+      "different": "Different ({{count}})",
+      "same": "The same ({{count}})",
+      "setAside": "Not compared ({{count}})"
+    },
+    "here": "This computer",
+    "there": "The server",
+    "what": "Synchronising",
+    "entries": "What the two folders have",
+    "noDifferences": "No differences.",
+    "none": "Nothing here.",
+    "found": {
+      "folders": "in both",
+      "folderHere": "only on this computer",
+      "folderThere": "only on the server",
+      "onlyHere": "only on this computer",
+      "onlyThere": "only on the server",
+      "different": "different",
+      "same": "the same"
+    },
+    "setAside": {
+      "link": "A symbolic link: never followed",
+      "special": "Not a file or a folder",
+      "fileAndFolder": "A file on one side and a folder on the other",
+      "nameNotHere": "This computer cannot have a file with this name",
+      "nameNotThere": "The server cannot be given this name",
+      "onlyCaseDiffers": "Its name differs from another's only in case",
+      "listedTwice": "The server listed this name twice",
+      "unfinished": "What an unfinished transfer left",
+      "notReadHere": "Could not be read on this computer: {{message}}",
+      "notReadThere": "Could not be read on the server: {{message}}"
+    },
+    "action": {
+      "nothing": "Nothing",
+      "makeFolder": "Create",
+      "copy": "Copy",
+      "replace": "Replace",
+      "delete": "Delete"
+    },
+    "leftOut": "Left out",
+    "plan": {
+      "choose": "Choose a direction to see what would be done.",
+      "nothing": "There is nothing to synchronise.",
+      "copies": "Folders created: {{folders}} · files copied: {{copied}} · replaced: {{replaced}} · {{bytes}}",
+      "withDeletions": "Folders created: {{folders}} · files copied: {{copied}} · replaced: {{replaced}} · deleted: {{deleted}} · {{bytes}}"
+    },
+    "notAsShown": "The list changed since it was shown. Check it and start again.",
+    "start": "Synchronise",
+    "guardedTitle": "Delete from a guarded server?",
+    "guardedBody": "{{server}} is a server that asks first. Entries that will be deleted from {{remote}} on it: {{entries}}. It cannot be undone.",
+    "guardedConfirm": "Synchronise and delete",
+    "queued": "The synchronisation is queued: Transfers shows it."
   },
   "transfers": {
     "clearFinished": "Clear finished",
@@ -2276,7 +2350,20 @@
       "failed": "Failed: {{message}}",
       "connectionLost": "Failed: {{path}}: the connection to {{server}} was lost",
       "channelClosed": "Failed: {{path}}: {{server}} closed the file channel",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "syncDone": "Done · {{files}} files copied · {{deleted}} deleted · {{bytes}}",
+      "syncDoneInPart": "Done · {{files}} files copied · {{deleted}} deleted · {{skipped}} skipped · {{times}} without their time · {{bytes}}",
+      "syncInPart": "Failed: {{failed}} entries could not be done. Nothing is deleted until every copy is done; Try again does what is left"
+    },
+    "syncName": "Synchronise {{name}}",
+    "problems": "What was not done",
+    "showProblems": "Show what was not done",
+    "hideProblems": "Hide what was not done",
+    "problem": {
+      "changed": "{{path}}: skipped, it changed after the comparison",
+      "notEmpty": "{{path}}: not deleted, it holds something that was not in the list",
+      "timeNotKept": "{{path}}: copied, but its time could not be set: comparing again shows it as different",
+      "failed": "{{path}}: {{message}}"
     }
   },
   "containers": {

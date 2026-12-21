@@ -84,14 +84,64 @@ side and let it go on the other side's list, or on a folder there:
 
 Files and folders from the system's file manager can be dropped on the server's side too.
 Dragging out of the app into the file manager is not done. What is already there is asked once
-for the whole drop: **Replace**, **Continue it** or **Skip what exists**. When a transfer the
-explorer queued ends, the side it went to is listed again.
+for the whole drop, with the choices of [When a file already
+exists](#when-a-file-already-exists). When a transfer the explorer queued ends, the side it went
+to is listed again.
+
+## Comparing and synchronising two folders
+
+With this computer's files shown, **Compare the two folders…**, in the explorer's bar, compares
+the folder open on each side, subfolders included. Reading a large tree takes a while: the
+dialog counts the entries read, and **Cancel** stops it.
+
+Files are compared by **size and modification time**, to the second; their contents are not
+read. Two files of the same size changed within a second of each other look the same. Where a server
+gives no usable times, files are compared by size alone, and the dialog says so.
+
+**Show** chooses what is listed: all the differences, only on this computer, only on the server,
+different, the same, or not compared. What is not compared says why, and is never copied,
+replaced or deleted: symbolic links (never followed), names this computer cannot have or that
+differ only in case, a file on one side where the other has a folder, and folders that could not
+be read whole, with everything in them.
+
+To make one side like the other:
+
+1. Choose the direction, **To the server** or **To this computer**. The list says what would be
+   done with each entry: **Create**, **Copy**, **Replace**.
+2. Untick what you want left out; a folder's box leaves out everything in it.
+3. Tick **Delete from … what … does not have** only if you want that. It is off each time you
+   choose a direction.
+4. **Synchronise**. Deleting from a server whose environment type is guarded, such as
+   production, asks once more.
+
+It runs in **Transfers**, as one job, with its progress, **Pause**, **Cancel** and **Try again**.
+Each entry is looked at again just before it is touched: one that changed on either side since
+the comparison is skipped, never overwritten or deleted. Deletions come last, and only when
+every copy went well. **Show what was not done** lists what was skipped or failed, and **Try
+again** does only what failed. A file that was being downloaded when it stopped starts again
+from its beginning.
+
+A copied file gets the original's modification time, so comparing again shows no differences. If
+a server does not let the app set it, the job says so. Nothing starts by itself: the folders are
+not watched, and synchronising is always one way.
 
 ## Downloads and the Transfers view
 
 **Download** copies a file or a whole folder to the system's Downloads folder, under its name on
-the server. When something is already there, the app asks: **Replace**, **Continue it** (from
-what is already there), or **Skip what exists**.
+the server.
+
+### When a file already exists
+
+When something is already where a download or an upload goes, the app asks:
+
+- **Replace** it;
+- **Newer only**: replace it only if the file being copied was modified later;
+- **Rename**: keep it, and save the new one beside it, as `report (2).pdf`;
+- **Continue it**, from what is already there;
+- **Skip what exists**.
+
+For a folder, the answer goes for each file in it. "Newer only" leaves a file alone when either
+side has no usable time.
 
 Downloads and uploads run in a queue, shown in **Transfers** on the activity bar, which counts the ones in
 progress. Each says where it goes, its progress and speed when they are known, and has **Pause**,

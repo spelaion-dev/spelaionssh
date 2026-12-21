@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_core::files::{FilesError, RemotePath};
+use spelaionssh_core::sync::Direction;
 use spelaionssh_core::transfers::{
-    Job, TransferEvent, TransferFailure, TransferId, TransferState, TransferSummary, Waiting,
-    WhenExists,
+    Job, SyncCounts, SyncProblem, SyncTrouble, TransferEvent, TransferFailure, TransferId,
+    TransferState, TransferSummary, Waiting, WhenExists,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -65,11 +66,62 @@ pub enum TransferStateItem {
         bytes: u64,
         #[specta(type = u32)]
         files: u64,
+        /// What a synchronisation did besides; `null` for any other transfer.
+        sync: Option<SyncCountsItem>,
     },
     Failed {
         failure: TransferFailureItem,
     },
     Cancelled,
+}
+
+/// What a synchronisation did, besides the files it copied (`SyncCounts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCountsItem {
+    pub deleted: u32,
+    pub skipped: u32,
+    pub times_not_kept: u32,
+}
+
+impl From<SyncCounts> for SyncCountsItem {
+    fn from(counts: SyncCounts) -> Self {
+        SyncCountsItem {
+            deleted: counts.deleted,
+            skipped: counts.skipped,
+            times_not_kept: counts.times_not_kept,
+        }
+    }
+}
+
+/// An entry a synchronisation skipped, failed on, or whose time was not kept (`SyncProblem`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SyncProblemItem {
+    pub path: String,
+    pub what: SyncTroubleItem,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SyncTroubleItem {
+    Changed,
+    NotEmpty,
+    TimeNotKept,
+    Failed { message: String },
+}
+
+impl From<SyncProblem> for SyncProblemItem {
+    fn from(problem: SyncProblem) -> Self {
+        SyncProblemItem {
+            path: problem.path,
+            what: match problem.what {
+                SyncTrouble::Changed => SyncTroubleItem::Changed,
+                SyncTrouble::NotEmpty => SyncTroubleItem::NotEmpty,
+                SyncTrouble::TimeNotKept => SyncTroubleItem::TimeNotKept,
+                SyncTrouble::Failed { message } => SyncTroubleItem::Failed { message },
+            },
+        }
+    }
 }
 
 /// Why a transfer failed (`TransferFailure`): a lost connection and a closed channel are said
@@ -87,6 +139,10 @@ pub enum TransferFailureItem {
         path: String,
         server: String,
     },
+    /// So many entries of a synchronisation could not be done (`transfer_sync_problems`).
+    SyncInPart {
+        failed: u32,
+    },
     Other {
         message: String,
     },
@@ -101,6 +157,7 @@ impl From<TransferFailure> for TransferFailureItem {
             TransferFailure::ChannelClosed { path, server } => {
                 TransferFailureItem::ChannelClosed { path, server }
             }
+            TransferFailure::SyncInPart { failed } => TransferFailureItem::SyncInPart { failed },
             TransferFailure::Other { message } => TransferFailureItem::Other { message },
         }
     }
@@ -125,7 +182,11 @@ impl From<TransferState> for TransferStateItem {
                 bytes_per_second,
             },
             TransferState::Paused { done, total } => TransferStateItem::Paused { done, total },
-            TransferState::Done { bytes, files } => TransferStateItem::Done { bytes, files },
+            TransferState::Done { bytes, files, sync } => TransferStateItem::Done {
+                bytes,
+                files,
+                sync: sync.map(SyncCountsItem::from),
+            },
             TransferState::Failed { failure } => TransferStateItem::Failed {
                 failure: failure.into(),
             },
@@ -147,6 +208,8 @@ pub struct TransferItem {
     pub id: TransferIdItem,
     pub connection: ConnectionKeyItem,
     pub direction: TransferDirectionItem,
+    /// Whether it is a synchronisation of two folders.
+    pub sync: bool,
     /// The path on the server, as its bytes read as text.
     pub remote: String,
     /// The path on this computer.
@@ -156,14 +219,23 @@ pub struct TransferItem {
 
 impl From<TransferSummary> for TransferItem {
     fn from(summary: TransferSummary) -> Self {
+        let sync = matches!(summary.job, Job::Sync(_));
         let (direction, remote, local) = match summary.job {
             Job::Download { remote, local } => (TransferDirectionItem::Download, remote, local),
             Job::Upload { local, remote } => (TransferDirectionItem::Upload, remote, local),
+            Job::Sync(sync) => {
+                let direction = match sync.direction {
+                    Direction::ToServer => TransferDirectionItem::Upload,
+                    Direction::ToComputer => TransferDirectionItem::Download,
+                };
+                (direction, sync.remote.clone(), sync.local.clone())
+            }
         };
         TransferItem {
             id: TransferIdItem(summary.id.0),
             connection: ConnectionKeyItem::from(&summary.connection),
             direction,
+            sync,
             remote: remote.display(),
             local: local.to_string_lossy().into_owned(),
             state: summary.state.into(),
@@ -190,6 +262,10 @@ pub enum WhenExistsItem {
     Replace,
     Skip,
     Resume,
+    /// Kept, and the new one saved beside it under a numbered name.
+    Rename,
+    /// Replaced only by a file changed after it.
+    NewerOnly,
 }
 
 impl From<WhenExistsItem> for WhenExists {
@@ -198,6 +274,8 @@ impl From<WhenExistsItem> for WhenExists {
             WhenExistsItem::Replace => WhenExists::Replace,
             WhenExistsItem::Skip => WhenExists::Skip,
             WhenExistsItem::Resume => WhenExists::Resume,
+            WhenExistsItem::Rename => WhenExists::Rename,
+            WhenExistsItem::NewerOnly => WhenExists::NewerOnly,
         }
     }
 }
@@ -293,6 +371,22 @@ pub async fn transfer_resume(
     core.resume_transfer(TransferId(id.0), interaction)
         .await
         .map_err(crate::files::failed)
+}
+
+/// The entries of the synchronisation `id` that were skipped, failed or did not keep their
+/// time.
+#[command]
+pub async fn transfer_sync_problems(
+    id: TransferIdItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<SyncProblemItem>> {
+    Ok(sessions(&state)?
+        .core()
+        .transfers()
+        .sync_problems(TransferId(id.0))
+        .into_iter()
+        .map(SyncProblemItem::from)
+        .collect())
 }
 
 /// Forgets the finished transfers, in every window. Returns how many.

@@ -118,7 +118,11 @@ async fn a_finished_transfer_holds_no_connection_and_its_retry_opens_one() {
     );
     assert_eq!(
         finished(transfers, uploaded).await,
-        TransferState::Done { bytes: 9, files: 1 }
+        TransferState::Done {
+            bytes: 9,
+            files: 1,
+            sync: None
+        }
     );
 
     // Not there yet: it fails.
@@ -174,7 +178,11 @@ async fn a_finished_transfer_holds_no_connection_and_its_retry_opens_one() {
     );
     assert_eq!(
         finished(transfers, failed).await,
-        TransferState::Done { bytes: 9, files: 1 }
+        TransferState::Done {
+            bytes: 9,
+            files: 1,
+            sync: None
+        }
     );
     assert_eq!(std::fs::read_to_string(&later).unwrap(), "released\n");
 

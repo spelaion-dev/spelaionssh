@@ -923,6 +923,89 @@ async function filesTypeAhead(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** FILE-11 and FILE-4: with this computer's files beside the server's, the two folders are
+ *  compared and synchronised to the server: nothing is chosen at first, what would be deleted
+ *  is listed only once asked for, an entry left out is left alone, and comparing again shows
+ *  only what was left out. Then a file dragged where one is already is saved under another
+ *  name. Only where the server's shell is sh, which prepares and reads the folder. */
+async function foldersSynchronised(page) {
+  const remote = `/tmp/smoke-sync-${process.pid}`;
+  const local = join(dirs.top, "sync");
+  mkdirSync(join(local, "sub"), { recursive: true });
+  writeFileSync(join(local, "changed.txt"), "changed here\n");
+  writeFileSync(join(local, "left-out.txt"), "stays here\n");
+  writeFileSync(join(local, "sub", "deep.txt"), "deep\n");
+  await page.typeInTerminal(`mkdir -p ${remote} && cd ${remote} && echo old > changed.txt && echo gone > gone.txt && echo sync-ready`);
+  await page.waitForTerminal("sync-ready");
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
+  /** Writes `folder` in the path bar found by `bar`, and waits for `file` to be listed there. */
+  const goTo = async (bar, folder, file) => {
+    await driver.evaluate(`(() => { const e = ${bar}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(folder)});
+      e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await driver.evaluate(`(${bar}.form.requestSubmit(), true)`);
+    await page.waitFor(`${folder} listed`, `[...${explorer()}.querySelectorAll('.files-name')].some((n) => n.textContent === ${JSON.stringify(file)})`);
+  };
+  await goTo(`${explorer()}.querySelector('.files-local .files-path')`, local, "left-out.txt");
+  await goTo(`${explorer()}.querySelector(':scope > .files-bar .files-path')`, remote, "gone.txt");
+
+  const dialog = `document.querySelector('dialog[open] .compare')`;
+  const press = async (what, find) => {
+    const button = await page.mark(what, find);
+    await driver.evaluate(`(document.querySelector(${JSON.stringify(button)}).click(), true)`);
+  };
+  const compare = async () => {
+    await press("Compare the two folders", `[...${explorer()}.querySelectorAll('.files-bar button')].find((b) => b.getAttribute('aria-label') === 'Compare the two folders…' && !b.disabled)`);
+    await page.waitFor("the comparison", `!!${dialog}`);
+  };
+  /** Each row shown, as "name: what is done with it". */
+  const rows = `[...${dialog}.querySelectorAll('.compare-row')].map((r) => r.querySelector('.files-name').textContent + ': ' + (r.querySelector('.compare-does')?.textContent ?? r.querySelector('.compare-why')?.textContent))`;
+  const shows = (what, expected) => page.waitFor(what, `JSON.stringify(${rows}) === ${JSON.stringify(JSON.stringify(expected))}`);
+  const startButton = `[...document.querySelectorAll('dialog[open] .dialog-actions button')].find((b) => b.textContent.trim() === 'Synchronise')`;
+  await compare();
+  await shows("the differences, with nothing chosen", ["changed.txt: ", "gone.txt: ", "left-out.txt: ", "sub: ", "deep.txt: "]);
+  if (!(await driver.evaluate(`${startButton}.disabled`))) throw new Error("a synchronisation could start before a direction was chosen");
+  await press("To the server", `[...${dialog}.querySelectorAll('[role=radio]')].find((b) => b.textContent.trim() === 'To the server')`);
+  await shows("what goes to the server, deleting nothing", ["changed.txt: Replace", "gone.txt: ", "left-out.txt: Copy", "sub: Create", "deep.txt: Copy"]);
+  await press("the deletions", `${dialog}.querySelector('.compare-choice .checkbox')`);
+  await shows("what would be deleted", ["changed.txt: Replace", "gone.txt: Delete", "left-out.txt: Copy", "sub: Create", "deep.txt: Copy"]);
+  await press("the box of left-out.txt", `[...${dialog}.querySelectorAll('.compare-row')].find((r) => r.querySelector('.files-name').textContent === 'left-out.txt')?.querySelector('.checkbox')`);
+  await shows("one entry left out", ["changed.txt: Replace", "gone.txt: Delete", "left-out.txt: Left out", "sub: Create", "deep.txt: Copy"]);
+  await page.shot("05hd-compare");
+  await page.accessible("the two folders compared");
+  await press("Synchronise", `(${startButton}.disabled ? null : ${startButton})`);
+  await page.waitFor("the synchronisation done in the queue", `window.__TAURI_INTERNALS__.invoke('transfers_list').then((jobs) => jobs.some((job) => job.sync && job.state.kind === 'done' && job.state.files === 2 && job.state.sync.deleted === 1 && job.state.sync.skipped === 0))`);
+  await page.waitFor("the server's folder listed again", `!${dialog} && ![...${explorer()}.querySelectorAll('.files-remote .files-name')].some((n) => n.textContent === 'gone.txt') && [...${explorer()}.querySelectorAll('.files-remote .files-name')].some((n) => n.textContent === 'sub')`);
+  await page.typeInTerminal("clear; cat changed.txt sub/deep.txt; ls | tr '\\n' ,");
+  await page.waitForTerminal("changed here");
+  await page.waitFor("only what was listed on the server", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => r.textContent.trim().startsWith('changed.txt,sub,'))`);
+  await compare();
+  await shows("only what was left out, compared again", ["left-out.txt: "]);
+  await press("Cancel", `[...document.querySelectorAll('dialog[open] .dialog-actions button')].find((b) => b.textContent.trim() === 'Cancel')`);
+  log("two folders compared and synchronised to the server: one entry left out, one deleted because it was asked, no differences left");
+
+  // The same file again, over the one just copied: saved beside it.
+  await driver.evaluate(`(() => { const e = ${explorer()}; const row = [...e.querySelectorAll('.files-local .files-row')].find((r) => r.querySelector('.files-name')?.textContent === 'changed.txt');
+    const a = row.getBoundingClientRect(); const b = e.querySelector('.files-remote .files-list').getBoundingClientRect();
+    const at = { clientX: b.left + b.width / 2, clientY: b.bottom - 8 };
+    row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: a.left + 20, clientY: a.top + a.height / 2 }));
+    window.dispatchEvent(new PointerEvent('pointermove', at)); window.dispatchEvent(new PointerEvent('pointerup', at)); return true; })()`);
+  await page.waitFor("the choices for a file already there", `['Replace', 'Newer only', 'Rename'].every((text) => [...document.querySelectorAll('dialog[open] button')].some((b) => b.textContent.trim() === text))`);
+  await page.shot("05he-already-there");
+  await press("Rename", `[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Rename')`);
+  await page.waitFor("the file saved under another name", `[...${explorer()}.querySelectorAll('.files-remote .files-name')].some((n) => n.textContent === 'changed (2).txt')`);
+  log("a file already on the server uploaded beside it, as changed (2).txt");
+
+  await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('transfers_clear_finished')`);
+  await page.typeInTerminal(`cd / && rm -rf ${remote}`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+}
+
 /** Types in the file list `list` (an expression) a letter whose first entry is not the one
  *  selected, and checks that it is selected, shown and announced. A list with no such letter
  *  fails when `required`, and is only logged otherwise (this computer's home may be nearly
@@ -3676,6 +3759,14 @@ function steps() {
       run: async (page) => {
         if (config.shell === "sh") await filesTypeAhead(page);
         else log("SSH-298's step skipped: the server's shell is cmd, whose root is not a Unix one");
+      },
+    },
+    {
+      name: "two folders are compared and synchronised, and a file already there is saved beside it (FILE-11, FILE-4)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        if (config.shell === "sh") await foldersSynchronised(page);
+        else log("FILE-11's step skipped: the server's shell is cmd, and the step prepares its folder with sh");
       },
     },
     {

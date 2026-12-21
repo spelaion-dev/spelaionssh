@@ -406,13 +406,6 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
     let source = local.path().join("big.bin");
     big_file(&source, megabytes);
     let total = megabytes * 1024 * 1024;
-    let finished = |state: &TransferState| {
-        matches!(
-            state,
-            TransferState::Done { .. } | TransferState::Failed { .. } | TransferState::Cancelled
-        )
-    };
-
     // A previous app's predictable partial is unrelated to this upload and stays intact.
     let half = local.path().join("half.bin");
     let bytes = std::fs::read(&source).unwrap();
@@ -436,7 +429,8 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         state,
         TransferState::Done {
             bytes: total,
-            files: 1
+            files: 1,
+            sync: None
         }
     );
     assert_eq!(setup.files.stat(&remote).await.unwrap().size, Some(total));
@@ -564,6 +558,256 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         assert!(median < Duration::from_millis(20), "median {median:?}");
     }
 
+    setup.finish().await;
+}
+
+/// Sets when a local file was modified, in seconds since 1970.
+fn set_modified(path: &Path, seconds: u64) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+        .unwrap();
+}
+
+fn finished(state: &TransferState) -> bool {
+    matches!(
+        state,
+        TransferState::Done { .. } | TransferState::Failed { .. } | TransferState::Cancelled
+    )
+}
+
+/// The text of every file of the folder `name` on the server, by name.
+async fn remote_texts(setup: &Setup, name: &str) -> Vec<(String, String)> {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut texts = Vec::new();
+    for entry in setup.files.list_all(&setup.remote(name)).await.unwrap() {
+        let file = String::from_utf8(entry.name).unwrap();
+        let copy = scratch.path().join("copy");
+        let from = setup.remote(&format!("{name}/{file}"));
+        setup.files.download(&from, &copy).await.unwrap();
+        texts.push((file, std::fs::read_to_string(&copy).unwrap()));
+    }
+    texts.sort();
+    texts
+}
+
+fn local_texts(folder: &Path) -> Vec<(String, String)> {
+    let mut texts: Vec<(String, String)> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (
+                entry.file_name().into_string().unwrap(),
+                std::fs::read_to_string(entry.path()).unwrap(),
+            )
+        })
+        .collect();
+    texts.sort();
+    texts
+}
+
+fn texts(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+/// Rename (FILE-4): folders merge, a file that is there stays as it is, and the new one takes
+/// the first free name beside it, both ways.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_exists_is_kept_and_the_new_one_renamed() {
+    let Some(setup) = setup("rename").await else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    let source = local.path().join("folder");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("a.txt"), "first").unwrap();
+    let upload = Job::Upload {
+        local: source.clone(),
+        remote: setup.remote("folder"),
+    };
+    for text in ["first", "second", "third"] {
+        std::fs::write(source.join("a.txt"), text).unwrap();
+        let id = setup.add(upload.clone(), WhenExists::Rename);
+        let state = until(setup.transfers(), id, finished).await;
+        assert!(
+            matches!(state, TransferState::Done { files: 1, .. }),
+            "{state:?}"
+        );
+    }
+    let all = texts(&[
+        ("a (2).txt", "second"),
+        ("a (3).txt", "third"),
+        ("a.txt", "first"),
+    ]);
+    assert_eq!(remote_texts(&setup, "folder").await, all);
+
+    let back = local.path().join("back");
+    std::fs::create_dir(&back).unwrap();
+    std::fs::write(back.join("a.txt"), "mine").unwrap();
+    let id = setup.add(
+        Job::Download {
+            remote: setup.remote("folder/a.txt"),
+            local: back.join("a.txt"),
+        },
+        WhenExists::Rename,
+    );
+    let state = until(setup.transfers(), id, finished).await;
+    assert!(
+        matches!(state, TransferState::Done { files: 1, .. }),
+        "{state:?}"
+    );
+    assert_eq!(
+        local_texts(&back),
+        texts(&[("a (2).txt", "first"), ("a.txt", "mine")])
+    );
+    setup.finish().await;
+}
+
+/// Newer only (FILE-4): what is there is replaced only by a file changed after it, both ways;
+/// what is not there is copied.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_newer_file_replaces_the_one_there() {
+    let Some(setup) = setup("newer").await else {
+        return;
+    };
+    let base = &setup.base;
+    run_on_target(
+        &setup.keys,
+        &format!(
+            "mkdir {base}/f && cd {base}/f && for n in older newer close; do echo -n theirs > $n; \
+             touch -d @1000000 $n; done"
+        ),
+    )
+    .await;
+    let local = tempfile::tempdir().unwrap();
+    let source = local.path().join("f");
+    std::fs::create_dir(&source).unwrap();
+    for (name, seconds) in [
+        ("older", 999_000),
+        ("newer", 1_000_100),
+        ("close", 1_000_001),
+        ("only", 5),
+    ] {
+        std::fs::write(source.join(name), "mine").unwrap();
+        set_modified(&source.join(name), seconds);
+    }
+    let id = setup.add(
+        Job::Upload {
+            local: source.clone(),
+            remote: setup.remote("f"),
+        },
+        WhenExists::NewerOnly,
+    );
+    let state = until(setup.transfers(), id, finished).await;
+    assert!(
+        matches!(state, TransferState::Done { files: 2, .. }),
+        "{state:?}"
+    );
+    assert_eq!(
+        remote_texts(&setup, "f").await,
+        texts(&[
+            ("close", "theirs"),
+            ("newer", "mine"),
+            ("older", "theirs"),
+            ("only", "mine"),
+        ])
+    );
+
+    run_on_target(
+        &setup.keys,
+        &format!(
+            "cd {base}/f && rm only newer && echo -n theirs > new && echo -n theirs > newer && \
+             touch -d @1000099 newer"
+        ),
+    )
+    .await;
+    let id = setup.add(
+        Job::Download {
+            remote: setup.remote("f"),
+            local: source.clone(),
+        },
+        WhenExists::NewerOnly,
+    );
+    let state = until(setup.transfers(), id, finished).await;
+    assert!(
+        matches!(state, TransferState::Done { files: 2, .. }),
+        "{state:?}"
+    );
+    assert_eq!(
+        local_texts(&source),
+        texts(&[
+            ("close", "mine"),
+            ("new", "theirs"),
+            ("newer", "mine"),
+            ("older", "theirs"),
+            ("only", "mine"),
+        ])
+    );
+    setup.finish().await;
+}
+
+/// A pause keeps what the person chose: resumed, a transfer told to skip the files that are
+/// there still skips them, instead of taking them for its own partial files. The third of three
+/// transfers waits its turn, so it is paused before it starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_transfer_still_skips_what_was_there() {
+    let Some(setup) = setup("skip").await else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    let big = local.path().join("big.bin");
+    big_file(&big, 16);
+    let source = local.path().join("a.txt");
+    std::fs::write(&source, "mine").unwrap();
+    run_on_target(
+        &setup.keys,
+        &format!("cd {} && echo -n their-longer-text > a.txt", setup.base),
+    )
+    .await;
+    let ahead: Vec<TransferId> = (0..2)
+        .map(|n| {
+            setup.add(
+                Job::Upload {
+                    local: big.clone(),
+                    remote: setup.remote(&format!("big-{n}")),
+                },
+                WhenExists::Replace,
+            )
+        })
+        .collect();
+    let jobs = [
+        Job::Upload {
+            local: source.clone(),
+            remote: setup.remote("a.txt"),
+        },
+        Job::Download {
+            remote: setup.remote("a.txt"),
+            local: source.clone(),
+        },
+    ];
+    let skipped: Vec<TransferId> = jobs
+        .into_iter()
+        .map(|job| setup.add(job, WhenExists::Skip))
+        .collect();
+    for id in &skipped {
+        setup.transfers().pause(*id);
+        assert!(matches!(
+            setup.transfers().state(*id),
+            Some(TransferState::Paused { .. })
+        ));
+    }
+    for id in &skipped {
+        setup.transfers().resume(*id);
+    }
+    for id in ahead.iter().chain(&skipped) {
+        let state = until(setup.transfers(), *id, finished).await;
+        assert!(matches!(state, TransferState::Done { .. }), "{state:?}");
+    }
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "mine");
+    let there = setup.files.stat(&setup.remote("a.txt")).await.unwrap();
+    assert_eq!(there.size, Some("their-longer-text".len() as u64));
     setup.finish().await;
 }
 

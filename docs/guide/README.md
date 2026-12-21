@@ -37,9 +37,6 @@ part, so no page describes them:
 - **FILE-3**, in part: uploading by menu. Downloading by menu, dragging between this
   computer's pane and the server's, and dropping from the file manager are there; dragging
   out of the app goes through this computer's pane (ADR-030).
-- **FILE-4**, in part: "rename" and "newer only" when a file already exists. Transfers queue
-  with progress, speed, pause, resume, retry and cancel, and an existing file can be replaced,
-  continued or skipped.
 - **FILE-8**: browsing as another user through `sudo`.
 - **FILE-10**: dropping files on a terminal to upload them.
 - **CONT-7** and **CONT-9**: browsing clusters from this computer's kubeconfig, with a filter,

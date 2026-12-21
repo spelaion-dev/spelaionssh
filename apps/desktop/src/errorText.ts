@@ -51,6 +51,7 @@ export type Action =
   | "findPath"
   | "addToStartupFile"
   | "changeFiles"
+  | "compareFolders"
   | "changeTransfer"
   | "download"
   | "upload"
@@ -172,6 +173,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.findPath");
     case "changeFiles":
       return t("shell:errors.actions.changeFiles");
+    case "compareFolders":
+      return t("shell:errors.actions.compareFolders");
     case "changeTransfer":
       return t("shell:errors.actions.changeTransfer");
     case "changeForward":
