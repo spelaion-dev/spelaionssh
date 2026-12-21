@@ -125,7 +125,14 @@ when it goes. The page holds only listings and paths: a file's contents never pa
 Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder of 50,000
 entries is as quick as one of fifty; every action has a key (arrows, Page Up/Down, Home/End,
 Enter, Backspace, F2, Delete, F5, Ctrl+Shift+N, Ctrl+., the menu key). A delete is always asked,
-naming what goes. A server without SFTP says so in the explorer's status line (SSH-57).
+naming what goes. Type-ahead (SSH-298, FILE-2) is `useTypeAhead` (`components/typeAhead.ts`),
+called first by both lists' key handlers (`FileExplorer`'s and `LocalPane`'s), over
+`src/typeAhead.ts` (`scripts/typeAhead.test.mjs`): a character with no Ctrl, Cmd or Alt (AltGr
+is a character) selects through the list's own `select`, so the row scrolls into view and
+`aria-activedescendant` announces it; a key in a text field is never taken, a space starting a
+prefix is left alone, and what was typed starts again when the rows change. A new file list
+calls it too. The smoke test types with `driver.pressCharacter`: `typeInto` inserts text,
+which raises no key events in a list. A server without SFTP says so in the explorer's status line (SSH-57).
 It opens in the server's start directory (SSH-120: `ExplorerItem::home` is
 `Files::start_folder`), or in the home folder, saying in the status line which directory it
 could not open (`startNotOpened`) until the person goes elsewhere. A shell that did not start

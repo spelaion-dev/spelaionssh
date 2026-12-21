@@ -890,6 +890,64 @@ async function filesPanelResize(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** SSH-298 (FILE-2): a letter typed in a file list goes to the first entry, in the list's
+ *  order, whose name starts with it, as in WinSCP: the server's explorer at its root, and this
+ *  computer's list beside it. The list keeps the focus, says the entry as its active
+ *  descendant (what a screen reader reads), and shows it. The letter is one whose first entry
+ *  is not the row already selected, so the selection has to move. Only where the server's
+ *  shell is sh: its root is a Unix one, with folders of several letters. */
+async function filesTypeAhead(page) {
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const bar = await page.mark("the path bar", `${explorer()}.querySelector('.files-path')`);
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(bar)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '/');
+    e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await driver.pressEnter(bar);
+  await page.waitFor("the root in the explorer", `${explorer()}.querySelector('.files-path').value === '/' && [...${explorer()}.querySelectorAll('.files-remote .files-row')].some((r) => r.textContent.trim().startsWith('tmp'))`);
+  await typeAheadIn(page, `${explorer()}.querySelector('.files-remote .files-list')`, "the server's list", true);
+
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await page.waitFor("this computer's files listed", `${explorer()}.querySelectorAll('.files-local .files-row').length > 0`);
+  await typeAheadIn(page, `${explorer()}.querySelector('.files-local .files-list')`, "this computer's list", false);
+  await page.shot("05hc-files-type-ahead");
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+}
+
+/** Types in the file list `list` (an expression) a letter whose first entry is not the one
+ *  selected, and checks that it is selected, shown and announced. A list with no such letter
+ *  fails when `required`, and is only logged otherwise (this computer's home may be nearly
+ *  empty on a runner). */
+async function typeAheadIn(page, list, what, required) {
+  const listed = await driver.evaluate(`(() => { const l = ${list};
+    const rows = [...l.querySelectorAll('.files-row')].sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top));
+    return { names: rows.map((r) => r.querySelector('.files-name').textContent), selected: rows.findIndex((r) => r.getAttribute('aria-selected') === 'true') }; })()`);
+  // Only the rows in view are drawn: a list longer than its view is checked among those.
+  const { names, selected } = listed;
+  const letters = [...new Set(names.map((name) => name.charAt(0).toLowerCase()).filter((one) => /^[a-z]$/.test(one)))];
+  const letter = letters.find((one) => names.findIndex((name) => name.toLowerCase().startsWith(one)) !== selected);
+  if (letter === undefined) {
+    if (required) throw new Error(`${what} has no letter whose first entry is not the one selected: ${JSON.stringify(names)}`);
+    log(`${what} not typed in: none of its entries' letters moves the selection (${names.length} entries)`);
+    return;
+  }
+  const expected = names.find((name) => name.toLowerCase().startsWith(letter));
+  const marked = await page.mark(what, list);
+  await driver.pressCharacter(marked, letter);
+  const got = await page.waitFor(
+    `"${letter}" typed in ${what} selecting "${expected}"`,
+    `(() => { const l = document.querySelector(${JSON.stringify(marked)});
+      const row = l.querySelector('.files-row[aria-selected=true]');
+      if (!row || row.querySelector('.files-name').textContent !== ${JSON.stringify(expected)}) return false;
+      const r = row.getBoundingClientRect(); const v = l.getBoundingClientRect();
+      return document.activeElement === l && l.getAttribute('aria-activedescendant') === row.id && r.top >= v.top - 1 && r.bottom <= v.bottom + 1 && row.id; })()`,
+  );
+  log(`"${letter}" typed in ${what} selected "${expected}" (${got}), the first of its ${names.length} entries that starts with it, announced and shown`);
+}
+
 /** SSH-277: the files panel beside a terminal closes from the × at the end of its own bar,
  *  named "Hide files" as the tab's menu's item: the panel goes, the terminal takes its whole
  *  width back and the keys, and the files shown again keep the width last dragged (SSH-266).
@@ -3483,6 +3541,14 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await filesPanelResize(page);
+      },
+    },
+    {
+      name: "a letter typed in a file list goes to the first entry that starts with it (SSH-298)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        if (config.shell === "sh") await filesTypeAhead(page);
+        else log("SSH-298's step skipped: the server's shell is cmd, whose root is not a Unix one");
       },
     },
     {
