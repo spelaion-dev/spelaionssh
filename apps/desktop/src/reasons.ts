@@ -49,6 +49,7 @@ export function idProblemSaid(problem: IdProblemItem): StateText {
     case "spaceOrDot":
     case "reserved":
     case "underscore":
+    case "hidden":
       return bare(`errors.idProblem.${problem}`);
     default: {
       const unknown: never = problem;

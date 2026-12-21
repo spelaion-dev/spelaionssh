@@ -47,6 +47,7 @@ mod check;
 mod clusters;
 mod config;
 mod folder;
+mod folders;
 mod import;
 mod import_openssh;
 mod import_putty;
@@ -96,9 +97,10 @@ pub use config::{
     Listing, NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
-    IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id,
-    invalid_id_reason, personal_folder,
+    IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder,
+    invalid_folder_path, invalid_id, invalid_id_reason, personal_folder,
 };
+pub use folders::{FolderContents, FolderError, FolderMoved, TreeFolder};
 pub use import::{
     ConnectionImport, ForwardProblem, ImportNote, ImportWriteError, ImportWritten, ImportedProfile,
     ImportedServer, JumpProblem, NoteReason, OpensshBlock, PathProblem, ProxyProblem, PuttySetting,

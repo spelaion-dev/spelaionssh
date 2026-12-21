@@ -218,41 +218,49 @@ impl Database {
         rows.map_err(|source| self.database_error(source))
     }
 
-    /// `from` is now `to` (its file moved): its pin, its recent row and its mark of a proposal
-    /// follow it, in one transaction. Whatever `to` had is replaced.
+    /// Each pair's first server is now the second (its file moved): its pin, its recent row and
+    /// its mark of a proposal follow it, all in one transaction. Whatever the second had is
+    /// replaced.
     pub(crate) fn moved(
         &mut self,
-        from: &ConnectionRef,
-        to: &ConnectionRef,
+        servers: &[(ConnectionRef, ConnectionRef)],
     ) -> Result<(), StoreError> {
-        let (from_folder, to_folder) = (folder_text(from)?, folder_text(to)?);
+        let servers = servers
+            .iter()
+            .map(|(from, to)| Ok(((folder_text(from)?, &from.id), (folder_text(to)?, &to.id))))
+            .collect::<Result<Vec<_>, StoreError>>()?;
         self.write(|tx| {
             for table in ["pinned_connection", "recent_connection", "proposal_origin"] {
-                tx.execute(
-                    &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
-                    params![to_folder, to.id],
-                )?;
-                tx.execute(
-                    &format!(
-                        "UPDATE {table} SET folder = ?3, id = ?4 WHERE folder = ?1 AND id = ?2"
-                    ),
-                    params![from_folder, from.id, to_folder, to.id],
-                )?;
+                let mut clear = tx.prepare(&format!(
+                    "DELETE FROM {table} WHERE folder = ?1 AND id = ?2"
+                ))?;
+                let mut change = tx.prepare(&format!(
+                    "UPDATE {table} SET folder = ?3, id = ?4 WHERE folder = ?1 AND id = ?2"
+                ))?;
+                for ((from_folder, from), (to_folder, to)) in &servers {
+                    clear.execute(params![to_folder, to])?;
+                    change.execute(params![from_folder, from, to_folder, to])?;
+                }
             }
             Ok(())
         })
     }
 
-    /// `connection` is gone (its file deleted): neither pinned nor recent any more, and no
-    /// longer marked as added from a proposal.
-    pub(crate) fn forget(&mut self, connection: &ConnectionRef) -> Result<(), StoreError> {
-        let folder = folder_text(connection)?;
+    /// `servers` are gone (their files deleted): neither pinned nor recent any more, and no
+    /// longer marked as added from a proposal, all in one transaction.
+    pub(crate) fn forget(&mut self, servers: &[ConnectionRef]) -> Result<(), StoreError> {
+        let servers = servers
+            .iter()
+            .map(|server| Ok((folder_text(server)?, &server.id)))
+            .collect::<Result<Vec<_>, StoreError>>()?;
         self.write(|tx| {
             for table in ["pinned_connection", "recent_connection", "proposal_origin"] {
-                tx.execute(
-                    &format!("DELETE FROM {table} WHERE folder = ?1 AND id = ?2"),
-                    params![folder, connection.id],
-                )?;
+                let mut clear = tx.prepare(&format!(
+                    "DELETE FROM {table} WHERE folder = ?1 AND id = ?2"
+                ))?;
+                for (folder, id) in &servers {
+                    clear.execute(params![folder, id])?;
+                }
             }
             Ok(())
         })
@@ -1067,16 +1075,48 @@ mod tests {
         db.pin(&old, SystemTime::now()).unwrap();
         db.record_opened(&old, SystemTime::now()).unwrap();
         db.record_opened(&old, SystemTime::now()).unwrap();
-        db.moved(&old, &new).unwrap();
+        db.moved(&[(old.clone(), new.clone())]).unwrap();
         assert_eq!(db.pinned().unwrap(), vec![new.clone()]);
         assert_eq!(
             (db.times_opened(&old), db.times_opened(&new)),
             (None, Some(2))
         );
 
-        db.forget(&new).unwrap();
+        db.forget(std::slice::from_ref(&new)).unwrap();
         assert!(db.pinned().unwrap().is_empty());
         assert_eq!(db.times_opened(&new), None);
+    }
+
+    #[test]
+    fn a_folders_servers_move_and_are_forgotten_together_and_no_other_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("state.db")).unwrap();
+        let personal = ConnectionRef::personal;
+        // A time each: pins of the same millisecond have no order of their own.
+        for (second, id) in (1..).zip(["lab/web", "lab/db", "laboratory/web"]) {
+            let at = SystemTime::UNIX_EPOCH + Duration::from_secs(second);
+            db.pin(&personal(id), at).unwrap();
+        }
+        // Left there by a server that is gone: it is not the one that moves there now.
+        db.record_opened(&personal("prod/db"), SystemTime::now())
+            .unwrap();
+        let moves = [
+            (personal("lab/web"), personal("prod/web")),
+            (personal("lab/db"), personal("prod/db")),
+        ];
+        db.moved(&moves).unwrap();
+        assert_eq!(
+            db.pinned().unwrap(),
+            vec![
+                personal("prod/web"),
+                personal("prod/db"),
+                personal("laboratory/web")
+            ]
+        );
+        assert_eq!(db.times_opened(&personal("prod/db")), None);
+        db.forget(&[personal("prod/web"), personal("prod/db")])
+            .unwrap();
+        assert_eq!(db.pinned().unwrap(), vec![personal("laboratory/web")]);
     }
 
     #[test]

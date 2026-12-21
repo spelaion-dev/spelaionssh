@@ -191,6 +191,17 @@ test("a Telnet server saves no user, authentication, key or session options", ()
   assert.equal(ok.terminalEncoding, "iso-8859-1", "a Telnet server has a terminal");
 });
 
+test("a folder's defaults need no host, and keep what its SSH servers take whatever its protocol (CONN-2)", () => {
+  const form = { ...EMPTY_FORM, protocol: "telnet", user: "deploy", filesProtocol: "scp", forwardsNone: true };
+  const { ok } = fieldsOf(form, "folder");
+  assert.equal(ok.protocol, "telnet");
+  assert.equal(ok.user, "deploy");
+  assert.equal(ok.filesProtocol, "scp");
+  assert.deepEqual(ok.forwards, []);
+  assert.deepEqual(fieldsOf({ ...form, port: "0" }, "folder"), { problem: { field: "port" } });
+  assert.deepEqual(fieldsOf(EMPTY_FORM), { problem: { field: "host" } }, "a server still needs one");
+});
+
 test("the start directory round-trips and opens the session section", () => {
   const fields = { ...NOTHING_SAID, sessionStartDirectory: "~/projects/it's here" };
   const form = formOf(fields);

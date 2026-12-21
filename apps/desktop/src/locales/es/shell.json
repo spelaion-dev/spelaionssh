@@ -103,6 +103,29 @@
     "body": "{{name}} desaparece de tus conexiones y se borra su fichero. No se puede deshacer.",
     "confirm": "Eliminar la conexión"
   },
+  "folders": {
+    "new": "Nueva carpeta…",
+    "newTitle": "Nueva carpeta",
+    "newInTitle": "Nueva carpeta en {{name}}",
+    "create": "Crear la carpeta",
+    "name": "Nombre",
+    "rename": "Cambiar el nombre…",
+    "renameTitle": "Cambiar el nombre de {{name}}",
+    "renameConfirm": "Cambiar el nombre",
+    "defaults": "Editar los valores predeterminados…",
+    "defaultsTitle": "Valores predeterminados de {{name}}",
+    "defaultsNote": "Lo que toman los servidores de esta carpeta, y de las que contiene, cuando no lo dicen ellos mismos.",
+    "defaultsSave": "Guardar los valores",
+    "moveHelp": "Todo lo que contiene se mueve también, y sus servidores toman los valores predeterminados de las carpetas que tengan allí por encima.",
+    "moveConfirm": "Mover la carpeta",
+    "deleteTitle": "¿Eliminar la carpeta?",
+    "counting": "Contando lo que hay en {{name}}…",
+    "deleteEmpty": "{{name}} está vacía. Sus valores predeterminados se eliminan con ella. No se puede deshacer.",
+    "deleteBody": "{{name}} se elimina con todo lo que contiene. Servidores: {{servers}}. Carpetas que contiene: {{folders}}. No se puede deshacer.",
+    "deleteConfirm": "Eliminar la carpeta",
+    "agentsOff": "Los agentes ya no tienen acceso a estos servidores, cuya configuración no es la misma allí. Vuelve a activarlo en la página de agentes MCP si lo quieres: {{servers}}.",
+    "passwordsLost": "El llavero del sistema no movió la contraseña guardada de estos servidores, así que se volverá a pedir: {{servers}}."
+  },
   "dialog": {
     "cancel": "Cancelar",
     "close": "Cerrar"
@@ -181,7 +204,14 @@
       "acceptProposal": "añadir las conexiones",
       "refuseProposal": "rechazar la propuesta",
       "saveProposing": "cambiar si los agentes pueden proponer conexiones",
-      "clearMark": "quitar la marca"
+      "clearMark": "quitar la marca",
+      "createFolder": "crear la carpeta",
+      "renameFolder": "cambiar el nombre de la carpeta",
+      "moveFolder": "mover la carpeta",
+      "duplicateFolder": "duplicar la carpeta",
+      "deleteFolder": "eliminar la carpeta",
+      "readFolder": "leer los valores predeterminados de la carpeta",
+      "saveFolder": "guardar los valores predeterminados de la carpeta"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -198,7 +228,15 @@
       "trustFileDoesNotLoad": "tu fichero de confianza no se carga, así que no se escribe encima: {{problem}}",
       "changedSinceShown": "{{item}} volvió a cambiar mientras se mostraba, así que no se guardó nada. Vuelve a leer los cambios.",
       "wouldNotReadBack": "lo que se escribiría en {{file}} no se leería tal como se guardó, así que no se escribió. Es un fallo de SpelaionSSH; avísanos. ({{detail}})",
-      "io": "el sistema no dejó escribir {{file}}: {{detail}}"
+      "io": "el sistema no dejó escribir {{file}}: {{detail}}",
+      "invalidFolderName": "«{{name}}» no puede ser el nombre de una carpeta: {{why}}.",
+      "folderNotFound": "la carpeta {{path}} ya no está. Puede que se haya eliminado o renombrado fuera de la aplicación.",
+      "folderTaken": "ya hay una carpeta en {{path}}. Elige otro nombre u otro lugar.",
+      "folderIntoItself": "una carpeta no se puede mover dentro de sí misma ni de una que contiene.",
+      "folderHasLink": "{{file}} es un enlace, y una carpeta con un enlace no se cambia desde aquí.",
+      "folderUsedByClusters": "a estos clústeres se llega a través de un servidor que contiene: {{clusters}}. Edítalos antes.",
+      "folderChanged": "ya no es lo que se te mostró, así que no se eliminó nada. Servidores que contiene ahora: {{servers}}. Carpetas: {{folders}}.",
+      "folderInUse": "hay algo abierto en estos servidores que contiene (una sesión, una transferencia, un reenvío o un fichero en edición): {{servers}}. Ciérralo antes."
     },
     "idProblem": {
       "empty": "está vacío",
@@ -207,7 +245,8 @@
       "badCharacter": "tiene un carácter que no puede llevar el nombre de un fichero (\\ : * ? \" < > |)",
       "spaceOrDot": "un nombre no puede empezar ni acabar con un espacio, ni acabar en «.»",
       "reserved": "Windows reserva ese nombre",
-      "underscore": "un nombre que empieza por «_» no es una conexión"
+      "underscore": "un nombre que empieza por «_» no es una conexión",
+      "hidden": "una carpeta cuyo nombre empieza por «.» no se muestra"
     },
     "asGiven": "{{detail}}",
     "containerNoShell": "el contenedor {{container}} no tiene shell (sh), y a sus archivos se llega a través de una: no se puede mostrar ninguno.",

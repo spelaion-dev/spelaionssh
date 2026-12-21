@@ -347,6 +347,11 @@ impl Core {
         read(&config)
     }
 
+    /// Where a server's own saved password is.
+    pub(crate) fn keychain(&self) -> &dyn Keychain {
+        &*self.shared.keychain
+    }
+
     /// The connections agents may see, with what each allows (`ssh/agents.toml`).
     pub(crate) fn agent_access_list(
         &self,

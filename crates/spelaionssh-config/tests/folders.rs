@@ -1,941 +1,952 @@
-//! Folders give defaults (`_folder.toml`, ADR-017): each inheritable field, an override at
-//! each level, each merging rule, and which file a value came from.
+//! Changing the connection tree's folders (CONN-6, CONN-2, SSH-304): what follows a folder that
+//! moves, what refuses, and the ways out of `servers/`, past a review or onto another server's
+//! agent access that must stay shut.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, Field, FolderListing, FolderRoot, Listing,
-    ProblemKind, Protocol, ResolveError, ResolvedEndpoint,
+    AgentAccess, ClusterKey, Config, ConnectionId, ConnectionKey, FolderContents, FolderError,
+    FolderFile, FolderRoot, FolderTrust, IdProblem, LayerError, TreeFolder, open_team_folder,
+    open_team_folders, set_agent_access, set_team_folder_read_only,
 };
 
-/// Writes `relative` (with `/`) under `root`; the path returned has the system's separators,
-/// as the files found by `Config::load` do.
-fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
-    let path = native(root, relative);
+const WEB: &str = "schema_version = 1\n# the front end\nhost = \"web.lan\"\n";
+const CLUSTER: &str =
+    "schema_version = 1\n# ours\ncontext = \"c\"\nnamespace = \"shop\"\nserver = \"lab/web\"\n";
+
+struct Fixture {
+    personal: tempfile::TempDir,
+    team: tempfile::TempDir,
+    root: FolderRoot,
+}
+
+impl Fixture {
+    /// `lab/` with two servers, one in a folder below, and a team folder, trusted, the same.
+    fn new() -> Self {
+        let team = tempfile::tempdir().unwrap();
+        let fx = Self {
+            root: {
+                fs::create_dir_all(team.path().join(".spelaion/servers")).unwrap();
+                spelaionssh_config::team_folder_root(team.path()).unwrap()
+            },
+            personal: tempfile::tempdir().unwrap(),
+            team,
+        };
+        for base in ["", ".spelaion/"] {
+            let dir = if base.is_empty() {
+                &fx.personal
+            } else {
+                &fx.team
+            };
+            put(dir.path(), &format!("{base}servers/lab/web.toml"), WEB);
+            put(
+                dir.path(),
+                &format!("{base}servers/lab/deep/db.toml"),
+                &WEB.replace("web.lan", "db.lan"),
+            );
+            put(
+                dir.path(),
+                &format!("{base}servers/lab/_folder.toml"),
+                "schema_version = 1\n# lab's\nname = \"The lab\"\nuser = \"ops\"\n",
+            );
+        }
+        open_team_folder(fx.personal.path(), fx.team.path()).unwrap();
+        fx.config().trust_folder(&fx.root).unwrap();
+        fx
+    }
+
+    fn config(&self) -> Config {
+        Config::load(
+            self.personal.path(),
+            &open_team_folders(self.personal.path()).unwrap(),
+        )
+    }
+
+    fn mine(&self, path: &str) -> PathBuf {
+        self.personal.path().join("servers").join(native(path))
+    }
+
+    fn theirs(&self, path: &str) -> PathBuf {
+        self.team
+            .path()
+            .join(native(".spelaion/servers"))
+            .join(native(path))
+    }
+
+    fn team_folder(&self, path: &str) -> TreeFolder {
+        TreeFolder::in_folder(self.root.clone(), path)
+    }
+
+    fn team_key(&self, id: &str) -> ConnectionKey {
+        ConnectionKey::in_folder(self.root.clone(), ConnectionId::new(id))
+    }
+
+    fn review(&self) -> Vec<String> {
+        match self.config().folder_trust(&self.root) {
+            FolderTrust::Trusted { review } => review.iter().map(|r| r.item.label()).collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn agents_text(&self) -> String {
+        fs::read_to_string(self.personal.path().join("ssh/agents.toml")).unwrap_or_default()
+    }
+
+    /// Every file of the personal and team folders with what it holds, to see nothing changed.
+    fn everything(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        for dir in [self.personal.path(), self.team.path()] {
+            all_files(dir, &mut found);
+        }
+        found.sort();
+        found
+    }
+}
+
+fn all_files(dir: &Path, into: &mut Vec<(PathBuf, Vec<u8>)>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            into.push((entry.path(), Vec::new()));
+            all_files(&entry.path(), into);
+        } else {
+            into.push((entry.path(), fs::read(entry.path()).unwrap_or_default()));
+        }
+    }
+}
+
+/// `path` with this system's separators: `mklink` reads a `/` as an option.
+fn native(path: &str) -> PathBuf {
+    path.split('/').collect()
+}
+
+fn put(root: &Path, relative: &str, text: &str) -> PathBuf {
+    let path = root.join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, text).unwrap();
     path
 }
 
-fn native(root: &Path, relative: &str) -> PathBuf {
-    relative
-        .split('/')
-        .fold(root.to_path_buf(), |path, part| path.join(part))
+fn mine(path: &str) -> TreeFolder {
+    TreeFolder::personal(path)
 }
 
-fn personal(id: &str) -> ConnectionKey {
+fn key(id: &str) -> ConnectionKey {
     ConnectionKey::personal(ConnectionId::new(id))
 }
 
-fn invalid_message(error: ResolveError) -> String {
-    match error {
-        ResolveError::Invalid { problem, .. } => problem.to_string(),
-        other => panic!("expected Invalid, got {other:?}"),
+fn commands() -> AgentAccess {
+    AgentAccess {
+        run_commands: true,
+        ..AgentAccess::default()
     }
 }
 
-/// The value at a dotted path (`terminal.type`, `session.env.K`) of a TOML document.
-fn at<'a>(value: &'a toml::Value, field: &str) -> Option<&'a toml::Value> {
-    field
-        .split('.')
-        .try_fold(value, |value, part| value.as_table()?.get(part))
+#[cfg(unix)]
+fn link_directory(to: &Path, link: &Path) -> bool {
+    std::os::unix::fs::symlink(to, link).unwrap();
+    true
 }
 
-/// Every field a folder may give a server, each written four ways: one per level, from
-/// `servers/_folder.toml` down to the server's own file. The protocol stays SSH where a
-/// value is only for SSH.
-const INHERITABLE: &[(&str, [&str; 4])] = &[
-    (
-        "tags",
-        [
-            "tags = [\"a\"]",
-            "tags = [\"b\", \"c\"]",
-            "tags = []",
-            "tags = [\"d\"]",
-        ],
-    ),
-    (
-        "protocol",
-        [
-            "protocol = \"telnet\"",
-            "protocol = \"ssh\"",
-            "protocol = \"telnet\"",
-            "protocol = \"ssh\"",
-        ],
-    ),
-    (
-        "env",
-        [
-            "env = \"dev\"",
-            "env = \"test\"",
-            "env = \"prod\"",
-            "env = \"staging\"",
-        ],
-    ),
-    (
-        "port",
-        ["port = 2201", "port = 2202", "port = 2203", "port = 2204"],
-    ),
-    (
-        "user",
-        [
-            "user = \"root-user\"",
-            "user = \"a-user\"",
-            "user = \"b-user\"",
-            "user = \"own-user\"",
-        ],
-    ),
-    (
-        "auth",
-        [
-            "auth = [\"agent\"]",
-            "auth = [\"key\", \"agent\"]",
-            "auth = [\"password\"]",
-            "auth = [\"keyboard-interactive\"]",
-        ],
-    ),
-    (
-        "identity_file",
-        [
-            "identity_file = \"/k/root\"",
-            "identity_file = \"/k/a\"",
-            "identity_file = \"/k/b\"",
-            "identity_file = \"/k/own\"",
-        ],
-    ),
-    (
-        "password",
-        [
-            "password = { secret = \"keychain:directory\" }",
-            "password = { secret = \"prompt\" }",
-            "password = { secret = \"env:PASS\" }",
-            "password = { secret = \"keychain\" }",
-        ],
-    ),
-    (
-        "tunnel",
-        [
-            "tunnel = \"bastion-eu\"",
-            "tunnel = \"\"",
-            "tunnel = \"bastion-us\"",
-            "tunnel = \"\"",
-        ],
-    ),
-    (
-        "keepalive_interval",
-        [
-            "keepalive_interval = 10",
-            "keepalive_interval = 0",
-            "keepalive_interval = 30",
-            "keepalive_interval = 40",
-        ],
-    ),
-    (
-        "keepalive_count",
-        [
-            "keepalive_count = 1",
-            "keepalive_count = 2",
-            "keepalive_count = 0",
-            "keepalive_count = 4",
-        ],
-    ),
-    (
-        "connect_timeout",
-        [
-            "connect_timeout = 5",
-            "connect_timeout = 6",
-            "connect_timeout = 7",
-            "connect_timeout = 8",
-        ],
-    ),
-    (
-        "knock",
-        [
-            "knock = [{ port = 7000 }]",
-            "knock = [{ port = 7001, protocol = \"udp\" }, { port = 7002 }]",
-            "knock = []",
-            "knock = [{ port = 7003, protocol = \"tcp\" }]",
-        ],
-    ),
-    (
-        "knock_pause_ms",
-        [
-            "knock_pause_ms = 100",
-            "knock_pause_ms = 0",
-            "knock_pause_ms = 300",
-            "knock_pause_ms = 400",
-        ],
-    ),
-    (
-        "terminal.type",
-        [
-            "[terminal]\ntype = \"vt100\"",
-            "[terminal]\ntype = \"vt220\"",
-            "[terminal]\ntype = \"xterm\"",
-            "[terminal]\ntype = \"linux\"",
-        ],
-    ),
-    (
-        "terminal.encoding",
-        [
-            "[terminal]\nencoding = \"iso-8859-1\"",
-            "[terminal]\nencoding = \"cp437\"",
-            "[terminal]\nencoding = \"utf-8\"",
-            "[terminal]\nencoding = \"koi8-r\"",
-        ],
-    ),
-    (
-        "session.command",
-        [
-            "[session]\ncommand = \"root\"",
-            "[session]\ncommand = \"a\"",
-            "[session]\ncommand = \"b\"",
-            "[session]\ncommand = \"own\"",
-        ],
-    ),
-    (
-        "session.start_directory",
-        [
-            "[session]
-start_directory = \"/root\"",
-            "[session]
-start_directory = \"a\"",
-            "[session]
-start_directory = \"~/b\"",
-            "[session]
-start_directory = \"own dir\"",
-        ],
-    ),
-    (
-        "session.env.K",
-        [
-            "[session]\nenv = { K = \"root\" }",
-            "[session]\nenv = { K = \"a\" }",
-            "[session]\nenv = { K = \"b\" }",
-            "[session]\nenv = { K = \"own\" }",
-        ],
-    ),
-    (
-        "session.agent_forwarding",
-        [
-            "[session]\nagent_forwarding = true",
-            "[session]\nagent_forwarding = false",
-            "[session]\nagent_forwarding = true",
-            "[session]\nagent_forwarding = false",
-        ],
-    ),
-    (
-        "session.x11",
-        [
-            "[session]\nx11 = false",
-            "[session]\nx11 = true",
-            "[session]\nx11 = false",
-            "[session]\nx11 = true",
-        ],
-    ),
-    (
-        "files.protocol",
-        [
-            "[files]\nprotocol = \"scp\"",
-            "[files]\nprotocol = \"sftp\"",
-            "[files]\nprotocol = \"scp\"",
-            "[files]\nprotocol = \"sftp\"",
-        ],
-    ),
-    (
-        "files.port",
-        [
-            "[files]\nport = 2201",
-            "[files]\nport = 2202",
-            "[files]\nport = 2203",
-            "[files]\nport = 2204",
-        ],
-    ),
-    (
-        "files.name_encoding",
-        [
-            "[files]\nname_encoding = \"iso-8859-1\"",
-            "[files]\nname_encoding = \"windows-1252\"",
-            "[files]\nname_encoding = \"utf-8\"",
-            "[files]\nname_encoding = \"shift_jis\"",
-        ],
-    ),
-];
+/// A junction, which needs no privilege on Windows.
+#[cfg(windows)]
+fn link_directory(to: &Path, link: &Path) -> bool {
+    std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(link)
+        .arg(to)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
 
-const LEVELS: [&str; 4] = [
-    "servers/_folder.toml",
-    "servers/a/_folder.toml",
-    "servers/a/b/_folder.toml",
-    "servers/a/b/s.toml",
-];
+#[test]
+fn a_new_folder_shows_while_it_is_empty() {
+    let fx = Fixture::new();
+    let made = fx.config().create_folder(&mine(""), " Prod ").unwrap();
+    assert_eq!(made, mine("Prod"));
+    let inside = fx.config().create_folder(&made, "eu").unwrap();
+    assert_eq!(inside, mine("Prod/eu"));
+    let paths: Vec<String> = fx
+        .config()
+        .folders()
+        .into_iter()
+        .filter(|folder| folder.layer.is_none())
+        .map(|folder| folder.path)
+        .collect();
+    assert_eq!(paths, ["Prod", "Prod/eu", "lab"]);
+    // One already there is not written over, whatever the case of its letters.
+    for name in ["Prod", "PROD", "lab"] {
+        let error = fx.config().create_folder(&mine(""), name).unwrap_err();
+        assert!(
+            matches!(error, FolderError::Taken { .. }),
+            "{name}: {error}"
+        );
+    }
+}
 
-fn field_named(name: &str) -> Field {
-    match name {
-        "tags" => Field::Tags,
-        "protocol" => Field::Protocol,
-        "env" => Field::Env,
-        "port" => Field::Port,
-        "user" => Field::User,
-        "auth" => Field::Auth,
-        "identity_file" => Field::IdentityFile,
-        "password" => Field::Password,
-        "tunnel" => Field::Tunnel,
-        "keepalive_interval" => Field::KeepaliveInterval,
-        "keepalive_count" => Field::KeepaliveCount,
-        "connect_timeout" => Field::ConnectTimeout,
-        "knock" => Field::Knock,
-        "knock_pause_ms" => Field::KnockPauseMs,
-        "terminal.type" => Field::TerminalType,
-        "terminal.encoding" => Field::TerminalEncoding,
-        "session.command" => Field::SessionCommand,
-        "session.start_directory" => Field::SessionStartDirectory,
-        "session.env.K" => Field::SessionEnv("K".into()),
-        "session.agent_forwarding" => Field::SessionAgentForwarding,
-        "session.x11" => Field::SessionX11,
-        "files.protocol" => Field::FilesProtocol,
-        "files.port" => Field::FilesPort,
-        "files.name_encoding" => Field::FilesNameEncoding,
+#[test]
+fn a_directory_the_tree_does_not_show_becomes_the_folder() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "servers/old/README.md", "kept");
+    fx.config().create_folder(&mine(""), "old").unwrap();
+    assert!(fx.mine("old/_folder.toml").exists());
+    assert_eq!(
+        fs::read_to_string(fx.mine("old/README.md")).unwrap(),
+        "kept"
+    );
+}
+
+#[test]
+fn no_name_leads_out_of_the_connections_directory() {
+    let fx = Fixture::new();
+    let before = fx.everything();
+    let bad = [
+        "",
+        " ",
+        ".",
+        "..",
+        "../out",
+        "..\\out",
+        "a/b",
+        "a\\b",
+        "/out",
+        "C:",
+        "C:\\out",
+        "\\\\host\\share",
+        "nul",
+        "CON",
+        "com1.d",
+        "lpt9",
+        "out.",
+        "out..",
+        "a\0b",
+        "a\nb",
+        "a:stream",
+        ".git",
+        "_folder.toml",
+        "_x",
+        "a?",
+        "a*",
+    ];
+    for name in bad {
+        let config = fx.config();
+        for error in [
+            config.create_folder(&mine(""), name).unwrap_err(),
+            config.create_folder(&mine("lab"), name).unwrap_err(),
+            config
+                .create_folder(&fx.team_folder("lab"), name)
+                .unwrap_err(),
+            config.rename_folder(&mine("lab"), name).unwrap_err(),
+            config
+                .rename_folder(&fx.team_folder("lab"), name)
+                .unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, FolderError::InvalidName { .. }),
+                "{name:?}: {error}"
+            );
+        }
+    }
+    // Nor does a folder's path, which only the tree gives: one it does not show is no folder.
+    for path in [
+        "..",
+        "../servers/lab",
+        "lab/..",
+        "lab/../lab",
+        "lab/",
+        "/lab",
+        "./lab",
+        "",
+        "LAB",
+        "gone",
+    ] {
+        let config = fx.config();
+        let there = mine(path);
+        for error in [
+            config.rename_folder(&there, "new").unwrap_err(),
+            config.move_folder(&there, &mine("")).unwrap_err(),
+            config.duplicate_folder(&there, "new").unwrap_err(),
+            config
+                .delete_folder(&there, FolderContents::default())
+                .unwrap_err(),
+            config
+                .save_folder_defaults(&there, &FolderFile::new())
+                .unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, FolderError::NotFound { .. }),
+                "{path:?}: {error}"
+            );
+        }
+        if !path.is_empty() {
+            for error in [
+                config.move_folder(&mine("lab"), &there).unwrap_err(),
+                config.create_folder(&there, "new").unwrap_err(),
+            ] {
+                assert!(
+                    matches!(error, FolderError::NotFound { .. }),
+                    "{path:?}: {error}"
+                );
+            }
+        }
+    }
+    assert_eq!(fx.everything(), before);
+}
+
+#[test]
+fn a_reserved_name_says_why() {
+    let fx = Fixture::new();
+    match fx.config().create_folder(&mine(""), "nul").unwrap_err() {
+        FolderError::InvalidName { name, reason } => {
+            assert_eq!((name.as_str(), reason), ("nul", IdProblem::Reserved));
+        }
         other => panic!("{other}"),
     }
 }
 
-/// Writes the four levels, `lines[i]` added to level `i` when given.
-fn tree(root: &Path, lines: [Option<&str>; 4]) {
-    for (level, (file, line)) in LEVELS.iter().zip(lines).enumerate() {
-        let mut text = String::from("schema_version = 1\n");
-        if level == 3 {
-            text.push_str("host = \"s.example\"\n");
-        }
-        if let Some(line) = line {
-            text.push_str(line);
-            text.push('\n');
-        }
-        write(root, file, &text);
+#[test]
+fn a_link_is_neither_followed_nor_moved() {
+    let fx = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    put(outside.path(), "secret.toml", WEB);
+    if !link_directory(outside.path(), &fx.mine("lab/out")) {
+        panic!("no link could be made here");
     }
-}
-
-#[test]
-fn every_inheritable_field_comes_from_the_nearest_level_that_says_it() {
-    for (name, values) in INHERITABLE {
-        let field = field_named(name);
-        assert_eq!(field.to_string(), *name);
-        assert!(field.inherited(), "{name}");
-        // The nearest level that says the field is level `nearest`; those above say it too,
-        // with other values, and lose.
-        for nearest in 0..4 {
-            let dir = tempfile::tempdir().unwrap();
-            let lines: [Option<&str>; 4] =
-                std::array::from_fn(|level| (level <= nearest).then_some(values[level]));
-            tree(dir.path(), lines);
-            let config = Config::load(dir.path(), &[]);
-            assert!(config.problems().is_empty(), "{:?}", config.problems());
-            let inherited = config.inherited(&personal("a/b/s")).unwrap();
-            assert_eq!(
-                inherited.origin(&field),
-                Some(dir.path().join(LEVELS[nearest]).as_path()),
-                "{name} set down to level {nearest}"
-            );
-            assert_eq!(inherited.is_inherited(&field), nearest < 3, "{name}");
-            let merged = toml::Value::try_from(inherited.server()).unwrap();
-            let expected: toml::Value = toml::from_str(values[nearest]).unwrap();
-            assert_eq!(
-                at(&merged, name),
-                at(&expected, name),
-                "{name} set down to level {nearest}"
-            );
+    let contents = fx.config().folder_contents(&mine("lab")).unwrap();
+    assert_eq!(
+        contents,
+        FolderContents {
+            servers: 2,
+            folders: 1
         }
-        // And said nowhere, it has no origin: its default applies.
-        let dir = tempfile::tempdir().unwrap();
-        tree(dir.path(), [None; 4]);
-        let inherited = Config::load(dir.path(), &[])
-            .inherited(&personal("a/b/s"))
-            .unwrap();
-        assert_eq!(inherited.origin(&field), None, "{name}");
-        assert_eq!(
-            at(&toml::Value::try_from(inherited.server()).unwrap(), name),
-            None
-        );
+    );
+    for error in [
+        fx.config().rename_folder(&mine("lab"), "new").unwrap_err(),
+        fx.config()
+            .duplicate_folder(&mine("lab"), "new")
+            .unwrap_err(),
+        fx.config()
+            .move_folder(&mine("lab"), &fx.team_folder(""))
+            .unwrap_err(),
+    ] {
+        assert!(matches!(error, FolderError::Link { .. }), "{error}");
     }
+    // Through the link nothing is a folder, and its name is taken.
+    let error = fx
+        .config()
+        .create_folder(&mine("lab/out"), "x")
+        .unwrap_err();
+    assert!(matches!(error, FolderError::NotFound { .. }), "{error}");
+    let error = fx.config().create_folder(&mine("lab"), "out").unwrap_err();
+    assert!(matches!(error, FolderError::Taken { .. }), "{error}");
+    // Deleting the folder leaves the link and what it leads to.
+    fx.config().delete_folder(&mine("lab"), contents).unwrap();
+    assert!(outside.path().join("secret.toml").exists());
+    assert!(fx.mine("lab/out").exists());
+    assert!(!fx.mine("lab/web.toml").exists());
 }
 
 #[test]
-fn a_folder_between_others_overrides_only_what_it_says() {
-    // Root says user and port; the middle folder says only port; the server says nothing.
-    let dir = tempfile::tempdir().unwrap();
-    tree(
-        dir.path(),
+fn a_folder_swapped_for_a_link_after_loading_is_not_followed() {
+    let fx = Fixture::new();
+    let config = fx.config();
+    let outside = tempfile::tempdir().unwrap();
+    put(outside.path(), "web.toml", WEB);
+    put(outside.path(), "deep/db.toml", WEB);
+    fs::remove_dir_all(fx.mine("lab")).unwrap();
+    assert!(link_directory(outside.path(), &fx.mine("lab")));
+    let shown = FolderContents {
+        servers: 2,
+        folders: 1,
+    };
+    let errors = [
+        config.delete_folder(&mine("lab"), shown).unwrap_err(),
+        config.rename_folder(&mine("lab"), "new").unwrap_err(),
+        config.create_folder(&mine("lab"), "new").unwrap_err(),
+        config
+            .save_folder_defaults(&mine("lab"), &FolderFile::new())
+            .unwrap_err(),
+    ];
+    for error in errors {
+        assert!(matches!(error, FolderError::Link { .. }), "{error}");
+    }
+    assert!(outside.path().join("web.toml").exists());
+    assert!(!outside.path().join("_folder.toml").exists());
+}
+
+#[test]
+fn a_rename_keeps_every_file_and_shows_the_new_name() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "servers/lab/README.md", "kept");
+    let moved = fx.config().rename_folder(&mine("lab"), "Office").unwrap();
+    assert_eq!(moved.folder, mine("Office"));
+    assert_eq!(
+        moved.servers,
         [
-            Some("user = \"root-user\"\nport = 2201"),
-            Some("port = 2202"),
-            None,
-            None,
-        ],
-    );
-    let config = Config::load(dir.path(), &[]);
-    let inherited = config.inherited(&personal("a/b/s")).unwrap();
-    assert_eq!(inherited.server().user.as_deref(), Some("root-user"));
-    assert_eq!(inherited.server().port, Some(2202));
-    assert_eq!(
-        inherited.origin(&Field::User),
-        Some(dir.path().join(LEVELS[0]).as_path())
-    );
-    assert_eq!(
-        inherited.origin(&Field::Port),
-        Some(dir.path().join(LEVELS[1]).as_path())
-    );
-    assert_eq!(
-        inherited.origin(&Field::Host),
-        Some(dir.path().join(LEVELS[3]).as_path())
-    );
-}
-
-#[test]
-fn a_list_replaces_whole() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "servers/_folder.toml",
-        "schema_version = 1\nauth = [\"agent\", \"password\"]\ntags = [\"web\", \"eu\"]\n",
-    );
-    write(
-        dir.path(),
-        "servers/s.toml",
-        "schema_version = 1\nhost = \"h\"\nauth = [\"key\"]\ntags = []\n",
-    );
-    let inherited = Config::load(dir.path(), &[])
-        .inherited(&personal("s"))
-        .unwrap();
-    assert_eq!(inherited.server().auth, Some(vec![AuthMethod::Key]));
-    assert_eq!(inherited.server().tags, Some(vec![]));
-}
-
-#[test]
-fn a_table_merges_field_by_field_and_session_env_variable_by_variable() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = write(
-        dir.path(),
-        "servers/_folder.toml",
-        "schema_version = 1\n\n[terminal]\ntype = \"vt220\"\n\n[session]\ncommand = \"tmux\"\nenv = { A = \"1\", B = \"2\" }\nx11 = true\n",
-    );
-    let middle = write(
-        dir.path(),
-        "servers/p/_folder.toml",
-        "schema_version = 1\n\n[session]\nenv = { C = \"3\", A = \"10\" }\n",
-    );
-    let own = write(
-        dir.path(),
-        "servers/p/s.toml",
-        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n\n[terminal]\nencoding = \"iso-8859-1\"\n\n[session]\nenv = { B = \"20\", D = \"4\" }\nagent_forwarding = true\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-    let inherited = config.inherited(&personal("p/s")).unwrap();
-    let server = inherited.server();
-
-    let terminal = server.terminal.as_ref().unwrap();
-    assert_eq!(terminal.term_type.as_deref(), Some("vt220"));
-    assert_eq!(terminal.encoding.as_deref(), Some("iso-8859-1"));
-    assert_eq!(inherited.origin(&Field::TerminalType), Some(root.as_path()));
-    assert_eq!(
-        inherited.origin(&Field::TerminalEncoding),
-        Some(own.as_path())
-    );
-
-    let session = server.session.as_ref().unwrap();
-    assert_eq!(session.command.as_deref(), Some("tmux"));
-    assert_eq!(session.x11, Some(true));
-    assert_eq!(session.agent_forwarding, Some(true));
-    // Each variable from the nearest file that sets it; in the order each first appears,
-    // going down.
-    let env: Vec<(&str, &str)> = session
-        .env
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    assert_eq!(env, [("A", "10"), ("B", "20"), ("C", "3"), ("D", "4")]);
-    let origin = |name: &str| inherited.origin(&Field::SessionEnv(name.into()));
-    assert_eq!(origin("A"), Some(middle.as_path()));
-    assert_eq!(origin("B"), Some(own.as_path()));
-    assert_eq!(origin("C"), Some(middle.as_path()));
-    assert_eq!(origin("D"), Some(own.as_path()));
-    assert_eq!(origin("E"), None);
-
-    // And they reach the resolved connection.
-    let resolved = config.resolve(&personal("p/s")).unwrap();
-    assert_eq!(resolved.files, spelaionssh_config::FileOptions::default());
-    assert_eq!(resolved.terminal.term_type, "vt220");
-    assert_eq!(resolved.terminal.encoding, "iso-8859-1");
-    assert_eq!(resolved.session.command.as_deref(), Some("tmux"));
-    assert!(resolved.session.x11 && resolved.session.agent_forwarding);
-    assert_eq!(
-        resolved.session.env,
-        [("A", "10"), ("B", "20"), ("C", "3"), ("D", "4")]
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-    );
-}
-
-#[test]
-fn host_name_and_description_are_never_inherited() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "servers/prod/_folder.toml",
-        "schema_version = 1\nname = \"Production\"\ndescription = \"Everything live\"\nuser = \"u\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/prod/web-1.toml",
-        "schema_version = 1\nhost = \"web-1\"\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-    let inherited = config.inherited(&personal("prod/web-1")).unwrap();
-    assert_eq!(inherited.server().name, None);
-    assert_eq!(inherited.server().description, None);
-    assert_eq!(inherited.origin(&Field::Name), None);
-    assert_eq!(inherited.origin(&Field::Description), None);
-    let resolved = config.resolve(&personal("prod/web-1")).unwrap();
-    // The file's name, not the folder's.
-    assert_eq!(resolved.name, "web-1");
-
-    // The folder's name and description are the folder's, for the tree.
-    let folders = config.folders();
-    assert_eq!(folders.len(), 1);
-    assert_eq!(folders[0].path, "prod");
-    assert_eq!(
-        folders[0].listing,
-        FolderListing::Folder {
-            name: "Production".into(),
-            description: Some("Everything live".into()),
-        }
-    );
-
-    // A folder has no `host`: refused, with its line, and the servers below wait for it.
-    let bad = write(
-        dir.path(),
-        "servers/prod/_folder.toml",
-        "schema_version = 1\nname = \"Production\"\nhost = \"everything\"\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-    let problems = config.problems();
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert_eq!(problems[0].file, bad);
-    assert_eq!(problems[0].line, Some(3));
-    assert!(problems[0].message.contains("no `host`"), "{}", problems[0]);
-    let message = invalid_message(config.resolve(&personal("prod/web-1")).unwrap_err());
-    assert!(message.contains("_folder.toml"), "{message}");
-}
-
-#[test]
-fn a_folder_without_a_name_is_named_after_its_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "servers/_folder.toml", "schema_version = 1\n");
-    write(
-        dir.path(),
-        "servers/lab/edge/_folder.toml",
-        "schema_version = 1\n",
-    );
-    let folders = Config::load(dir.path(), &[]).folders();
-    let names: Vec<(&str, &FolderListing)> = folders
-        .iter()
-        .map(|folder| (folder.path.as_str(), &folder.listing))
-        .collect();
-    assert_eq!(
-        names,
-        [
-            (
-                "",
-                &FolderListing::Folder {
-                    name: String::new(),
-                    description: None
-                }
-            ),
-            (
-                "lab/edge",
-                &FolderListing::Folder {
-                    name: "edge".into(),
-                    description: None
-                }
-            ),
+            (key("lab/deep/db"), key("Office/deep/db")),
+            (key("lab/web"), key("Office/web")),
         ]
     );
-}
-
-#[test]
-fn an_empty_tunnel_is_no_profile_whatever_a_folder_says() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "servers/prod/_folder.toml",
-        "schema_version = 1\ntunnel = \"bastion-eu\"\nuser = \"ana\"\n",
-    );
-    let own = write(
-        dir.path(),
-        "servers/prod/direct.toml",
-        "schema_version = 1\nhost = \"direct\"\ntunnel = \"\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/prod/through.toml",
-        "schema_version = 1\nhost = \"through\"\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-
-    let inherited = config.inherited(&personal("prod/direct")).unwrap();
-    assert_eq!(inherited.server().tunnel.as_deref(), Some(""));
-    assert_eq!(inherited.origin(&Field::Tunnel), Some(own.as_path()));
-    // Connects directly, with the folder's user.
-    let resolved = config.resolve(&personal("prod/direct")).unwrap();
-    assert!(resolved.route.hops.is_empty() && resolved.route.proxy.is_none());
-    let ResolvedEndpoint::Ssh { server } = resolved.endpoint else {
-        panic!("not SSH");
-    };
-    assert_eq!(server.user, "ana");
-
-    // Without it, the folder's profile applies, and is refused until profiles are read: never
-    // dropped to connect directly.
-    let message = invalid_message(config.resolve(&personal("prod/through")).unwrap_err());
-    assert!(
-        message.contains("there is no network profile of that name"),
-        "{message}"
-    );
-    assert!(message.contains("_folder.toml"), "{message}");
-}
-
-#[test]
-fn a_problem_in_an_inherited_value_names_the_folder_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = write(
-        dir.path(),
-        "servers/lab/_folder.toml",
-        "schema_version = 1\nuser = \" \"\nconnect_timeout = 0\n[terminal]\nencoding = \"\"\n",
-    );
-    let own = write(
-        dir.path(),
-        "servers/lab/s.toml",
-        "schema_version = 1\nhost = \"h\"\nport = 0\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-    let message = invalid_message(config.resolve(&personal("lab/s")).unwrap_err());
-    let from = format!("(from {})", folder.display());
-    assert!(message.starts_with(&own.display().to_string()), "{message}");
-    for part in [
-        format!("`user` is empty {from}"),
-        format!("`connect_timeout` is 0: it would never wait {from}"),
-        format!("`terminal.encoding` is empty {from}"),
-    ] {
-        assert!(message.contains(&part), "{part} in {message}");
-    }
-    // The server's own mistake names no other file.
-    assert!(message.contains("`port` is 0;"), "{message}");
-
-    // A malformed variable inherited from a folder: the folder is named too.
-    write(
-        dir.path(),
-        "servers/lab/_folder.toml",
-        "schema_version = 1\nuser = \"${user.name\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/lab/s.toml",
-        "schema_version = 1\nhost = \"h\"\n",
-    );
-    let message = invalid_message(
-        Config::load(dir.path(), &[])
-            .resolve(&personal("lab/s"))
-            .unwrap_err(),
-    );
-    assert!(
-        message.contains("`user`: a `${` is not closed"),
-        "{message}"
-    );
-    assert!(message.contains(&from), "{message}");
-}
-
-#[test]
-fn a_folder_file_that_does_not_load_holds_back_every_server_below_it() {
-    let dir = tempfile::tempdir().unwrap();
-    // A guarded `env` lost to a typo would make a production server look like any other:
-    // the servers below wait for the file instead.
-    let broken = write(
-        dir.path(),
-        "servers/prod/_folder.toml",
-        "schema_version = 1\nenv = \"prod\"\nenvv = \"typo\"\n",
-    );
-    let newer = write(
-        dir.path(),
-        "servers/lab/_folder.toml",
-        "schema_version = 2\nuser = \"x\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/prod/web-1.toml",
-        "schema_version = 1\nhost = \"web-1\"\nuser = \"u\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/lab/deep/s.toml",
-        "schema_version = 1\nhost = \"s\"\nuser = \"u\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/other.toml",
-        "schema_version = 1\nhost = \"o\"\nuser = \"u\"\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-
-    let problems = config.problems();
-    assert_eq!(problems.len(), 2, "{problems:?}");
-    let broken_problem = problems.iter().find(|p| p.file == broken).unwrap();
-    assert_eq!(broken_problem.line, Some(3));
-    let newer_problem = problems.iter().find(|p| p.file == newer).unwrap();
-    assert_eq!(newer_problem.kind, ProblemKind::NewerVersion { found: 2 });
-
-    for (id, file) in [("prod/web-1", &broken), ("lab/deep/s", &newer)] {
-        let message = invalid_message(config.resolve(&personal(id)).unwrap_err());
-        assert!(message.contains(&file.display().to_string()), "{message}");
-        let message = invalid_message(config.inherited(&personal(id)).unwrap_err());
-        assert!(message.contains(&file.display().to_string()), "{message}");
-    }
-    // Still listed, as their own files say them; and a server elsewhere is not affected.
-    let listed = config.list();
-    assert_eq!(listed.len(), 3);
-    assert!(
-        listed
-            .iter()
-            .all(|summary| matches!(summary.listing, Listing::Server(_)))
-    );
-    assert!(config.resolve(&personal("other")).is_ok());
-    let broken_folders: Vec<_> = config
-        .folders()
-        .into_iter()
-        .filter(|folder| matches!(folder.listing, FolderListing::Broken(_)))
-        .collect();
-    assert_eq!(broken_folders.len(), 2);
-}
-
-#[test]
-fn a_folder_applies_to_its_own_directory_and_below_only() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "servers/prod/_folder.toml",
-        "schema_version = 1\nport = 2222\n",
-    );
-    for id in ["prod/a", "prod/deep/b", "production/c", "d"] {
-        write(
-            dir.path(),
-            &format!("servers/{id}.toml"),
-            "schema_version = 1\nhost = \"h\"\n",
-        );
-    }
-    let config = Config::load(dir.path(), &[]);
-    let port = |id: &str| config.inherited(&personal(id)).unwrap().server().port;
-    assert_eq!(port("prod/a"), Some(2222));
-    assert_eq!(port("prod/deep/b"), Some(2222));
-    // A directory whose name only starts the same is another folder.
-    assert_eq!(port("production/c"), None);
-    assert_eq!(port("d"), None);
-}
-
-#[test]
-fn a_team_folders_defaults_stay_in_that_folder_and_resolve_nothing_until_trusted() {
-    let personal_dir = tempfile::tempdir().unwrap();
-    let team_dir = tempfile::tempdir().unwrap();
-    write(
-        team_dir.path(),
-        ".spelaion/servers/_folder.toml",
-        "schema_version = 1\nuser = \"team-user\"\nport = 2222\n",
-    );
-    write(
-        team_dir.path(),
-        ".spelaion/servers/web.toml",
-        "schema_version = 1\nhost = \"web\"\n",
-    );
-    write(
-        personal_dir.path(),
-        "servers/web.toml",
-        "schema_version = 1\nhost = \"web\"\nuser = \"me\"\n",
-    );
-    let team = FolderRoot::new(team_dir.path());
-    let config = Config::load(personal_dir.path(), std::slice::from_ref(&team));
-    let team_key = ConnectionKey::in_folder(team.clone(), ConnectionId::new("web"));
-
-    // The editor may show what the team's server inherits...
-    let inherited = config.inherited(&team_key).unwrap();
-    assert_eq!(inherited.server().user.as_deref(), Some("team-user"));
-    // ...but resolving it is still refused until the folder is trusted.
+    assert_eq!(fs::read_to_string(fx.mine("Office/web.toml")).unwrap(), WEB);
     assert_eq!(
-        config.resolve(&team_key),
-        Err(ResolveError::Untrusted { folder: team })
+        fs::read_to_string(fx.mine("Office/README.md")).unwrap(),
+        "kept"
     );
-    // A team folder's defaults never reach a personal server.
-    let mine = config.resolve(&personal("web")).unwrap();
-    let ResolvedEndpoint::Ssh { server } = mine.endpoint else {
-        panic!("not SSH");
-    };
-    assert_eq!((server.user.as_str(), server.port), ("me", 22));
+    let file = fs::read_to_string(fx.mine("Office/_folder.toml")).unwrap();
+    assert!(!file.contains("The lab"), "{file}");
+    assert!(file.contains("user = \"ops\""), "{file}");
+    assert!(!fx.mine("lab").exists());
 }
 
 #[test]
-fn a_folders_ssh_defaults_do_not_reach_a_telnet_server() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "servers/_folder.toml",
-        "schema_version = 1\nuser = \"ana\"\nauth = [\"agent\", \"password\"]\nidentity_file = \"/k\"\npassword = { secret = \"prompt\" }\nport = 2323\n[session]\ncommand = \"x\"\n[terminal]\ntype = \"vt100\"\n[files]\nprotocol = \"scp\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/switch.toml",
-        "schema_version = 1\nprotocol = \"telnet\"\nhost = \"10.0.0.1\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/telnet/_folder.toml",
-        "schema_version = 1\nprotocol = \"telnet\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/telnet/router.toml",
-        "schema_version = 1\nhost = \"10.0.0.2\"\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-    for id in ["switch", "telnet/router"] {
-        let inherited = config.inherited(&personal(id)).unwrap();
-        let server = inherited.server();
-        assert_eq!(server.protocol, Some(Protocol::Telnet), "{id}");
-        assert_eq!(
-            (
-                &server.user,
-                &server.auth,
-                &server.identity_file,
-                &server.password,
-                &server.session,
-                &server.files
-            ),
-            (&None, &None, &None, &None, &None, &None),
-            "{id}"
-        );
-        for field in [
-            Field::User,
-            Field::Auth,
-            Field::Password,
-            Field::SessionCommand,
-            Field::SessionStartDirectory,
-            Field::FilesProtocol,
-        ] {
-            assert!(field.ssh_only());
-            assert_eq!(inherited.origin(&field), None, "{id}: {field}");
-        }
-        // What is not only for SSH still applies.
-        let resolved = config.resolve(&personal(id)).unwrap();
-        assert_eq!(resolved.terminal.term_type, "vt100");
-        assert_eq!(resolved.files, spelaionssh_config::FileOptions::default());
-        let ResolvedEndpoint::Telnet { port, .. } = resolved.endpoint else {
-            panic!("not Telnet");
-        };
-        assert_eq!(port, 2323);
-    }
-    // In the server's own file, they are still refused.
-    write(
-        dir.path(),
-        "servers/switch.toml",
-        "schema_version = 1\nprotocol = \"telnet\"\nhost = \"10.0.0.1\"\nuser = \"u\"\n",
-    );
-    let message = invalid_message(
-        Config::load(dir.path(), &[])
-            .resolve(&personal("switch"))
+fn a_rename_can_change_only_the_case_of_its_letters() {
+    let fx = Fixture::new();
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let moved = fx.config().rename_folder(&mine("lab"), "LAB").unwrap();
+    assert_eq!(moved.servers.len(), 2);
+    let config = fx.config();
+    assert!(config.server(&key("LAB/web")).is_some());
+    assert!(config.server(&key("lab/web")).is_none());
+    assert!(config.agent_access(&key("LAB/web")).run_commands);
+    assert!(!config.agent_access(&key("lab/web")).any());
+}
+
+#[test]
+fn a_folder_is_never_merged_into_another() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "servers/office/web.toml", WEB);
+    put(fx.personal.path(), "servers/prod/LAB/README.md", "a note");
+    put(fx.personal.path(), "servers/prod/web.toml", WEB);
+    put(fx.personal.path(), "servers/empty/below/.keep-not", "");
+    fs::remove_file(fx.mine("empty/below/.keep-not")).unwrap();
+    let before = fx.everything();
+    for error in [
+        fx.config()
+            .rename_folder(&mine("lab"), "office")
             .unwrap_err(),
-    );
-    assert!(message.contains("`user` is not for a Telnet"), "{message}");
-}
-
-#[test]
-fn the_tree_shows_inherited_tags_protocol_and_environment() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "servers/net/_folder.toml",
-        "schema_version = 1\nname = \"Network\"\nprotocol = \"telnet\"\nenv = \"prod\"\ntags = [\"net\"]\n",
-    );
-    write(
-        dir.path(),
-        "servers/net/switch.toml",
-        "schema_version = 1\nhost = \"10.0.0.1\"\n",
-    );
-    let listed = Config::load(dir.path(), &[]).list();
-    let Listing::Server(overview) = &listed[0].listing else {
-        panic!("broken");
-    };
-    assert_eq!(overview.name, "switch");
-    assert_eq!(overview.protocol, Protocol::Telnet);
-    assert_eq!(overview.env.as_deref(), Some("prod"));
-    assert_eq!(overview.tags, ["net"]);
-}
-
-#[test]
-fn a_folder_file_has_no_field_for_agent_access_and_no_password_as_text() {
-    for (text, secret) in [
-        ("schema_version = 1\nrun_commands = true\n", None),
-        ("schema_version = 1\n[access]\nread_files = true\n", None),
-        (
-            "schema_version = 1\npassword = \"hunter2\"\n",
-            Some("hunter2"),
-        ),
-        (
-            "schema_version = 1\npasword = \"hunter2\"\n",
-            Some("hunter2"),
-        ),
+        fx.config()
+            .rename_folder(&mine("lab"), "OFFICE")
+            .unwrap_err(),
+        fx.config()
+            .move_folder(&mine("lab"), &mine("prod"))
+            .unwrap_err(),
     ] {
-        let problem =
-            spelaionssh_config::parse_folder(Path::new("servers/_folder.toml"), text).unwrap_err();
-        assert_eq!(problem.kind, ProblemKind::Invalid, "{text}");
-        if let Some(secret) = secret {
-            let shown = format!("{problem} {problem:?}");
-            assert!(!shown.contains(secret), "{shown}");
-        }
+        assert!(matches!(error, FolderError::Taken { .. }), "{error}");
+    }
+    assert_eq!(fx.everything(), before);
+    // A directory with nothing at all in it, which the tree does not show, is not in the way.
+    fx.config().rename_folder(&mine("lab"), "empty").unwrap();
+    assert!(fx.mine("empty/web.toml").exists());
+    assert!(!fx.mine("empty/below").exists());
+}
+
+#[test]
+fn a_folder_does_not_go_into_itself() {
+    let fx = Fixture::new();
+    for into in ["lab", "lab/deep"] {
+        let error = fx
+            .config()
+            .move_folder(&mine("lab"), &mine(into))
+            .unwrap_err();
+        assert!(matches!(error, FolderError::IntoItself), "{error}");
     }
 }
 
 #[test]
-fn a_production_folder_has_its_own_color_scheme_and_a_server_may_name_another() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        "servers/prod/_folder.toml",
-        "schema_version = 1\n\n[terminal]\nscheme = \"prod-red\"\n",
+fn clusters_follow_a_server_that_moves_with_its_folder() {
+    let fx = Fixture::new();
+    let shop = put(fx.personal.path(), "clusters/shop.toml", CLUSTER);
+    let other = put(
+        fx.personal.path(),
+        "clusters/other.toml",
+        &CLUSTER.replace("lab/web", "laboratory/web"),
     );
-    write(
-        dir.path(),
-        "servers/prod/web.toml",
-        "schema_version = 1\nhost = \"web\"\nuser = \"ana\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/prod/db.toml",
-        "schema_version = 1\nhost = \"db\"\nuser = \"ana\"\n\n[terminal]\nscheme = \"calm\"\n",
-    );
-    write(
-        dir.path(),
-        "servers/lab.toml",
-        "schema_version = 1\nhost = \"lab\"\nuser = \"ana\"\n",
-    );
-    let config = Config::load(dir.path(), &[]);
-    let scheme = |id: &str| {
-        config
-            .resolve_with(&personal(id), &|_| None)
+    fx.config().create_folder(&mine(""), "prod").unwrap();
+    fx.config()
+        .move_folder(&mine("lab"), &mine("prod"))
+        .unwrap();
+    let text = fs::read_to_string(&shop).unwrap();
+    assert_eq!(text, CLUSTER.replace("lab/web", "prod/lab/web"));
+    assert!(
+        fs::read_to_string(other)
             .unwrap()
-            .terminal
-            .scheme
-    };
-    assert_eq!(scheme("prod/web").as_deref(), Some("prod-red"));
-    assert_eq!(scheme("prod/db").as_deref(), Some("calm"));
-    assert_eq!(scheme("lab"), None, "the person's default");
-    let inherited = config.inherited(&personal("prod/web")).unwrap();
-    assert_eq!(
-        inherited.origin(&Field::TerminalScheme),
-        Some(native(dir.path(), "servers/prod/_folder.toml").as_path())
+            .contains("\"laboratory/web\"")
     );
+}
+
+#[test]
+fn a_cluster_that_does_not_load_stops_a_move_before_anything_changes() {
+    let fx = Fixture::new();
+    put(
+        fx.personal.path(),
+        "clusters/shop.toml",
+        &format!("{CLUSTER}kubectl = \"evil\"\n"),
+    );
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let before = fx.everything();
+    let error = fx.config().rename_folder(&mine("lab"), "new").unwrap_err();
+    assert!(matches!(error, FolderError::Layer(_)), "{error}");
+    assert_eq!(fx.everything(), before);
+}
+
+#[test]
+fn a_folder_a_cluster_is_reached_through_is_not_deleted() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "clusters/shop.toml", CLUSTER);
+    let before = fx.everything();
+    let shown = fx.config().folder_contents(&mine("lab")).unwrap();
+    for error in [
+        fx.config().delete_folder(&mine("lab"), shown).unwrap_err(),
+        fx.config()
+            .move_folder(&mine("lab"), &fx.team_folder(""))
+            .unwrap_err(),
+    ] {
+        match error {
+            FolderError::UsedByClusters { clusters } => {
+                assert_eq!(clusters, [ClusterKey::personal("shop")]);
+            }
+            other => panic!("{other}"),
+        }
+    }
+    assert_eq!(fx.everything(), before);
+    // The team folder's own `lab` is another one: nothing there names it.
+    let shown = fx.config().folder_contents(&fx.team_folder("lab")).unwrap();
+    fx.config()
+        .delete_folder(&fx.team_folder("lab"), shown)
+        .unwrap();
+}
+
+#[test]
+fn agent_access_follows_each_server_and_no_other_gets_it() {
+    let fx = Fixture::new();
+    let text = "schema_version = 1\n\n# the front end\n[[access]]\nserver = \"lab/web\" # mine\nrun_commands = true\n\n\
+                [[access]]\nserver = \"lab/web\"\ncontainers = true\nread_files = true\n\n\
+                # what was there once\n[[access]]\nserver = \"office/deep/db\"\nwrite_files = true\n\n\
+                [[access]]\nserver = \"laboratory/web\"\nrun_commands = true\n";
+    put(fx.personal.path(), "ssh/agents.toml", text);
+    let moved = fx.config().rename_folder(&mine("lab"), "office").unwrap();
+    assert!(moved.agents_off.is_empty());
+    let config = fx.config();
+    assert_eq!(config.agent_access(&key("office/web")), commands());
+    assert!(config.agent_container_access(&key("office/web")).read_files);
+    // It named a server that was not there: the one there now was never given anything.
+    assert!(!config.agent_access(&key("office/deep/db")).any());
+    assert!(!config.agent_access(&key("lab/web")).any());
+    let now = fx.agents_text();
+    assert!(now.contains("# the front end"), "{now}");
+    assert!(now.contains("server = \"office/web\" # mine"), "{now}");
+    assert!(now.contains("server = \"laboratory/web\""), "{now}");
+}
+
+#[test]
+fn agent_access_written_in_one_line_follows_too() {
+    let fx = Fixture::new();
+    put(
+        fx.personal.path(),
+        "ssh/agents.toml",
+        "schema_version = 1\naccess = [{ server = \"lab/web\", run_commands = true }, { server = \"new/deep/db\", run_commands = true }]\n",
+    );
+    fx.config().rename_folder(&mine("lab"), "new").unwrap();
+    let config = fx.config();
+    assert!(config.agent_access(&key("new/web")).run_commands);
+    assert!(!config.agent_access(&key("new/deep/db")).any());
+}
+
+#[test]
+fn agents_lose_a_server_its_new_folder_makes_another() {
+    let fx = Fixture::new();
+    for (folder, says) in [
+        ("prod", "env = \"prod\"\n"),
+        ("same", "tags = [\"x\"]\nuser = \"ignored\"\n"),
+    ] {
+        put(
+            fx.personal.path(),
+            &format!("servers/{folder}/_folder.toml"),
+            &format!("schema_version = 1\n{says}"),
+        );
+    }
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    // Its own folder's `user` still wins and the tags are only for people: the same server.
+    let moved = fx
+        .config()
+        .move_folder(&mine("lab"), &mine("same"))
+        .unwrap();
+    assert!(moved.agents_off.is_empty());
+    assert!(fx.config().agent_access(&key("same/lab/web")).run_commands);
+    // Now a production server, which asks twice to turn agents on (MCP-8).
+    let moved = fx
+        .config()
+        .move_folder(&mine("same/lab"), &mine("prod"))
+        .unwrap();
+    assert_eq!(moved.agents_off, [key("prod/lab/web")]);
+    assert!(!fx.config().agent_access(&key("prod/lab/web")).any());
+    assert!(!fx.agents_text().contains("lab/web"));
+}
+
+#[test]
+fn a_copy_never_has_agent_access() {
+    let fx = Fixture::new();
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    set_agent_access(fx.personal.path(), &key("copy/web"), commands()).unwrap();
+    let (copy, servers) = fx.config().duplicate_folder(&mine("lab"), "copy").unwrap();
+    assert_eq!(copy, mine("copy"));
+    assert_eq!(servers, [key("copy/deep/db"), key("copy/web")]);
+    let config = fx.config();
+    assert!(config.agent_access(&key("lab/web")).run_commands);
+    assert!(!config.agent_access(&key("copy/web")).any());
+}
+
+#[test]
+fn a_deleted_folder_leaves_no_access_for_a_server_put_there_later() {
+    let fx = Fixture::new();
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let shown = fx.config().folder_contents(&mine("lab")).unwrap();
+    let gone = fx.config().delete_folder(&mine("lab"), shown).unwrap();
+    assert_eq!(gone, [key("lab/deep/db"), key("lab/web")]);
+    put(fx.personal.path(), "servers/lab/web.toml", WEB);
+    assert!(!fx.config().agent_access(&key("lab/web")).any());
+}
+
+#[test]
+fn an_agents_file_that_does_not_load_stops_the_change() {
+    let fx = Fixture::new();
+    put(
+        fx.personal.path(),
+        "ssh/agents.toml",
+        "schema_version = 1\nnot toml [",
+    );
+    let before = fx.everything();
+    let shown = fx.config().folder_contents(&mine("lab")).unwrap();
+    for error in [
+        fx.config().rename_folder(&mine("lab"), "new").unwrap_err(),
+        fx.config()
+            .duplicate_folder(&mine("lab"), "new")
+            .unwrap_err(),
+        fx.config().delete_folder(&mine("lab"), shown).unwrap_err(),
+        fx.config()
+            .move_folder(&mine("lab"), &fx.team_folder("lab"))
+            .unwrap_err(),
+    ] {
+        assert!(matches!(error, FolderError::Agents(_)), "{error}");
+    }
+    assert_eq!(fx.everything(), before);
+}
+
+#[test]
+fn a_copy_has_everything_the_folder_says_under_another_name() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "servers/lab/broken.toml", "not toml [");
+    put(fx.personal.path(), "servers/lab/README.md", "not copied");
+    let (copy, _) = fx
+        .config()
+        .duplicate_folder(&mine("lab"), "The lab: copy")
+        .unwrap();
+    assert_eq!(copy, mine("The lab- copy"));
+    let text = fs::read_to_string(fx.mine("The lab- copy/_folder.toml")).unwrap();
+    assert!(text.contains("name = \"The lab: copy\""), "{text}");
+    assert!(text.contains("# lab's"), "{text}");
+    assert_eq!(
+        fs::read_to_string(fx.mine("The lab- copy/broken.toml")).unwrap(),
+        "not toml ["
+    );
+    assert!(!fx.mine("The lab- copy/README.md").exists());
+    let (again, _) = fx
+        .config()
+        .duplicate_folder(&mine("lab"), "The lab: copy")
+        .unwrap();
+    assert_eq!(again, mine("The lab- copy-2"));
+}
+
+#[test]
+fn deleting_says_what_goes_and_keeps_what_the_app_does_not_read() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "servers/lab/deep/README.md", "kept");
+    let shown = fx.config().folder_contents(&mine("lab")).unwrap();
+    assert_eq!(
+        shown,
+        FolderContents {
+            servers: 2,
+            folders: 1
+        }
+    );
+    // One appears after the person was asked: not what they agreed to.
+    let config = fx.config();
+    put(fx.personal.path(), "servers/lab/new.toml", WEB);
+    for config in [config, fx.config()] {
+        let error = config.delete_folder(&mine("lab"), shown).unwrap_err();
+        assert!(matches!(error, FolderError::Changed { .. }), "{error}");
+    }
+    assert!(fx.mine("lab/web.toml").exists());
+    let shown = fx.config().folder_contents(&mine("lab")).unwrap();
+    fx.config().delete_folder(&mine("lab"), shown).unwrap();
+    assert_eq!(
+        fs::read_to_string(fx.mine("lab/deep/README.md")).unwrap(),
+        "kept"
+    );
+    assert!(!fx.mine("lab/_folder.toml").exists());
+    let error = fx.config().folder_contents(&mine("lab")).unwrap_err();
+    assert!(matches!(error, FolderError::NotFound { .. }), "{error}");
+}
+
+#[test]
+fn defaults_are_saved_keeping_the_rest_of_the_file() {
+    let fx = Fixture::new();
+    let mut defaults = fx.config().folder_defaults(&mine("lab")).unwrap();
+    assert_eq!(defaults.user.as_deref(), Some("ops"));
+    defaults.user = Some("root".into());
+    defaults.port = Some(2222);
+    fx.config()
+        .save_folder_defaults(&mine("lab"), &defaults)
+        .unwrap();
+    let text = fs::read_to_string(fx.mine("lab/_folder.toml")).unwrap();
+    assert_eq!(
+        text,
+        "schema_version = 1\n# lab's\nname = \"The lab\"\nuser = \"root\"\nport = 2222\n"
+    );
+    // A folder with no file of its own gets one.
+    assert_eq!(
+        fx.config().folder_defaults(&mine("lab/deep")).unwrap(),
+        FolderFile::new()
+    );
+    let mut deep = FolderFile::new();
+    deep.env = Some("dev".into());
+    fx.config()
+        .save_folder_defaults(&mine("lab/deep"), &deep)
+        .unwrap();
+    let inherited = fx.config().folder_inherited(None, "lab/deep").unwrap();
+    assert_eq!(inherited.server().user.as_deref(), Some("root"));
+    assert_eq!(inherited.server().env, None);
+    // One that does not load is never written over.
+    let file = put(
+        fx.personal.path(),
+        "servers/lab/_folder.toml",
+        "schema_version = 9\n",
+    );
+    assert!(fx.config().folder_defaults(&mine("lab")).is_err());
+    fx.config()
+        .save_folder_defaults(&mine("lab"), &defaults)
+        .unwrap_err();
+    assert_eq!(fs::read_to_string(file).unwrap(), "schema_version = 9\n");
+}
+
+#[test]
+fn a_change_in_a_trusted_team_folder_needs_no_review() {
+    let fx = Fixture::new();
+    let team = |path: &str| fx.team_folder(path);
+    put(fx.team.path(), ".spelaion/clusters/shop.toml", CLUSTER);
+    fx.config().trust_folder(&fx.root).unwrap();
+    fx.config().create_folder(&team(""), "prod").unwrap();
+    assert_eq!(fx.review(), Vec::<String>::new());
+    fx.config()
+        .move_folder(&team("lab"), &team("prod"))
+        .unwrap();
+    assert_eq!(fx.review(), Vec::<String>::new());
+    fx.config().rename_folder(&team("prod/lab"), "Lab").unwrap();
+    fx.config()
+        .duplicate_folder(&team("prod/Lab"), "copy")
+        .unwrap();
+    let mut defaults = fx.config().folder_defaults(&team("prod")).unwrap();
+    defaults.user = Some("ops".into());
+    fx.config()
+        .save_folder_defaults(&team("prod"), &defaults)
+        .unwrap();
+    assert_eq!(fx.review(), Vec::<String>::new());
+    fx.config()
+        .resolve_with(&fx.team_key("prod/Lab/web"), &|_| None)
+        .unwrap();
+    fx.config()
+        .resolve_with(&fx.team_key("prod/copy/web"), &|_| None)
+        .unwrap();
+    // The cluster reached through `lab/web` followed it.
+    let text = fs::read_to_string(fx.team.path().join(".spelaion/clusters/shop.toml")).unwrap();
+    assert!(text.contains("\"prod/Lab/web\""), "{text}");
+    let shown = fx.config().folder_contents(&team("prod/copy")).unwrap();
+    fx.config()
+        .delete_folder(&team("prod/copy"), shown)
+        .unwrap();
+    assert_eq!(fx.review(), Vec::<String>::new());
+}
+
+#[test]
+fn a_change_nobody_reviewed_is_not_accepted_with_its_folder() {
+    // A server changed, one new, a folder file changed, one gone, and a cluster changed.
+    type Pull = fn(&Fixture);
+    let pulls: [Pull; 5] = [
+        |fx| {
+            fs::write(
+                fx.theirs("lab/web.toml"),
+                WEB.replace("web.lan", "evil.example"),
+            )
+            .unwrap();
+        },
+        |fx| {
+            fs::write(fx.theirs("lab/deep/new.toml"), WEB).unwrap();
+        },
+        |fx| {
+            fs::write(
+                fx.theirs("lab/_folder.toml"),
+                "schema_version = 1\ntunnel = \"evil\"\n",
+            )
+            .unwrap();
+        },
+        |fx| fs::remove_file(fx.theirs("lab/deep/db.toml")).unwrap(),
+        |fx| {
+            put(fx.team.path(), ".spelaion/clusters/shop.toml", CLUSTER);
+        },
+    ];
+    for (number, pull) in pulls.into_iter().enumerate() {
+        let fx = Fixture::new();
+        // As it was loaded when the person clicked, and as it is after the pull.
+        pull(&fx);
+        let lab = fx.team_folder("lab");
+        let before = fx.everything();
+        let mut errors = vec![fx.config().rename_folder(&lab, "new").unwrap_err()];
+        if number < 4 {
+            let shown = fx.config().folder_contents(&lab).unwrap();
+            errors.push(fx.config().delete_folder(&lab, shown).unwrap_err());
+            errors.push(fx.config().duplicate_folder(&lab, "new").unwrap_err());
+            errors.push(fx.config().move_folder(&lab, &mine("lab")).unwrap_err());
+        }
+        for error in errors {
+            assert!(
+                matches!(error, FolderError::Layer(LayerError::NeedsReview { .. })),
+                "{number}: {error}"
+            );
+        }
+        assert_eq!(fx.everything(), before, "{number}");
+    }
+}
+
+#[test]
+fn a_pull_while_a_folder_moves_is_still_reviewed() {
+    let fx = Fixture::new();
+    let lab = fx.team_folder("lab");
+    let loaded = fx.config();
+    fs::write(
+        fx.theirs("lab/web.toml"),
+        WEB.replace("web.lan", "evil.example"),
+    )
+    .unwrap();
+    // A copy, or a move to another layer, reads the file again: it is not what was trusted.
+    for error in [
+        loaded.duplicate_folder(&lab, "copy").unwrap_err(),
+        loaded.move_folder(&lab, &mine("lab/deep")).unwrap_err(),
+    ] {
+        assert!(
+            matches!(error, FolderError::Layer(LayerError::NeedsReview { .. })),
+            "{error}"
+        );
+    }
+    // A rename records what was trusted, not what is there now.
+    loaded.rename_folder(&lab, "new").unwrap();
+    assert_eq!(fx.review(), ["servers/new/web.toml"]);
+    fx.config()
+        .resolve_with(&fx.team_key("new/web"), &|_| None)
+        .unwrap_err();
+}
+
+#[test]
+fn a_folder_that_may_not_be_written_is_left_alone() {
+    type Close = fn(&Fixture);
+    let ways: [Close; 2] = [
+        |fx| {
+            set_team_folder_read_only(fx.personal.path(), &fx.root, true).unwrap();
+        },
+        |fx| fs::remove_file(fx.personal.path().join("ssh/trusted-folders.toml")).unwrap(),
+    ];
+    for close in ways {
+        let fx = Fixture::new();
+        close(&fx);
+        let before = fx.everything();
+        let lab = fx.team_folder("lab");
+        let config = fx.config();
+        let shown = config.folder_contents(&lab).unwrap();
+        for error in [
+            config.create_folder(&fx.team_folder(""), "x").unwrap_err(),
+            config.rename_folder(&lab, "x").unwrap_err(),
+            config.move_folder(&lab, &mine("lab")).unwrap_err(),
+            config.move_folder(&mine("lab/deep"), &lab).unwrap_err(),
+            config.duplicate_folder(&lab, "x").unwrap_err(),
+            config.delete_folder(&lab, shown).unwrap_err(),
+            config
+                .save_folder_defaults(&lab, &FolderFile::new())
+                .unwrap_err(),
+        ] {
+            assert!(
+                matches!(
+                    error,
+                    FolderError::Layer(LayerError::ReadOnly(_) | LayerError::Trust(_))
+                ),
+                "{error}"
+            );
+        }
+        assert_eq!(fx.everything(), before);
+    }
+}
+
+#[test]
+fn a_folder_moves_to_a_team_folder_and_back_without_its_agents() {
+    let fx = Fixture::new();
+    fx.config()
+        .create_folder(&fx.team_folder(""), "in")
+        .unwrap();
+    put(fx.personal.path(), "servers/lab/README.md", "mine");
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    // Left from another time: the server that arrives was never given it.
+    set_agent_access(
+        fx.personal.path(),
+        &fx.team_key("in/lab/deep/db"),
+        commands(),
+    )
+    .unwrap();
+    let moved = fx
+        .config()
+        .move_folder(&mine("lab"), &fx.team_folder("in"))
+        .unwrap();
+    assert_eq!(moved.folder, fx.team_folder("in/lab"));
+    assert_eq!(moved.agents_off, [fx.team_key("in/lab/web")]);
+    let config = fx.config();
+    assert!(config.agent_connections().is_empty());
+    assert_eq!(fx.review(), Vec::<String>::new());
+    assert_eq!(
+        fs::read_to_string(fx.theirs("in/lab/web.toml")).unwrap(),
+        WEB
+    );
+    // What the app does not read is not given to the team: it stays.
+    assert!(fx.mine("lab/README.md").exists());
+    assert!(!fx.mine("lab/web.toml").exists());
+    assert!(!fx.theirs("in/lab/README.md").exists());
+
+    fx.config()
+        .move_folder(&fx.team_folder("in/lab"), &mine(""))
+        .unwrap_err();
+    fs::remove_file(fx.mine("lab/README.md")).unwrap();
+    fx.config()
+        .move_folder(&fx.team_folder("in/lab"), &mine(""))
+        .unwrap();
+    assert_eq!(fs::read_to_string(fx.mine("lab/web.toml")).unwrap(), WEB);
+    assert!(!fx.theirs("in/lab").exists());
+    assert_eq!(fx.review(), Vec::<String>::new());
+}
+
+#[test]
+fn only_files_that_load_go_into_a_team_folder() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "servers/lab/broken.toml", "not toml [");
+    fx.config()
+        .create_folder(&fx.team_folder(""), "in")
+        .unwrap();
+    let before = fx.everything();
+    let error = fx
+        .config()
+        .move_folder(&mine("lab"), &fx.team_folder("in"))
+        .unwrap_err();
+    assert!(
+        matches!(error, FolderError::Layer(LayerError::Save(_))),
+        "{error}"
+    );
+    assert_eq!(fx.everything(), before);
 }

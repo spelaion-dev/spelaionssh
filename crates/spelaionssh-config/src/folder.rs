@@ -92,6 +92,8 @@ pub enum IdProblem {
     SpaceOrDot,
     Reserved,
     Underscore,
+    /// A folder's name that starts with `.`: the tree does not look inside one.
+    Hidden,
 }
 
 impl std::fmt::Display for IdProblem {
@@ -115,6 +117,7 @@ impl IdProblem {
             Self::SpaceOrDot => "a name cannot start or end with a space, or end with `.`",
             Self::Reserved => "Windows reserves that name",
             Self::Underscore => "a name that starts with `_` is not a server",
+            Self::Hidden => "a folder whose name starts with `.` is not shown",
         }
     }
 }
@@ -156,6 +159,25 @@ pub fn invalid_id(id: &str) -> Option<IdProblem> {
         return Some(IdProblem::Underscore);
     }
     None
+}
+
+/// Why `path` cannot be a new folder of `servers/`, or `None` when it can: what a server's id
+/// needs ([`invalid_id`]), and no part that starts with `.`, which the tree leaves out.
+pub fn invalid_folder_path(path: &str) -> Option<IdProblem> {
+    invalid_id(path).or_else(|| {
+        path.split('/')
+            .any(|part| part.starts_with('.'))
+            .then_some(IdProblem::Hidden)
+    })
+}
+
+/// Whether `path` (a server's id or a folder's path) is inside the folder `folder`, at any
+/// depth; `""` holds everything.
+pub(crate) fn is_under(path: &str, folder: &str) -> bool {
+    folder.is_empty()
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// [`invalid_id`], as its English sentence.
@@ -351,6 +373,38 @@ mod tests {
         ] {
             assert!(invalid_id_reason(bad).is_some(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_path_is_a_path_of_names_the_tree_shows() {
+        for good in ["prod", "prod/eu", "lab/_x/deep", "v1.2"] {
+            assert_eq!(invalid_folder_path(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            "..",
+            "../x",
+            "a/../../x",
+            "/etc",
+            "a\\..\\b",
+            "C:",
+            "C:/x",
+            "nul",
+            "COM1.d",
+            "prod.",
+            "prod ",
+            ".git",
+            "a/.b",
+            "_x",
+            "_folder.toml",
+            "a//b",
+        ] {
+            assert!(invalid_folder_path(bad).is_some(), "{bad:?}");
+        }
+        assert!(is_under("prod/web", "prod"));
+        assert!(is_under("web", ""));
+        assert!(!is_under("production/web", "prod"));
+        assert!(!is_under("prod", "prod"));
     }
 
     #[test]

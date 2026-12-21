@@ -627,6 +627,14 @@ only for the personal folder and hides host, route, session, files and forwards 
   lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
   `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
   in a disabled `fieldset`. Dragging moves only within the personal folder.
+- The tree's folders (SSH-304): `src-tauri/src/folders.rs` passes what the page asks to the
+  configuration (`folder_contents`, `folder_fields`, `create_folder`, `edit_folder`) and the core
+  (`rename_folder`, `move_folder`, `duplicate_folder`, `delete_folder`), and emits
+  `ConnectionsMoved` to every window, which App turns into the open tabs' new keys
+  (`withMovedServers`, `scripts/tabs.test.mjs`). In the page: `components/FolderName.tsx` (make
+  and rename), `DeleteFolder.tsx`, `MoveFolder` in `MoveConnection.tsx`, and the connection
+  editor's `folder` mode for the defaults, whose fields are `fieldsOf(form, "folder")`. Dragging a
+  folder and a layer's own top `_folder.toml` are not there.
 - `src-tauri/src/transfer.rs` and `components/MoveConnections.tsx` (SSH-74): export and import
   of personal servers, in Settings → Connections; the file by its path (no file dialog yet),
   the passphrase as `SecretText`, read from its field when sent and the field emptied after.

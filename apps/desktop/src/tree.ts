@@ -466,3 +466,22 @@ export function moveTargetsAcross(tree: Tree, writable: (team: TeamFolderItem) =
     );
   return [...personal, ...teams];
 }
+
+/** Where a folder can be moved to: those of `targets` that are not itself or below it. */
+export function folderMoveTargets(targets: readonly MoveTarget[], folder: Folder): MoveTarget[] {
+  return targets.filter(
+    (target) => target.team !== folder.team || (target.path !== folder.path && !target.path.startsWith(`${folder.path}/`)),
+  );
+}
+
+/** What is expanded once the folder `from` is `to`: it and the folders below it stay as they
+ *  were. */
+export function expandedAfterMove(
+  expanded: ReadonlySet<string>,
+  from: { readonly team: string | null; readonly path: string },
+  to: { readonly team: string | null; readonly path: string },
+): Set<string> {
+  const old = folderKey(from.team, from.path);
+  const now = folderKey(to.team, to.path);
+  return new Set([...expanded].map((key) => (key === old || key.startsWith(`${old}/`) ? now + key.slice(old.length) : key)));
+}

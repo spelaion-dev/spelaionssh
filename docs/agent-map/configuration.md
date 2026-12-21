@@ -30,8 +30,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   2024 makes `set_var` unsafe, which the workspace forbids).
 - `save.rs`: `save_personal_server`, which merges the new values into the file's
   `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
-  `delete_personal_server` removes a server's file, loaded or not (SSH-21); nothing refers to
-  a server by id yet, so nothing is refused (CONN-6's refusal arrives with what does).
+  `delete_personal_server` removes a server's file, loaded or not (SSH-21).
 - `settings.rs` (SSH-48): `ssh/settings.toml`, the person's preferences: `Settings`, every
   field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders, a
   control character in a program: `x_server.program`, `kubernetes.kubectl`, `files.editor`),
@@ -238,6 +237,20 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `LayerError::NeedsReview`); then they record that server's snapshot only (or remove it). A
   move copies the file's bytes and deletes the source, never over another server; into a team
   folder only a file that loads. `new_id_in` picks a free id per layer.
+- `folders.rs` (SSH-304, CONN-6): a folder of the tree (`TreeFolder`) made, given defaults,
+  renamed, moved, duplicated and deleted in any layer, with the layer rules of the point above:
+  a team folder open, writable and trusted, and everything the app reads in the folder as it was
+  trusted, then only that folder's snapshots recorded, from the bytes read before the change.
+  A name goes through the id rules (`IdProblem`, `Hidden` for a leading dot), and links are
+  looked for on disk, above the folder and inside it, right before the change: one inside
+  refuses a rename, a move and a copy. Within a layer a folder moves with one `rename`, so what
+  the app does not read goes with it; a copy, a deletion and a move across layers touch only the
+  files the app reads, and leave the rest. What names a server by its path is the clusters
+  (rewritten in the same layer; else the change is refused, naming them) and `agents.toml`.
+  Agent access is kept only when `inherit` gives the server the same settings in its new place,
+  never across layers and never for a copy. A new file that names a server by its id must be
+  added there, and to `tests/folders.rs`, which tries to get around each rule. Known gap:
+  `move_server` and `delete_server` do not touch `agents.toml` or the clusters.
 - Unreachable team folders (SSH-88): an open folder whose `.spelaion/` is not a directory is
   `FolderTrust::Unreachable`; its servers are `Listing::Unreachable` from the trust file's
   snapshots (host as last trusted), and resolving one is `ResolveError::Unreachable`, before

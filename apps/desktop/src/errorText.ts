@@ -77,7 +77,14 @@ export type Action =
   | "acceptProposal"
   | "refuseProposal"
   | "saveProposing"
-  | "clearMark";
+  | "clearMark"
+  | "createFolder"
+  | "renameFolder"
+  | "moveFolder"
+  | "duplicateFolder"
+  | "deleteFolder"
+  | "readFolder"
+  | "saveFolder";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -225,6 +232,20 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.saveProposing");
     case "clearMark":
       return t("shell:errors.actions.clearMark");
+    case "createFolder":
+      return t("shell:errors.actions.createFolder");
+    case "renameFolder":
+      return t("shell:errors.actions.renameFolder");
+    case "moveFolder":
+      return t("shell:errors.actions.moveFolder");
+    case "duplicateFolder":
+      return t("shell:errors.actions.duplicateFolder");
+    case "deleteFolder":
+      return t("shell:errors.actions.deleteFolder");
+    case "readFolder":
+      return t("shell:errors.actions.readFolder");
+    case "saveFolder":
+      return t("shell:errors.actions.saveFolder");
     default: {
       const unknown: never = action;
       return unknown;

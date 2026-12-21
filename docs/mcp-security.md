@@ -44,6 +44,16 @@ with `SPELAION_TEST_REQUIRE=1`.
   team server is named by its folder and only that folder.
   - `crates/spelaionssh-config/tests/agents.rs: a_repository_cannot_turn_agent_access_on`
   - `crates/spelaionssh-config/tests/agents.rs: a_team_server_is_named_by_its_folder_and_only_that_folder`
+- When a folder of the tree is renamed or moved in the app, access follows each server that is
+  still the same one: a server whose settings the new place changes, or that goes to or from a
+  team folder, loses it. A copy never has it, a deleted folder leaves none behind for a server
+  put there later, and an access file that does not load stops the change.
+  - `crates/spelaionssh-config/tests/folders.rs: agent_access_follows_each_server_and_no_other_gets_it`
+  - `crates/spelaionssh-config/tests/folders.rs: agents_lose_a_server_its_new_folder_makes_another`
+  - `crates/spelaionssh-config/tests/folders.rs: a_folder_moves_to_a_team_folder_and_back_without_its_agents`
+  - `crates/spelaionssh-config/tests/folders.rs: a_copy_never_has_agent_access`
+  - `crates/spelaionssh-config/tests/folders.rs: a_deleted_folder_leaves_no_access_for_a_server_put_there_later`
+  - `crates/spelaionssh-config/tests/folders.rs: an_agents_file_that_does_not_load_stops_the_change`
 - A file of agent access that does not load gives nothing to anyone, and the app never
   overwrites it.
   - `crates/spelaionssh-config/tests/agents.rs: a_file_that_does_not_load_gives_nothing_to_anyone`

@@ -39,6 +39,30 @@ export const commands = {
 	 *  there is never overwritten; into a team folder it is one new file there.
 	 */
 	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_connection", { key, folder, team })),
+	/**  How many servers and folders are in `folder`. */
+	folderContents: (folder: TreeFolderItem_Deserialize) => typedError<FolderContentsItem, CommandError_Serialize>(__TAURI_INVOKE("folder_contents", { folder })),
+	/**
+	 *  The defaults a folder's own `_folder.toml` says, as the connection editor's fields. A folder
+	 *  has no name (it is its directory's), host or certificate there.
+	 */
+	folderFields: (folder: TreeFolderItem_Deserialize) => typedError<ConnectionFields_Serialize, CommandError_Serialize>(__TAURI_INVOKE("folder_fields", { folder })),
+	/**  What a folder takes from the folders above it, each value with its file. */
+	folderInherited: (folder: TreeFolderItem_Deserialize) => typedError<InheritedItem[], CommandError_Serialize>(__TAURI_INVOKE("folder_inherited", { folder })),
+	/**  Creates the folder `name` in `parent`; where it is. */
+	createFolder: (parent: TreeFolderItem_Deserialize, name: string) => typedError<TreeFolderItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("create_folder", { parent, name })),
+	/**
+	 *  Saves a folder's defaults into its `_folder.toml`, keeping its comments and whatever else it
+	 *  says.
+	 */
+	editFolder: (folder: TreeFolderItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_folder", { folder, fields })),
+	/**  Renames a folder, in its place. */
+	renameFolder: (folder: TreeFolderItem_Deserialize, name: string) => typedError<FolderMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("rename_folder", { folder, name })),
+	/**  Moves a folder, with all that is in it, into `parent`, in the same layer or another. */
+	moveFolder: (folder: TreeFolderItem_Deserialize, parent: TreeFolderItem_Deserialize) => typedError<FolderMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_folder", { folder, parent })),
+	/**  Copies a folder beside it, under `name` or the first free name after it; where the copy is. */
+	duplicateFolder: (folder: TreeFolderItem_Deserialize, name: string) => typedError<TreeFolderItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_folder", { folder, name })),
+	/**  Deletes a folder and what is in it, which must still be what the person was `shown`. */
+	deleteFolder: (folder: TreeFolderItem_Deserialize, shown: FolderContentsItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_folder", { folder, shown })),
 	/**  The personal folder's network profiles, sorted by name, with the servers that use each. */
 	listProfiles: () => typedError<ProfileItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("list_profiles")),
 	/**  The values the profile editor edits, from the profile's file. */
@@ -713,6 +737,7 @@ export const events = {
 	approvalsChanged: makeEvent<ApprovalsChanged, ApprovalsChanged>("approvals-changed"),
 	atHandChanged: makeEvent<AtHandChanged, AtHandChanged>("at-hand-changed"),
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
+	connectionsMoved: makeEvent<ConnectionsMoved_Serialize, ConnectionsMoved_Deserialize>("connections-moved"),
 	editChanged: makeEvent<EditChanged, EditChanged>("edit-changed"),
 	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
 	forwardsCleared: makeEvent<ForwardsCleared, ForwardsCleared>("forwards-cleared"),
@@ -1815,6 +1840,21 @@ tools: ServerToolItem[] } |
 /**  Its team folder cannot be reached: its host as last trusted, if it was. */
 { kind: "unreachable"; host: string | null };
 
+/**  A server that is now at another path. */
+export type ConnectionMoveItem = ConnectionMoveItem_Serialize | ConnectionMoveItem_Deserialize;
+
+/**  A server that is now at another path. */
+export type ConnectionMoveItem_Deserialize = {
+	from: ConnectionKeyItem_Deserialize,
+	to: ConnectionKeyItem_Deserialize,
+};
+
+/**  A server that is now at another path. */
+export type ConnectionMoveItem_Serialize = {
+	from: ConnectionKeyItem_Serialize,
+	to: ConnectionKeyItem_Serialize,
+};
+
 /**  One problem of a server's file; `from` is the folder file a value was inherited from. */
 export type ConnectionProblemItem = ConnectionProblemItem_Serialize | ConnectionProblemItem_Deserialize;
 
@@ -1874,6 +1914,19 @@ export type ConnectionTree_Serialize = {
 
 /**  A file of the connections changed on disk: every window reads the tree again. */
 export type ConnectionsChanged = null;
+
+/**  A folder's servers are at other paths now: a window's tabs of them follow. */
+export type ConnectionsMoved = ConnectionsMoved_Serialize | ConnectionsMoved_Deserialize;
+
+/**  A folder's servers are at other paths now: a window's tabs of them follow. */
+export type ConnectionsMoved_Deserialize = {
+	moves: ConnectionMoveItem_Deserialize[],
+};
+
+/**  A folder's servers are at other paths now: a window's tabs of them follow. */
+export type ConnectionsMoved_Serialize = {
+	moves: ConnectionMoveItem_Serialize[],
+};
 
 export type ContainerActionItem = "start" | "stop" | "restart";
 
@@ -2249,6 +2302,14 @@ export type FileProblemItem_Serialize = {
 /**  `files.protocol`: SFTP or SCP, forced. */
 export type FilesProtocolItem = "sftp" | "scp";
 
+/**  How much is in a folder, for the question before deleting it. */
+export type FolderContentsItem = {
+	/**  The servers in it and in the folders below. */
+	servers: number,
+	/**  The folders below it, at any depth. */
+	folders: number,
+};
+
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;
 
@@ -2276,6 +2337,27 @@ export type FolderItem_Serialize = {
 	description: string | null,
 	/**  Its file does not load: no server below it opens until it does. */
 	problem: FileProblemItem_Serialize | null,
+};
+
+/**  Where a folder that moved is, and what the person must know did not follow. */
+export type FolderMovedItem = FolderMovedItem_Serialize | FolderMovedItem_Deserialize;
+
+/**  Where a folder that moved is, and what the person must know did not follow. */
+export type FolderMovedItem_Deserialize = {
+	folder: TreeFolderItem_Deserialize,
+	/**  The servers, by their new ids, agents had access to and have no more. */
+	agentsOff: string[],
+	/**  The servers, by their new ids, whose saved password the keychain did not move. */
+	passwordsLost: string[],
+};
+
+/**  Where a folder that moved is, and what the person must know did not follow. */
+export type FolderMovedItem_Serialize = {
+	folder: TreeFolderItem_Serialize,
+	/**  The servers, by their new ids, agents had access to and have no more. */
+	agentsOff: string[],
+	/**  The servers, by their new ids, whose saved password the keychain did not move. */
+	passwordsLost: string[],
 };
 
 /**
@@ -2520,7 +2602,7 @@ export type HostsFileItem_Serialize = {
 export type HostsProblemItem = "empty" | "space" | "notPatterns";
 
 /**  Why an id cannot be a connection's. */
-export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore";
+export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore" | "hidden";
 
 export type ImportFailedItem = ImportFailedItem_Serialize | ImportFailedItem_Deserialize;
 
@@ -4270,7 +4352,23 @@ export type RefusalItem_Deserialize =
  */
 { kind: "wouldNotReadBack"; file: string; detail: string } | 
 /**  The system refused to read or write a file: which, and the system's words. */
-{ kind: "io"; file: string; detail: string };
+{ kind: "io"; file: string; detail: string } | 
+/**  What was typed cannot be a folder's name: which, and why (CONN-6). */
+{ kind: "invalidFolderName"; name: string; problem: IdProblemItem } | 
+/**  The folder is not in the tree any more. Its path. */
+{ kind: "folderNotFound"; path: string } | 
+/**  There is already a folder there. Its path. */
+{ kind: "folderTaken"; path: string } | 
+/**  A folder cannot be moved into itself. */
+{ kind: "folderIntoItself" } | 
+/**  A link on the way to the folder, or in it: which. */
+{ kind: "folderHasLink"; file: string } | 
+/**  Clusters are reached through a server in the folder, by its path: their ids. */
+{ kind: "folderUsedByClusters"; clusters: string[] } | 
+/**  The folder does not hold what the person was told: how much is in it now. */
+{ kind: "folderChanged"; servers: number; folders: number } | 
+/**  Something is open of these servers in the folder: their ids. */
+{ kind: "folderInUse"; servers: string[] };
 
 /**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
 export type RefusalItem_Serialize = 
@@ -4299,7 +4397,23 @@ export type RefusalItem_Serialize =
  */
 { kind: "wouldNotReadBack"; file: string; detail: string } | 
 /**  The system refused to read or write a file: which, and the system's words. */
-{ kind: "io"; file: string; detail: string };
+{ kind: "io"; file: string; detail: string } | 
+/**  What was typed cannot be a folder's name: which, and why (CONN-6). */
+{ kind: "invalidFolderName"; name: string; problem: IdProblemItem } | 
+/**  The folder is not in the tree any more. Its path. */
+{ kind: "folderNotFound"; path: string } | 
+/**  There is already a folder there. Its path. */
+{ kind: "folderTaken"; path: string } | 
+/**  A folder cannot be moved into itself. */
+{ kind: "folderIntoItself" } | 
+/**  A link on the way to the folder, or in it: which. */
+{ kind: "folderHasLink"; file: string } | 
+/**  Clusters are reached through a server in the folder, by its path: their ids. */
+{ kind: "folderUsedByClusters"; clusters: string[] } | 
+/**  The folder does not hold what the person was told: how much is in it now. */
+{ kind: "folderChanged"; servers: number; folders: number } | 
+/**  Something is open of these servers in the folder: their ids. */
+{ kind: "folderInUse"; servers: string[] };
 
 /**  A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245). */
 export type RefusedServerItem = RefusedServerItem_Serialize | RefusedServerItem_Deserialize;
@@ -5735,6 +5849,30 @@ export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem
 
 /**  The finished transfers were cleared, told to every window: each lists the queue again. */
 export type TransfersCleared = null;
+
+/**
+ *  A folder of the tree: its team folder (`null`: personal) and its path under `servers/`, `""`
+ *  for the top.
+ */
+export type TreeFolderItem = TreeFolderItem_Serialize | TreeFolderItem_Deserialize;
+
+/**
+ *  A folder of the tree: its team folder (`null`: personal) and its path under `servers/`, `""`
+ *  for the top.
+ */
+export type TreeFolderItem_Deserialize = {
+	team?: string | null,
+	path: string,
+};
+
+/**
+ *  A folder of the tree: its team folder (`null`: personal) and its path under `servers/`, `""`
+ *  for the top.
+ */
+export type TreeFolderItem_Serialize = {
+	team: string | null,
+	path: string,
+};
 
 /**  Why a server's `tunnel` names no usable network profile. */
 export type TunnelProblemItem = TunnelProblemItem_Serialize | TunnelProblemItem_Deserialize;

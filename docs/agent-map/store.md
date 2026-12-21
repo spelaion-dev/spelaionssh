@@ -17,7 +17,7 @@ is running, so the next start knows a crash from a close. A tab whose rows make 
 left out when read, never an error. Pinned servers, migration 4 (SSH-137): `pinned_connection`,
 keyed as `recent_connection` is, in the order they were pinned; a server's move carries its pin
 and its recent row to its new key (`moved`, one transaction) and its deletion drops both
-(`forget`). The files panel's sizes, migration 6 (SSH-266): `workspace_window`'s
+(`forget`); a folder's servers go together, in one transaction (`all_moved`, `forget_all`, SSH-304). The files panel's sizes, migration 6 (SSH-266): `workspace_window`'s
 `files_width` and `files_local_share`, NULL for the default, and anything that cannot be a size
 (`FilesPanel::checked`) written and read as NULL. Proposals of connections, migration 7 (SSH-275, ADR-035): `proposal` (waiting, then accepted
 or refused once: a trigger refuses any other change, and a delete), `proposal_item` (each

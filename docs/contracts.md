@@ -1103,12 +1103,21 @@ previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`
 `Workspaces::{open, start, save, end}`, and the rule `reopen(previous, asked)`, which says
 `Reopen::Connect` only when the person asked for it (`tabs.reopen_sessions`) and the last run
 ended; after a crash every restored tab waits for the person. The servers at hand (SSH-137,
-CONN-9): `Store::{record_opened, recent, pin, unpin, pinned, moved, forget}`, reached by the app
+CONN-9): `Store::{record_opened, recent, pin, unpin, pinned, moved, all_moved, forget, forget_all}`, reached by the app
 only through `spelaionssh_core::at_hand`: `AtHand::{open, list, opened, pin, unpin, moved,
 forget}`, whose `AtHandList` holds the pinned keys in the order they were pinned, then at most
 `RECENT_SHOWN` recent keys that are not pinned. Only keys: whether one still names a server,
 and whether a team folder's server may be used, is decided when it opens, as from the tree. The
-app records a session the person opened (`open_session`), and a server's move and deletion.
+app records a session the person opened (`open_session`), and the move and deletion of a server,
+or of every server of a folder at once.
+
+**A folder of the tree** (SSH-304, CONN-6) is `spelaionssh_config::TreeFolder`: a layer and a path
+under its `servers/`. `Config::{folder_contents, folder_defaults, save_folder_defaults,
+create_folder}` read and write one; renaming, moving, duplicating and deleting one is asked of
+`Core::{rename_folder, move_folder, duplicate_folder, delete_folder}`, never of `Config` by an
+adapter, because the core refuses while a server in it is in use and takes the saved passwords
+along. They answer `FolderChanged`: each server's old and new key, the servers agents no longer
+reach, and those whose password did not move. A refusal changes nothing.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
   never changed, and an agent's call is written before its result is returned.

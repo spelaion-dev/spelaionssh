@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildTree,
+  expandedAfterMove,
+  folderMoveTargets,
   folderOf,
   foldersAbove,
   moveTargets,
@@ -40,6 +42,24 @@ test("the folders are the directories the ids name, named by their _folder.toml"
   assert.equal(folderOf("prod/eu/db-1"), "prod/eu");
   assert.deepEqual(foldersAbove("prod/eu/db-1"), ["prod", "prod/eu"]);
   assert.deepEqual(moveTargets(tree), ["", "lab", "prod", "prod/eu"]);
+});
+
+test("a folder moves anywhere but into itself or below it (CONN-6)", () => {
+  const targets = [null, "/teams/ops"].flatMap((team) =>
+    ["", "lab", "prod", "prod/eu", "production"].map((path) => ({ team, teamName: null, path })),
+  );
+  const { folders } = buildTree(listing, "en", english);
+  const into = folderMoveTargets(targets, folders.get("prod"));
+  assert.deepEqual(into.filter((target) => target.team === null).map((target) => target.path), ["", "lab", "production"]);
+  assert.equal(into.filter((target) => target.team !== null).length, 5, "another layer's folders are not it");
+});
+
+test("a folder that moved stays open, and so do those below it", () => {
+  const open = new Set(["lab", "prod", "prod/eu", "production", "/teams/ops\u0000prod"]);
+  assert.deepEqual(
+    [...expandedAfterMove(open, { team: null, path: "prod" }, { team: null, path: "lab/live" })],
+    ["lab", "lab/live", "lab/live/eu", "production", "/teams/ops\u0000prod"],
+  );
 });
 
 test("without a filter, a folder shows its content only when open", () => {

@@ -374,9 +374,15 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** What the form saves, or the first field to change. A Telnet server has no user,
  *  authentication, key or session options: the device asks, and the person answers. */
-export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
-  if (form.protocol === "local") return { ok: localFieldsOf(form) };
-  if (form.host.trim() === "") return { problem: { field: "host" } };
+export function fieldsOf(
+  form: Form,
+  of: "server" | "folder" = "server",
+): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
+  // A folder's defaults (CONN-2) have no host, and keep every field whatever their protocol: the
+  // servers below may have another, and each takes only what its own has.
+  const folder = of === "folder";
+  if (form.protocol === "local" && !folder) return { ok: localFieldsOf(form) };
+  if (form.host.trim() === "" && !folder) return { problem: { field: "host" } };
   const port = wholeNumber(form.port, 1, 65535);
   if (Number.isNaN(port)) return { problem: { field: "port" } };
   const filesPort = wholeNumber(form.filesPort, 1, 65535);
@@ -428,7 +434,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     if (!ENV_NAME.test(variable.name.trim())) return { problem: { field: "sessionEnv", row } };
     env.push(variable);
   }
-  const ssh = form.protocol === "ssh";
+  const ssh = folder || form.protocol === "ssh";
   const loginCommands = loginCommandsOf(form.sessionLoginCommands);
   const tags = form.tags
     .split(",")
@@ -956,6 +962,14 @@ export function quickForm(target: QuickItem): Form {
   };
 }
 
+/** Servers are at other paths now, their folder renamed or moved (CONN-6): the tabs of each are
+ *  the same server's still. */
+export function withMovedServers(tabs: Tabs, moves: readonly { readonly from: ConnectionKey; readonly to: ConnectionKey }[]): Tabs {
+  const now = new Map(moves.map((move) => [keyText(move.from), move.to]));
+  if (!tabs.tabs.some((tab) => now.has(keyText(tab.key)))) return tabs;
+  return { ...tabs, tabs: tabs.tabs.map((tab) => ({ ...tab, key: now.get(keyText(tab.key)) ?? tab.key })) };
+}
+
 /** The core opened the session of tab `id`, or the configuration refused it. */
 export function withSession(tabs: Tabs, id: number, session: TabSession): Tabs {
   return {
@@ -1031,6 +1045,22 @@ export function refusalSaid(reason: RefusalItem): StateText {
       return { key: "errors.refusal.wouldNotReadBack", values: { file: reason.file, detail: reason.detail } };
     case "io":
       return { key: "errors.refusal.io", values: { file: reason.file, detail: reason.detail } };
+    case "invalidFolderName":
+      return { key: "errors.refusal.invalidFolderName", values: { name: reason.name }, lists: { why: [idProblemSaid(reason.problem)] } };
+    case "folderNotFound":
+      return { key: "errors.refusal.folderNotFound", values: { path: reason.path } };
+    case "folderTaken":
+      return { key: "errors.refusal.folderTaken", values: { path: reason.path } };
+    case "folderIntoItself":
+      return { key: "errors.refusal.folderIntoItself", values: {} };
+    case "folderHasLink":
+      return { key: "errors.refusal.folderHasLink", values: { file: reason.file } };
+    case "folderUsedByClusters":
+      return { key: "errors.refusal.folderUsedByClusters", values: { clusters: reason.clusters.join(", ") } };
+    case "folderChanged":
+      return { key: "errors.refusal.folderChanged", values: { servers: String(reason.servers), folders: String(reason.folders) } };
+    case "folderInUse":
+      return { key: "errors.refusal.folderInUse", values: { servers: reason.servers.join(", ") } };
     default: {
       const unknown: never = reason;
       return unknown;

@@ -95,6 +95,14 @@ ones that are not pinned (`AtHandList::of`). It decides nothing about a server: 
 through the configuration's gate like any other, so a pin of a team folder's server never lets it
 skip trust or review.
 
+The tree's folders (SSH-304, `src/folders.rs`): the configuration changes the files; the core
+refuses first when a server in the folder is in use (`InUse`: a session, even an ended one whose
+tab is open, a transfer that is not over, a forward, a file being edited), because each holds the
+server's old key. Deleting is not refused for that, as deleting a server is not. The saved
+passwords go to the new keys once the files have moved; an entry already at a new key is removed
+first, so a server never gets another's password, and one that could not be moved is reported
+(`FolderChanged::passwords_lost`), not undone (`tests/folders.rs`).
+
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
 resolve such a server yet anyway); the app's own work that ADR-021 says

@@ -4,13 +4,17 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use crate::ConnectionId;
 use crate::atomic;
 use crate::clusters::{CLUSTER_SCHEMA_URL, ClusterFile, parse_cluster};
 use crate::folder::{IdProblem, SERVERS_DIR, invalid_id, server_path};
-use crate::model::{SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, parse_server};
+use crate::model::{
+    FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile,
+    parse_folder, parse_server,
+};
 use crate::problem::FileProblem;
 
 /// Why a server or a cluster was not saved. Its file, if it had one, is as it was.
@@ -89,6 +93,27 @@ pub(crate) fn save_cluster(
             detail,
         })?;
     save_document(file, cluster, fresh, parse_cluster)
+}
+
+/// Saves `folder` as the `_folder.toml` of `directory`, as [`save_server`] saves a server: an
+/// existing one keeps its comments and order, and one that does not load is never written over.
+pub(crate) fn save_folder_file(
+    directory: &Path,
+    folder: &FolderFile,
+) -> Result<PathBuf, SaveError> {
+    if folder.schema_version != SCHEMA_VERSION {
+        return Err(SaveError::WrongVersion {
+            found: folder.schema_version,
+        });
+    }
+    let file = directory.join(FOLDER_FILE);
+    let fresh = fresh_with_defaults(folder, FOLDER_SCHEMA_URL).map_err(|detail| {
+        SaveError::WouldNotReadBack {
+            file: file.clone(),
+            detail,
+        }
+    })?;
+    save_document(file, folder, fresh, parse_folder)
 }
 
 fn check_id_and_version(id: &str, schema_version: u32) -> Result<(), SaveError> {
@@ -207,8 +232,13 @@ pub(crate) fn delete_server(servers: &Path, id: &ConnectionId) -> Result<PathBuf
 /// `[terminal]` and `[session]` as tables and anything deeper inline
 /// (`password = { secret = "…" }`).
 fn fresh_document(server: &ServerFile) -> Result<DocumentMut, String> {
-    let body = toml::to_string(server).map_err(|error| error.to_string())?;
-    let mut document: DocumentMut = format!("#:schema {SERVER_SCHEMA_URL}\n{body}")
+    fresh_with_defaults(server, SERVER_SCHEMA_URL)
+}
+
+/// [`fresh_document`] for a server's or a folder's file, which say the same things.
+fn fresh_with_defaults(value: &impl Serialize, schema: &str) -> Result<DocumentMut, String> {
+    let body = toml::to_string(value).map_err(|error| error.to_string())?;
+    let mut document: DocumentMut = format!("#:schema {schema}\n{body}")
         .parse()
         .map_err(|error: toml_edit::TomlError| error.message().to_owned())?;
     inline_below(document.as_table_mut(), &["terminal", "session"]);

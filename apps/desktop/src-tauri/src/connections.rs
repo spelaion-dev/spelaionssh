@@ -15,9 +15,9 @@ use specta::Type;
 use spelaionssh_config::{
     AuthMethod, BuiltInType, Config, ConnectionId, ConnectionKey, EnvironmentBadge,
     EnvironmentName, Field, FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot,
-    FolderTrust, ItemReview, KnockProtocol, KnockStep, Listing, OpenFolderError, PasswordRef,
-    Protocol, ReviewItem, ServerFile, SessionSection, TerminalSection, Tone, TrustError,
-    open_team_folder_entries, open_team_folders, personal_folder,
+    FolderTrust, InheritedServer, ItemReview, KnockProtocol, KnockStep, Listing, OpenFolderError,
+    PasswordRef, Protocol, ReviewItem, ServerFile, SessionSection, TerminalSection, Tone,
+    TrustError, open_team_folder_entries, open_team_folders, personal_folder,
 };
 use spelaionssh_desktop_macros::command;
 
@@ -539,7 +539,7 @@ pub struct ConnectionFields {
 }
 
 impl ConnectionFields {
-    fn of(server: &ServerFile) -> Self {
+    pub(crate) fn of(server: &ServerFile) -> Self {
         let terminal = server.terminal.clone().unwrap_or_default();
         let session = server.session.clone().unwrap_or_default();
         let files = server.files.clone().unwrap_or_default();
@@ -610,7 +610,7 @@ impl ConnectionFields {
     /// Writes these values into `server`, keeping everything else it says. A protocol left at
     /// SSH that the file did not write stays unwritten. A Telnet server keeps none of the
     /// fields only SSH has: written in its file, they would be an error.
-    fn apply_to(self, server: &mut ServerFile) {
+    pub(crate) fn apply_to(self, server: &mut ServerFile) {
         server.name = said(Some(self.name));
         server.description = said(self.description);
         server.tags = self
@@ -1045,7 +1045,7 @@ pub async fn move_connection(
     };
     config.move_server(&key, &to).map_err(layer_error)?;
     let moved = ConnectionKeyItem::from(&to);
-    crate::at_hand::record(&app, crate::at_hand::Change::Moved(key, to)).await;
+    crate::at_hand::record(&app, crate::at_hand::Change::Moved(vec![(key, to)])).await;
     Ok(moved)
 }
 
@@ -1067,11 +1067,21 @@ pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<Inher
     let inherited = config
         .inherited(&key)
         .map_err(|error| crate::reasons::resolve(error).into_error(crate::reasons::unreadable))?;
-    let base = key.folder.as_ref().map_or_else(
+    Ok(inherited_items(&config, key.folder.as_ref(), &inherited))
+}
+
+/// What `inherited` takes from the folders above it, each value with its file, by the path under
+/// its layer.
+pub(crate) fn inherited_items(
+    config: &Config,
+    layer: Option<&FolderRoot>,
+    inherited: &InheritedServer,
+) -> Vec<InheritedItem> {
+    let base = layer.map_or_else(
         || config.personal_folder().to_path_buf(),
         |root| root.as_path().join(spelaionssh_config::TEAM_DIR),
     );
-    Ok(inherited
+    inherited
         .origins()
         .filter(|(_, file)| *file != inherited.file())
         .filter_map(|(field, file)| {
@@ -1087,7 +1097,7 @@ pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<Inher
                     .join("/"),
             })
         })
-        .collect())
+        .collect()
 }
 
 /// Saves a new connection in `team` (`null`: personal); its key.
@@ -1140,7 +1150,7 @@ pub async fn delete_connection(key: ConnectionKeyItem, app: tauri::AppHandle) ->
     let config = load()?;
     let key = ConnectionKey::from(key);
     config.delete_server(&key).map_err(layer_error)?;
-    crate::at_hand::record(&app, crate::at_hand::Change::Deleted(key)).await;
+    crate::at_hand::record(&app, crate::at_hand::Change::Deleted(vec![key])).await;
     Ok(())
 }
 
@@ -1368,7 +1378,7 @@ pub fn watch(app: tauri::AppHandle) {
 /// each reads the tree again now, not at the watcher's next look. A window that keeps its own
 /// copy of the tree (the main window's, for the title bar's Servers menu and for naming a folder
 /// to review) would otherwise miss a folder opened a moment ago.
-fn changed_here(app: &tauri::AppHandle) {
+pub(crate) fn changed_here(app: &tauri::AppHandle) {
     use tauri_specta::Event as _;
     let _ = ConnectionsChanged.emit(app);
 }

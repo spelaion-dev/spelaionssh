@@ -287,6 +287,122 @@ fn editable(personal: &Path, file: &Path) -> Result<toml_edit::DocumentMut, Agen
     Ok(document)
 }
 
+/// The person's `ssh/agents.toml` as it was before a change of a whole folder of servers took
+/// out what it said of them ([`take_folder_access`]).
+#[derive(Debug)]
+pub(crate) struct FolderAccess {
+    before: String,
+}
+
+/// Takes out of the person's `ssh/agents.toml` every entry of a server, or of its containers,
+/// in one of `folders` (a layer and a path under its `servers/`), before the folders change:
+/// whatever fails afterwards, no entry is left naming a path where another server could be.
+/// `None` when it says nothing of them, and then nothing is written. A file that does not load
+/// is refused, and with it the change: what it would give once it loads cannot be told.
+pub(crate) fn take_folder_access(
+    personal: &Path,
+    folders: &[(Option<&FolderRoot>, &str)],
+) -> Result<Option<FolderAccess>, AgentsWriteError> {
+    let file = personal.join(AGENTS_FILE);
+    let mut document = editable(personal, &file)?;
+    let before = document.to_string();
+    let mut taken = false;
+    each_access(&mut document, &mut |entry| {
+        let named = server_named(entry).is_some_and(|key| {
+            folders.iter().any(|(layer, path)| {
+                key.folder.as_ref() == *layer && crate::folder::is_under(key.id.as_str(), path)
+            })
+        });
+        taken |= named;
+        !named
+    });
+    if !taken {
+        return Ok(None);
+    }
+    write_document(&file, &document)?;
+    Ok(Some(FolderAccess { before }))
+}
+
+/// Writes back what [`take_folder_access`] took out, each entry as `place` says: at the server
+/// it now names, or not at all (`None`). Every other entry, and every comment, is as it was
+/// written.
+pub(crate) fn give_folder_access(
+    personal: &Path,
+    access: &FolderAccess,
+    place: &dyn Fn(&ConnectionKey) -> Option<ConnectionId>,
+) -> Result<(), AgentsWriteError> {
+    let file = personal.join(AGENTS_FILE);
+    let mut document: toml_edit::DocumentMut =
+        access
+            .before
+            .parse()
+            .map_err(|error: toml_edit::TomlError| {
+                AgentsWriteError::Broken(FileProblem::new(
+                    &file,
+                    ProblemKind::Invalid,
+                    error.message().to_owned(),
+                ))
+            })?;
+    each_access(&mut document, &mut |entry| {
+        let Some(key) = server_named(entry) else {
+            return true;
+        };
+        let Some(id) = place(&key) else {
+            return false;
+        };
+        if id != key.id
+            && let Some(value) = entry.get_mut("server").and_then(|item| item.as_value_mut())
+        {
+            let decor = value.decor().clone();
+            *value = toml_edit::Value::from(id.as_str());
+            *value.decor_mut() = decor;
+        }
+        true
+    });
+    write_document(&file, &document)
+}
+
+/// Runs `keep` over every access entry, written as `[[access]]` or in one line, and leaves out
+/// those it says no to.
+fn each_access(
+    document: &mut toml_edit::DocumentMut,
+    keep: &mut dyn FnMut(&mut dyn toml_edit::TableLike) -> bool,
+) {
+    let Some(access) = document.get_mut("access") else {
+        return;
+    };
+    if let Some(tables) = access.as_array_of_tables_mut() {
+        let kept: Vec<bool> = tables.iter_mut().map(|table| keep(table)).collect();
+        let mut kept = kept.into_iter();
+        tables.retain(|_| kept.next().unwrap_or(true));
+    } else if let Some(tables) = access.as_array_mut() {
+        let kept: Vec<bool> = tables
+            .iter_mut()
+            .map(|value| value.as_inline_table_mut().is_none_or(|table| keep(table)))
+            .collect();
+        let mut kept = kept.into_iter();
+        tables.retain(|_| kept.next().unwrap_or(true));
+    }
+}
+
+/// The server an access entry is about, itself or its containers; `None` for a cluster's.
+fn server_named(entry: &dyn toml_edit::TableLike) -> Option<ConnectionKey> {
+    let text = |name: &str| entry.get(name).and_then(|item| item.as_str());
+    Some(ConnectionKey {
+        id: ConnectionId::new(text("server")?.trim()),
+        folder: text("folder").map(folder_root),
+    })
+}
+
+fn write_document(file: &Path, document: &toml_edit::DocumentMut) -> Result<(), AgentsWriteError> {
+    crate::atomic::replace(file, document.to_string().as_bytes()).map_err(|source| {
+        AgentsWriteError::Io {
+            file: file.to_path_buf(),
+            source,
+        }
+    })
+}
+
 /// Sets what agents may do on the server `key` itself: [`set_agent_target_access`] for
 /// [`AgentTarget::Server`].
 pub fn set_agent_access(
