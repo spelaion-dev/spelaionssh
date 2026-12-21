@@ -43,6 +43,9 @@ and from where; a folder goes with everything in it. It cannot be undone.
 | Ctrl+. | hidden files |
 | the menu key, Shift+F10 | the entry's menu |
 
+Typing a name's first letters, with a list focused (the server's, or this computer's beside
+it), selects the first entry that starts with them; the same letter again goes to the next one.
+
 ## Following the terminal
 
 **Follow the terminal**, in the explorer's bar, moves the explorer to each directory the shell

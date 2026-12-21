@@ -40,6 +40,7 @@ import { LocalPane } from "./LocalPane";
 import { Menu, type MenuItem } from "./Menu";
 import { Splitter } from "./Splitter";
 import type { PathAction } from "./TerminalView";
+import { useTypeAhead } from "./typeAhead";
 
 /** The height of a row, as `--row-h` draws it: the rows drawn are worked out from it. */
 const ROW_HEIGHT = 26;
@@ -625,7 +626,9 @@ export function FileExplorer({
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
   };
+  const typeAhead = useTypeAhead(rows, (entry) => entry.name, selected, select);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (typeAhead(event)) return;
     const page = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
     const moved = movedSelection(event.key, selected, rows.length, page);
     if (moved !== null) {

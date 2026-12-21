@@ -206,7 +206,8 @@ into several of them, and move files between their machines and the servers.
   session's own connection, so opening it asks for nothing again. It also opens on its own,
   without a terminal.
 - **FILE-2** Browse, sort, create folders, rename, delete, change permissions, and show hidden
-  files.
+  files. Typing a name's first letters in a file list goes to the first entry that starts
+  with them.
 - **FILE-3** Upload and download files and folders, by drag and drop (from the system's file
   manager too), by menu and between a local pane and a remote pane.
 - **FILE-4** Transfers run in a queue with progress, speed, cancel, retry and resume, and a

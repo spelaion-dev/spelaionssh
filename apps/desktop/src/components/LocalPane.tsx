@@ -6,6 +6,7 @@ import { type Entry, dateText, movedSelection, rowWindow, sizeText, sorted, visi
 import type { DragSource } from "../fileDrag";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
+import { useTypeAhead } from "./typeAhead";
 
 /** The height of a row, as `--row-h` draws it. */
 const ROW_HEIGHT = 26;
@@ -111,7 +112,9 @@ export function LocalPane({
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
   };
+  const typeAhead = useTypeAhead(rows, (entry) => entry.name, selected, select);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (typeAhead(event)) return;
     const moved = movedSelection(event.key, selected, rows.length, Math.max(1, Math.floor(height / ROW_HEIGHT) - 1));
     if (moved !== null) {
       event.preventDefault();

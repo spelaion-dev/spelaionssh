@@ -8,6 +8,9 @@
 // - `pressEnter(selector)`: the Enter key in the element.
 // - `pressKey(selector, key, { shift, ctrl })`: a key that moves the focus, pressed in the
 //   element as a person presses it (Tab moves the focus as the browser does): one of `KEYS`.
+// - `pressCharacter(selector, character)`: one printable key typed in an element that is not a
+//   text field (a file list's type-ahead), as key events: `typeInto` inserts text, which a
+//   list never sees.
 // - `screenshot(file)`: a PNG of the window.
 // - `switchTo(label)`: drive the app's window `label` from now on (`main`, `window-1`…): the
 //   one whose page says so, waited for while it opens (SSH-41).
@@ -273,6 +276,22 @@ export async function cdp({ app, env, port, log }) {
         await input("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) });
       }
     },
+    async pressCharacter(selector, character) {
+      // A letter's key code is its capital's; its text makes the keydown a character's.
+      const upper = character.toUpperCase();
+      const letter = /^[A-Z]$/.test(upper);
+      await focus(selector);
+      for (const type of ["keyDown", "keyUp"]) {
+        await input("Input.dispatchKeyEvent", {
+          type,
+          key: character,
+          code: letter ? `Key${upper}` : "",
+          windowsVirtualKeyCode: letter ? upper.charCodeAt(0) : 0,
+          text: type === "keyDown" ? character : undefined,
+          modifiers: character !== character.toLowerCase() ? 8 : 0,
+        });
+      }
+    },
     async screenshot(file) {
       const result = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(result.data, "base64"));
@@ -379,6 +398,10 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
       const held = `${ctrl ? "" : ""}${shift ? "" : ""}`;
       const text = held === "" ? KEYS[key].webdriver : `${held}${KEYS[key].webdriver}`;
       await request("POST", `${base}/element/${id}/value`, { text });
+    },
+    async pressCharacter(selector, character) {
+      const id = await element(selector);
+      await request("POST", `${base}/element/${id}/value`, { text: character });
     },
     async screenshot(file) {
       const png = await request("GET", `${base}/screenshot`);
