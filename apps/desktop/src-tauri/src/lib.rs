@@ -42,6 +42,7 @@ mod sessions;
 mod settings;
 mod snippets;
 mod startup;
+mod sync;
 mod tools;
 mod transfer;
 mod transfers;
@@ -147,6 +148,15 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transfers::transfer_download,
             transfers::upload_place,
             transfers::transfer_upload,
+            transfers::transfer_sync_problems,
+            sync::compare_open,
+            sync::compare_run,
+            sync::compare_read,
+            sync::compare_choose,
+            sync::compare_leave_out,
+            sync::compare_rows,
+            sync::compare_close,
+            sync::sync_start,
             local_files::local_home,
             local_files::local_list,
             local_files::local_join,

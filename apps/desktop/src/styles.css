@@ -204,6 +204,9 @@
   /* The command runner's list of servers and its table of results (SSH-139). */
   --runner-list-h: 220px;
   --runner-table-h: 280px;
+  --compare-list-h: 300px;
+  --compare-col-side: 172px;
+  --compare-col-does: 92px;
   --settings-field-w: 360px;
   --settings-number-w: 160px;
   /* Stacking order, lowest first. */
@@ -4014,6 +4017,83 @@ button {
 }
 .transfer-progress::-moz-progress-bar {
   background: var(--accent);
+}
+
+.transfer-problems-button {
+  align-self: flex-start;
+}
+.transfer-problems {
+  max-height: var(--runner-list-h);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.transfer-problems > li {
+  padding: var(--space-2xs) 0;
+}
+
+/* Comparing an explorer's two folders (FILE-11): the choice over a list of its own height,
+   whose rows are the explorer's with a box first and a column for each side. */
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+.compare-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-lg);
+}
+.compare-shown {
+  align-self: flex-start;
+}
+.compare-columns,
+.compare-row {
+  display: grid;
+  grid-template-columns:
+    var(--icon-md) minmax(0, 1fr) var(--compare-col-side) var(--compare-col-side)
+    var(--compare-col-does);
+  align-items: center;
+  gap: var(--space-md);
+  padding: 0 var(--space-md);
+}
+.compare-columns {
+  margin-bottom: calc(-1 * var(--space-md));
+  padding: 0 calc(var(--space-md) + var(--space-xs));
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.compare-list {
+  flex: none;
+  height: var(--compare-list-h);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.compare-row .checkbox {
+  margin: 0;
+}
+.compare-does {
+  font-size: var(--text-sm);
+}
+.compare-why {
+  grid-column: 3 / -1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-row-selected .compare-why {
+  color: var(--fg);
+}
+.compare-plan {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The files being edited in the person's own editor (SSH-56): one line each, over the columns. */

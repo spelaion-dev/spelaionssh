@@ -214,13 +214,21 @@ server's files are opened again, asking in that window what a new connection ask
 cancel, and "Clear finished", which tells every window (`TransfersCleared`). The explorer's "Download" queues a file or a folder to
 the system's Downloads folder under its remote name: Rust picks the local path
 (`transfers::local_name` refuses a name that would be a path or a device here), and asks first,
-once, when something is there already (replace, continue, skip). The queue's commands are
+once, when something is there already (replace, newer only, rename, continue, skip). The queue's commands are
 async: the core starts its transfers as tasks of the runtime.
 With two windows (SSH-172) the smoke test makes a sparse 1 GiB file on its server, downloads it
 from the first window's explorer and pauses it at once, sees it paused in a second window,
 cancels it there, sees it cancelled in the first, and clears it from the second, which empties
 both lists. The download goes to the Downloads folder (on Linux the smoke test's own), and the
 file is removed after.
+Comparing the explorer's two folders (FILE-11): `components/CompareDialog.tsx`, opened from the
+explorer's bar while the local pane shows, over `src-tauri/src/sync.rs`, which holds the core's
+comparison by a number until the dialog or its explorer closes (closing it stops the reading).
+The rows never cross whole: the dialog asks for those near the view (`compare_rows`), and every
+change of the choice is the core's answer (`ReviewItem`). `sync_start` names the revision shown,
+and the guarded question is the core's refusal (`mustConfirm`), never the page's guess. The job
+is one line of the transfers panel; what it skipped or failed is asked for when shown
+(`transfer_sync_problems`). `src/compare.ts` holds the texts.
 A host's containers (SSH-95, CONT-1 to CONT-4): `components/ContainersPanel.tsx` beside a
 pane's session (`.pane-content`, the tab's menu or Ctrl+Shift+K), over `src-tauri/src/
 containers.rs`, whose commands only carry the person's choice to the core, which checks every

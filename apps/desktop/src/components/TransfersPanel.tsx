@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type CommandError, commands, events } from "../bindings";
+import { type CommandError, commands, events, type SyncProblemItem } from "../bindings";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
-import { actions, baseName, isFinished, progress, QueueKeeper, stateText, type Transfer } from "../transfers";
+import { actions, baseName, hasProblems, isFinished, problemText, progress, QueueKeeper, stateText, type Transfer } from "../transfers";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
 
@@ -89,7 +89,8 @@ export function TransfersPanel({ transfers, onHide }: { transfers: readonly Tran
       ) : (
         <ul className="transfers-list" aria-label={t("views.transfers")}>
           {[...transfers].reverse().map((transfer) => {
-            const name = baseName(transfer.remote);
+            const folder = baseName(transfer.remote);
+            const name = transfer.sync ? t("transfers.syncName", { name: folder }) : folder;
             const text = stateText(transfer.state, i18n.language);
             const done = progress(transfer.state);
             const can = actions(transfer.state);
@@ -150,11 +151,41 @@ export function TransfersPanel({ transfers, onHide }: { transfers: readonly Tran
                   {trouble && <Icon name="error" />}
                   <span>{t(text.key, { ...text.values })}</span>
                 </p>
+                {hasProblems(transfer.state) && <SyncProblems id={transfer.id} />}
               </li>
             );
           })}
         </ul>
       )}
     </aside>
+  );
+}
+
+/** The entries a synchronisation did not do as listed (FILE-11), asked of the core when shown. */
+function SyncProblems({ id }: { id: number }) {
+  const { t } = useTranslation("shell");
+  const [problems, setProblems] = useState<readonly SyncProblemItem[] | null>(null);
+  const toggle = async () => {
+    if (problems !== null) {
+      setProblems(null);
+      return;
+    }
+    const result = await commands.transferSyncProblems(id);
+    if (result.status === "ok") setProblems(result.data);
+  };
+  return (
+    <>
+      <button type="button" className="button transfer-problems-button" aria-expanded={problems !== null} onClick={() => void toggle()}>
+        {t(problems === null ? "transfers.showProblems" : "transfers.hideProblems")}
+      </button>
+      {problems !== null && (
+        <ul className="transfer-problems" aria-label={t("transfers.problems")}>
+          {problems.map((problem) => {
+            const text = problemText(problem);
+            return <li key={problem.path}>{t(text.key, { ...text.values })}</li>;
+          })}
+        </ul>
+      )}
+    </>
   );
 }

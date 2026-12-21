@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { actions, activeCount, baseName, isFinished, progress, QueueKeeper, speedText, stateText, withChange } from "../src/transfers.ts";
+import { actions, activeCount, baseName, hasProblems, isFinished, problemText, progress, QueueKeeper, speedText, stateText, withChange } from "../src/transfers.ts";
 
 const STATES = [
   { kind: "queued", waiting: { kind: "inLine" } },
@@ -12,12 +12,15 @@ const STATES = [
   { kind: "running", done: 1536, total: null, bytesPerSecond: 2048 },
   { kind: "paused", done: 1024, total: 4096 },
   { kind: "paused", done: 1024, total: null },
-  { kind: "done", bytes: 4096, files: 3 },
-  { kind: "done", bytes: 4096, files: 1 },
+  { kind: "done", bytes: 4096, files: 3, sync: null },
+  { kind: "done", bytes: 4096, files: 1, sync: null },
   { kind: "failed", failure: { kind: "other", message: "/srv/a: permission denied" } },
   { kind: "cancelled" },
   { kind: "failed", failure: { kind: "connectionLost", path: "/srv/b.spelaion-part", server: "web" } },
   { kind: "failed", failure: { kind: "channelClosed", path: "/srv/c", server: "web" } },
+  { kind: "done", bytes: 4096, files: 2, sync: { deleted: 1, skipped: 0, timesNotKept: 0 } },
+  { kind: "done", bytes: 4096, files: 1, sync: { deleted: 0, skipped: 2, timesNotKept: 1 } },
+  { kind: "failed", failure: { kind: "syncInPart", failed: 3 } },
 ];
 
 const locale = (lang) => JSON.parse(readFileSync(new URL(`../src/locales/${lang}/shell.json`, import.meta.url), "utf8"));
@@ -45,6 +48,20 @@ test("every state is a sentence in English and Spanish, with every value it name
   }
 });
 
+test("a synchronisation says what it deleted, and what it did not do as listed", () => {
+  assert.equal(stateText(STATES[12], "en").key, "transfers.state.syncDone");
+  assert.deepEqual(stateText(STATES[13], "en").values, { files: "1", deleted: "0", skipped: "2", times: "1", bytes: "4.0 KiB" });
+  assert.deepEqual(STATES.map(hasProblems).flatMap((has, at) => (has ? [at] : [])), [13, 14], "only those that left some");
+  for (const lang of ["en", "es"]) {
+    for (const what of [{ kind: "changed" }, { kind: "notEmpty" }, { kind: "timeNotKept" }, { kind: "failed", message: "denied" }]) {
+      const { key, values } = problemText({ path: "a/b", what });
+      const text = lookup(locale(lang), key);
+      assert.equal(typeof text, "string", `${lang} ${key}`);
+      for (const name of text.matchAll(/{{(\w+)}}/g)) assert.ok(name[1] in values, `${lang} ${key} ${name[1]}`);
+    }
+  }
+});
+
 test("progress is what is known, never invented", () => {
   assert.equal(progress(STATES[2]), 1536 / 4096);
   assert.equal(progress(STATES[3]), null, "a folder whose size is not known yet");
@@ -59,7 +76,7 @@ test("each state offers only what the core can do to it", () => {
   assert.deepEqual(actions(STATES[8]), { pause: false, resume: false, retry: true, cancel: false });
   assert.deepEqual(actions(STATES[6]), { pause: false, resume: false, retry: false, cancel: false });
   assert.deepEqual(actions(STATES[9]), { pause: false, resume: false, retry: false, cancel: false });
-  assert.deepEqual(STATES.filter(isFinished).map((s) => s.kind), ["done", "done", "failed", "cancelled", "failed", "failed"]);
+  assert.deepEqual(STATES.filter(isFinished).map((s) => s.kind), ["done", "done", "failed", "cancelled", "failed", "failed", "done", "done", "failed"]);
 });
 
 test("the queue changes as the core says, and a transfer it does not know lists it again", () => {

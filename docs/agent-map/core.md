@@ -503,7 +503,7 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `command -v scp` succeeds, `Files` has no explorer channel and every operation branches to
   a command (`run_on`, one channel each, `quote` making a path one single-quoted word; a name
   that is not UTF-8 cannot be written and is `Missing::NamesNotUtf8`) or to SCP
-  (`scp_download`, `scp_upload`, the protocol read with `ScpReader`). `tests/files_without_sftp.rs`
+  (`scp_download`, `scp_stage`, the protocol read with `ScpReader`). `tests/files_without_sftp.rs`
   browses, changes, transfers (also through the queue) against testing/docker's target-nosftp,
   and uses a name made to run a command.
 - **The shell is asked before a quoted path or a script is sent (SSH-168, ADR-022).** `quote`
@@ -579,6 +579,24 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   other links gets its prefix copied into a new file instead. SCP and container downloads
   write to the same prepared handle as SFTP. `tests/download_names.rs` holds an SFTP server
   of its own whose listings hold names that are paths.
+- **How a finished file takes its name** (`src/transfers/landing.rs`): `Landing` is what
+  `WhenExists` comes to for one file once its target was looked at: replace it, take the name
+  only while nothing has it, or the first free numbered one. The last two never replace: a
+  name taken in between is an error or the next number. The answer is kept across a pause and
+  a retry: only the files this job itself left part-way are continued (`Memory`), never a file
+  the person had.
+- **Comparing and synchronising (FILE-11)**: `src/compare.rs` reads the two trees, `src/sync.rs`
+  holds what the person chooses and makes the steps, `src/transfers/sync.rs` runs them as one
+  job. `src/held.rs` is this computer's side for all of them and for downloads: folders held by
+  handle (cap-std), one component at a time, links refused. `src/file_times.rs` is the one
+  place that says when two times are the same (a second apart at most, since SFTP v3, `stat`
+  and FAT round) and which are usable (0 is none). Listings come eight at once over SFTP and
+  one at a time by commands, where each is a channel; the shell's list ends with a line of its
+  own (`LIST_WHOLE`), so one cut short is an error, not a short folder. A `Sync` holds only
+  data, so a job in the list keeps no connection (SSH-204). `tests/compare_names.rs` answers as
+  a hostile SFTP server (`..`, separators, reserved names, names differing in case, a listing
+  that fails half-way); `tests/sync.rs` runs against testing/docker with SFTP and without, and
+  changes files after the preview; `tests/container_files.rs` synchronises into a container.
 - **Upload staging** (`src/files/upload.rs`, SSH-257): SFTP v3 has no directory-relative
   open and no inode, so the path is kept honest by the staging folder: made with `mkdir`
   (0700) beside the target, its file with `O_EXCL` and empty attributes, then checked with
@@ -749,7 +767,7 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   script a constant (`Script`, each one tested to hold no `'`, `\` or `!`), the paths after it
   as the container's `$1`, `$2`, so no shell reads them again. The host's shell is probed
   (`SHELL_PROBE`) first, as for any quoted path. Contents go by `cat` (`cat_download`,
-  `cat_upload` through a `.spelaion-part` file and `mv`), which `scp_download`/`scp_upload`
+  `cat_stage`, into the upload's private stage), which `scp_download`/`scp_stage`
   call in its place, so the transfer queue and edits work unchanged. The image is asked once,
   at open, which of `PROGRAMS` it lacks (`LACKING`): no `sh` refuses with
   `NoShellInContainer`, no `stat` with `ContainerLacks`, and any other makes the operations
@@ -761,7 +779,7 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   the container's own `sha256sum` compared; every change; a name made to run a command, with
   nothing created in the container or on its host; `bare`, `lean`, `idle` and hostile names.
   An upload whose command ends before it has read the file (it could not create it, a full
-  disk) fails at once with what the command said (SSH-228): `cat_upload` and `scp_upload`
+  disk) fails at once with what the command said (SSH-228): `cat_stage` and `scp_stage`
   write with `SessionChannel::send`, and a command that ended early fails the upload even when
   its status is 0, since the file is not whole. Tested with 8 MiB into a folder that does not
   exist, directly and through the queue, and failing with the old write (it waited).

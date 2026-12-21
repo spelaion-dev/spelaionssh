@@ -310,6 +310,33 @@ export const commands = {
 	 *  server, into its folder `folder` under its own name (SSH-54).
 	 */
 	transferUpload: (handle: number, local: string, folder: string, exists: WhenExistsItem) => typedError<TransferIdItem, CommandError_Serialize>(__TAURI_INVOKE("transfer_upload", { handle, local, folder, exists })),
+	/**
+	 *  The entries of the synchronisation `id` that were skipped, failed or did not keep their
+	 *  time.
+	 */
+	transferSyncProblems: (id: TransferIdItem) => typedError<SyncProblemItem[], CommandError_Serialize>(__TAURI_INVOKE("transfer_sync_problems", { id })),
+	/**  Makes a comparison of the folders explorer `handle` shows, to be run by [`compare_run`]. */
+	compareOpen: (handle: number) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("compare_open", { handle })),
+	/**
+	 *  Compares this computer's `local` with the server's `remote`. Closing the comparison
+	 *  meanwhile stops it, and this answers `notFound`.
+	 */
+	compareRun: (id: number, local: string, remote: string) => typedError<ReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_run", { id, local, remote })),
+	/**  How many entries comparison `id` has read so far. */
+	compareRead: (id: number) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("compare_read", { id })),
+	/**  Chooses the direction, and whether what the source does not have is deleted. */
+	compareChoose: (id: number, direction: SyncDirectionItem, deletes: boolean) => typedError<ReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_choose", { id, direction, deletes })),
+	/**  Leaves row `index` out, with what is in it, or takes it back. */
+	compareLeaveOut: (id: number, index: number, out: boolean) => typedError<ReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_leave_out", { id, index, out })),
+	/**  `count` of the rows `shown`, from the `from`th on. */
+	compareRows: (id: number, shown: ShownItem, from: number, count: number) => typedError<CompareRowsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_rows", { id, shown, from, count })),
+	/**  Lets go of comparison `id`, stopping it if it is being made. */
+	compareClose: (id: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("compare_close", { id })),
+	/**
+	 *  Queues what comparison `id` shows in its state `revision`. The core refuses to delete from a
+	 *  guarded server without `deletions_confirmed`.
+	 */
+	syncStart: (id: number, revision: number, deletionsConfirmed: boolean) => typedError<SyncStartItem, CommandError_Serialize>(__TAURI_INVOKE("sync_start", { id, revision, deletionsConfirmed })),
 	/**  The folder the local pane starts in: the person's home. */
 	localHome: () => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_home")),
 	/**  Every entry of the local folder `path`. */
@@ -1607,6 +1634,50 @@ command: string } |
 /**  The session did not join an input group: the group or the session is gone. Why. */
 { kind: "notJoined"; detail: string };
 
+/**  One row of a comparison. */
+export type CompareRowItem = CompareRowItem_Serialize | CompareRowItem_Deserialize;
+
+/**  One row of a comparison. */
+export type CompareRowItem_Deserialize = {
+	/**  Its place in the comparison, which leaving it out names. */
+	index: number,
+	name: string,
+	depth: number,
+	found: FoundItem_Deserialize,
+	action: SyncActionItem,
+	leftOut: LeftOutItem,
+	canLeaveOut: boolean,
+};
+
+/**  One row of a comparison. */
+export type CompareRowItem_Serialize = {
+	/**  Its place in the comparison, which leaving it out names. */
+	index: number,
+	name: string,
+	depth: number,
+	found: FoundItem_Serialize,
+	action: SyncActionItem,
+	leftOut: LeftOutItem,
+	canLeaveOut: boolean,
+};
+
+/**  Some of the rows shown, and how many there are. */
+export type CompareRowsItem = CompareRowsItem_Serialize | CompareRowsItem_Deserialize;
+
+/**  Some of the rows shown, and how many there are. */
+export type CompareRowsItem_Deserialize = {
+	total: number,
+	from: number,
+	rows: CompareRowItem_Deserialize[],
+};
+
+/**  Some of the rows shown, and how many there are. */
+export type CompareRowsItem_Serialize = {
+	total: number,
+	from: number,
+	rows: CompareRowItem_Serialize[],
+};
+
 /**  What the person confirmed. */
 export type ConfirmationItem = "notAsked" | "servers" | "serversAndGuarded";
 
@@ -2472,6 +2543,19 @@ export type ForwardStateItem = { kind: "opening" } |
 /**  The finished forwards were cleared, told to every window: each lists them again. */
 export type ForwardsCleared = null;
 
+/**  What an entry is on the two sides (`Found`). */
+export type FoundItem = FoundItem_Serialize | FoundItem_Deserialize;
+
+/**  What an entry is on the two sides (`Found`). */
+export type FoundItem_Deserialize = 
+/**  A folder both sides have. */
+{ kind: "folders" } | { kind: "folderHere" } | { kind: "folderThere" } | { kind: "onlyHere"; here: SideFileItem_Deserialize } | { kind: "onlyThere"; there: SideFileItem_Deserialize } | { kind: "different"; here: SideFileItem_Deserialize; there: SideFileItem_Deserialize } | { kind: "same"; here: SideFileItem_Deserialize; there: SideFileItem_Deserialize } | { kind: "setAside"; why: SetAsideItem };
+
+/**  What an entry is on the two sides (`Found`). */
+export type FoundItem_Serialize = 
+/**  A folder both sides have. */
+{ kind: "folders" } | { kind: "folderHere" } | { kind: "folderThere" } | { kind: "onlyHere"; here: SideFileItem_Serialize } | { kind: "onlyThere"; there: SideFileItem_Serialize } | { kind: "different"; here: SideFileItem_Serialize; there: SideFileItem_Serialize } | { kind: "same"; here: SideFileItem_Serialize; there: SideFileItem_Serialize } | { kind: "setAside"; why: SetAsideItem };
+
 /**  A shell found on this computer, for the settings to offer (SSH-108). */
 export type FoundShellItem = {
 	/**  What the settings' program is set to for it. */
@@ -3032,6 +3116,8 @@ export type KubectlMissingItem =
 { kind: "didNotStart"; program: string; detail: string };
 
 export type LanguageItem = "system" | "en" | "es";
+
+export type LeftOutItem = "no" | "itself" | "withFolder";
 
 /**  Where the `legacy_algorithms` switch stands for a hop that offers legacy algorithms. */
 export type LegacySwitchItem = "off" | "jumpServer";
@@ -4534,6 +4620,9 @@ export type ReviewFlagItem_Serialize =
 /**  A `${user.…}` variable the person has not given a value. */
 { kind: "missingVariable"; name: string };
 
+/**  A comparison and what is chosen to do with it (`Review`), without its rows. */
+export type ReviewItem = ReviewItem_Serialize | ReviewItem_Deserialize;
+
 /**  What of a team folder an item of the review is. */
 export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | 
 /**  A snippet of `snippets/` (ADR-031). */
@@ -4568,6 +4657,48 @@ export type ReviewItemView_Serialize = {
 	/**  Its file under `.spelaion/`. */
 	file: string,
 	changes: FieldChangeItem_Serialize[],
+};
+
+/**  A comparison and what is chosen to do with it (`Review`), without its rows. */
+export type ReviewItem_Deserialize = {
+	/**  Names this state of it: starting it names the one the person saw. */
+	revision: number,
+	onlyHere: number,
+	onlyThere: number,
+	different: number,
+	same: number,
+	setAside: number,
+	/**  Files compared by size alone. */
+	bySize: number,
+	serverWithoutTimes: boolean,
+	direction?: SyncDirectionItem | null,
+	deletes: boolean,
+	foldersMade: number,
+	copied: number,
+	replaced: number,
+	deleted: number,
+	bytes: number,
+};
+
+/**  A comparison and what is chosen to do with it (`Review`), without its rows. */
+export type ReviewItem_Serialize = {
+	/**  Names this state of it: starting it names the one the person saw. */
+	revision: number,
+	onlyHere: number,
+	onlyThere: number,
+	different: number,
+	same: number,
+	setAside: number,
+	/**  Files compared by size alone. */
+	bySize: number,
+	serverWithoutTimes: boolean,
+	direction: SyncDirectionItem | null,
+	deletes: boolean,
+	foldersMade: number,
+	copied: number,
+	replaced: number,
+	deleted: number,
+	bytes: number,
 };
 
 /**  One proposed connection as the person reviews it, as the core built it. */
@@ -5079,6 +5210,9 @@ export type SessionStateItem_Deserialize = { state: "connecting"; stage: Connect
 /**  The life of a session, as the core owns it. */
 export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Serialize } | { state: "failed"; failure: FailureItem_Serialize } | { state: "closed" };
 
+/**  Why an entry is not compared (`SetAside`). */
+export type SetAsideItem = { kind: "link" } | { kind: "special" } | { kind: "fileAndFolder" } | { kind: "nameNotHere" } | { kind: "nameNotThere" } | { kind: "onlyCaseDiffers" } | { kind: "listedTwice" } | { kind: "unfinished" } | { kind: "notReadHere"; message: string } | { kind: "notReadThere"; message: string };
+
 /**  Why a setting cannot have its value; the setting itself is named beside it. */
 export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "openAskAbove"; found: number } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
 
@@ -5303,6 +5437,26 @@ export type SettingsState_Serialize = {
 /**  Why a shortcut is not one the app takes. */
 export type ShortcutProblemItem = { kind: "noKey" } | { kind: "modifiers"; keys: string } | { kind: "notAKey"; key: string } | { kind: "needsCtrlOrAlt"; keys: string };
 
+/**  Which rows are shown (`Shown`). */
+export type ShownItem = "differences" | "onlyHere" | "onlyThere" | "different" | "same" | "setAside";
+
+/**  A file as one side has it. */
+export type SideFileItem = SideFileItem_Serialize | SideFileItem_Deserialize;
+
+/**  A file as one side has it. */
+export type SideFileItem_Deserialize = {
+	size: number,
+	/**  In seconds since 1970; `null` when no usable time says it. */
+	modified?: number | null,
+};
+
+/**  A file as one side has it. */
+export type SideFileItem_Serialize = {
+	size: number,
+	/**  In seconds since 1970; `null` when no usable time says it. */
+	modified: number | null,
+};
+
 export type SidebarSideItem = "left" | "right";
 
 /**  A snippet as the page saves it. */
@@ -5518,6 +5672,34 @@ export type StoredSecretItem = {
 	entry: string,
 	stored: StoredItem,
 };
+
+export type SyncActionItem = "nothing" | "makeFolder" | "copy" | "replace" | "delete";
+
+/**  What a synchronisation did, besides the files it copied (`SyncCounts`). */
+export type SyncCountsItem = {
+	deleted: number,
+	skipped: number,
+	timesNotKept: number,
+};
+
+export type SyncDirectionItem = "toServer" | "toComputer";
+
+/**  An entry a synchronisation skipped, failed on, or whose time was not kept (`SyncProblem`). */
+export type SyncProblemItem = {
+	path: string,
+	what: SyncTroubleItem,
+};
+
+/**  How starting a synchronisation ended. */
+export type SyncStartItem = { kind: "queued"; id: TransferIdItem } | 
+/**  There is nothing to do. */
+{ kind: "nothing" } | 
+/**  The list is not the one the person saw. */
+{ kind: "notAsShown" } | 
+/**  It deletes from a guarded server: asked apart first. */
+{ kind: "mustConfirm"; server: string; deleted: number };
+
+export type SyncTroubleItem = { kind: "changed" } | { kind: "notEmpty" } | { kind: "timeNotKept" } | { kind: "failed"; message: string };
 
 /**  Tabs wait for this window's page: take them (`take_arriving_tabs`). */
 export type TabsArriving = null;
@@ -5797,7 +5979,9 @@ export type TransferFailureItem =
 /**  The connection to `server` ended while `path` was being transferred. */
 { kind: "connectionLost"; path: string; server: string } | 
 /**  `server` closed the file channel `path` was being transferred on. */
-{ kind: "channelClosed"; path: string; server: string } | { kind: "other"; message: string };
+{ kind: "channelClosed"; path: string; server: string } | 
+/**  So many entries of a synchronisation could not be done (`transfer_sync_problems`). */
+{ kind: "syncInPart"; failed: number } | { kind: "other"; message: string };
 
 /**  A transfer's id on the page. Exact up to 2^53, far past any run of the app. */
 export type TransferIdItem = number;
@@ -5810,6 +5994,8 @@ export type TransferItem_Deserialize = {
 	id: TransferIdItem,
 	connection: ConnectionKeyItem_Deserialize,
 	direction: TransferDirectionItem,
+	/**  Whether it is a synchronisation of two folders. */
+	sync: boolean,
 	/**  The path on the server, as its bytes read as text. */
 	remote: string,
 	/**  The path on this computer. */
@@ -5822,6 +6008,8 @@ export type TransferItem_Serialize = {
 	id: TransferIdItem,
 	connection: ConnectionKeyItem_Serialize,
 	direction: TransferDirectionItem,
+	/**  Whether it is a synchronisation of two folders. */
+	sync: boolean,
 	/**  The path on the server, as its bytes read as text. */
 	remote: string,
 	/**  The path on this computer. */
@@ -5839,13 +6027,17 @@ export type TransferStateItem = TransferStateItem_Serialize | TransferStateItem_
  *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
  *  2^53 (8 PiB).
  */
-export type TransferStateItem_Deserialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total?: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total?: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
+export type TransferStateItem_Deserialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total?: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total?: number | null } | { kind: "done"; bytes: number; files: number; 
+/**  What a synchronisation did besides; `null` for any other transfer. */
+sync?: SyncCountsItem | null } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
 
 /**
  *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
  *  2^53 (8 PiB).
  */
-export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
+export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total: number | null } | { kind: "done"; bytes: number; files: number; 
+/**  What a synchronisation did besides; `null` for any other transfer. */
+sync: SyncCountsItem | null } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
 
 /**  The finished transfers were cleared, told to every window: each lists the queue again. */
 export type TransfersCleared = null;
@@ -6031,7 +6223,11 @@ export type WaitingProposalItem = {
 export type WebPathProblemItem = { kind: "noLeadingSlash"; path: string } | { kind: "tooLong"; max: number } | { kind: "character"; path: string; character: string };
 
 /**  What to do with a file that already exists where it goes, asked once for the batch. */
-export type WhenExistsItem = "replace" | "skip" | "resume";
+export type WhenExistsItem = "replace" | "skip" | "resume" | 
+/**  Kept, and the new one saved beside it under a numbered name. */
+"rename" | 
+/**  Replaced only by a file changed after it. */
+"newerOnly";
 
 /**
  *  The person asked to close this window: its page closes its tabs, asking first as the

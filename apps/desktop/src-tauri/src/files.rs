@@ -238,6 +238,8 @@ pub async fn files_close(handle: u32, state: State<'_, Option<Sessions>>) -> Cmd
     if let Some(sessions) = state.as_ref() {
         sessions.core().edits().close_owner(u64::from(handle));
     }
+    // And the comparison it was making.
+    crate::sync::explorer_closed(handle);
     OPEN.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_mut()

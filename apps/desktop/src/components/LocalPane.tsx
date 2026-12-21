@@ -21,6 +21,7 @@ export function LocalPane({
   share,
   dropFolder,
   onDragStart,
+  onFolder,
 }: {
   /** Changes when what the pane shows may have changed (a download into it ended). */
   reload: number;
@@ -30,6 +31,8 @@ export function LocalPane({
   dropFolder: string | null;
   /** A row was pressed: the explorer decides whether it becomes a drag. */
   onDragStart: (source: DragSource, entry: Entry, event: PointerEvent) => void;
+  /** The folder it shows, which the explorer compares with the server's (FILE-11). */
+  onFolder: (path: string) => void;
 }) {
   const { t, i18n } = useTranslation("shell");
   const id = useId();
@@ -70,6 +73,7 @@ export function LocalPane({
   );
   useEffect(() => {
     if (path === null) return;
+    onFolder(path);
     void load(path);
     setSelected(0);
     setScrollTop(0);

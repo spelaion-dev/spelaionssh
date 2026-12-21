@@ -353,21 +353,16 @@ impl Files {
         }
     }
 
-    /// Uploads `local` into the container with its `cat`, under a temporary name beside
-    /// `remote`, renamed over it once whole: a stopped or failed upload leaves no partial file
-    /// under the final name. The bytes sent, and whether it was stopped before the end.
-    pub(super) async fn cat_upload(
+    /// Sends `source` into the container with its `cat`, as [`Files::scp_stage`] says.
+    pub(super) async fn cat_stage(
         &self,
         asker: Asker,
-        local: &Path,
+        (local, mut input): (&Path, tokio::fs::File),
         remote: &RemotePath,
         progress: &(dyn Fn(u64) + Sync),
         stopped: &(dyn Fn() -> bool + Sync),
-    ) -> Result<(u64, bool), FilesError> {
+    ) -> Result<Option<(ShellUpload, u64)>, FilesError> {
         self.needs("cat")?;
-        let mut input = tokio::fs::File::open(local)
-            .await
-            .map_err(|error| local_error(local, &error))?;
         let stage = ShellUpload::create(self, remote).await?;
         let command = self.opener.command(
             &stage
@@ -442,7 +437,7 @@ impl Files {
             }
         }
         .await;
-        stage.finish(self, result).await
+        stage.sent(self, result).await
     }
 }
 

@@ -40,7 +40,7 @@ mod upload;
 
 pub use in_container::{FileAction, Inside};
 pub use startup_file::{BEGIN_MARKER, END_MARKER, StartupFileAdded, StartupShell};
-pub(crate) use upload::{SftpUpload, Source};
+pub(crate) use upload::{SftpUpload, ShellUpload, Source, windows_path};
 
 /// Seconds an SFTP request may wait for its reply before its channel is replaced.
 const REQUEST_TIMEOUT_SECS: u64 = 15;
@@ -1213,6 +1213,21 @@ impl Files {
         Ok(entries)
     }
 
+    /// [`Files::list_all`] for a comparison: an error unless every entry of the folder was read.
+    pub(crate) async fn list_whole(&self, path: &RemotePath) -> Result<Vec<Entry>, FilesError> {
+        if self.explorer.is_some() {
+            return self.list_all(path).await;
+        }
+        self.needs("stat")?;
+        let out = self
+            .run_checked(path, &Script::new(LIST_WHOLE).path(path)?)
+            .await?;
+        parse_whole_listing(&out).ok_or_else(|| FilesError::Failed {
+            path: path.display(),
+            message: "the server's listing of the folder is not whole".into(),
+        })
+    }
+
     /// What `path` is, following a link.
     pub async fn stat(&self, path: &RemotePath) -> Result<Metadata, FilesError> {
         if self.explorer.is_none() {
@@ -1619,15 +1634,25 @@ impl Files {
     /// beside it and renamed over `remote` once complete, so a failed upload leaves no partial
     /// file under the final name. Returns the bytes written.
     pub async fn upload(&self, local: &Path, remote: &RemotePath) -> Result<u64, FilesError> {
-        if self.explorer.is_none() {
-            return self
-                .scp_upload(self.opener.asker, local, remote, &|_| {}, &|| false)
-                .await
-                .map(|(bytes, _)| bytes);
-        }
         let mut input = tokio::fs::File::open(local)
             .await
             .map_err(|error| local_error(local, &error))?;
+        if self.explorer.is_none() {
+            let staged = self
+                .scp_stage(self.opener.asker, (local, input), remote, &|_| {}, &|| {
+                    false
+                })
+                .await?;
+            // `None` is an upload that was stopped, and nothing stops this one.
+            let Some((stage, bytes)) = staged else {
+                return Ok(0);
+            };
+            if let Err(error) = stage.publish(self, remote, true, None).await {
+                stage.discard(self).await;
+                return Err(error);
+            }
+            return Ok(bytes);
+        }
         let source = Source::of(&input, local).await?;
         let session = self.transfer_session().await?;
         let (stage, mut file) = SftpUpload::create(self, &session, remote, source).await?;
@@ -1639,7 +1664,7 @@ impl Files {
             if let Err(error) = file.shutdown().await {
                 return Err(session.write_failed(&mut file, remote, &error).await);
             }
-            stage.publish(self, true, copied).await?;
+            stage.publish(self, remote, true, None, copied).await?;
             Ok::<u64, FilesError>(copied)
         }
         .await;
@@ -1652,7 +1677,7 @@ impl Files {
     }
 }
 
-fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
+pub(crate) fn local_error(path: &Path, error: &std::io::Error) -> FilesError {
     FilesError::Local {
         path: path.display().to_string(),
         message: error.to_string(),
@@ -1884,6 +1909,12 @@ impl Script {
         self.args.push(format!("{mode:o}"));
         self
     }
+
+    /// Seconds since 1970 as the next argument, in decimal.
+    fn seconds(mut self, seconds: u32) -> Script {
+        self.args.push(seconds.to_string());
+        self
+    }
 }
 
 // The scripts of files reached by commands. Each is a constant with no single quote, no
@@ -1894,6 +1925,12 @@ impl Script {
 /// modified, accessed, uid, gid, name.
 const LIST: &str = "cd -- \"$1\" && for f in .* *; do case $f in .|..) continue;; esac; \
      [ -e \"$f\" ] || [ -L \"$f\" ] || continue; stat -c \"%f %s %Y %X %u %g %n\" -- \"$f\"; done";
+/// [`LIST`] for a comparison, which must never take a folder it could not read whole for one
+/// with fewer entries: it fails when the folder cannot be read or an entry cannot be asked
+/// about, and ends with a line `/ <how many>`, which no entry can be.
+const LIST_WHOLE: &str = "cd -- \"$1\" && [ -r . ] && n=0 && for f in .* *; do case $f in .|..) continue;; esac; \
+     [ -e \"$f\" ] || [ -L \"$f\" ] || continue; stat -c \"%f %s %Y %X %u %g %n\" -- \"$f\" || exit 1; \
+     n=$((n+1)); done && echo \"/ $n\"";
 const STAT: &str = "stat -c \"%f %s %Y %X %u %g\" -- \"$1\"";
 const STAT_FOLLOWED: &str = "stat -L -c \"%f %s %Y %X %u %g\" -- \"$1\"";
 const REAL_PATH: &str = "readlink -f -- \"$1\"";
@@ -1930,8 +1967,9 @@ fn directory_entries(name: russh_sftp::protocol::Name) -> impl Iterator<Item = E
 
 /// Every script, for the test that checks what they hold.
 #[cfg(test)]
-const SCRIPTS: [&str; 18] = [
+const SCRIPTS: [&str; 20] = [
     LIST,
+    LIST_WHOLE,
     STAT,
     STAT_FOLLOWED,
     REAL_PATH,
@@ -1948,6 +1986,7 @@ const SCRIPTS: [&str; 18] = [
     upload::MAKE_PRIVATE,
     upload::SCP_IN_PRIVATE,
     upload::PUBLISH_PRIVATE,
+    upload::PUBLISH_KEEPING,
     upload::REMOVE_PAYLOAD,
 ];
 
@@ -1982,6 +2021,53 @@ fn parse_listing(out: &[u8]) -> Vec<Entry> {
         .filter_map(parse_stat)
         .map(|(metadata, name)| Entry { name, metadata })
         .collect()
+}
+
+/// What [`LIST_WHOLE`] gave, when it is whole: every line is an entry, and as many as the last
+/// one counts. A name with a line break makes one line more, so its folder is not whole.
+fn parse_whole_listing(out: &[u8]) -> Option<Vec<Entry>> {
+    let lines = out.strip_suffix(b"\n")?;
+    let (entries, last) = match lines.iter().rposition(|byte| *byte == b'\n') {
+        Some(at) => (&lines[..=at], &lines[at + 1..]),
+        None => (&lines[..0], lines),
+    };
+    let count: usize = std::str::from_utf8(last.strip_prefix(b"/ ")?)
+        .ok()?
+        .parse()
+        .ok()?;
+    let parsed = parse_listing(entries);
+    let lines = entries.iter().filter(|byte| **byte == b'\n').count();
+    (parsed.len() == count && lines == count).then_some(parsed)
+}
+
+impl FilesError {
+    /// Whether it is of the server's connection, or of its files as a whole, rather than of
+    /// the one file or folder it was asked about: what works through many stops here.
+    pub(crate) fn ends_the_work(&self) -> bool {
+        match self {
+            FilesError::NotSsh
+            | FilesError::Unavailable(_)
+            | FilesError::Unresolved(_)
+            | FilesError::NeedsPerson { .. }
+            | FilesError::NoFreeSession(_)
+            | FilesError::NoSftp(_)
+            | FilesError::TimedOut { .. }
+            | FilesError::ConnectionLost { .. }
+            | FilesError::ChannelClosed { .. }
+            | FilesError::UnknownNameEncoding(_)
+            | FilesError::NoShellInContainer { .. }
+            | FilesError::ContainerLacks { .. }
+            | FilesError::StartupFileNotLogin { .. } => true,
+            FilesError::NoSuchFile { .. }
+            | FilesError::PermissionDenied { .. }
+            | FilesError::Failed { .. }
+            | FilesError::UploadNotProtected { .. }
+            | FilesError::UnsafeName { .. }
+            | FilesError::NotARegularFile { .. }
+            | FilesError::Local { .. }
+            | FilesError::NotInNameEncoding { .. } => false,
+        }
+    }
 }
 
 /// What a command's error output says, as the error SFTP would have given.
@@ -2314,25 +2400,23 @@ impl Files {
         Ok((size, false))
     }
 
-    /// Uploads `local` by SCP (`scp -t` on the server), or in a container with its `cat`
-    /// (SSH-97), under a temporary name beside `remote`, renamed over it once whole: a stopped
-    /// or failed upload leaves no partial file under the final name. The bytes sent, and whether it was stopped before the end.
-    pub(crate) async fn scp_upload(
+    /// Sends `source` by SCP (`scp -t` on the server), or in a container with its `cat`
+    /// (SSH-97), into a private folder beside `remote`: the staged file, for the caller to
+    /// publish or discard, and its bytes. `None` when it was stopped before the end. A stopped
+    /// or failed upload leaves nothing.
+    pub(crate) async fn scp_stage(
         &self,
         asker: Asker,
-        local: &Path,
+        (local, mut input): (&Path, tokio::fs::File),
         remote: &RemotePath,
         progress: &(dyn Fn(u64) + Sync),
         stopped: &(dyn Fn() -> bool + Sync),
-    ) -> Result<(u64, bool), FilesError> {
+    ) -> Result<Option<(ShellUpload, u64)>, FilesError> {
         if self.opener.inside.is_some() {
             return self
-                .cat_upload(asker, local, remote, progress, stopped)
+                .cat_stage(asker, (local, input), remote, progress, stopped)
                 .await;
         }
-        let mut input = tokio::fs::File::open(local)
-            .await
-            .map_err(|error| local_error(local, &error))?;
         let size = input
             .metadata()
             .await
@@ -2395,6 +2479,14 @@ impl Files {
                 sent += read as u64;
                 progress(read as u64);
             }
+            // The server's scp waits for the size it was told: a file that got shorter would
+            // leave both sides waiting.
+            if sent < size {
+                return Err(local_error(
+                    local,
+                    &std::io::Error::other("it got shorter while it was being sent"),
+                ));
+            }
             reader
                 .channel
                 .write(&[0])
@@ -2407,13 +2499,38 @@ impl Files {
             Ok::<(u64, bool), FilesError>((sent, false))
         }
         .await;
-        stage.finish(self, result).await
+        stage.sent(self, result).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_that_is_cut_or_has_a_name_with_a_line_break_is_not_whole() {
+        let names = |out: &str| {
+            parse_whole_listing(out.as_bytes())
+                .map(|entries| entries.into_iter().map(|e| e.name).collect::<Vec<_>>())
+        };
+        let entry = "81a4 5 10 10 0 0";
+        assert_eq!(names("/ 0\n"), Some(vec![]));
+        assert_eq!(
+            names(&format!("{entry} a\n{entry} b c\n/ 2\n")),
+            Some(vec![b"a".to_vec(), b"b c".to_vec()])
+        );
+        for cut in [
+            String::new(),
+            format!("{entry} a\n"),
+            format!("{entry} a\n/ 2\n"),
+            format!("{entry} a\n/ 1"),
+            // One entry whose name holds a line that reads as another entry.
+            format!("{entry} a\n{entry} forged\n/ 1\n"),
+            format!("{entry} a\nrest\n/ 1\n"),
+        ] {
+            assert_eq!(names(&cut), None, "{cut:?}");
+        }
+    }
 
     /// Events given in order; then the channel closes, or stays open saying nothing.
     struct Told {

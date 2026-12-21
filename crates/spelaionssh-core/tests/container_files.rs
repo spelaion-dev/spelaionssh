@@ -372,6 +372,38 @@ async fn a_container_s_files_through_two_hops_are_listed_and_copied_both_ways_ch
         sha256(&parts[2].1)
     );
 
+    // Synchronised (FILE-11): its times kept, so that compared again it is the same.
+    std::fs::write(tree.join("two.txt"), b"changed here\n").unwrap();
+    let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    for (name, _) in &parts {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(tree.join(name))
+            .unwrap();
+        file.set_modified(old).unwrap();
+    }
+    std::fs::remove_file(tree.join("inner/empty")).unwrap();
+    let compare = || {
+        spelaionssh_core::compare::compare(
+            files.clone(),
+            tree.clone(),
+            RemotePath::from("/tmp/tree"),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        )
+    };
+    let mut review =
+        spelaionssh_core::sync::Review::new(Arc::new(compare().await.expect("compared")));
+    review.choose(spelaionssh_core::sync::Direction::ToServer, true);
+    let sync = core
+        .start_sync(&host(), files.clone(), &review, review.revision(), true)
+        .expect("started");
+    match until_finished(transfers, sync).await {
+        TransferState::Done { files: count, .. } => assert_eq!(count, 3),
+        other => panic!("{other:?}: {:?}", transfers.sync_problems(sync)),
+    }
+    let groups = compare().await.expect("compared").groups();
+    assert_eq!((groups.same, groups.only_there), (3, 0), "{groups:?}");
+
     // Changed: a folder made, renamed (never over one that exists), its mode set, deleted.
     let made = RemotePath::from("/tmp/made");
     files.make_folder(&made).await.unwrap();
