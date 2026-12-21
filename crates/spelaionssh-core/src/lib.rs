@@ -39,6 +39,7 @@ pub mod edits;
 pub mod event;
 mod failures;
 pub mod files;
+pub mod folders;
 pub mod forwards;
 pub mod groups;
 pub mod keys;

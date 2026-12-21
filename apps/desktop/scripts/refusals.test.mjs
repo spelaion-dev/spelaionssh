@@ -44,6 +44,15 @@ const refusals = [
   [{ kind: "changedSinceShown", item: "servers/web.toml" }, ["servers/web.toml"]],
   [{ kind: "wouldNotReadBack", file: "/p/servers/web.toml", detail: "a value differs" }, ["/p/servers/web.toml", "a value differs"]],
   [{ kind: "io", file: "/p/servers/web.toml", detail: "Access is denied. (os error 5)" }, ["/p/servers/web.toml", "Access is denied. (os error 5)"]],
+  [{ kind: "invalidFolderName", name: "../up", problem: "badCharacter" }, ["../up"]],
+  [{ kind: "invalidFolderName", name: ".git", problem: "hidden" }, [".git"]],
+  [{ kind: "folderNotFound", path: "prod/eu" }, ["prod/eu"]],
+  [{ kind: "folderTaken", path: "prod/eu" }, ["prod/eu"]],
+  [{ kind: "folderIntoItself" }, []],
+  [{ kind: "folderHasLink", file: "/p/servers/prod/out" }, ["/p/servers/prod/out"]],
+  [{ kind: "folderUsedByClusters", clusters: ["shop", "lab/k3s"] }, ["shop, lab/k3s"]],
+  [{ kind: "folderChanged", servers: 12, folders: 3 }, ["12", "3"]],
+  [{ kind: "folderInUse", servers: ["prod/web", "prod/db"] }, ["prod/web, prod/db"]],
 ];
 
 /** English words that must not be left in a Spanish sentence (values aside). */

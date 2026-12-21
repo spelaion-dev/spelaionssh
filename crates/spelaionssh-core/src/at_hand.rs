@@ -88,16 +88,24 @@ impl AtHand {
         self.store.unpin(connection_ref(key)).await
     }
 
-    /// `from`'s file moved and it is now `to`: its pin and its place follow it.
-    pub async fn moved(&self, from: &ConnectionKey, to: &ConnectionKey) -> Result<(), StoreError> {
-        self.store
-            .moved(connection_ref(from), connection_ref(to))
-            .await
+    /// Each pair's first server is now the second, its file moved: its pin and its place follow
+    /// it. One server, or all of a folder's at once.
+    pub async fn moved(
+        &self,
+        servers: &[(ConnectionKey, ConnectionKey)],
+    ) -> Result<(), StoreError> {
+        let servers = servers
+            .iter()
+            .map(|(from, to)| (connection_ref(from), connection_ref(to)))
+            .collect();
+        self.store.all_moved(servers).await
     }
 
-    /// `key`'s file was deleted: it is neither pinned nor recent any more.
-    pub async fn forget(&self, key: &ConnectionKey) -> Result<(), StoreError> {
-        self.store.forget(connection_ref(key)).await
+    /// The files of `servers` were deleted: none is pinned or recent any more.
+    pub async fn forget(&self, servers: &[ConnectionKey]) -> Result<(), StoreError> {
+        self.store
+            .forget_all(servers.iter().map(connection_ref).collect())
+            .await
     }
 }
 
@@ -150,10 +158,10 @@ mod tests {
         assert!(dir.path().join("ssh").join(FILE_NAME).is_file());
 
         at_hand
-            .moved(&personal("web"), &personal("prod/web"))
+            .moved(&[(personal("web"), personal("prod/web"))])
             .await
             .unwrap();
-        at_hand.forget(&team).await.unwrap();
+        at_hand.forget(std::slice::from_ref(&team)).await.unwrap();
         assert_eq!(
             at_hand.list().await.unwrap(),
             AtHandList {

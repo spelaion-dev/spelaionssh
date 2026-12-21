@@ -24,8 +24,6 @@ The files these pages mention are described field by field in
 These requirements of [`../product-spec.md`](../product-spec.md) are not built, or only in
 part, so no page describes them:
 
-- **CONN-6**, in part: folders cannot be made, renamed, duplicated, moved or deleted from the
-  window, only in their files. Servers can.
 - **CONN-7**, in part: importing PuTTY sessions and WinSSHTerm's connections file. Importing
   from an OpenSSH `config` is there.
 - **ROUTE-8**: SOCKS4 and SOCKS4a proxies. A network profile's format, shared with

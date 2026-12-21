@@ -103,6 +103,29 @@
     "body": "{{name}} is removed from your connections and its file is deleted. This cannot be undone.",
     "confirm": "Delete connection"
   },
+  "folders": {
+    "new": "New folder…",
+    "newTitle": "New folder",
+    "newInTitle": "New folder in {{name}}",
+    "create": "Create folder",
+    "name": "Name",
+    "rename": "Rename…",
+    "renameTitle": "Rename {{name}}",
+    "renameConfirm": "Rename folder",
+    "defaults": "Edit defaults…",
+    "defaultsTitle": "Defaults of {{name}}",
+    "defaultsNote": "What the servers in this folder, and in the folders below it, take when they do not say it themselves.",
+    "defaultsSave": "Save defaults",
+    "moveHelp": "Everything in it moves too, and its servers take the defaults of the folders above them there.",
+    "moveConfirm": "Move folder",
+    "deleteTitle": "Delete folder?",
+    "counting": "Counting what is in {{name}}…",
+    "deleteEmpty": "{{name}} is empty. Its defaults are deleted with it. This cannot be undone.",
+    "deleteBody": "{{name}} is deleted with everything in it. Servers: {{servers}}. Folders inside it: {{folders}}. This cannot be undone.",
+    "deleteConfirm": "Delete folder",
+    "agentsOff": "Agents no longer have access to these servers, whose settings are not the same there. Turn it on again on the MCP agents page if you want it: {{servers}}.",
+    "passwordsLost": "The system keychain did not move the saved password of these servers, so it is asked for again: {{servers}}."
+  },
   "dialog": {
     "cancel": "Cancel",
     "close": "Close"
@@ -181,7 +204,14 @@
       "acceptProposal": "add the connections",
       "refuseProposal": "refuse the proposal",
       "saveProposing": "change whether agents may propose connections",
-      "clearMark": "clear the mark"
+      "clearMark": "clear the mark",
+      "createFolder": "create the folder",
+      "renameFolder": "rename the folder",
+      "moveFolder": "move the folder",
+      "duplicateFolder": "duplicate the folder",
+      "deleteFolder": "delete the folder",
+      "readFolder": "read the folder's defaults",
+      "saveFolder": "save the folder's defaults"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -198,7 +228,15 @@
       "trustFileDoesNotLoad": "your trust file does not load, so nothing is written over it: {{problem}}",
       "changedSinceShown": "{{item}} changed again while it was shown, so nothing was saved. Read the changes again.",
       "wouldNotReadBack": "what would be written to {{file}} would not read back as saved, so it was not written. This is a fault of SpelaionSSH; please tell us. ({{detail}})",
-      "io": "the system did not let {{file}} be written: {{detail}}"
+      "io": "the system did not let {{file}} be written: {{detail}}",
+      "invalidFolderName": "“{{name}}” cannot be a folder's name: {{why}}.",
+      "folderNotFound": "the folder {{path}} is not there any more. It may have been deleted or renamed outside the app.",
+      "folderTaken": "there is already a folder at {{path}}. Choose another name or place.",
+      "folderIntoItself": "a folder cannot be moved into itself or into one inside it.",
+      "folderHasLink": "{{file}} is a link, and a folder with a link is not changed from here.",
+      "folderUsedByClusters": "these clusters are reached through a server in it: {{clusters}}. Edit them first.",
+      "folderChanged": "it is not what you were shown any more, so nothing was deleted. Servers in it now: {{servers}}. Folders: {{folders}}.",
+      "folderInUse": "something is open on these servers in it (a session, a transfer, a forward or an edited file): {{servers}}. Close it first."
     },
     "idProblem": {
       "empty": "it is empty",
@@ -207,7 +245,8 @@
       "badCharacter": "it has a character a file's name cannot have (\\ : * ? \" < > |)",
       "spaceOrDot": "a name cannot start or end with a space, or end with “.”",
       "reserved": "Windows reserves that name",
-      "underscore": "a name that starts with “_” is not a connection"
+      "underscore": "a name that starts with “_” is not a connection",
+      "hidden": "a folder whose name starts with “.” is not shown"
     },
     "asGiven": "{{detail}}",
     "containerNoShell": "the container {{container}} has no shell (sh), and its files are reached through one: none of them can be shown.",

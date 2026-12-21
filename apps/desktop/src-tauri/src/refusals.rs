@@ -5,8 +5,11 @@
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    DeleteError, FolderRoot, IdProblem, LayerError, MoveError, SaveError, TrustError,
+    ClusterKey, ConnectionKey, DeleteError, FolderError, FolderRoot, IdProblem, LayerError,
+    MoveError, SaveError, TrustError,
 };
+
+use spelaionssh_core::folders::FolderChangeError;
 
 use crate::error::CommandError;
 use crate::problems::FileProblemItem;
@@ -22,6 +25,7 @@ pub enum IdProblemItem {
     SpaceOrDot,
     Reserved,
     Underscore,
+    Hidden,
 }
 
 impl From<IdProblem> for IdProblemItem {
@@ -34,6 +38,7 @@ impl From<IdProblem> for IdProblemItem {
             IdProblem::SpaceOrDot => Self::SpaceOrDot,
             IdProblem::Reserved => Self::Reserved,
             IdProblem::Underscore => Self::Underscore,
+            IdProblem::Hidden => Self::Hidden,
         }
     }
 }
@@ -64,6 +69,25 @@ pub enum RefusalItem {
     WouldNotReadBack { file: String, detail: String },
     /// The system refused to read or write a file: which, and the system's words.
     Io { file: String, detail: String },
+    /// What was typed cannot be a folder's name: which, and why (CONN-6).
+    InvalidFolderName {
+        name: String,
+        problem: IdProblemItem,
+    },
+    /// The folder is not in the tree any more. Its path.
+    FolderNotFound { path: String },
+    /// There is already a folder there. Its path.
+    FolderTaken { path: String },
+    /// A folder cannot be moved into itself.
+    FolderIntoItself,
+    /// A link on the way to the folder, or in it: which.
+    FolderHasLink { file: String },
+    /// Clusters are reached through a server in the folder, by its path: their ids.
+    FolderUsedByClusters { clusters: Vec<String> },
+    /// The folder does not hold what the person was told: how much is in it now.
+    FolderChanged { servers: u32, folders: u32 },
+    /// Something is open of these servers in the folder: their ids.
+    FolderInUse { servers: Vec<String> },
 }
 
 fn root_text(root: &FolderRoot) -> String {
@@ -149,6 +173,57 @@ pub fn layer_error(error: LayerError) -> CommandError {
     }
 }
 
+/// What a command answers when a folder of the tree was not created, changed, moved, copied or
+/// deleted.
+pub fn folder_error(error: FolderError) -> CommandError {
+    match error {
+        FolderError::Layer(error) => layer_error(error),
+        FolderError::InvalidName { name, reason } => refused(RefusalItem::InvalidFolderName {
+            name,
+            problem: reason.into(),
+        }),
+        FolderError::NotFound { path } => refused(RefusalItem::FolderNotFound { path }),
+        FolderError::Taken { path } => refused(RefusalItem::FolderTaken { path }),
+        FolderError::IntoItself => refused(RefusalItem::FolderIntoItself),
+        FolderError::Link { file } => refused(RefusalItem::FolderHasLink {
+            file: file_text(&file),
+        }),
+        FolderError::UsedByClusters { clusters } => refused(RefusalItem::FolderUsedByClusters {
+            clusters: clusters
+                .into_iter()
+                .map(|ClusterKey { id, .. }| id)
+                .collect(),
+        }),
+        FolderError::Agents(error) => {
+            crate::reasons::not_saved(crate::reasons::agents_write(error))
+        }
+        FolderError::Changed { now } => refused(RefusalItem::FolderChanged {
+            servers: count(now.servers),
+            folders: count(now.folders),
+        }),
+    }
+}
+
+/// [`folder_error`], with what only the core refuses.
+pub fn folder_change_error(error: FolderChangeError) -> CommandError {
+    match error {
+        FolderChangeError::Folder(error) => folder_error(error),
+        FolderChangeError::InUse { servers } => refused(RefusalItem::FolderInUse {
+            servers: ids(&servers),
+        }),
+    }
+}
+
+/// The servers' ids, for the page to name them.
+pub fn ids(servers: &[ConnectionKey]) -> Vec<String> {
+    servers.iter().map(|key| key.id.to_string()).collect()
+}
+
+/// How many, for the page: far below the limit in any tree.
+pub fn count(many: usize) -> u32 {
+    u32::try_from(many).unwrap_or(u32::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -232,6 +307,67 @@ mod tests {
         for (error, expected) in cases {
             assert_eq!(layer_error(error), expected);
         }
+    }
+
+    /// A folder's refusals cross the same way (CONN-6): each names what stops it.
+    #[test]
+    fn each_refusal_of_a_folder_is_a_variant_with_its_values() {
+        let db = ConnectionKey::personal(ConnectionId::new("lab/db"));
+        let cases = [
+            (
+                FolderError::InvalidName {
+                    name: "../up".into(),
+                    reason: IdProblem::BadCharacter,
+                },
+                RefusalItem::InvalidFolderName {
+                    name: "../up".into(),
+                    problem: IdProblemItem::BadCharacter,
+                },
+            ),
+            (
+                FolderError::Taken { path: "lab".into() },
+                RefusalItem::FolderTaken { path: "lab".into() },
+            ),
+            (FolderError::IntoItself, RefusalItem::FolderIntoItself),
+            (
+                FolderError::UsedByClusters {
+                    clusters: vec![ClusterKey {
+                        folder: None,
+                        id: "shop".into(),
+                    }],
+                },
+                RefusalItem::FolderUsedByClusters {
+                    clusters: vec!["shop".into()],
+                },
+            ),
+            (
+                FolderError::Changed {
+                    now: spelaionssh_config::FolderContents {
+                        servers: 3,
+                        folders: 1,
+                    },
+                },
+                RefusalItem::FolderChanged {
+                    servers: 3,
+                    folders: 1,
+                },
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(folder_error(error), refused(expected));
+        }
+        assert_eq!(
+            folder_change_error(FolderChangeError::InUse { servers: vec![db] }),
+            refused(RefusalItem::FolderInUse {
+                servers: vec!["lab/db".into()],
+            })
+        );
+        assert_eq!(
+            folder_error(FolderError::Layer(LayerError::ReadOnly(root()))),
+            CommandError::TeamFolderReadOnly {
+                folder: root_text(&root()),
+            }
+        );
     }
 
     /// A file that does not load is the same typed problem a broken file in the tree is.

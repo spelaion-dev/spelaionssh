@@ -41,7 +41,8 @@
 // approving agents' commands in the app (SSH-217, ADR-034): turned on for a server in the
 // MCP agents page, a command an agent sends through `spelaionssh mcp` waits for the card, which takes no
 // focus and has no default button; one approved runs and returns its output, one refused runs
-// nothing.
+// nothing. And the tree's folders (SSH-304): made, given defaults, renamed, copied, moved and
+// deleted, with agent access following a server and never given to a copy.
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
 //
@@ -2576,6 +2577,113 @@ async function menuOn(page, name) {
   );
 }
 
+/** The tree's folder row named exactly `name`, as a page expression. */
+function folderRow(name) {
+  return `[...document.querySelectorAll('.connection-tree .tree-folder')].find((e) => e.querySelector('.connection-name')?.textContent === ${JSON.stringify(name)})`;
+}
+
+/** SSH-304 (CONN-6): a folder made from New connection's arrow and one inside it from its menu, a
+ *  name that would leave the connections refused, its defaults saved in `_folder.toml`; renamed
+ *  with F2 and what agents may do following its server; copied with no agent access, moved, and
+ *  deleted after saying how many servers and folders go with it. */
+async function treeFolders(page) {
+  const servers = join(dirs.personal, "servers");
+  const closed = () => page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
+  const shown = (name) => page.waitFor(`the folder ${name} in the tree, selected`, `${folderRow(name)}?.getAttribute('aria-selected') === 'true'`);
+  const inMenu = async (name, item) => {
+    const row = await page.mark(`the folder ${name}`, folderRow(name));
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(row)}); const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); return true; })()`,
+    );
+    await chooseInMenu(page, item);
+  };
+
+  await page.clickButton("More ways to add a connection", { label: true });
+  await chooseInMenu(page, "New folder…");
+  await page.waitForDialog("New folder");
+  await page.fill("Name", "../smoke-out");
+  await page.clickButton("Create folder");
+  await page.waitForDialog("cannot be a folder's name");
+  if (existsSync(join(dirs.personal, "smoke-out"))) throw new Error("a folder's name reached outside the connections");
+  await page.fill("Name", "smoke-lab");
+  await page.clickButton("Create folder");
+  await closed();
+  await shown("smoke-lab");
+  await inMenu("smoke-lab", "New folder…");
+  await page.waitForDialog("New folder in smoke-lab");
+  await page.fill("Name", "deep");
+  await page.clickButton("Create folder");
+  await closed();
+  await shown("deep");
+  if (!existsSync(join(servers, "smoke-lab", "deep", "_folder.toml"))) throw new Error("the folder inside was not written");
+
+  // Its defaults, with the connection editor's fields but those only a server has.
+  await inMenu("smoke-lab", "Edit defaults…");
+  const editor = await page.waitForDialog("Defaults of smoke-lab");
+  if (/\bHost\b/.test(editor) || editor.includes("Test connection")) throw new Error(`a folder's defaults offer what only a server has: ${editor}`);
+  await page.shot("55-folder-defaults");
+  await page.accessible("a folder's defaults");
+  await page.clickButton("Authentication");
+  await page.fill("User", "smoke-user");
+  await page.clickButton("Save defaults");
+  await closed();
+  const defaults = readFileSync(join(servers, "smoke-lab", "_folder.toml"), "utf8");
+  if (!/^user = "smoke-user"/m.test(defaults)) throw new Error(`the folder's defaults were not saved: ${defaults}`);
+
+  // A server in it, which agents may run commands on.
+  writeFileSync(join(servers, "smoke-lab", "deep", "inside.toml"), 'schema_version = 1\nhost = "inside.example.test"\n');
+  const agentsFile = join(dirs.personal, "ssh", "agents.toml");
+  const agents = existsSync(agentsFile) ? readFileSync(agentsFile, "utf8") : "schema_version = 1\n";
+  writeFileSync(agentsFile, `${agents.trimEnd()}\n\n[[access]]\nserver = "smoke-lab/deep/inside"\nrun_commands = true\n`);
+  const server = `[...document.querySelectorAll('.connection-tree [role=treeitem]')].find((e) => e.querySelector('.connection-name')?.textContent.startsWith('inside'))`;
+  const deep = await page.mark("the folder deep", folderRow("deep"));
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(deep)}); if (e.getAttribute('aria-expanded') !== 'true') e.click(); return true; })()`);
+  await page.waitFor("the server in the tree", `!!(${server})`, 10_000);
+
+  // F2 renames.
+  const row = await page.mark("the folder smoke-lab", folderRow("smoke-lab"));
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(row)}); e.click(); return true; })()`);
+  await page.waitFor("smoke-lab closed by the click", `${folderRow("smoke-lab")}?.getAttribute('aria-expanded') === 'false'`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(row)}).click()`);
+  await page.waitFor("smoke-lab open again", `${folderRow("smoke-lab")}?.getAttribute('aria-expanded') === 'true'`);
+  await shown("smoke-lab");
+  await driver.evaluate(`document.querySelector('.connection-tree').focus()`);
+  await driver.evaluate(`document.querySelector('.connection-tree').dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }))`);
+  await page.waitForDialog("Rename smoke-lab");
+  await page.fill("Name", "smoke-live");
+  await page.clickButton("Rename folder");
+  await closed();
+  await shown("smoke-live");
+  if (existsSync(join(servers, "smoke-lab")) || !existsSync(join(servers, "smoke-live", "deep", "inside.toml"))) throw new Error("the folder was not renamed");
+  await page.waitFor("the renamed folder still open, with its server", `!!(${server})`, 10_000);
+  const renamedAgents = readFileSync(agentsFile, "utf8");
+  if (renamedAgents.includes("smoke-lab/") || !renamedAgents.includes('server = "smoke-live/deep/inside"')) throw new Error(`agent access did not follow the folder: ${renamedAgents}`);
+
+  // A copy, with no agent access; moved into the first, then the whole deleted.
+  await inMenu("smoke-live", "Duplicate");
+  await shown("smoke-live (copy)");
+  if (!existsSync(join(servers, "smoke-live (copy)", "deep", "inside.toml"))) throw new Error("the folder was not copied");
+  if (readFileSync(agentsFile, "utf8").includes("(copy)")) throw new Error("agents were given access to a copy");
+  await inMenu("smoke-live (copy)", "Move to…");
+  await page.waitForDialog("Move smoke-live (copy)");
+  await page.select("Folder", "\u0000smoke-live");
+  await page.clickButton("Move folder");
+  await closed();
+  await shown("smoke-live (copy)");
+  if (!existsSync(join(servers, "smoke-live", "smoke-live (copy)", "deep", "inside.toml"))) throw new Error("the folder was not moved");
+  await page.shot("56-folder-moved");
+  await inMenu("smoke-live", "Delete…");
+  await page.waitForDialog("Servers: 2. Folders inside it: 3.");
+  await page.shot("57-folder-delete");
+  await page.accessible("the question before deleting a folder");
+  await page.clickButton("Delete folder");
+  await closed();
+  await page.waitFor("the folder gone from the tree", `!(${folderRow("smoke-live")})`);
+  if (existsSync(join(servers, "smoke-live"))) throw new Error("the folder's files are still there");
+  if (readFileSync(agentsFile, "utf8").includes("smoke-live/")) throw new Error("agent access was left at a deleted server's path");
+}
+
 /** SSH-262: the Kubernetes tree's row in `panel` at `level` (1 a context, 2 a namespace, 3 a pod,
  *  4 a container) named `name`, as a script that finds it. */
 function kubeRow(panel, level, name) {
@@ -4364,6 +4472,12 @@ function steps() {
         }
         // The tree shows their folders once the files are read.
         await page.waitFor("the imports' folders in the tree", `["putty", "winsshterm"].every((name) => [...document.querySelectorAll('[role=tree] .tree-folder .connection-name')].some((e) => e.textContent === name))`, 6000);
+      },
+    },
+    {
+      name: "a folder is made, given defaults, renamed, copied, moved and deleted from the tree (SSH-304)",
+      run: async (page) => {
+        await treeFolders(page);
       },
     },
     {

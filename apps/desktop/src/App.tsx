@@ -1,7 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem, ImportSourceItem, InputGroupItem, WaitingProposalItem, WorkloadItem } from "./bindings";
+import type { ConnectionsMoved_Serialize, FileProblemItem, ImportSourceItem, InputGroupItem, WaitingProposalItem, WorkloadItem } from "./bindings";
 import { type Agreed, type ExchangeTone, NOTHING_AGREED, exchangeIndicator } from "./keyExchange";
 import type { IconName } from "./components/Icons";
 
@@ -68,6 +68,7 @@ import {
   sessionOf,
   type Tab,
   type Tabs,
+  withMovedServers,
   withSession,
   filesInside,
   hasFiles,
@@ -344,6 +345,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [filesChanged, setFilesChanged] = useState(0);
   useEffect(() => {
     const listening = events.connectionsChanged.listen(() => setFilesChanged((n) => n + 1));
+    return () => {
+      void listening.then((unlisten) => unlisten());
+    };
+  }, []);
+  // A folder of the tree was renamed or moved, from any window: this one's tabs of its servers
+  // follow, and with them the layout it is restored with.
+  useEffect(() => {
+    const listening = events.connectionsMoved.listen(({ payload }) =>
+      setTabs((now) => withMovedServers(now, payload.moves as ConnectionsMoved_Serialize["moves"])),
+    );
     return () => {
       void listening.then((unlisten) => unlisten());
     };

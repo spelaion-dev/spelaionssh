@@ -152,12 +152,26 @@ impl Store {
     /// `from` moved to `to`: its pin, its place among the recent ones and its mark of a
     /// proposal follow it.
     pub async fn moved(&self, from: ConnectionRef, to: ConnectionRef) -> Result<(), StoreError> {
-        self.call(move |db| db.moved(&from, &to)).await
+        self.all_moved(vec![(from, to)]).await
+    }
+
+    /// Every pair's first server moved to the second, as [`moved`](Self::moved) says of one: all
+    /// of them follow, or none (a folder that moved).
+    pub async fn all_moved(
+        &self,
+        servers: Vec<(ConnectionRef, ConnectionRef)>,
+    ) -> Result<(), StoreError> {
+        self.call(move |db| db.moved(&servers)).await
     }
 
     /// `connection` was deleted: it is neither pinned nor recent any more, nor marked.
     pub async fn forget(&self, connection: ConnectionRef) -> Result<(), StoreError> {
-        self.call(move |db| db.forget(&connection)).await
+        self.forget_all(vec![connection]).await
+    }
+
+    /// `servers` were deleted, together: [`forget`](Self::forget) for each.
+    pub async fn forget_all(&self, servers: Vec<ConnectionRef>) -> Result<(), StoreError> {
+        self.call(move |db| db.forget(&servers)).await
     }
 
     /// Appends one call of an agent to the audit, committed before this returns; its sequence

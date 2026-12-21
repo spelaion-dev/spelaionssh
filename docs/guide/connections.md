@@ -38,11 +38,12 @@ load**, with the reason.
   the last one clicked to this one. The menu of any of them opens them all at once: **Open all
   as tabs**, **as a grid**, or **as a grid, typing into all** (one input group). A plain click
   chooses one again. Enter, dragging and a server's other actions still act on the row in focus.
-- **A folder's menu** expands or collapses it. Folders are made, renamed and removed in the
-  files themselves: a folder is a directory under `servers/`, with an optional `_folder.toml`.
+- **A folder's menu** (the same ways) expands or collapses it, and holds **New folder…**,
+  **Edit defaults…**, **Rename…**, **Duplicate**, **Move to…** and **Delete…**: see
+  [Managing folders](#managing-folders).
 - **Keys**, with the tree focused: ↑ ↓ Home End select; → opens a folder, then goes into it;
-  ← closes it, or goes to the folder above; Enter opens; F2 edits; Delete deletes, after its
-  confirmation; the menu key or Shift+F10 opens the row's menu; Escape cancels a drag.
+  ← closes it, or goes to the folder above; Enter opens; F2 edits a server and renames a
+  folder; Delete deletes either, after its confirmation; the menu key or Shift+F10 opens the row's menu; Escape cancels a drag.
   Shift+↑ ↓ (Home End) choose every server from the anchor to the row; Ctrl+↑ ↓ (⌘ on macOS)
   move without changing what is chosen, and Ctrl+Space adds or takes away the server in focus.
 
@@ -52,7 +53,7 @@ the session in front is selected in the tree and scrolled into view.
 The header of the side panel has **Network profiles…** ([Routes and
 authentication](routes.md)), **Open team folder…** ([Teams](teams.md)), **New connection…** and
 **Hide side panel**. **New connection…** is a split button: its arrow, **More ways to add a
-connection**, holds **Import from OpenSSH…**, **Import from PuTTY…**, **Import from
+connection**, holds **New folder…**, **Import from OpenSSH…**, **Import from PuTTY…**, **Import from
 WinSSHTerm…** and **Quick connect**.
 
 ## Finding a server
@@ -84,9 +85,45 @@ such as `[terminal]` or `[session]` merges field by field. The name, host and de
 never inherited. [`../configuration.md`](../configuration.md#what-a-server-inherits) has the
 complete rules.
 
+**Edit defaults…**, in a folder's menu, opens them in the server editor's own fields, without
+those only a server has (its name, host and certificate). **Save defaults** writes the
+folder's `_folder.toml` and keeps whatever else it says.
+
 The server editor says, for each value the server does not set itself, which file it comes
 from (**From …**). A tab where the server sets nothing of its own says **Inherited or default
 values** at its top.
+
+### Managing folders
+
+A folder is a directory under `servers/`, with an optional `_folder.toml`. From the tree:
+
+- **New folder…** makes one: in **New connection…**'s arrow, at the top of your personal
+  connections; in a folder's menu, inside it; in a team folder's menu, at its top.
+- **Rename…** (F2) changes the directory's name, and so the id of every server in it. A name is
+  one directory: it cannot hold `/` or `\`, start or end with a dot, or be one Windows keeps for
+  itself, such as `con`.
+- **Move to…** puts it, with everything in it, inside another folder of yours or of a team
+  folder you trust and may save in. Its servers take the defaults of the folders above them
+  there. A folder already there with that name is never merged or replaced.
+- **Duplicate** copies it beside itself, named "… (copy)".
+- **Delete…** says first how many servers and folders go with it. It cannot be undone. Files in
+  it that the app does not read are left where they are.
+
+What named a server by its place follows it when its folder is renamed or moved: the pinned and
+recent servers, its saved passwords, its open tabs and the clusters reached through it. Some
+changes are refused, saying why, and then nothing changes:
+
+- deleting a folder, or moving it between your personal folder and a team folder, while a
+  cluster outside it is reached through one of its servers: the message names the clusters;
+- renaming or moving a folder while one of its servers has something open (a session, a
+  transfer, a forward or a file being edited);
+- renaming, moving or duplicating a folder that holds a link to another place;
+- any change in a team folder that is not trusted, is read-only or out of reach, or where
+  something in the folder has changes you have not reviewed.
+
+**What agents may do** follows a server only when it stays the same server: if the folders above
+it in its new place change any of its settings, or it goes to or from a team folder, its agent
+access is turned off and the app says so. A copy never has any ([Agents](agents.md)).
 
 ## The server editor
 

@@ -88,14 +88,14 @@ pub async fn unpin_connection(
     Ok(())
 }
 
-/// What happened to a server that changes the list.
+/// What happened to one server, or a folder's, that changes the list.
 pub(crate) enum Change {
     /// The person opened a session to it.
     Opened(ConnectionKey),
-    /// Its file moved: it is now the second key.
-    Moved(ConnectionKey, ConnectionKey),
-    /// Its file was deleted.
-    Deleted(ConnectionKey),
+    /// Files moved, one or a folder's: each pair's first server is now the second.
+    Moved(Vec<(ConnectionKey, ConnectionKey)>),
+    /// Their files were deleted.
+    Deleted(Vec<ConnectionKey>),
 }
 
 /// Records `change` and tells every window. A store that fails loses only this: the session,
@@ -109,8 +109,8 @@ pub(crate) async fn record(app: &AppHandle, change: Change) {
     };
     let done = match &change {
         Change::Opened(key) => at_hand.opened(key).await,
-        Change::Moved(from, to) => at_hand.moved(from, to).await,
-        Change::Deleted(key) => at_hand.forget(key).await,
+        Change::Moved(servers) => at_hand.moved(servers).await,
+        Change::Deleted(servers) => at_hand.forget(servers).await,
     };
     if done.is_ok() {
         let _ = AtHandChanged.emit(app);

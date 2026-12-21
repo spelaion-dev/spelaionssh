@@ -519,7 +519,9 @@ Saving asks where (TEAM-10): a new connection goes to your personal folder or to
 you trust and may save in, and "Move to…" moves one between them. What the app saves in a team
 folder is yours: its snapshot is recorded, so it needs no review on your machine. A server that
 changed in the folder since you trusted it is never saved over, deleted or moved out until you
-review the change. Moved into a team folder, a connection is one new file there, as it was.
+review the change. Moved into a team folder, a connection is one new file there, as it was. The
+same holds for the tree's folders (SSH-304): one is changed only when everything the app reads in
+it is as you trusted it, and what it then holds needs no review on your machine.
 
 ### `ssh/keys.toml`
 

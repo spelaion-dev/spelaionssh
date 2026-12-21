@@ -404,6 +404,11 @@ impl Config {
         &self.team_snippets
     }
 
+    /// `ssh/agents.toml`, as loaded.
+    pub(crate) fn agents_state(&self) -> &AgentsState {
+        &self.agents
+    }
+
     /// `ssh/trusted-folders.toml`, as loaded.
     pub(crate) fn trust_state(&self) -> &TrustState {
         &self.trust
@@ -2030,7 +2035,7 @@ pub enum LayerError {
 /// recorded, so it needs no review (ADR-014), and nothing else's is.
 impl Config {
     /// `servers/` of a layer.
-    fn servers_dir(&self, folder: Option<&FolderRoot>) -> PathBuf {
+    pub(crate) fn servers_dir(&self, folder: Option<&FolderRoot>) -> PathBuf {
         match folder {
             None => self.personal.join(SERVERS_DIR),
             Some(root) => root.as_path().join(TEAM_DIR).join(SERVERS_DIR),
@@ -2039,7 +2044,7 @@ impl Config {
 
     /// The trust file on disk, for a write into the team folder `root`: refused when the
     /// folder is not open, read-only, out of reach or not trusted.
-    fn writable(&self, root: &FolderRoot) -> Result<TrustFile, LayerError> {
+    pub(crate) fn writable(&self, root: &FolderRoot) -> Result<TrustFile, LayerError> {
         if self.is_unreachable(root) {
             return Err(LayerError::Unreachable(root.clone()));
         }
@@ -2064,7 +2069,11 @@ impl Config {
 
     /// Refuses a team server that is not as it was trusted: one that changed, or is new and
     /// never reviewed. A server that is not there is free.
-    fn unchanged(&self, trust: &TrustFile, key: &ConnectionKey) -> Result<(), LayerError> {
+    pub(crate) fn unchanged(
+        &self,
+        trust: &TrustFile,
+        key: &ConnectionKey,
+    ) -> Result<(), LayerError> {
         let Some(root) = &key.folder else {
             return Ok(());
         };
@@ -2093,7 +2102,7 @@ impl Config {
     }
 
     /// Records (or forgets) one team server's snapshot in `trust`.
-    fn record(trust: &mut TrustFile, key: &ConnectionKey, server: Option<&ServerFile>) {
+    pub(crate) fn record(trust: &mut TrustFile, key: &ConnectionKey, server: Option<&ServerFile>) {
         let Some(root) = &key.folder else {
             return;
         };
@@ -2107,6 +2116,141 @@ impl Config {
                 key.id.to_string(),
                 server.map(snapshot_of_server),
             );
+        }
+    }
+
+    /// The servers of the folder `path` of a layer, in it and below, loaded or not.
+    pub(crate) fn servers_under(
+        &self,
+        layer: Option<&FolderRoot>,
+        path: &str,
+    ) -> Vec<ConnectionKey> {
+        self.servers
+            .iter()
+            .filter(|entry| {
+                entry.key.folder.as_ref() == layer && folder::is_under(entry.key.id.as_str(), path)
+            })
+            .map(|entry| entry.key.clone())
+            .collect()
+    }
+
+    /// The folders of a layer with a `_folder.toml` among `path` and those below it.
+    pub(crate) fn folder_files_under(&self, layer: Option<&FolderRoot>, path: &str) -> Vec<String> {
+        self.folders
+            .iter()
+            .filter(|entry| {
+                entry.layer.as_ref() == layer
+                    && (entry.path == path || folder::is_under(&entry.path, path))
+            })
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    /// The `_folder.toml` of the folder `path`, or why it does not load; `None` without one.
+    pub(crate) fn folder_file(
+        &self,
+        layer: Option<&FolderRoot>,
+        path: &str,
+    ) -> Option<Result<&FolderFile, &FileProblem>> {
+        self.folder(layer, path).map(|entry| match &entry.state {
+            FolderState::Loaded(file) => Ok(&**file),
+            FolderState::Broken(problem) => Err(problem),
+        })
+    }
+
+    /// The open team folders this was loaded with.
+    pub(crate) fn open_layers(&self) -> Vec<FolderRoot> {
+        self.team_types
+            .iter()
+            .map(|(root, _)| root.clone())
+            .collect()
+    }
+
+    /// What the folder `path` gives a server that says nothing itself: the merged values of the
+    /// `_folder.toml` files above it, its own left out, each with the file it comes from.
+    /// `None` when one of them does not load.
+    pub fn folder_inherited(
+        &self,
+        layer: Option<&FolderRoot>,
+        path: &str,
+    ) -> Option<InheritedServer> {
+        // The folders above `prod/eu` are those above a server `prod/eu`.
+        let id = ConnectionId::new(path);
+        let entry = Entry {
+            key: ConnectionKey {
+                folder: layer.cloned(),
+                id: id.clone(),
+            },
+            file: PathBuf::new(),
+            state: EntryState::Unreachable { host: None },
+        };
+        self.inherit(&entry, &ServerFile::new(String::new())).ok()
+    }
+
+    /// Refuses the `_folder.toml` of the team folder's directory `path` when it is not as it was
+    /// trusted, as [`Self::unchanged`] refuses a server.
+    pub(crate) fn folder_file_unchanged(
+        &self,
+        trust: &TrustFile,
+        root: &FolderRoot,
+        path: &str,
+    ) -> Result<(), LayerError> {
+        let Some(found) = self.folder(Some(root), path) else {
+            return Ok(());
+        };
+        let snapshot = trusted_in(trust, root).and_then(|folder| folder.folder_files.get(path));
+        let as_trusted = match &found.state {
+            FolderState::Loaded(file) => snapshot == Some(&snapshot_of_folder(file)),
+            FolderState::Broken(_) => snapshot.is_none(),
+        };
+        if as_trusted {
+            Ok(())
+        } else {
+            Err(LayerError::NeedsReview {
+                item: ReviewItem::FolderFile(path.to_owned()).label(),
+            })
+        }
+    }
+
+    /// Refuses the folder `path` of a team folder unless everything in it is as it was trusted:
+    /// a server or `_folder.toml` that changed, is new, or is gone, is reviewed first, so a
+    /// change of the whole folder never accepts one nobody looked at.
+    pub(crate) fn everything_unchanged(
+        &self,
+        trust: &TrustFile,
+        root: &FolderRoot,
+        path: &str,
+    ) -> Result<(), LayerError> {
+        for key in self.servers_under(Some(root), path) {
+            self.unchanged(trust, &key)?;
+        }
+        for file in self.folder_files_under(Some(root), path) {
+            self.folder_file_unchanged(trust, root, &file)?;
+        }
+        let Some(trusted) = trusted_in(trust, root) else {
+            return Ok(());
+        };
+        let gone = trusted
+            .servers
+            .keys()
+            .filter(|id| folder::is_under(id, path))
+            .map(|id| ConnectionId::new(id.clone()))
+            .find(|id| {
+                self.entry(&ConnectionKey::in_folder(root.clone(), id.clone()))
+                    .is_none()
+            })
+            .map(ReviewItem::Server)
+            .or_else(|| {
+                trusted
+                    .folder_files
+                    .keys()
+                    .filter(|file| *file == path || folder::is_under(file, path))
+                    .find(|file| self.folder(Some(root), file).is_none())
+                    .map(|file| ReviewItem::FolderFile(file.clone()))
+            });
+        match gone {
+            Some(item) => Err(LayerError::NeedsReview { item: item.label() }),
+            None => Ok(()),
         }
     }
 
@@ -2170,7 +2314,11 @@ impl Config {
 
     /// Refuses a team cluster that is not as it was trusted, as [`Self::unchanged`] refuses a
     /// server: one that changed, or is new and never reviewed. One that is not there is free.
-    fn cluster_unchanged(&self, trust: &TrustFile, key: &ClusterKey) -> Result<(), LayerError> {
+    pub(crate) fn cluster_unchanged(
+        &self,
+        trust: &TrustFile,
+        key: &ClusterKey,
+    ) -> Result<(), LayerError> {
         let Some(root) = &key.folder else {
             return Ok(());
         };
@@ -2281,13 +2429,28 @@ impl Config {
     }
 }
 
+/// What was trusted of the team folder `root`.
+fn trusted_in<'a>(trust: &'a TrustFile, root: &FolderRoot) -> Option<&'a TrustedFolder> {
+    let text = root.as_path().display().to_string();
+    trust.folders.iter().find(|folder| folder.root == text)
+}
+
+/// [`trusted_in`], to record what a change of the app's leaves there.
+pub(crate) fn trusted_in_mut<'a>(
+    trust: &'a mut TrustFile,
+    root: &FolderRoot,
+) -> Option<&'a mut TrustedFolder> {
+    let text = root.as_path().display().to_string();
+    trust.folders.iter_mut().find(|folder| folder.root == text)
+}
+
 /// A server's snapshot: every field but its display name and description.
-fn snapshot_of_server(server: &ServerFile) -> Snapshot {
+pub(crate) fn snapshot_of_server(server: &ServerFile) -> Snapshot {
     snapshot_of(server, &["name", "description", "schema_version"])
 }
 
 /// A folder file's snapshot: every field but its display name and description.
-fn snapshot_of_folder(folder: &FolderFile) -> Snapshot {
+pub(crate) fn snapshot_of_folder(folder: &FolderFile) -> Snapshot {
     snapshot_of(folder, &["name", "description", "schema_version"])
 }
 

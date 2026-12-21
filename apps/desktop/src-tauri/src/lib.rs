@@ -17,6 +17,7 @@ mod edits;
 mod error;
 mod failures;
 mod files;
+mod folders;
 mod forwards;
 mod import_from;
 mod invalid;
@@ -66,6 +67,15 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::duplicate_connection,
             connections::delete_connection,
             connections::move_connection,
+            folders::folder_contents,
+            folders::folder_fields,
+            folders::folder_inherited,
+            folders::create_folder,
+            folders::edit_folder,
+            folders::rename_folder,
+            folders::move_folder,
+            folders::duplicate_folder,
+            folders::delete_folder,
             profiles::list_profiles,
             profiles::profile_fields,
             profiles::save_profile,
@@ -263,6 +273,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             proposals::ProposalsChanged,
             approvals::ApprovalsChanged,
             connections::ConnectionsChanged,
+            folders::ConnectionsMoved,
             sessions::SessionEvent,
             prompts::PromptEvent,
             update::UpdateProgress,

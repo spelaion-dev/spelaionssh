@@ -6,7 +6,13 @@ import { problemText } from "../problems";
 import { invalidClusterText } from "../invalid";
 import { idProblemSaid } from "../reasons";
 import { sayText } from "../sessionState";
-import type { ConnectionKeyItem_Serialize, EnvironmentItem, ImportSourceItem } from "../bindings";
+import type {
+  ConnectionKeyItem_Serialize,
+  EnvironmentItem,
+  FolderMovedItem_Serialize,
+  ImportSourceItem,
+  TreeFolderItem_Serialize,
+} from "../bindings";
 import { commands, events } from "../bindings";
 import {
   type Connection,
@@ -33,6 +39,8 @@ import {
   buildTree,
   type Cluster,
   clusterName,
+  expandedAfterMove,
+  type Folder,
   folderKey,
   folderOf,
   isSelected,
@@ -53,11 +61,13 @@ import { AtHandList } from "./AtHand";
 import { ClusterDialog, type ClusterDialogMode } from "./ClusterDialog";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { DeleteConnection } from "./DeleteConnection";
+import { DeleteFolder } from "./DeleteFolder";
 import { EmptyState } from "./EmptyState";
+import { NewFolder, RenameFolder } from "./FolderName";
 import { Icon } from "./Icons";
 import { ImportFrom } from "./ImportFrom";
 import { Menu, type MenuItem } from "./Menu";
-import { MoveConnection } from "./MoveConnection";
+import { MoveConnection, MoveFolder } from "./MoveConnection";
 import { ProfilesDialog } from "./ProfilesDialog";
 import { OpenTeamFolder } from "./OpenTeamFolder";
 import { ReviewChanges } from "./ReviewChanges";
@@ -75,6 +85,11 @@ type DialogState =
   | { readonly kind: "profiles" }
   | { readonly kind: "delete"; readonly connection: Connection }
   | { readonly kind: "move"; readonly connection: Connection }
+  | { readonly kind: "newFolder"; readonly parent: Folder }
+  | { readonly kind: "folderDefaults"; readonly folder: Folder; readonly form: Form; readonly said: ReadonlySet<Section> }
+  | { readonly kind: "renameFolder"; readonly folder: Folder }
+  | { readonly kind: "moveFolder"; readonly folder: Folder }
+  | { readonly kind: "deleteFolder"; readonly folder: Folder }
   | { readonly kind: "openFolder" }
   | { readonly kind: "import"; readonly source: ImportSourceItem }
   | { readonly kind: "review"; readonly team: Team }
@@ -110,7 +125,8 @@ const DRAG_DISTANCE = 4;
 /** The side panel's connections as a tree (SSH-35, CONN-2, CONN-3, CONN-4, CONN-6): the
  *  directories of `servers/` as folders that open and close, a filter, each server's
  *  environment type as a badge, a context menu, and moving a server by dragging it onto a
- *  folder or with "Move to…". The configuration reads, writes and moves every file.
+ *  folder or with "Move to…". A folder is created, renamed, moved, copied, deleted and its
+ *  defaults edited from its menu. The configuration reads, writes and moves every file.
  *  Each open team folder is a group below the personal connections (SSH-84, TEAM-1, TEAM-6):
  *  it says when it is not trusted or has changes to review, with the action that does it, and
  *  the tree is read again whenever a file changes on disk. */
@@ -400,6 +416,52 @@ export function Sidebar({
     return connection.key.folder === null || (team !== null && canWrite(team.item));
   };
 
+  /** Whether a folder may be changed from here: a personal one, or one of a team folder the app
+   *  may save in (the configuration checks again). */
+  const folderChangeable = (folder: Folder): boolean => {
+    const team = folder.team === null ? null : tree?.teams.find((candidate) => candidate.item.root === folder.team);
+    return folder.team === null || (team !== undefined && team !== null && canWrite(team.item));
+  };
+  /** Selects `folder`, where the core has just put it, once the tree is read again: selected
+   *  before, the tree has no such row, and taking the focus back it would select its first. */
+  const showFolder = async (folder: TreeFolderItem_Serialize, from?: Folder) => {
+    await reload();
+    setExpanded(
+      (now) =>
+        new Set([
+          ...(from ? expandedAfterMove(now, from, folder) : now),
+          ...keysToReveal({ folder: folder.team, id: folder.path }),
+        ]),
+    );
+    setSelection({ kind: "folder", team: folder.team, path: folder.path });
+  };
+  const editFolder = async (folder: Folder) => {
+    setNotice(null);
+    const result = await commands.folderFields({ team: folder.team, path: folder.path });
+    if (result.status === "ok") {
+      setDialog({ kind: "folderDefaults", folder, form: formOf(result.data), said: sectionsSaid(result.data) });
+    } else {
+      setNotice(errorText(t, "readFolder", result.error));
+    }
+  };
+  const duplicateFolder = async (folder: Folder) => {
+    setNotice(null);
+    const name = folder.path.slice(folder.path.lastIndexOf("/") + 1);
+    const result = await commands.duplicateFolder({ team: folder.team, path: folder.path }, t("connections.copyName", { name }));
+    if (result.status === "ok") await showFolder(result.data);
+    else setNotice(errorText(t, "duplicateFolder", result.error));
+  };
+  /** A folder is somewhere else now: what did not follow its servers is said. */
+  const folderMoved = (from: Folder, moved: FolderMovedItem_Serialize) => {
+    closeDialog();
+    void showFolder(moved.folder, from);
+    const lost = [
+      ...(moved.agentsOff.length > 0 ? [t("folders.agentsOff", { servers: moved.agentsOff.join(", ") })] : []),
+      ...(moved.passwordsLost.length > 0 ? [t("folders.passwordsLost", { servers: moved.passwordsLost.join(", ") })] : []),
+    ];
+    setNotice(lost.length > 0 ? lost.join(" ") : null);
+  };
+
   const closeFolder = async (team: Team) => {
     setNotice(null);
     const result = await commands.closeTeamFolder(team.item.root);
@@ -519,6 +581,19 @@ export function Sidebar({
         onSelect: () => onGroupFolder(team, path),
       });
       items.push({ id: "runCommand", label: t("runner.folderEntry"), onSelect: () => onRunInFolder(team, path) });
+      const folder = row.kind === "team" ? row.team.root : row.folder;
+      if (folderChangeable(folder)) {
+        items.push({ id: "newFolder", label: t("folders.new"), onSelect: () => setDialog({ kind: "newFolder", parent: folder }) });
+        if (row.kind === "folder") {
+          items.push(
+            { id: "folderDefaults", label: t("folders.defaults"), disabled: folder.problem !== null, onSelect: () => void editFolder(folder) },
+            { id: "renameFolder", label: t("folders.rename"), onSelect: () => setDialog({ kind: "renameFolder", folder }) },
+            { id: "duplicateFolder", label: t("connections.duplicate"), onSelect: () => void duplicateFolder(folder) },
+            { id: "moveFolder", label: t("connections.move"), onSelect: () => setDialog({ kind: "moveFolder", folder }) },
+            { id: "deleteFolder", label: t("connections.delete"), danger: true, onSelect: () => setDialog({ kind: "deleteFolder", folder }) },
+          );
+        }
+      }
       if (row.kind === "team") {
         const need = teamNeed(row.team.item);
         if (need.kind === "trust") items.push({ id: "trust", label: t("teams.trust"), onSelect: () => void trust(row.team) });
@@ -631,6 +706,12 @@ export function Sidebar({
     ) {
       event.preventDefault();
       void edit(current.connection);
+    } else if (event.key === LIST_KEYS.edit && current.kind === "folder" && folderChangeable(current.folder)) {
+      event.preventDefault();
+      setDialog({ kind: "renameFolder", folder: current.folder });
+    } else if (event.key === LIST_KEYS.delete && current.kind === "folder" && folderChangeable(current.folder)) {
+      event.preventDefault();
+      setDialog({ kind: "deleteFolder", folder: current.folder });
     } else if (event.key === LIST_KEYS.edit && current.kind === "cluster" && clusterChangeable(current.cluster)) {
       event.preventDefault();
       void editCluster(current.cluster);
@@ -694,7 +775,7 @@ export function Sidebar({
   });
 
   const loaded = state.kind === "loaded";
-  const empty = loaded && state.count === 0 && (tree?.teams.length ?? 0) === 0;
+  const empty = loaded && state.count === 0 && (tree?.teams.length ?? 0) === 0 && (tree?.root.folders.length ?? 0) === 0;
   // The team folders that wait for the person: each says so, with what does it.
   const waiting = (tree?.teams ?? []).filter((team) => teamNeed(team.item).kind !== "none");
   const matching = serverCount(rows);
@@ -971,6 +1052,7 @@ export function Sidebar({
               label: t(sourceKey(source, "menu")),
               onSelect: () => setDialog({ kind: "import", source }),
             })),
+            ...(tree ? [{ id: "newFolder", label: t("folders.new"), onSelect: () => setDialog({ kind: "newFolder", parent: tree.root }) }] : []),
             {
               id: "newCluster",
               label: t("clusters.add"),
@@ -1059,6 +1141,55 @@ export function Sidebar({
           targets={moveTargetsAcross(tree, canWrite)}
           onCancel={closeDialog}
           onMoved={afterSaved}
+        />
+      )}
+      {dialog.kind === "newFolder" && (
+        <NewFolder
+          parent={dialog.parent}
+          onCancel={closeDialog}
+          onCreated={(folder) => {
+            closeDialog();
+            void showFolder(folder);
+          }}
+        />
+      )}
+      {dialog.kind === "folderDefaults" && (
+        <ConnectionDialog
+          mode={{
+            kind: "folder",
+            folder: dialog.folder,
+            onSaved: () => {
+              closeDialog();
+              void reload();
+            },
+          }}
+          initial={dialog.form}
+          said={dialog.said}
+          onCancel={closeDialog}
+          onSaved={afterSaved}
+          onChanged={afterChanged}
+        />
+      )}
+      {dialog.kind === "renameFolder" && (
+        <RenameFolder folder={dialog.folder} onCancel={closeDialog} onRenamed={(moved) => folderMoved(dialog.folder, moved)} />
+      )}
+      {dialog.kind === "moveFolder" && tree && (
+        <MoveFolder
+          folder={dialog.folder}
+          targets={moveTargetsAcross(tree, canWrite)}
+          onCancel={closeDialog}
+          onMoved={(moved) => folderMoved(dialog.folder, moved)}
+        />
+      )}
+      {dialog.kind === "deleteFolder" && (
+        <DeleteFolder
+          folder={dialog.folder}
+          onCancel={closeDialog}
+          onDeleted={() => {
+            closeDialog();
+            setSelection(null);
+            void reload();
+          }}
         />
       )}
       {dialog.kind === "import" && <ImportFrom key={dialog.source} source={dialog.source} onCancel={closeDialog} onImported={() => void reload()} />}
