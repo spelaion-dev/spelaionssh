@@ -412,6 +412,7 @@ in. A new action is added to this table in the same change.
 | A terminal's menu (right click, unless Settings makes it paste) | what acts on that terminal's view | Copy, Paste, Select all, Search… (SSH-49), Clear |
 | A terminal's output | its links | Ctrl+click (⌘ on macOS) opens an http or https link in the system's browser |
 | Settings' Color schemes | the schemes | Duplicate, a scheme's colors, Save scheme, Undo changes, Delete… |
+| Settings' Highlighting (SSH-306) | the highlighting rules | a tick turns a rule on or off; Add rule, a rule's Edit and Delete… |
 | The command bar (SSH-44), under the workspace | one line for the sessions ticked, in any window, without a group | a box per session; Send line (asks first, naming them, when a production server is ticked); Close the command bar |
 | The snippet bar (SSH-73), above the workspace, when a snippet is pinned | the snippets pinned as buttons | a snippet's button sends it to the session in front (its dialog opens when it cannot go straight) |
 | A snippet's dialog (SSH-73), from the palette | where one snippet goes | This session / Its input group / Sessions I choose; the line each session will get, or why none gets it (a value someone else wrote, SSH-245); Send (asks first, naming them, for a production server) |

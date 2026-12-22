@@ -23,7 +23,10 @@
 //   --skip-build            Use the binary already built.
 //   --driver <cdp|webdriver> Default: cdp on Windows, webdriver elsewhere.
 //   --container <name>      The target's container. Default: spelaionssh-testing-target-1.
-//   --sessions <n>          Sessions for PERF-4. Default: 10.
+//   --sessions <n>          Sessions for PERF-4. Default: 10; 0 leaves PERF-4 out.
+//   --highlight <on|off>    Floods with lines of a log, each its own, with words the highlighting
+//                           rules find (SSH-306), and the rules on or off: run both to compare.
+//                           Default: the plain flood, with no rules.
 //   --bytes <n>             Size of the flood. Default: 104857600 (100 MB).
 //   --repeat <n>            Times the visible flood runs. Default: 3.
 //   --keys <n>              Key presses per latency run. Default: 200.
@@ -78,7 +81,9 @@ const bytes = Number(options.bytes ?? 100 * 1024 * 1024);
 const repeat = Number(options.repeat ?? 3);
 const keyCount = Number(options.keys ?? 200);
 const port = Number(options.port ?? (driverKind === 'cdp' ? 9339 : 4444));
-const FLOOD_FILE = '/tmp/spelaion-flood.txt';
+const highlight = options.highlight ?? null;
+if (highlight !== null && highlight !== 'on' && highlight !== 'off') throw new Error('--highlight is on or off');
+const FLOOD_FILE = highlight === null ? '/tmp/spelaion-flood.txt' : '/tmp/spelaion-flood-log.txt';
 
 /** PERF-4's terminal: 120 columns, more lines than the default scrollback of 2,000 and more
  *  bytes than the core's 1 MiB of recent output (9,000 lines of 120 bytes). */
@@ -145,13 +150,29 @@ function personalFolder() {
   const hostKey = fs.readFileSync(path.join(keys, 'hostkeys', 'target', 'ssh_host_ed25519_key.pub'), 'utf8').split(/\s+/).slice(0, 2).join(' ');
   const name = portText === '22' ? host : `[${host}]:${portText}`;
   fs.writeFileSync(path.join(personal, 'known_hosts'), `${name} ${hostKey}\n`);
+  if (highlight === 'on') {
+    const rules = [
+      ['error', 'word', 'ERROR', 'red'],
+      ['failed', 'word', 'FAILED', 'red'],
+      ['warn', 'word', 'WARN', 'amber'],
+      ['info', 'word', 'INFO', 'blue'],
+      ['times', 'pattern', '\\b\\d+ ms\\b', 'green'],
+    ].map(([id, kind, text, tone]) => `\n[[terminal.highlight_rules]]\nid = "${id}"\ntext = '${text}'\nkind = "${kind}"\ntone = "${tone}"\non = true\n`);
+    fs.mkdirSync(path.join(personal, 'ssh'), { recursive: true });
+    fs.writeFileSync(path.join(personal, 'ssh', 'settings.toml'), `schema_version = 1\n${rules.join('')}`);
+  }
   return { top: dir, personal, data: path.join(dir, 'data') };
 }
 
 /** The flood file in the target's container: lines of 79 printable characters. */
 function floodFile() {
   const line = 'The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXY';
-  const made = inTarget(`test "$(stat -c %s ${FLOOD_FILE} 2>/dev/null)" = "${bytes}" || yes '${line.slice(0, 79)}' | head -c ${bytes} > ${FLOOD_FILE}; stat -c %s ${FLOOD_FILE}`);
+  // A log's lines are each their own, so no line's matches are known from the one before.
+  const lines =
+    highlight === null
+      ? `yes '${line.slice(0, 79)}'`
+      : `awk 'BEGIN { for (n = 0; n < ${Math.ceil(bytes / 80)}; n++) printf "%010d WARN slow request, %06d ms; ERROR 503 from GET /api/v1/orders; INFO retry  \\n", n, n % 1000000 }'`;
+  const made = inTarget(`test "$(stat -c %s ${FLOOD_FILE} 2>/dev/null)" = "${bytes}" || ${lines} | head -c ${bytes} > ${FLOOD_FILE}; stat -c %s ${FLOOD_FILE}`);
   if (made !== String(bytes)) throw new Error(`the flood file in ${container} has ${made} bytes, not ${bytes}`);
 }
 
@@ -309,7 +330,16 @@ async function keys(page) {
   // lost in a trial run.
   await page.evaluate(`${INVOKE}('measure_keys', { count: 3, minGapMs: 200, maxGapMs: 300 })`);
   await sleep(500);
-  return page.evaluate(`${INVOKE}('measure_keys', { count: ${keyCount}, minGapMs: 60, maxGapMs: 140 })`);
+  // In batches of ten seconds: a call the driver waits longer than twenty for has failed
+  // (`drivers.mjs`).
+  const all = { latenciesMs: [], lost: 0, stopped: null };
+  for (let left = keyCount; left > 0 && !all.stopped; left -= 100) {
+    const some = await page.evaluate(`${INVOKE}('measure_keys', { count: ${Math.min(left, 100)}, minGapMs: 60, maxGapMs: 140 })`);
+    all.latenciesMs.push(...some.latenciesMs);
+    all.lost += some.lost;
+    all.stopped = some.stopped;
+  }
+  return all;
 }
 
 function summary(values) {
@@ -400,8 +430,10 @@ async function measure() {
     report.renderer = 'the settings default (WebGL while on screen)';
     report.driver = driver.name;
 
-    log('== per-session');
-    report.results.perSession = await perSession(page, driver);
+    if (sessionCount > 1) {
+      log('== per-session');
+      report.results.perSession = await perSession(page, driver);
+    }
 
     log('== latency-idle');
     const typing = await open(page, 'Typing');
@@ -475,7 +507,7 @@ function markdown(report) {
     `- Webview: ${report.webview}; device pixel ratio ${report.devicePixelRatio}; driven over ${report.driver}`,
     `- Renderer: ${report.renderer}`,
     `- Before the run: CPU ${fmt(report.host.cpuBusyPercentBefore)} % busy; ${report.host.buildProcessesBefore ?? 'n/a'} build processes (cargo, rustc, node, link, cl); ${report.host.dockerContainers ?? 'n/a'} containers running`,
-    `- Flood: ${fmt(report.bytes / 2 ** 20, 0)} MB of plain lines, \`cat\` on testing/docker's target over SSH`,
+    `- Flood: ${fmt(report.bytes / 2 ** 20, 0)} MB of ${highlight === null ? 'plain lines' : `a log's lines, with the highlighting rules ${highlight}`}, \`cat\` on testing/docker's target over SSH`,
     '',
     '## Memory per extra idle session (PERF-4)',
     '',

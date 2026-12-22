@@ -2728,6 +2728,14 @@ button {
 .tool-title {
   font-weight: 600;
 }
+/* A highlighting rule's text in its tone (TERM-14), as a session shows what it finds. */
+.highlight-sample {
+  padding: 0 var(--space-xs);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 /* ------------------------------------------------------------------ agents */
 /* A page of Settings drawn on its own (Tools, Snippets): its sections one under another. */
 .agents {

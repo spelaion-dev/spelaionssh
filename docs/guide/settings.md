@@ -85,6 +85,11 @@ authentication](routes.md#the-known-hosts-page)).
 
 Your own color schemes ([Terminal and workspace](workspace.md#color-schemes)).
 
+## Highlighting
+
+The words and patterns that stand out in a session's output ([Terminal and
+workspace](workspace.md#highlighting)).
+
 ## Shortcuts
 
 Every command with its keys, to change ([Terminal and

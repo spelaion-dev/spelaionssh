@@ -24,6 +24,7 @@ import {
   commands,
   events,
   type MissingValuesItem,
+  type HighlightRuleItem,
   type SchemeItem,
   type HostKeyOfferItem,
   type SessionNoticeItem,
@@ -90,6 +91,7 @@ import {
 import { badgeClass, environmentName } from "./environment";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
+import { rulesInUse } from "./highlight";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
 import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "./sessionState";
@@ -167,6 +169,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // The palette's "Search the scrollback" (SSH-49): the pane asked, and how many times.
   const [searchAsked, setSearchAsked] = useState<{ readonly pane: number; readonly times: number }>({ pane: -1, times: 0 });
   const [tabSchemes, setTabSchemes] = useState<ReadonlyMap<number, string | null>>(new Map());
+  // The highlighting rules each tab's connection names in its files (TERM-14; `null`: the ones
+  // on in the settings).
+  const [tabHighlights, setTabHighlights] = useState<ReadonlyMap<number, readonly string[] | null>>(new Map());
   const reloadSchemes = () => {
     void commands.colorSchemes().then((result) => {
       if (result.status === "ok") setSchemes(result.data.schemes);
@@ -344,8 +349,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   }, []);
   useEffect(reloadSchemes, []);
 
-  // Which scheme each tab's connection names: asked once per tab, and again whenever the files
-  // change (an edit, a pull).
+  // Which scheme and highlighting rules each tab's connection names: asked once per tab, and
+  // again whenever the files change (an edit, a pull).
   const schemeKeys = tabs.tabs.map((tab) => `${tab.id} ${tab.key.folder ?? ""} ${tab.key.id}`).join("\n");
   const [filesChanged, setFilesChanged] = useState(0);
   useEffect(() => {
@@ -372,6 +377,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void commands.connectionScheme(tab.key).then((result) => {
         const scheme = result.status === "ok" ? result.data : null;
         setTabSchemes((current) => (current.get(tab.id) === scheme && current.has(tab.id) ? current : new Map(current).set(tab.id, scheme)));
+      });
+      void commands.connectionHighlight(tab.key).then((result) => {
+        const rules = result.status === "ok" ? result.data : null;
+        setTabHighlights((current) => new Map(current).set(tab.id, rules));
       });
     }
   }, [schemeKeys, filesChanged]);
@@ -1712,6 +1721,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         onLog={setLogOf}
                         settings={settings}
                         scheme={chooseScheme(schemes, tabSchemes.get(paneId) ?? null, settings?.scheme ?? SYSTEM_SCHEME)}
+                        // Nothing is marked until its files are read: a rule they turn off never shows.
+                        highlight={settings && tabHighlights.has(paneId) ? rulesInUse(settings.highlightRules, tabHighlights.get(paneId) ?? null) : []}
                         searchAsked={searchAsked.pane === paneId ? searchAsked.times : 0}
                         onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                         onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
@@ -2125,6 +2136,7 @@ function TabContent({
   onLog,
   settings,
   scheme,
+  highlight,
   searchAsked,
   onTitle,
   onSaveQuick,
@@ -2160,6 +2172,8 @@ function TabContent({
   settings: Settings | null;
   /** Its color scheme, and the name its files gave that the person does not have. */
   scheme: SchemeChoice;
+  /** The highlighting rules it uses (TERM-14). */
+  highlight: readonly HighlightRuleItem[];
   /** Its terminal's count of searches the palette asked for (SSH-49). */
   searchAsked: number;
   /** The program of session `session` set its terminal's title. */
@@ -2297,6 +2311,7 @@ function TabContent({
             <TerminalWithFiles
               session={session.session}
               colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
+              highlight={highlight}
               visible={visible}
               focused={focused}
               settings={settings}

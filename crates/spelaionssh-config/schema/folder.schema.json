@@ -475,6 +475,16 @@
             "null"
           ]
         },
+        "highlight": {
+          "description": "Which of the person's highlighting rules (`[[terminal.highlight_rules]]` of\n`ssh/settings.toml`) this server's sessions use, by id (TERM-14); `[]` for none. The ones\non in the settings when absent. Only in the personal folder: a team folder's is never used.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "scheme": {
           "description": "The color scheme (TERM-4, SSH-49): one of the person's own (`ssh/schemes/<name>.toml`) or\na built-in one (`light`, `dark`). The person's default when absent; a name they do not\nhave falls back to it, saying so.",
           "type": [

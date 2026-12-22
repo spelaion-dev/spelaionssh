@@ -319,6 +319,13 @@ environment_tint = false        # a tint of that tone on their terminals' backgr
 scheme = "system"               # the color scheme of a server whose files name none: system
                                 # (the app's own of its theme), light, dark or one of ssh/schemes/
 
+[[terminal.highlight_rules]]    # what stands out in a session's output, below; absent: a few
+id = "error"                    # ready to turn on, all off
+text = "ERROR"
+kind = "word"                   # word, or pattern (a regular expression)
+tone = "red"                    # neutral, green, blue, amber or red
+on = true                       # false when absent
+
 [scrolling]
 on_output = "stay"              # stay or end, when output arrives while scrolled up
 
@@ -411,6 +418,21 @@ them (`command_palette`, `toggle_side_panel`, `full_screen`, `close_tab`…). Ke
 `Shift` and `Alt`, each once, then one key (`Ctrl+Shift+P`, `Ctrl+,`, `F11`); Ctrl stands for
 Cmd on macOS. A shortcut needs Ctrl or Alt unless it is a function key, and anything else is
 refused when the file is read.
+
+`[[terminal.highlight_rules]]` (TERM-14, SSH-306) are the words and patterns that stand out in a
+session's output, written in Settings' Highlighting:
+
+- `id` names the rule in other files: letters, digits, `-` and `_`, no two the same. `text` has
+  1 to 200 characters, and there are at most 50 rules. Where two rules meet, the first wins.
+- A `word` is found whole, in upper or lower case. A `pattern` is a regular expression that
+  matches upper and lower case as written: characters, classes (`[a-f]`, `\d`, `\w`, `\s`, `.`),
+  groups, `|`, the repeats, `^`, `$`, `\b` and `\B`. Lookarounds, back references, `\p{…}` and
+  flags are not taken: Settings says so beside the rule, which then marks nothing.
+- The rules that are `on` are every session's. A server or a `_folder.toml` of your personal
+  folder may name the ones it uses instead, on or off here: `[terminal] highlight = ["error"]`,
+  `[]` for none. It replaces a folder's list whole, and an id you do not have marks nothing.
+- The rules are each person's own: a team folder's `highlight` is ignored, trusted or not, and no
+  server's or folder's file can hold a rule.
 
 ### `ssh/schemes/<name>.toml`
 

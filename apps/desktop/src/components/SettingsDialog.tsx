@@ -29,6 +29,7 @@ import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
 import { ToolsPage } from "./ToolsPage";
 import { SnippetsPage } from "./SnippetsPage";
+import { HighlightPage } from "./HighlightPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -87,16 +88,15 @@ export function SettingsDialog({
     });
   }, []);
 
-  const save = async (next: Settings) => {
+  /** Saves the settings; why it could not, or `null`. */
+  const save = async (next: Settings): Promise<string | null> => {
     setFailure(null);
     const result = await commands.saveSettings(next);
-    if (result.status === "error") {
-      const error = result.error;
-      setFailure({
-        field: error.kind === "invalidSetting" ? fieldOf(error.field) : null,
-        text: errorText(t, "saveSettings", error),
-      });
-    }
+    if (result.status === "ok") return null;
+    const error = result.error;
+    const text = errorText(t, "saveSettings", error);
+    setFailure({ field: error.kind === "invalidSetting" ? fieldOf(error.field) : null, text });
+    return text;
   };
   const change = <K extends keyof Settings>(field: K, value: Settings[K]) => void save(withField(settings, field, value));
   const errorFor = (field: keyof Settings) => (failure?.field === field ? failure.text : null);
@@ -133,6 +133,8 @@ export function SettingsDialog({
         return t("settings.snippets");
       case "schemes":
         return t("settings.schemes");
+      case "highlight":
+        return t("settings.highlight");
       default: {
         const unknown: never = which;
         return unknown;
@@ -584,6 +586,8 @@ export function SettingsDialog({
         );
       case "schemes":
         return <SchemeEditor schemes={schemes} onDraft={onSchemeDraft} onSaved={onSchemesChanged} />;
+      case "highlight":
+        return <HighlightPage rules={settings.highlightRules} save={(rules) => save(withField(settings, "highlightRules", rules))} />;
       default: {
         const unknown: never = category;
         return unknown;
@@ -661,7 +665,7 @@ export function SettingsDialog({
                   <span>{t("settings.fileProblem", { detail: problem })}</span>
                 </p>
               )}
-              {failure !== null && failure.field === null && (
+              {failure !== null && failure.field === null && category !== "highlight" && (
                 <p className="settings-banner" role="alert">
                   <Icon name="error" />
                   <span>{failure.text}</span>

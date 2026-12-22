@@ -8,7 +8,7 @@
 // - It fits its pane, and tells the core its size in cells.
 // - Every byte it sends (typed, pasted, or its answers to the program) goes to the core marked
 //   with its view, and so does the focus: the core decides what reaches the program.
-import type { ToneItem } from "./bindings";
+import type { HighlightRuleItem, ToneItem } from "./bindings";
 import { tinted } from "./environment";
 import { isAppKeyInTerminal } from "./keymap";
 import { paneKey } from "./shortcuts";
@@ -25,6 +25,7 @@ import { asksBeforePasting, copiesOnKey, platformOf, searchesOnKey } from "./pas
 import { Feed, messageChannelTasks } from "./terminalFeed";
 import { attachView, terminalInput } from "./terminalIpc";
 import { reportedDirectory } from "./terminalPath";
+import { Highlighter, type ToneColors } from "./highlighter";
 
 const nextTask = messageChannelTasks();
 const encoder = new TextEncoder();
@@ -50,6 +51,17 @@ function withTint(scheme: ITheme, tint: ToneItem | null): ITheme {
   if (tint === null || scheme.background === undefined) return scheme;
   const tone = getComputedStyle(document.documentElement).getPropertyValue(`--tone-${tint}`).trim();
   return { ...scheme, background: tinted(scheme.background, tone) };
+}
+
+/** What a highlighting rule's tone is drawn in (TERM-14): a badge's colors, readable on each
+ *  other in both themes whatever the terminal's scheme is. */
+function toneColors(): ToneColors {
+  const style = getComputedStyle(document.documentElement);
+  const colors = (tone: ToneItem) => ({
+    background: style.getPropertyValue(`--tone-${tone}-soft`).trim(),
+    foreground: style.getPropertyValue(`--tone-${tone}-fg`).trim(),
+  });
+  return { neutral: colors("neutral"), green: colors("green"), blue: colors("blue"), amber: colors("amber"), red: colors("red") };
 }
 
 function fontFamily(settings: Settings): string {
@@ -81,6 +93,10 @@ export class TerminalController {
   /** Search in the scrollback (SSH-49, TERM-2). */
   private readonly search = new SearchAddon();
   private webgl: WebglAddon | null = null;
+  /** Marks what the person's rules find (TERM-14). */
+  private readonly highlighter: Highlighter;
+  /** The rules it has, as text: the same again changes nothing. */
+  private highlighted = "[]";
   private readonly feed: Feed;
   private view: number | null = null;
   private visible = false;
@@ -114,7 +130,8 @@ export class TerminalController {
     this.showScrollbar(settings.scrollbar);
     this.mouse = { rightButton: settings.rightButton, middleButton: settings.middleButton, selectToCopy: settings.selectToCopy };
     this.term = new Terminal({
-      allowProposedApi: false,
+      // For the decorations that highlight words (TERM-14); nothing else proposed is used.
+      allowProposedApi: true,
       fontFamily: fontFamily(settings),
       fontSize: settings.fontSize,
       scrollback: settings.scrollback,
@@ -132,6 +149,14 @@ export class TerminalController {
       }),
     );
     this.term.open(host);
+    this.highlighter = new Highlighter(this.term, {
+      now: () => performance.now(),
+      frame: (run) => {
+        const frame = requestAnimationFrame(run);
+        return () => cancelAnimationFrame(frame);
+      },
+    });
+    this.highlighter.setColors(toneColors());
     this.feed = new Feed({
       // Output that arrives while scrolled up stays where the person is, or brings the view to
       // the end, as the settings say (SSH-149).
@@ -167,6 +192,7 @@ export class TerminalController {
     this.themeObserver = new MutationObserver(() => {
       // A scheme of its own keeps its colors whatever the app's theme (SSH-49).
       this.applyTheme();
+      this.highlighter.setColors(toneColors());
     });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     void this.attach();
@@ -234,6 +260,14 @@ export class TerminalController {
     this.applyTheme();
   }
 
+  /** The highlighting rules this session uses (TERM-14), the first that matches winning. */
+  setHighlight(rules: readonly HighlightRuleItem[]): void {
+    const text = JSON.stringify(rules);
+    if (text === this.highlighted) return;
+    this.highlighted = text;
+    this.highlighter.setRules(rules);
+  }
+
   /** The scheme's colors, or the theme's, with the environment type's tint on its background. */
   private applyTheme(): void {
     const theme = this.scheme === null ? themeFromTokens(this.tint) : withTint(this.scheme, this.tint);
@@ -248,12 +282,14 @@ export class TerminalController {
     if (visible) {
       this.useWebgl(this.renderer === "webgl");
       this.refit();
+      this.highlighter.setVisible(true);
       // Of a split tab's panes, only the focused one takes the keys (SSH-40): one that is no
       // longer it lets them go at once, or what is typed while the pane beside it still
       // connects would go to this session (SSH-290).
       if (focus) this.term.focus();
       else this.term.blur();
     } else {
+      this.highlighter.setVisible(false);
       this.useWebgl(false);
     }
   }
@@ -456,6 +492,7 @@ export class TerminalController {
     this.resizeObserver.disconnect();
     this.themeObserver.disconnect();
     if (this.view !== null) void commands.detachView(this.view);
+    this.highlighter.dispose();
     this.webgl?.dispose();
     this.term.dispose();
   }

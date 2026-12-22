@@ -197,6 +197,29 @@ Each is a file in your personal folder's `ssh/schemes/`.
 Font, size, cursor, bell, scrollbar and the renderer are in **Settings → Terminal**, and apply
 to the sessions already open.
 
+## Highlighting
+
+**Settings → Highlighting** makes words stand out in a session's output, for reading logs. A few
+rules are there from the start (**ERROR**, **FATAL**, **FAILED**, **WARN**, **WARNING** and
+**INFO**), all off: tick the ones you want. **Add rule** makes another, and each
+rule has **Edit** and a button that deletes it:
+
+- **Matches:** a **Word**, found whole and in upper or lower case, or a **Pattern**, a regular
+  expression such as `\b\d+ ms\b`, whose upper and lower case matter. A pattern takes characters,
+  classes, groups, alternatives and repeats; anything else is refused when you save it, saying
+  where.
+- **Color:** **Red**, **Amber**, **Green**, **Blue** or **Gray**.
+
+Where two rules meet, the first of the list wins. The rules ticked apply to every session, those
+already open too. A server or a folder of your own can use others: **Highlighting** in its
+editor's **Terminal** tab is **As in Settings** (or as its folder says), **Nothing**, or **These
+rules**, ticked there whether or not they are on in Settings. A team folder cannot choose for
+you: its connections use the rules ticked in Settings.
+
+Only how the text looks changes: what you copy, search, log or give to an agent is the same.
+Text a program colors itself keeps its colors, and full-screen programs such as `vim` or `top`
+are left alone.
+
 ## Session log
 
 A session can write what its server sends to a file. It is off unless something turns it on:

@@ -165,7 +165,8 @@ field to change, the editor shows that field's tab and puts the cursor in it.
   folder's), with **Network profiles…** to make or change one; **Legacy algorithms**; **Connect
   timeout (seconds)**; **Port knocking**. See [Routes and authentication](routes.md).
 - **Terminal:** **Terminal type** (`TERM`; empty, the one in Settings), **Character encoding**
-  (empty, UTF-8; for Telnet devices and old servers) and **Color scheme**.
+  (empty, UTF-8; for Telnet devices and old servers), **Color scheme** and, in your personal
+  folder, **Highlighting** ([Terminal and workspace](workspace.md#highlighting)).
 - **Session:** **Command** (runs instead of the shell), **Start directory** (where the shell
   starts and the file explorer opens: absolute, or under the home directory, as `~/projects`),
   **Environment variables**, **Agent forwarding**, **X11 forwarding**, **Session log**,

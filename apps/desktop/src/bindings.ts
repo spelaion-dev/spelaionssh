@@ -712,6 +712,11 @@ export const commands = {
 	 */
 	inputGroups: () => typedError<InputGroupItem[], CommandError_Serialize>(__TAURI_INVOKE("input_groups")),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError_Serialize>(__TAURI_INVOKE("get_settings")),
+	/**
+	 *  The highlighting rules a connection's files name (TERM-14), its own or a folder's above it;
+	 *  `null` for the ones on in the settings, and always for a team folder's.
+	 */
+	connectionHighlight: (key: ConnectionKeyItem_Deserialize) => typedError<string[] | null, CommandError_Serialize>(__TAURI_INVOKE("connection_highlight", { key })),
 	settingsLimits: () => typedError<SettingsLimits, CommandError_Serialize>(__TAURI_INVOKE("settings_limits")),
 	/**
 	 *  Saves every setting, then applies them to every window: the interface size here, the rest
@@ -1764,6 +1769,11 @@ export type ConnectionFields_Deserialize = {
 	terminalEncoding?: string | null,
 	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
 	terminalScheme?: string | null,
+	/**
+	 *  The highlighting rules it uses, by id (TERM-14); `[]` for none, `null` for a folder's,
+	 *  else the ones on in the settings.
+	 */
+	terminalHighlight?: string[] | null,
 	sessionCommand?: string | null,
 	/**  `[session] start_directory` (SSH-120): where the shell starts and the explorer opens. */
 	sessionStartDirectory?: string | null,
@@ -1830,6 +1840,11 @@ export type ConnectionFields_Serialize = {
 	terminalEncoding: string | null,
 	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
 	terminalScheme: string | null,
+	/**
+	 *  The highlighting rules it uses, by id (TERM-14); `[]` for none, `null` for a folder's,
+	 *  else the ones on in the settings.
+	 */
+	terminalHighlight: string[] | null,
 	sessionCommand: string | null,
 	/**  `[session] start_directory` (SSH-120): where the shell starts and the explorer opens. */
 	sessionStartDirectory: string | null,
@@ -2624,6 +2639,21 @@ export type GeneratedKeyItem = {
 export type GivenSecret = {
 	entry: string,
 	secret: SecretText,
+};
+
+export type HighlightKindItem = "word" | "pattern";
+
+/**
+ *  A rule of what stands out in a session's output (TERM-14). The page has the matcher: it says
+ *  whether a pattern is one.
+ */
+export type HighlightRuleItem = {
+	id: string,
+	text: string,
+	kind: HighlightKindItem,
+	tone: ToneItem,
+	/**  Every session uses it, but for a server or a folder that names its own. */
+	on: boolean,
 };
 
 /**  Why the first hop's external command did not reach it. */
@@ -5418,7 +5448,7 @@ export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectSt
 export type SetAsideItem = { kind: "link" } | { kind: "special" } | { kind: "fileAndFolder" } | { kind: "nameNotHere" } | { kind: "nameNotThere" } | { kind: "onlyCaseDiffers" } | { kind: "listedTwice" } | { kind: "unfinished" } | { kind: "notReadHere"; message: string } | { kind: "notReadThere"; message: string };
 
 /**  Why a setting cannot have its value; the setting itself is named beside it. */
-export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "openAskAbove"; found: number } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
+export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "highlightRules"; max: number } | { kind: "highlightId"; id: string } | { kind: "highlightText"; id: string; max: number } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "openAskAbove"; found: number } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
 
 /**  The settings were saved: every window applies them. */
 export type SettingsChanged = SettingsChanged_Serialize | SettingsChanged_Deserialize;
@@ -5462,6 +5492,8 @@ export type SettingsItem_Deserialize = {
 	 *  the person's (SSH-49).
 	 */
 	scheme: string,
+	/**  What stands out in a session's output (TERM-14). */
+	highlightRules: HighlightRuleItem[],
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
@@ -5546,6 +5578,8 @@ export type SettingsItem_Serialize = {
 	 *  the person's (SSH-49).
 	 */
 	scheme: string,
+	/**  What stands out in a session's output (TERM-14). */
+	highlightRules: HighlightRuleItem[],
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
