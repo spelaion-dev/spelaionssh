@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import type {
   AgentServersItem,
   ApprovalAnswerItem,
+  AuditClearableItem,
+  AuditClearedItem,
   AuditEntryItem,
   AuditFilterItem_Deserialize,
   AuditFormatItem,
@@ -18,6 +20,7 @@ import {
   AUDIT_PAGE,
   type AuditPage,
   auditFilter,
+  dayText,
   durationText,
   NO_CALLS,
   NO_FILTER,
@@ -67,15 +70,16 @@ const SEARCH_WAIT_MS = 200;
  *  connections waiting for review, at the top while any wait; then what agents did, as
  *  `spelaionssh mcp` recorded it in the audit: a table, newest first, filtered and searched by
  *  the core, 200 at a time with "Load more", with how many the filters keep and their export; or,
- *  beside them, the runs of the MCP server they came to (SSH-301). It reads the audit when it opens and on Refresh
+ *  beside them, the runs of the MCP server they came to (SSH-301). The person may clear the record
+ *  whole, which leaves a record of that (SSH-317, ADR-038). It reads the audit when it opens and on Refresh
  *  only: nothing polls or watches the file. Approving, refusing and reviewing go to the core,
  *  which decides what an answer does. */
-export function McpActivity({ proposals }: { proposals: readonly WaitingProposalItem[] }) {
+export function McpActivity({ proposals, onCleared }: { proposals: readonly WaitingProposalItem[]; onCleared: () => void }) {
   return (
     <div className="mcp-activity-tab">
       <WaitingApprovals />
       <WaitingProposals proposals={proposals} />
-      <RecordedCalls />
+      <RecordedCalls onCleared={onCleared} />
     </div>
   );
 }
@@ -170,14 +174,16 @@ function WaitingProposals({ proposals }: { proposals: readonly WaitingProposalIt
 
 /** What agents did, as the audit recorded it: its calls ("Events"), or the sessions of
  *  `spelaionssh mcp` they came to, one of which opens its calls. */
-function RecordedCalls() {
+function RecordedCalls({ onCleared }: { onCleared: () => void }) {
   const { t } = useTranslation("shell");
   const id = useId();
   const [view, setView] = useState<View>({ kind: "events", session: null });
   const content = () => {
     switch (view.kind) {
       case "events":
-        return <Events session={view.session} onLeaveSession={() => setView({ kind: "events", session: null })} />;
+        return (
+          <Events session={view.session} onLeaveSession={() => setView({ kind: "events", session: null })} onCleared={onCleared} />
+        );
       case "sessions":
         return <AgentSessions onOpen={(session) => setView({ kind: "events", session })} />;
       default: {
@@ -374,8 +380,61 @@ function ExportEvents({
   );
 }
 
+/** "Clear the agents' activity?" (SSH-317, ADR-038): how many calls go and from when to when, as
+ *  the core just counted them. Cancel has the focus and Escape is Cancel; the core deletes up to
+ *  the last call counted and leaves the record of it. */
+function ClearActivity({ clearable, onClose, onCleared }: { clearable: AuditClearableItem; onClose: () => void; onCleared: () => void }) {
+  const { t, i18n } = useTranslation("shell");
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { count, oldestMs, newestMs } = clearable.what;
+  const from = dayText(oldestMs ?? 0, i18n.language);
+  const to = dayText(newestMs ?? 0, i18n.language);
+  const clear = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await commands.clearAgentAudit(clearable.upTo);
+    setBusy(false);
+    if (result.status === "ok") onCleared();
+    else setFailure(errorText(t, "clearAudit", result.error));
+  };
+  return (
+    <Dialog title={t("mcpPage.activity.clearTitle")} size="sm" onCancel={onClose}>
+      <p className="dialog-text">
+        {count === 1
+          ? t("mcpPage.activity.clearAboutOne", { from })
+          : t("mcpPage.activity.clearAboutMany", { count: new Intl.NumberFormat(i18n.language).format(count), from, to })}
+      </p>
+      {failure !== null && (
+        <p className="dialog-error" role="alert">
+          <Icon name="error" />
+          <span>
+            {failure} {t("mcpPage.activity.clearFailed")}
+          </span>
+        </p>
+      )}
+      <div className="dialog-actions">
+        <button type="button" className="button" data-autofocus onClick={onClose}>
+          {t("dialog.cancel")}
+        </button>
+        <button type="button" className="button button-danger" disabled={busy} onClick={() => void clear()}>
+          {t("mcpPage.activity.clearAction")}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 /** The calls, of every session or of the one open, with the filters over them. */
-function Events({ session, onLeaveSession }: { session: AuditSessionItem | null; onLeaveSession: () => void }) {
+function Events({
+  session,
+  onLeaveSession,
+  onCleared,
+}: {
+  session: AuditSessionItem | null;
+  onLeaveSession: () => void;
+  onCleared: () => void;
+}) {
   const { t, i18n } = useTranslation("shell");
   const [listed, setListed] = useState<Listing>({ kind: "loading" });
   const [filter, setFilter] = useState<ActivityFilter>(NO_FILTER);
@@ -387,6 +446,10 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
   const [exporting, setExporting] = useState<AuditFormatItem | null>(null);
   /** What the last export wrote, until something else is asked for. */
   const [exported, setExported] = useState<string | null>(null);
+  /** What there is to clear, whatever the filters keep: none when there is nothing. */
+  const [clearable, setClearable] = useState<AuditClearableItem | null>(null);
+  /** The calls the open dialog asks about. */
+  const [clearing, setClearing] = useState<AuditClearableItem | null>(null);
   // Only the latest question's answer is shown: an older one, answered late, is dropped.
   const asked = useRef(0);
   const exact = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "medium" }), [i18n.language]);
@@ -412,6 +475,37 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
   }, [t, refreshed]);
 
   const listing = listed.kind === "loaded" ? listed.listing : null;
+
+  // When the tab opens and on Refresh too: whether there is something to clear.
+  useEffect(() => {
+    let gone = false;
+    void commands.agentAuditClearable().then((result) => {
+      // The list says why the audit cannot be read.
+      if (!gone) setClearable(result.status === "ok" ? result.data : null);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [refreshed]);
+
+  /** Counts again, for the dialog to say what is there now. */
+  const askToClear = async () => {
+    const result = await commands.agentAuditClearable();
+    if (result.status === "ok") {
+      setClearable(result.data);
+      setClearing(result.data);
+    } else setFailure(errorText(t, "readAudit", result.error));
+  };
+
+  /** Everything is read again with no filter, so the record of the clearing shows. */
+  const cleared = () => {
+    setClearing(null);
+    setSearch("");
+    setFilter(NO_FILTER);
+    setRefreshed((n) => n + 1);
+    onLeaveSession();
+    onCleared();
+  };
 
   // The first page, again whenever a filter changes, the tab opens or Refresh is pressed.
   useEffect(() => {
@@ -477,6 +571,8 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
         return t("agents.toolApproveInApp");
       case "unknownTool":
         return t("agents.toolUnknownTool");
+      case "clearAudit":
+        return t("agents.toolClearAudit");
       default: {
         const unknown: never = which;
         return unknown;
@@ -517,6 +613,13 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
     cluster.folder == null
       ? t("agents.clusterNamed", { id: cluster.id })
       : t("agents.teamServer", { id: t("agents.clusterNamed", { id: cluster.id }), folder: folderName(cluster.folder) });
+  /** What the record of a clearing says went. */
+  const clearedText = ({ count, oldestMs, newestMs }: AuditClearedItem): string => {
+    const from = dayText(oldestMs ?? 0, i18n.language);
+    return count === 1
+      ? t("mcpPage.activity.clearedOne", { from })
+      : t("mcpPage.activity.clearedMany", { count: numbers.format(count), from, to: dayText(newestMs ?? 0, i18n.language) });
+  };
   /** The server or cluster entry a call was about, when it was about one. */
   const aboutOf = (entry: AuditEntryItem): ServerRef | null => entry.connection ?? entry.cluster ?? null;
   const filtered = filter.search.trim() !== "" || filter.tool !== "" || filter.outcome !== "" || filter.where !== "" || session !== null;
@@ -576,7 +679,11 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
                   <td className="nowrap">{toolName(entry.tool)}</td>
                   <td>
                     {entry.request !== "" && <code className="mcp-statement">{entry.request}</code>}
-                    {entry.message !== "" && <div className="muted mcp-detail">{entry.message}</div>}
+                    {entry.cleared != null ? (
+                      clearedText(entry.cleared)
+                    ) : (
+                      entry.message !== "" && <div className="muted mcp-detail">{entry.message}</div>
+                    )}
                   </td>
                   <td className="nowrap">
                     <span className={outcomeTone(entry.outcome)}>{outcomeName(entry.outcome)}</span>
@@ -681,6 +788,9 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
           <button type="button" className="button" aria-haspopup="dialog" disabled={total === 0} onClick={() => setExporting("json")}>
             {t("mcpPage.activity.exportJson")}
           </button>
+          <button type="button" className="button" aria-haspopup="dialog" disabled={clearable === null} onClick={() => void askToClear()}>
+            {t("mcpPage.activity.clear")}
+          </button>
         </span>
       </div>
       {session !== null && (
@@ -707,6 +817,7 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
         </PageBanner>
       )}
       {table()}
+      {clearing !== null && <ClearActivity clearable={clearing} onClose={() => setClearing(null)} onCleared={cleared} />}
       {exporting !== null && listing !== null && (
         <ExportEvents
           format={exporting}

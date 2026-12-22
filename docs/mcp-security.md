@@ -447,8 +447,25 @@ to get around it against testing/docker's target.
   before that, and no tool runs for them: "Not covered", below.
   - `crates/spelaionssh-core/tests/agents.rs: the_entry_is_written_before_the_result_is_returned`
   - `crates/spelaionssh-core/tests/agents.rs: no_result_is_returned_without_its_audit_entry`
-- No program can change or delete an entry, not even SQL from outside the app.
+- No program can change an entry, nor delete one without leaving a record of the clearing, short
+  of dropping the store's own rules (ADR-038). That record says how many calls went and from when
+  to when, and cannot be changed or deleted either.
   - `crates/spelaionssh-store/tests/audit.rs: no_program_can_change_or_delete_an_entry`
+  - `crates/spelaionssh-store/tests/clearing.rs: no_program_deletes_an_entry_with_no_record_of_a_clearing`
+  - `crates/spelaionssh-store/tests/clearing.rs: no_program_deletes_or_changes_the_record_of_a_clearing`
+  - `crates/spelaionssh-store/tests/clearing.rs: no_program_replaces_an_entry_or_the_record_of_a_clearing`
+- The person clears the audit from the app, whole, after it says how many calls go. The record and
+  the deletion are one transaction, and a call recorded after the count stays. What went is not
+  left in the store's file.
+  - `crates/spelaionssh-store/tests/clearing.rs: a_clearing_that_fails_half_way_deletes_nothing_and_leaves_no_record`
+  - `crates/spelaionssh-store/tests/clearing.rs: a_call_appended_after_the_count_stays_and_numbers_are_never_given_again`
+  - `crates/spelaionssh-store/tests/clearing.rs: what_was_cleared_is_not_left_in_the_file_or_its_log`
+  - `crates/spelaionssh-core/tests/audit_clear.rs: the_record_says_the_person_cleared_it_how_many_went_and_from_when_to_when`
+- An agent has no way to clear it: no tool, listed or not, no command of the command line, and
+  neither program calls the functions that do.
+  - `apps/cli/tests/clearing.rs: no_tool_of_the_mcp_server_clears_the_audit`
+  - `apps/cli/tests/clearing.rs: no_command_of_the_command_line_clears_the_audit`
+  - `apps/cli/tests/clearing.rs: neither_the_mcp_server_nor_the_command_line_calls_the_clearing`
 - The audit says which cluster entry, and which container or pod, a call ran in.
   - `crates/spelaionssh-store/tests/audit.rs: a_call_in_a_container_or_a_pod_says_where_it_ran`
 - A call whose arguments do not decode, whatever the reason (a wrong type, a field missing,
@@ -511,6 +528,10 @@ hold other servers' tokens.
   does not create it, so it gets the access given at its path, if any. Until then the path is in the
   Security page's list of access with no server, where the person can remove it. A team folder's
   file is different: a new one waits for the person's review, which removes what was left.
+- **What a program running as the person does to the audit's file.** It can drop the store's rules
+  or delete the file. It can also write a record of a clearing itself and then delete, and what a
+  clearing kept (a call recorded while the dialog was open) can be deleted under that clearing's
+  record, which does not count it. In the last two a record stays, but what it says is not proof.
 - **What the agent does with what it reads.** SpelaionSSH marks output as data and bounds it;
   it cannot make a model ignore it.
 - **The machine the MCP server runs on.** It runs as the person, reads their personal folder

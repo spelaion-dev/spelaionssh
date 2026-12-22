@@ -14,8 +14,8 @@ use spelaionssh_config::{
 };
 use spelaionssh_core::ConnectionKey;
 use spelaionssh_core::agents::{
-    AgentCluster, AgentServer, AuditAction, AuditOutcome, AuditQuery, AuditRecord, AuditSession,
-    ConnectionRef, GuardedConfirmation,
+    AgentCluster, AgentServer, AuditAction, AuditClearable, AuditCleared, AuditOutcome, AuditQuery,
+    AuditRecord, AuditSession, ConnectionRef, GuardedConfirmation,
 };
 use spelaionssh_core::audit_export::{AuditExportError, AuditFormat};
 use spelaionssh_desktop_macros::command;
@@ -233,6 +233,8 @@ pub enum AuditToolItem {
     ApproveInApp,
     /// A call of a tool that does not exist (ADR-036).
     UnknownTool,
+    /// The person cleared the record of calls (ADR-038): what stays of the ones that went.
+    ClearAudit,
 }
 
 impl From<AuditAction> for AuditToolItem {
@@ -253,6 +255,7 @@ impl From<AuditAction> for AuditToolItem {
             AuditAction::CloseShell => Self::CloseShell,
             AuditAction::ApproveInApp => Self::ApproveInApp,
             AuditAction::UnknownTool => Self::UnknownTool,
+            AuditAction::ClearAudit => Self::ClearAudit,
         }
     }
 }
@@ -275,6 +278,7 @@ impl From<AuditToolItem> for AuditAction {
             AuditToolItem::CloseShell => Self::CloseShell,
             AuditToolItem::ApproveInApp => Self::ApproveInApp,
             AuditToolItem::UnknownTool => Self::UnknownTool,
+            AuditToolItem::ClearAudit => Self::ClearAudit,
         }
     }
 }
@@ -315,6 +319,44 @@ pub struct AuditConnectionItem {
     pub id: String,
 }
 
+/// Calls that a clearing deletes, or deleted: how many, and when the oldest and the newest ended,
+/// in milliseconds since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditClearedItem {
+    pub count: u32,
+    pub oldest_ms: f64,
+    pub newest_ms: f64,
+}
+
+impl From<AuditCleared> for AuditClearedItem {
+    fn from(cleared: AuditCleared) -> Self {
+        Self {
+            count: u32::try_from(cleared.count).unwrap_or(u32::MAX),
+            oldest_ms: milliseconds(cleared.oldest),
+            newest_ms: milliseconds(cleared.newest),
+        }
+    }
+}
+
+/// What clearing the record of calls would delete now, and the sequence of the last call
+/// counted: a call recorded after it stays.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditClearableItem {
+    pub what: AuditClearedItem,
+    pub up_to: u32,
+}
+
+impl From<AuditClearable> for AuditClearableItem {
+    fn from(clearable: AuditClearable) -> Self {
+        Self {
+            what: clearable.what.into(),
+            up_to: u32::try_from(clearable.up_to).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 /// One call of an agent.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -340,6 +382,8 @@ pub struct AuditEntryItem {
     pub outcome: AuditOutcomeItem,
     /// The core's words for how it ended: an exit status, a size, why it was refused.
     pub message: String,
+    /// What went, for the record of a clearing; none for any other.
+    pub cleared: Option<AuditClearedItem>,
 }
 
 impl From<AuditRecord> for AuditEntryItem {
@@ -366,6 +410,7 @@ impl From<AuditRecord> for AuditEntryItem {
             request: entry.request,
             outcome: entry.outcome.into(),
             message: entry.message,
+            cleared: record.cleared.map(Into::into),
         }
     }
 }
@@ -458,6 +503,8 @@ pub struct AuditFilterItem {
     /// Only calls recorded before the one with this sequence: the page after the one that
     /// ended with it.
     pub older_than: Option<u32>,
+    /// Leaves out the records of the person's clearings, which are not calls.
+    pub calls_only: bool,
     pub limit: u32,
 }
 
@@ -475,6 +522,7 @@ impl From<AuditFilterItem> for AuditQuery {
             session: filter.session,
             search: filter.search,
             older_than: filter.older_than.map(u64::from),
+            calls_only: filter.calls_only,
             limit: usize::try_from(filter.limit).unwrap_or(usize::MAX),
         }
     }
@@ -646,4 +694,30 @@ pub async fn export_agent_audit(
         count: u32::try_from(count).unwrap_or(u32::MAX),
         file: file.display().to_string(),
     })
+}
+
+/// What clearing the record of calls would delete now (ADR-038), for the page's dialog; none when
+/// there is nothing to clear.
+#[command]
+pub async fn agent_audit_clearable(
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Option<AuditClearableItem>> {
+    let clearable = sessions(&state)?
+        .core()
+        .agent_audit_clearable()
+        .await
+        .map_err(|error| crate::reasons::unreadable(crate::reasons::store(error)))?;
+    Ok(clearable.map(Into::into))
+}
+
+/// Deletes the calls recorded up to `up_to`, the last one the person was told of, and leaves a
+/// record of it: both, or neither.
+#[command]
+pub async fn clear_agent_audit(up_to: u32, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+    sessions(&state)?
+        .core()
+        .clear_agent_audit(u64::from(up_to))
+        .await
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::store(error)))?;
+    Ok(())
 }

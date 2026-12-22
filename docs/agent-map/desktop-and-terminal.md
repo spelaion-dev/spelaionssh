@@ -388,7 +388,11 @@ watcher, no event. The smoke step appends 450 calls to the person's `ssh/state.d
 and filters. `RecordedCalls` shows `Events` or `AgentSessions` (SSH-301, `agent_audit_sessions`),
 and a session opened is `Events` with its id in the filter. The count is the page's `total`, of
 every call the filters keep. `ExportEvents` asks for the file and calls `export_agent_audit` with
-the same filter; the core ignores its page. `guide-shots.mjs` pictures the page's three sections.
+the same filter; the core ignores its page. `ClearActivity` (SSH-317, ADR-038) is "Clear log…",
+off while `agent_audit_clearable` finds nothing, whatever the filters keep: it is asked again when
+the dialog opens, and `clear_agent_audit` gets its `upTo`. Then everything is read again with no
+filter and no session open, and the header too (`onCleared`), which asks with `callsOnly`: the
+record of a clearing is a row, with its own text from `cleared`, but no call. `guide-shots.mjs` pictures the page's three sections.
 Agents' proposals of connections (SSH-276, ADR-035 §6): `src-tauri/src/proposals.rs` holds the
 core's `Proposals` (opened once, at setup) and its commands, `waiting_proposals`,
 `proposal_review`, `accept_proposal`, `refuse_proposal`, `proposal_marks` and

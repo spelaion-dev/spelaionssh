@@ -8,7 +8,7 @@
 //! text exactly as the audit has it.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use spelaionssh_store::{AuditQuery, AuditRecord, StoreError};
@@ -68,9 +68,7 @@ impl Exported {
             .find_map(|named| named.folder.as_ref())
             .map(|folder| folder.display().to_string());
         Self {
-            time: jiff::Timestamp::try_from(entry.at)
-                .map(|at| format!("{at:.3}"))
-                .unwrap_or_default(),
+            time: utc(entry.at),
             session: entry.session,
             client: entry.client,
             folder,
@@ -104,6 +102,13 @@ impl Exported {
         .map(|cell| csv_cell(cell.unwrap_or_default()))
         .join(",")
     }
+}
+
+/// `at` in UTC, to the millisecond: `2026-12-22T09:30:00.125Z`.
+pub(crate) fn utc(at: SystemTime) -> String {
+    jiff::Timestamp::try_from(at)
+        .map(|at| format!("{at:.3}"))
+        .unwrap_or_default()
 }
 
 fn milliseconds(took: Duration) -> u64 {

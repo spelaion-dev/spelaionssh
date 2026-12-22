@@ -39,7 +39,8 @@ export function McpPage({
   const { t } = useTranslation("shell");
   const id = useId();
   const [state, setState] = useState<ServerState>({ kind: "unknown" });
-  // Read when the page opens, when its section changes and after a client is set up, as
+  // Read when the page opens, when its section changes, after a client is set up and after the
+  // record of calls is cleared, as
   // SpelaionDB's page reads its own. Only the latest question's answer is shown.
   const asked = useRef(0);
   const readState = useCallback(() => {
@@ -84,7 +85,7 @@ export function McpPage({
             case "configuration":
               return <McpConfiguration onSetUp={readState} />;
             case "activity":
-              return <McpActivity proposals={proposals} />;
+              return <McpActivity proposals={proposals} onCleared={readState} />;
             case "security":
               return <McpSecurity />;
             default: {
@@ -99,7 +100,8 @@ export function McpPage({
 }
 
 async function serverState(): Promise<ServerState> {
-  const audit = await commands.agentAudit({ limit: 1 });
+  // The record of a clearing is not a call (ADR-038).
+  const audit = await commands.agentAudit({ callsOnly: true, limit: 1 });
   if (audit.status !== "ok") return { kind: "unknown" };
   const latest = audit.data.entries[0];
   if (latest !== undefined) return { kind: "called", latest };

@@ -230,8 +230,7 @@ call you approved, that includes the time you took to answer.
 **Search requests, servers and messages** finds calls by any of the three, and the three lists
 filter by **Tool**, **Outcome** and server or cluster. The latest 200 calls that match are
 shown, with how many match in all; **Load more** adds the 200 before them. The page reads the
-audit when it opens and when you press **Refresh**; nothing is read in the background. The audit
-cannot be cleared from the app.
+audit when it opens and when you press **Refresh**; nothing is read in the background.
 
 **Sessions**, at the top right of the calls, lists each time a client started SpelaionSSH's
 server: the client, when its first call came and its last one ended, and how many calls it made,
@@ -244,6 +243,14 @@ the file you choose; a file already there is replaced. The file has what the pag
 call, the time in UTC. It holds what agents asked, so keep it as you would the audit. In the CSV,
 text that a spreadsheet would run as a formula has a `'` in front; the JSON keeps every text
 exactly as it was recorded.
+
+**Clear log…** deletes every recorded call from this computer, whatever the filters show. It first
+says how many there are and from when to when; a call that comes while you read that is kept. A
+record stays in the list: when the log was cleared, how many calls went and from when to when.
+Neither that record nor a single call can be deleted from the app, agents cannot clear the log,
+and nothing is deleted on its own. Calls waiting for your approval and proposals of connections
+are not touched, and an AI client keeps its own history of what it asked. If you want a copy,
+export it first.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-activity-dark.png">

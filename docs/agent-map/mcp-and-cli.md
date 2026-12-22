@@ -98,7 +98,9 @@ window. Its Activity
 the store's `AuditQuery`, filtered by server or cluster, tool and outcome, searched by `search`
 (a `LIKE` over the request, the message and the server's or cluster's id, its `%`, `_` and `!`
 escaped) and paged by `older_than`, the sequence of the last entry shown; its sessions are
-`Core::agent_audit_sessions` and its export `Core::export_agent_audit` (SSH-301).
+`Core::agent_audit_sessions` and its export `Core::export_agent_audit` (SSH-301). Clearing it is
+the app's alone (SSH-317, ADR-038): no tool and no command, which `apps/cli/tests/clearing.rs`
+checks.
 
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal
