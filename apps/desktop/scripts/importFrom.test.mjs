@@ -163,7 +163,7 @@ test("the preview and the report say every server, profile and line, in both lan
     previewSummary({ ...PREVIEW, servers: [] }),
     ...PREVIEW.servers.map(serverText),
   ];
-  const fixed = ["read", "reading", "servers", "profiles", "report", "reportNone", "confirm", "close", "profileHops"];
+  const fixed = ["read", "reading", "servers", "profiles", "report", "reportNone", "confirmOne", "confirmMany", "close", "profileHops"];
   for (const locale of LOCALES) {
     const all = texts(locale);
     for (const part of shown) {

@@ -121,7 +121,7 @@ A cluster entry is a file under `clusters/` that names one context, one namespac
 pods it means ([`../configuration.md`](../configuration.md#clusters)). The tree lists each one
 after its folder's servers: your own after your servers, a team folder's inside its group. Its row
 shows its environment type and namespace, and says when it cannot open as it is: **Not trusted**,
-**To review**, **N values missing**, **Not valid** or **Unreachable**.
+**To review**, **Values missing: N**, **Not valid** or **Unreachable**.
 
 **Open in Kubernetes** (or Enter, or a double click) opens it in the Kubernetes view, its tree
 open at its context and namespace and its first pod selected, through the `kubectl` of the server

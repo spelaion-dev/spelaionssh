@@ -575,6 +575,12 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   save, move or delete (`RefusalItem`). Only what a server or the system said stays in its own
   words, inside a sentence of ours; a `detail` not typed yet is shown as given. Allow for longer
   translations: Spanish runs about a third longer.
+- **A text that counts reads well with 0, 1 and 2, in both languages.** Put the number after a colon
+  where it reads well ("Entries: 1 · connection 2"), above all with two numbers or more: nothing has
+  to agree with it. Elsewhere use a pair of keys, `…One` and `…Many`, chosen by `countedKey`
+  (`src/counted.ts`): "Import 1 server", "Import 2 servers". Either way it goes in
+  `scripts/counted.test.mjs`. i18next's own plurals are not used: the numbers reach a text already
+  written in the interface's language.
 
 ## Checks in the build
 

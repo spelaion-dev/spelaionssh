@@ -30,6 +30,7 @@ import {
   removeFromLayout,
   splitLayout,
 } from "./panes.ts";
+import { countedKey } from "./counted.ts";
 import { argumentsOf, argumentsText } from "./settings.ts";
 import { problemSaid } from "./problems.ts";
 import { idProblemSaid, reasonSaid, settingProblemSaid } from "./reasons.ts";
@@ -1175,7 +1176,7 @@ export function errorDetail(error: CommandError): StateText {
     case "updateCheckFailed":
       return { key: "errors.updateCheckFailed", values: { detail: error.detail } };
     case "liveSessions":
-      return { key: "errors.liveSessions", values: { count: String(error.count) } };
+      return { key: countedKey("errors.liveSessions", error.count), values: { count: String(error.count) } };
     case "updateGone":
       return { key: "errors.updateGone", values: {} };
     case "updateRefused":

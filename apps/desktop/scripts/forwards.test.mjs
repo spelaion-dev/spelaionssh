@@ -29,7 +29,7 @@ test("every forward and state is a sentence in English and Spanish, with its val
     runningForwardText({ ...KUBE, port: 0 }),
     ...RUNS.map(forwardStateText),
   ];
-  const fixed = ["title", "start", "stop", "clearFinished", "emptyTitle", "emptyText", "none", "started", "add", "remove", "kind", "kindLocal", "kindRemote", "kindDynamic", "port", "toHost", "toPort", "help", "inherited", "invalid"];
+  const fixed = ["title", "start", "stop", "clearFinished", "emptyTitle", "emptyText", "none", "startedOne", "startedMany", "add", "remove", "kind", "kindLocal", "kindRemote", "kindDynamic", "port", "toHost", "toPort", "help", "inherited", "invalid"];
   for (const locale of LOCALES) {
     const texts = flatten(JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${locale}/shell.json`), "utf8")));
     for (const part of shown) {
