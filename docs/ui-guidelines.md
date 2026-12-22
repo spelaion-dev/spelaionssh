@@ -143,7 +143,10 @@ Each role is defined for both themes:
   side panel is `--sidebar-w` wide.
 - Stacking order, lowest first: `--z-sticky`, `--z-dropdown`, `--z-dialog`, `--z-popover` (a
   menu opened from a dialog shows above it), `--z-toast`. A new layer is a token placed in this
-  order.
+  order. The order holds within the page, or within one dialog: an open modal dialog is above
+  the whole page, whatever a z-index says, and nothing outside it can be clicked or focused.
+  What must stay in reach then is drawn inside the dialog in front, as the agents' calls waiting
+  for approval are (`src/approvalsPlace.ts`, SSH-351).
 
 ### Icons
 
@@ -453,7 +456,7 @@ in. A new action is added to this table in the same change.
 
 | Where | Keys |
 |---|---|
-| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+Y open or leave the MCP agents page (SSH-261, SSH-299); Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the title bar, the activity bar, the side panel or the MCP agents page, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, around the ends; each region takes the focus back where it had it last; not while a dialog is open). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
+| Anywhere, a terminal focused or not (the person can change them) | Ctrl+Shift+P the command palette; F11 full screen; Ctrl+, open Settings; Ctrl+Shift+Y open or leave the MCP agents page (SSH-261, SSH-299); Ctrl+Shift+N a new, empty window; Ctrl+Shift+M move the focused pane (the tab, when it is not split) to a new window, its session kept (SSH-41, SSH-179); Ctrl+Shift+E the connections' filter (the side panel shows them if it showed something else); Ctrl+F6 and Ctrl+Shift+F6 the next and previous region (SSH-209: the title bar, the activity bar, the side panel or the MCP agents page, the tab strip or the welcome screen, then the focused pane's terminal, files, this computer's files, containers or Kubernetes, and the agents' calls waiting for approval while there is one (SSH-351), around the ends; each region takes the focus back where it had it last; while a dialog is open, Settings too, only between it and those calls). Not F6: a focused terminal keeps the plain function keys for its programs (Midnight Commander's Move, htop's sort), and that matters more than matching VS Code and the browsers. F6 can be chosen in Settings' Shortcuts |
 | Anywhere but a focused terminal (the person can change them) | Ctrl+B hide the side panel, or bring it back; Ctrl+W close the tab in front (asking first when its session is live); Ctrl+PageDown and Ctrl+PageUp the next and previous tab |
 | Commands with no keys by default, in the palette | New connection, Quick connect, Servers menu (it opens the title bar's Servers menu), Open a team folder, Network profiles, Import from OpenSSH, Import from PuTTY, Import from WinSSHTerm, Rename, Duplicate and Reconnect the tab, Tell me when the session finishes, Tile the panes, Keys and agents, Known hosts, Show or hide the server's files, Show or hide the transfers, Show or hide the forwards, Show or hide this machine's containers (only where it has an engine), New local shell, Local shell beside the pane, Show or hide the command bar, Run a command on several servers (each can be given keys); Search the scrollback, with the terminal's own Ctrl+Shift+F (⌘F), which no command can take |
 | The command palette | before anything is typed, the pinned and recent servers first (SSH-137); type to filter the commands by words; ↑ ↓ select; Enter runs or opens; Escape closes |
@@ -463,7 +466,7 @@ in. A new action is added to this table in the same change.
 | The activity bar, focused (SSH-210) | ↑ ↓ the next and previous button, around the ends; Home End the first and last; Enter or Space presses it; Tab goes on to the side panel |
 | The connection editor's tabs, focused (SSH-269) | ← → choose the next and previous tab, around the ends; Home End the first and last; Tab goes on to the tab's first field |
 | Settings' categories, focused (SSH-210) | ↑ ↓ choose the next and previous category, around the ends; Home End the first and last; Tab goes on to the category's first field |
-| The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open |
+| The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open, except Ctrl+F6 and Ctrl+Shift+F6 while an agent's call waits for approval |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |
 | A file list, focused (a server's, a container's or a pod's) | ↑ ↓ Page Up Page Down Home End select; typing a name's first letters selects the first entry that starts with them (FILE-2: letters within about a second make one prefix, the same letter again goes to the next entry with it, around the end; never in a text field); Enter opens a folder; Backspace the folder above; F2 rename; Delete delete, after its question; F4 edit; F5 refresh; Ctrl+Shift+N new folder; Ctrl+. hidden files; the menu key or Shift+F10 the entry's menu |
 | This computer's file list, focused | ↑ ↓ Page Up Page Down Home End select; typing selects as in a server's list; Enter opens a folder; Backspace the folder above; F5 refresh |
@@ -545,7 +548,8 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 - **The focus goes back where it was** (SSH-79): a dialog, the palette or Settings, once
   closed, gives it back to what had it before (the terminal the person was typing in, the
   button that opened it), unless a command it ran focused something on purpose. `Dialog` does
-  it for every dialog; a menu gives it back to its row or button.
+  it for every dialog; a menu gives it back to its row or button. The one exception is an
+  agent's call waiting for approval: the key that closed the dialog could answer it (SSH-351).
 - **One tab stop per group of controls** (SSH-210): a toolbar, a tablist, a list or a tree is
   entered and left with one Tab, and its own keys move within it. The activity bar, Settings'
   categories, the tab strip, the connection tree, the containers' list and the segmented

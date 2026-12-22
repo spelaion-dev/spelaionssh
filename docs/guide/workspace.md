@@ -282,9 +282,10 @@ terminal has the focus. Ctrl+Shift keys, function keys and Ctrl+, act everywhere
 A focused terminal keeps Tab for the shell. **Ctrl+F6** takes the focus out of it to the next
 region of the window, and **Ctrl+Shift+F6** to the previous one. The regions are the activity
 bar, the side panel, the tab strip (or the welcome screen), then the focused pane's terminal and
-what is beside it: its files, this computer's files, its containers or Kubernetes. The keys go
-around, so they also bring you back to the terminal, and each region takes the focus back where
-you left it. They do nothing while a dialog is open.
+what is beside it: its files, this computer's files, its containers or Kubernetes, and last the
+agents' calls waiting for your approval, if there is one. The keys go around, so they also bring
+you back to the terminal, and each region takes the focus back where you left it. While a dialog
+is open they go only between it and those calls.
 
 Plain F6 is left to the programs in a terminal (Midnight Commander's Move, htop's sort); if you
 use none of them, **Settings → Shortcuts** can make it F6 and Shift+F6.

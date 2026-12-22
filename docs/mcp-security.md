@@ -392,9 +392,13 @@ without it.
   agent is told. Approved input is typed; refused input is not.
   - `crates/spelaionssh-core/tests/agent_shells.rs: input_approved_in_the_app_holds_for_the_screen_the_person_saw`
 - The card shows exactly what would run, takes no focus and has no default button, so a key
-  typed into a terminal never answers it; approved, the command runs and the agent gets its
-  output; refused, it runs nothing.
-  - `apps/desktop/smoke/run.mjs: an agent's command waits for the person's approval in the app: one approved, one refused; and every agent read-only or asked about (SSH-217, SSH-318)`
+  typed into a terminal or a dialog never answers it; approved, the command runs and the agent
+  gets its output; refused, it runs nothing. An open dialog does not hide the card, and one that
+  closes never gives it the focus back.
+  - `apps/desktop/scripts/approvalsPlace.test.mjs: the cards are in the dialog in front, and back in the page once it closes`
+  - `apps/desktop/scripts/approvalsPlace.test.mjs: moving the cards gives them no focus, and takes it from nothing`
+  - `apps/desktop/scripts/approvalsPlace.test.mjs: a dialog that closes never gives the focus back to a card`
+  - `apps/desktop/smoke/run.mjs: an agent's command waits for the person's approval in the app: one approved, one refused; with a dialog open too; and every agent read-only or asked about (SSH-217, SSH-318, SSH-351)`
 
 ## Secrets never reach the agent or the audit
 

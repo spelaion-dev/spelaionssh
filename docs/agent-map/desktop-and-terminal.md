@@ -477,11 +477,16 @@ has a way in.
 `src/approvals.ts` follows them, through the generated commands and events
 (`scripts/approvals.test.mjs`).
 `components/Approvals.tsx`, beside `Prompts` in `App.tsx`, draws one card per question at the
-bottom right, above every layer (`--z-toast`), with exactly what would run or be sent and, for
+bottom right, above every layer (`--z-toast`) and every dialog, with exactly what would run or be sent and, for
 input, the shell's screen as the server sent it, and the time left, counted down from the
 question's `leftMs` on the page's own clock; it is not a dialog, takes no focus, and its three
 answers (`ApprovalButtons`, the Activity's too) are plain buttons, so no key typed elsewhere
-answers it. The third, `refuse_and_make_agents_read_only`, refuses in the core first and then
+answers it. A modal dialog makes everything outside it inert, so the cards are a portal into one
+live region, always mounted, which `src/approvalsPlace.ts` moves into the dialog in front
+(SSH-351, `scripts/approvalsPlace.test.mjs`): `Dialog` says when it opens and closes, the latter
+in a layout effect, before React removes the dialog with the region in it. `showModal()` is
+called only by `Dialog`, or the cards would stay behind. A dialog never gives the focus back to a
+card (`focusToGiveBack`): an Enter still held would answer it. The third, `refuse_and_make_agents_read_only`, refuses in the core first and then
 writes the file; when that fails the card says so. The agents
 page's server place has the box "Approve each in the app" (`SERVER_SWITCHES`, `Switch` in
 `agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, with a
@@ -490,7 +495,8 @@ top of the Security: `loosened` in `agents.ts` finds where turning one off loose
 the core's `first_loosened`, for the question that says what comes back and the second one for
 guarded places; `AgentRulesChanged` makes every open page read them again. The smoke step turns it on for a server, approves one
 command sent through the built `spelaionssh mcp` (`startAgent` in `smoke/agent.mjs`) and
-refuses another. `spelaionssh mcp` asks nothing, so the server's login must be kept: the
+refuses another, then answers two with dialogs open (`approveOverDialogs`). `spelaionssh mcp`
+asks nothing, so the server's login must be kept: the
 follow login's key where testing/docker gives it, else (CI's Windows runner, its own OpenSSH
 with cmd) the smoke's user with its password given once in the app as the named secret
 `keychain:smoke-approve`, removed at the end. Its commands are the shell table's `approved`
@@ -825,8 +831,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   split marks none with `data-focused`: its `.tab-panel`) `.xterm`, `.files`
   and `.containers-panel` (the pods panel is one too). A `focusin` listener keeps what last had
   the focus in each (a `WeakMap` of App's), and a region gets it back there, else at its entry:
-  a terminal's input, else its first control in the tab order. Nothing moves while a dialog is
-  open. A new region of the window adds its selector there, and to the smoke test's
+  a terminal's input, else its first control in the tab order. The agents' calls waiting for
+  approval (`.approvals`) are the last region while there is one. While a dialog is open the
+  regions are those calls and the dialog, and there are none when no call waits (SSH-351):
+  `scripts/regions.test.mjs`, on the small page of `scripts/fakePage.mjs`. A new region of the window adds its selector there, and to the smoke test's
   `regionKeys`.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in the pane's status line

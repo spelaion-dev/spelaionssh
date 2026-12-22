@@ -318,12 +318,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // While Settings is open, the app's shortcuts do not act behind it.
-      if (event.defaultPrevented || settingsOpenRef.current !== null) return;
+      if (event.defaultPrevented) return;
       // A focused terminal keeps the keys a shell reads (docs/ui-guidelines.md, SSH-47).
       const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
       const keys = keysOf(event);
       const command = commandFor(keys, keysRef.current);
+      // While Settings is open, the app's shortcuts do not act behind it. The regions' go only
+      // between it and the agents' calls waiting for approval (SSH-351).
+      if (settingsOpenRef.current !== null && command !== "next_region" && command !== "previous_region") return;
       const snippet = keys === null ? undefined : snippetKeysRef.current.get(keys);
       if (command !== null && keys !== null && !(inTerminal && isShellKey(keys))) {
         event.preventDefault();
@@ -1530,8 +1532,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "next_region":
       case "previous_region":
-        // Not out of a dialog: what is behind it cannot take the focus.
-        if (document.querySelector("dialog[open]") === null) moveRegion(document, id === "next_region" ? 1 : -1, regionFocus.current);
+        moveRegion(document, id === "next_region" ? 1 : -1, regionFocus.current);
         return;
       case "gather_tabs":
         if (active !== null) setTabs((now) => gathered(now, active));
