@@ -12,7 +12,8 @@
 //! - a session reached through a proxy the app cannot take (Telnet, a local command, an SSH
 //!   proxy that runs a command or a subsystem): reaching it directly would go around
 //!   the way its session says to reach it, so it is not imported at all; the same when it is
-//!   the proxy of a saved session it jumps through, or when the jumps go round in a circle;
+//!   the proxy of a saved session it jumps through, when that session is not an SSH one, or
+//!   when the jumps go round in a circle;
 //! - a command the session runs on the server instead of a shell, and the local command of a
 //!   proxy: an imported file never chooses something to run;
 //! - a stored proxy password: the server's profile asks for it the first time, and the
@@ -500,6 +501,14 @@ fn proxied_name_looked_up_here(session: &PuttySession, host: &str) -> bool {
     here && method != ProxyMethod::None && bare.parse::<IpAddr>().is_err()
 }
 
+/// How PuTTY writes SSH as a session's protocol.
+const SSH: &str = "ssh";
+
+/// The protocol of a session as PuTTY writes it: SSH when it says none.
+fn protocol_of(session: &PuttySession) -> &str {
+    session.text("Protocol").unwrap_or(SSH)
+}
+
 /// A port of a session: `None` for 0 or one out of range.
 fn port_of(number: u32) -> Option<u16> {
     u16::try_from(number).ok().filter(|port| *port > 0)
@@ -723,6 +732,13 @@ fn way_of(session: &PuttySession, sessions: &[PuttySession]) -> Result<Option<Wa
                 let next = session_of_proxy(sessions, host);
                 hops.push(match next {
                     Some((saved, true)) => {
+                        let protocol = protocol_of(saved);
+                        if protocol != SSH {
+                            return Err(refused(ProxyProblem::SessionNotSsh {
+                                session: saved.name.clone(),
+                                protocol: protocol.to_owned(),
+                            }));
+                        }
                         let saved_host =
                             saved.said("HostName").map(str::trim).ok_or_else(|| {
                                 refused(ProxyProblem::SessionNoHost {
@@ -843,8 +859,8 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             say(&mut notes, NoteReason::DefaultSettings);
             continue;
         }
-        let protocol = match session.text("Protocol").unwrap_or("ssh") {
-            "ssh" => Protocol::Ssh,
+        let protocol = match protocol_of(session) {
+            SSH => Protocol::Ssh,
             "telnet" => Protocol::Telnet,
             other => {
                 say(

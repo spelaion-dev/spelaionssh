@@ -3125,7 +3125,7 @@ export type ImportProfileItem = {
  */
 export type ImportProxyProblemItem = { kind: "telnet" } | { kind: "localCommand"; command: string } | { kind: "sshCommand" } | { kind: "unknownMethod"; number: number } | 
 /**  WinSSHTerm's proxy type, as written (`kind` is the tag). */
-{ kind: "unknownType"; written: string } | { kind: "noHost" } | { kind: "sshProxyNoHost" } | { kind: "sessionNoHost"; session: string } | { kind: "jumpServerNoHost" } | { kind: "circle"; session: string } | { kind: "tooManyJumps"; most: number };
+{ kind: "unknownType"; written: string } | { kind: "noHost" } | { kind: "sshProxyNoHost" } | { kind: "sessionNoHost"; session: string } | { kind: "sessionNotSsh"; session: string; protocol: string } | { kind: "jumpServerNoHost" } | { kind: "circle"; session: string } | { kind: "tooManyJumps"; most: number };
 
 /**  A server the source gives. */
 export type ImportServerItem = ImportServerItem_Serialize | ImportServerItem_Deserialize;

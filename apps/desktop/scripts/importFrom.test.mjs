@@ -80,6 +80,7 @@ const PROXIES = [
   { kind: "noHost" },
   { kind: "sshProxyNoHost" },
   { kind: "sessionNoHost", session: "gw session" },
+  { kind: "sessionNotSsh", session: "console session", protocol: "telnet" },
   { kind: "jumpServerNoHost" },
   { kind: "circle", session: "loop session" },
   { kind: "tooManyJumps", most: 16 },

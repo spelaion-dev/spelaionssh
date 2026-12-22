@@ -225,6 +225,8 @@ function proxyText(problem: ImportProxyProblemItem): StateText {
     case "sessionNoHost":
     case "circle":
       return text(key, { session: problem.session });
+    case "sessionNotSsh":
+      return text(key, { session: problem.session, protocol: problem.protocol });
     case "tooManyJumps":
       return text(key, { most: String(problem.most) });
     default: {

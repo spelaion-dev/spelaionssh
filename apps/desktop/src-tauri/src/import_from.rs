@@ -410,6 +410,10 @@ pub enum ImportProxyProblemItem {
     SessionNoHost {
         session: String,
     },
+    SessionNotSsh {
+        session: String,
+        protocol: String,
+    },
     JumpServerNoHost,
     Circle {
         session: String,
@@ -430,6 +434,9 @@ impl From<ProxyProblem> for ImportProxyProblemItem {
             ProxyProblem::NoHost => Self::NoHost,
             ProxyProblem::SshProxyNoHost => Self::SshProxyNoHost,
             ProxyProblem::SessionNoHost { session } => Self::SessionNoHost { session },
+            ProxyProblem::SessionNotSsh { session, protocol } => {
+                Self::SessionNotSsh { session, protocol }
+            }
             ProxyProblem::JumpServerNoHost => Self::JumpServerNoHost,
             ProxyProblem::Circle { session } => Self::Circle { session },
             ProxyProblem::TooManyJumps { most } => Self::TooManyJumps {

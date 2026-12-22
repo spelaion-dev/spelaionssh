@@ -2148,6 +2148,7 @@
         "noHost": "su proxy no nombra ningún host",
         "sshProxyNoHost": "su proxy SSH no nombra ningún host",
         "sessionNoHost": "su proxy SSH es la sesión {{session}}, que no nombra ningún host",
+        "sessionNotSsh": "su proxy SSH es la sesión {{session}}, que es de {{protocol}}, no de SSH",
         "jumpServerNoHost": "su servidor de salto no nombra ningún host",
         "circle": "sus proxies SSH dan vueltas en círculo a través de la sesión {{session}}",
         "tooManyJumps": "pasa por más de {{most}} saltos, uno dentro de otro"

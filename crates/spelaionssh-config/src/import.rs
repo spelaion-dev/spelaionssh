@@ -485,6 +485,8 @@ pub enum ProxyProblem {
     SshProxyNoHost,
     /// The SSH proxy is the saved session `session`, which names no host.
     SessionNoHost { session: String },
+    /// The SSH proxy is the saved session `session`, which is of `protocol` and not SSH.
+    SessionNotSsh { session: String, protocol: String },
     /// The jump server names no host.
     JumpServerNoHost,
     /// PuTTY's SSH proxies, each a saved session with its own, come back to `session`.
@@ -521,6 +523,10 @@ impl fmt::Display for ProxyProblem {
             Self::SessionNoHost { session } => write!(
                 f,
                 "its SSH proxy is the session `{session}`, which names no host"
+            ),
+            Self::SessionNotSsh { session, protocol } => write!(
+                f,
+                "its SSH proxy is the session `{session}`, which is of `{protocol}`, not SSH"
             ),
             Self::JumpServerNoHost => f.write_str("its jump server names no host"),
             Self::Circle { session } => write!(
