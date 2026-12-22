@@ -514,6 +514,7 @@ impl Core {
                 program: program.display().to_string(),
                 args,
                 env: engines.env.clone(),
+                container: Some(target.session),
             },
             size,
         )

@@ -65,6 +65,7 @@ fn echo_program(name: &str) -> LocalProgram {
         .map(String::from)
         .to_vec(),
         env: Vec::new(),
+        container: None,
     }
 }
 

@@ -104,6 +104,7 @@ fn stand_in_program(mode: &[&str]) -> LocalProgram {
         program: std::env::current_exe().unwrap().display().to_string(),
         args,
         env: Vec::new(),
+        container: None,
     }
 }
 
@@ -331,6 +332,7 @@ async fn a_program_that_is_not_on_this_machine_is_refused() {
                 program: "spelaion-no-such-program".into(),
                 args: Vec::new(),
                 env: Vec::new(),
+                container: None,
             },
             SIZE,
         )
@@ -349,6 +351,7 @@ async fn the_program_sees_a_resize() {
             program: "mode".into(),
             args: vec!["con".into()],
             env: Vec::new(),
+            container: None,
         }
     } else {
         LocalProgram {
@@ -356,6 +359,7 @@ async fn the_program_sees_a_resize() {
             program: "stty".into(),
             args: vec!["size".into()],
             env: Vec::new(),
+            container: None,
         }
     };
     let size = TerminalSize {

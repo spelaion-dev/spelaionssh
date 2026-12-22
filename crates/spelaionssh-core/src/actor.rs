@@ -23,8 +23,10 @@ use tokio::sync::mpsc;
 
 use crate::charset::Charset;
 use crate::connection_log::{self, Lines, Recorder};
+use crate::containers::{ContainerSession, InContainer};
 use crate::core::CoreRef;
 use crate::event::{CoreEvent, SessionNotice};
+use crate::first_size::FirstSize;
 use crate::login_commands::LoginCommands;
 use crate::output::RecentOutput;
 use crate::pacing::{self, Typing};
@@ -203,6 +205,7 @@ pub(crate) async fn run(start: Start) {
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
         after_conpty: crate::settle::AfterConPtyOutput::default(),
+        first_size: FirstSize::Settled,
         container,
         group_typed: None,
         login: LoginCommands::after_login(&[], Instant::now()),
@@ -244,6 +247,8 @@ pub(crate) struct StartLocal {
     pub(crate) program: std::path::PathBuf,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    /// What it opens in a container or a pod, when it is an engine's client.
+    pub(crate) container: Option<ContainerSession>,
     /// Where it starts; `None` for this process's own directory.
     pub(crate) directory: Option<PathBuf>,
     pub(crate) routes: Routes,
@@ -264,6 +269,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         program,
         args,
         env,
+        container,
         directory,
         routes,
         size,
@@ -293,13 +299,14 @@ pub(crate) async fn run_local(start: StartLocal) {
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
         after_conpty: crate::settle::AfterConPtyOutput::default(),
+        first_size: FirstSize::Settled,
         container: None,
         group_typed: None,
         login: LoginCommands::after_login(&[], Instant::now()),
         figures: None,
     };
     while let Some(stopped) = actor
-        .live_local(&program, &args, &env, directory.as_deref())
+        .live_local(&program, &args, &env, container, directory.as_deref())
         .await
     {
         actor.recorder.stopped(&stopped);
@@ -345,6 +352,9 @@ struct Actor {
     /// Behind ConPTY, the program's last output: the first input after the start or an Enter
     /// waits a moment after it, as after an answer ConPTY gave itself (SSH-214).
     after_conpty: crate::settle::AfterConPtyOutput,
+    /// This life's size, sent once more when a container's shell was resized as it opened: its
+    /// engine's client may have missed it (SSH-347).
+    first_size: FirstSize,
     /// A container or pod session's container (SSH-94, SSH-104): asked about when its program
     /// ends.
     container: Option<crate::containers::InContainer>,
@@ -645,6 +655,10 @@ impl Actor {
                 .resize(self.size.cols.into(), self.size.rows.into())
                 .await;
         }
+        self.first_size = first_size(
+            self.container.as_ref().map(InContainer::session),
+            self.size != requested,
+        );
         self.set_state(SessionState::Connected);
         // This login's commands, and only this one's: a view that attaches, a window that
         // moves or a reconnect nobody asked for (there is none) sends nothing.
@@ -928,6 +942,7 @@ impl Actor {
             let held_back = self.views.held_back(self.output.end());
             let (elsewhere, wait) = self.pace();
             let login_due = self.login.due(self.screen.queries().waiting());
+            let size_due = self.first_size.due();
             tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
@@ -940,18 +955,24 @@ impl Actor {
                 () = tokio::time::sleep_until(login_due.unwrap_or_else(Instant::now).into()), if login_due.is_some() => {
                     self.send_login_commands(&channel).await;
                 }
+                () = tokio::time::sleep_until(size_due.unwrap_or_else(Instant::now).into()), if size_due.is_some() => {
+                    let size = self.first_size.next(self.size, Instant::now());
+                    let _ = channel.resize(size.cols.into(), size.rows.into()).await;
+                }
                 () = tokio::time::sleep_until(wait.unwrap_or_else(Instant::now).into()), if !held_back && wait.is_some() => {}
                 event = channel.next(), if !held_back && wait.is_none() => {
                     let mut next = event;
                     if let Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) = next {
                         let (bytes, after) =
                             gather(&mut channel, bytes, pacing::batch_max(elsewhere)).await;
+                        self.first_size.wrote(&bytes, Instant::now());
                         self.emit(&bytes);
                         let Some(after) = after else { continue };
                         next = after;
                     }
                     match next {
                         Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) => {
+                            self.first_size.wrote(&bytes, Instant::now());
                             self.emit(&bytes);
                         }
                         Some(ChannelEvent::ExitStatus(status)) => exit_status = Some(status),
@@ -976,6 +997,7 @@ impl Actor {
         self.recorder
             .line(format!("the server's {count} login commands were sent"));
         // A failed write is the connection ending, which the channel reports next.
+        self.first_size.typed(&bytes);
         let encoded = self.charset.encode(&bytes);
         let _ = channel.write(&encoded).await;
     }
@@ -1092,6 +1114,7 @@ impl Actor {
         program: &std::path::Path,
         args: &[String],
         env: &[(String, String)],
+        container: Option<ContainerSession>,
         directory: Option<&std::path::Path>,
     ) -> Option<SessionState> {
         self.recorder
@@ -1121,9 +1144,11 @@ impl Actor {
         };
         self.set_state(SessionState::Connected);
         self.after_conpty = crate::settle::AfterConPtyOutput::local();
+        self.first_size = first_size(container, false);
         let exit_status = loop {
             // The slowest view holds the session back, and with it the program.
             let held_back = self.views.held_back(self.output.end());
+            let size_due = self.first_size.due();
             tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
@@ -1133,6 +1158,9 @@ impl Actor {
                     }
                     Some(command) => self.with_local(command, &mut pty).await,
                 },
+                () = tokio::time::sleep_until(size_due.unwrap_or_else(Instant::now).into()), if size_due.is_some() => {
+                    pty.resize(self.first_size.next(self.size, Instant::now()));
+                }
                 read = pty.output.recv(), if !held_back => match read {
                     Some(bytes) => self.local_output(&bytes, &mut pty),
                     // Its output closed: the program and all it started are gone.
@@ -1160,6 +1188,7 @@ impl Actor {
     /// is attached to answer it (ADR-015): with none, ConPTY would send nothing more.
     fn local_output(&mut self, bytes: &[u8], pty: &mut crate::local::LocalPty) {
         self.after_conpty.output(Instant::now());
+        self.first_size.wrote(bytes, Instant::now());
         self.emit(bytes);
         if self.views.is_empty() && crate::local::asks_for_the_cursor(bytes) {
             let (row, col) = self.screen.cursor();
@@ -1184,21 +1213,25 @@ impl Actor {
                 {
                     self.set_size(size);
                     pty.resize(size);
+                    self.first_size.resized(Instant::now());
                 }
                 let Some(bytes) = self.past_the_group(bytes, origin) else {
                     return;
                 };
                 self.settle(&bytes, origin.is_view()).await;
+                self.first_size.typed(&bytes);
                 pty.write(&bytes);
             }
             Command::FromGroup { bytes } => {
                 self.group_typed_in(&bytes).await;
+                self.first_size.typed(&bytes);
                 pty.write(&bytes);
             }
             Command::Resize { view, size } => {
                 if self.views.set_size(view, size) && size != self.size {
                     self.set_size(size);
                     pty.resize(size);
+                    self.first_size.resized(Instant::now());
                 }
             }
             Command::Reconnect(_) | Command::Restart => {}
@@ -1306,6 +1339,7 @@ impl Actor {
                 self.settle(&bytes, origin.is_view()).await;
                 self.login.activity(Instant::now());
                 // A failed write is the connection ending, which the channel reports next.
+                self.first_size.typed(&bytes);
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
             }
@@ -1313,6 +1347,7 @@ impl Actor {
                 self.active();
                 self.group_typed_in(&bytes).await;
                 self.login.activity(Instant::now());
+                self.first_size.typed(&bytes);
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
             }
@@ -1371,6 +1406,7 @@ impl Actor {
         if size != self.size {
             self.set_size(size);
             let _ = channel.resize(size.cols.into(), size.rows.into()).await;
+            self.first_size.resized(Instant::now());
         }
     }
 
@@ -1598,6 +1634,15 @@ async fn next_stage(
     match stages {
         Some(stages) => stages.recv().await,
         None => std::future::pending().await,
+    }
+}
+
+/// Whether the size of the program that starts now is to be sent once more: a container's or a
+/// pod's shell only. A server's own shell loses none, and nothing in followed logs has a size.
+fn first_size(container: Option<ContainerSession>, changed: bool) -> FirstSize {
+    match container {
+        Some(ContainerSession::Shell) => FirstSize::opening(changed, Instant::now()),
+        Some(ContainerSession::Logs) | None => FirstSize::Settled,
     }
 }
 

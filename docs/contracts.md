@@ -520,7 +520,9 @@ Rules:
   `Interaction::gains_host_keys` says a person is there; it answers no by default, every
   wrapper of an `Interaction` must forward it, and only a window's prompts answer yes.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
-  name, program, args, env }, size)` (`env`: variables set for it over this process's) gives a `SessionKind::Local` session, with the same lifecycle,
+  name, program, args, env, container }, size)` (`env`: variables set for it over this process's;
+  `container`: what it opens in a container or a pod, for an engine's client) gives a
+  `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting
   starts the program again.
   - The program is found first (`tools::find_program`; on Windows only with a `PATHEXT`
@@ -608,7 +610,9 @@ Rules:
 - **Batches**: at most `BATCH_MAX_BYTES`; one leaves when it is full or when the view's frame
   ends, whichever comes first. Raw bytes all the way: never text, JSON or base64.
 - **Size**: a session has one size, that of the view the person last typed in or resized.
-  Other views of the same session show it at that size.
+  Other views of the same session show it at that size. A container's or a pod's shell resized
+  as it opens is told its size once more, one row less and then right: its engine's client may
+  have missed it. No view and no copy of the screen sees that step.
 - **Input that cannot reach a program is dropped**: while connecting, disconnected or
   failed there is none, and nothing is kept to be sent when there is one.
 - **Input** is bytes in the order `write` was called, per session. The core repeats it to the
