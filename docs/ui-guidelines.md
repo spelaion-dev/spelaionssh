@@ -205,7 +205,9 @@ the tab strip over the sessions.
   region Ctrl+F6 visits.
 - **Side panel's servers at hand.** Above the tree, the pinned servers and the recent ones under
   their section labels, in the tree's rows (SSH-137); hidden while the filter has words, and
-  absent while there is neither.
+  absent while there is neither. They take at most half the panel's height (`--at-hand-max-h`) and
+  always leave the tree four rows (`--tree-min-h`): more of them scroll inside, and ↑ ↓ Home End
+  bring the selected one into sight (SSH-356).
 - **Tab strip.** One tab per session or view (SSH-23). While a tab is open it is a panel
   (`--sidebar` inside a `--line` border, `--radius-panel`, 6px from the window's edges); while
   there is none it draws neither border nor surface, keeps its height so nothing moves when the

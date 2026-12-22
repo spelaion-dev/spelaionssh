@@ -188,6 +188,10 @@
   --disabled-opacity: 0.6;
   /* The connection tree: the indent of each level. */
   --tree-indent: 16px;
+  /* The side panel (SSH-356): how much of its height the pinned and recent servers take before
+     they scroll, and the least the tree under them keeps, four rows. */
+  --at-hand-max-h: 50%;
+  --tree-min-h: calc(4 * var(--row-h) + 2 * var(--space-xs));
   /* A connected session's dot on the corner of its icon (SpelaionDB's ADR-106), in a ring of
      the surface under it that parts it from the icon. */
   --status-dot: 8px;
@@ -1306,7 +1310,7 @@ button {
 }
 .connection-tree {
   flex: 1;
-  min-height: 0;
+  min-height: var(--tree-min-h);
   margin: 0;
   padding: var(--space-xs) 0;
   overflow-y: auto;
@@ -1322,9 +1326,13 @@ button {
 .connection-tree[data-dragging] {
   cursor: grabbing;
 }
-/* The pinned and recent servers above the tree (SSH-137): its rows are the tree's. */
+/* The pinned and recent servers above the tree (SSH-137): its rows are the tree's. However many
+   are pinned, they scroll before they push the tree out (SSH-356). */
 .at-hand {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: var(--at-hand-max-h);
+  overflow-y: auto;
   padding: var(--space-xs) 0 var(--space-md);
 }
 .at-hand:focus-visible {
