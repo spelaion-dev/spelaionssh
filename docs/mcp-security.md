@@ -314,6 +314,11 @@ without it.
   to the server.
   - `crates/spelaionssh-core/src/approval/tests.rs: with_no_app_nothing_is_approved`
   - `crates/spelaionssh-core/tests/approval.rs: with_no_app_a_call_on_a_server_that_asks_never_reaches_it`
+- With an app that does not answer in time, nothing runs either: the call is refused with a
+  reason of its own, for the agent and the audit, and nothing of the call was sent.
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_app_that_does_not_answer_in_time_is_slow_and_gets_nothing_of_the_call`
+  - `crates/spelaionssh-core/src/approval/tests.rs: an_app_with_no_room_for_one_more_call_is_slow_too`
+  - `crates/spelaionssh-core/tests/approval.rs: an_app_that_does_not_answer_in_time_is_said_as_one_and_nothing_runs`
 - Only the person's approval of that very call lets it through; a refusal runs nothing. The
   request and the answer are audited (`approve_in_app`) before the call's own entry and its
   result.

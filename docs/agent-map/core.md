@@ -382,7 +382,8 @@ on an SSH server of its own; the pods are a cluster entry's with `server =`, so 
 a command that server hears.
 `ask.rs` is the MCP side:
 no key file is no app; it connects (`connect_within`), proves (`wire::prove_as_mcp`, before any
-byte of the call), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
+byte of the call; an endpoint that is held and does not let it in or prove the key in time is
+`AppTooSlow`, not `NoApp`), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
 deadline, then the answer; `Ok` only if the answer names the request, approves it, and the
 withdrawal has not fired meanwhile (`Withdrawal::now`); a withdrawn or timed-out request sends
 `Withdraw`. `app.rs` is the app's: `ApprovalEndpoint::open` binds first (a taken name is

@@ -226,6 +226,9 @@ impl Default for ApprovalLimits {
 pub enum NotApproved {
     /// No SpelaionSSH runs for this personal folder (no key, nothing at the endpoint).
     NoApp,
+    /// A program holds the endpoint and did not prove the app's key in time: SpelaionSSH, too
+    /// busy to answer. Nothing of the call was sent to it.
+    AppTooSlow,
     /// The person refused it.
     Refused,
     /// The person did not answer in time.
@@ -269,6 +272,10 @@ impl NotApproved {
             NotApproved::NoApp => "no SpelaionSSH is running to ask: open SpelaionSSH to approve \
                                    agents' commands there, then call again"
                 .to_owned(),
+            NotApproved::AppTooSlow => {
+                "SpelaionSSH did not answer in time, so the person was not asked: call again"
+                    .to_owned()
+            }
             NotApproved::Refused => "the person refused it in SpelaionSSH".to_owned(),
             NotApproved::TimedOut => format!(
                 "the person did not answer within {}: call again when they can answer",
@@ -308,6 +315,7 @@ impl NotApproved {
     fn audited(self, limits: ApprovalLimits) -> String {
         match self {
             NotApproved::NoApp => "not approved: no SpelaionSSH was running to ask".to_owned(),
+            NotApproved::AppTooSlow => "not asked: SpelaionSSH did not answer in time".to_owned(),
             NotApproved::Refused => "refused by the person in SpelaionSSH".to_owned(),
             NotApproved::TimedOut => format!(
                 "not approved: the person did not answer within {}",

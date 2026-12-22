@@ -13,7 +13,7 @@ use spelaionssh_config::{AGENTS_FILE, ConnectionId};
 use spelaionssh_core::agents::{AgentError, CommandLimits, FileLimits};
 use spelaionssh_core::approval::{
     ApprovalAnswer, ApprovalCall, ApprovalEnded, ApprovalEndpoint, ApprovalLimits, ApprovalNotice,
-    ApprovalNotices, ApprovalRequest, ApprovalTarget, NotWaiting, Withdrawal,
+    ApprovalNotices, ApprovalRequest, ApprovalTarget, EndpointAddress, NotWaiting, Withdrawal,
 };
 use spelaionssh_core::secrets::{Keychain, KeychainError};
 use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts, Secret};
@@ -238,6 +238,49 @@ async fn with_no_app_a_call_on_a_server_that_asks_never_reaches_it() {
     assert!(
         fx.knocks() > before,
         "a server without approve_in_app is not asked"
+    );
+}
+
+/// An app that holds its endpoint and does not answer there: too busy, or stuck.
+#[tokio::test]
+async fn an_app_that_does_not_answer_in_time_is_said_as_one_and_nothing_runs() {
+    let fx = Fixture::new().await;
+    fx.core.set_approval_limits(ApprovalLimits {
+        answer_within: Duration::from_secs(10),
+        connect_within: Duration::from_millis(300),
+    });
+    // An app's key, and an endpoint that takes the call in and says nothing.
+    write(
+        fx.personal.path(),
+        "ssh/approval.key",
+        &format!("{}\n", "5a".repeat(32)),
+    );
+    let address = EndpointAddress::of(fx.personal.path());
+    #[cfg(windows)]
+    let _silent = tokio::net::windows::named_pipe::ServerOptions::new()
+        .create(address.pipe_name())
+        .unwrap();
+    #[cfg(unix)]
+    let _silent = tokio::net::UnixListener::bind(address.socket_path()).unwrap();
+
+    let said = not_approved(fx.run("asks", Withdrawal::never()).await);
+    assert!(
+        said.contains("SpelaionSSH did not answer in time") && said.contains("call again"),
+        "{said}"
+    );
+    assert!(!said.contains("no SpelaionSSH is running"), "{said}");
+    assert!(!fx.reached().await, "an unapproved call reached the server");
+    let records = fx.audit().await;
+    assert_eq!(
+        outcomes(&records),
+        [
+            (AuditAction::ApproveInApp, AuditOutcome::Refused),
+            (AuditAction::RunCommand, AuditOutcome::Refused),
+        ]
+    );
+    assert_eq!(
+        records[0].entry.message,
+        "not asked: SpelaionSSH did not answer in time"
     );
 }
 
