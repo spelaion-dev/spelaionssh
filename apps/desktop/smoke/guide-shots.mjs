@@ -288,6 +288,9 @@ async function shots(theme) {
     await section("Security");
     await page.waitFor("the servers", `!!document.querySelector('#agents-panel .mcp-access [data-server]')`);
     await shot("agents-page");
+    // What holds for every agent fills the window: the servers, further down, have a picture too.
+    await driver.evaluate(`(document.querySelector('#agents-panel .mcp-access').closest('.page-panel').scrollIntoView({ block: 'start' }), true)`);
+    await shot("agents-servers");
     // Proposing turned on, for the review below (SSH-276).
     const propose = await page.mark("the switch to propose", `document.querySelector('#agents-panel label.agents-propose input[type=checkbox]')`);
     await driver.evaluate(`(document.querySelector(${js(propose)}).click(), true)`);
