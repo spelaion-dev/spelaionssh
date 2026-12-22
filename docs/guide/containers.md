@@ -72,7 +72,7 @@ opens a pod's or a container's menu:
 - **Files** opens its files in the explorer, as a container's ([below](#a-containers-files)).
 - **Open all pods of …**, on a pod of a workload, opens every running pod of that workload, each
   in a pane of one tab, in one **input group**: what is typed in one goes to all of them, and
-  every pane's header says "Input group · N sessions". On a production or other guarded server
+  every pane's header says "Input group N · M sessions". On a production or other guarded server
   it asks first, saying that every line reaches all of them at once.
 
 **Open in**, at the bottom, chooses where these go: **a pane beside** the host's session, or
@@ -87,18 +87,26 @@ opens a pod's or a container's menu:
 | ↓ from the filter | go into the tree |
 | Escape | close the panel |
 
-Where your settings name a `kubectl` (Settings, **Kubernetes**), the activity bar also has
-**Kubernetes**: the same tree of your own kubeconfig's clusters, without a server. Its sessions
-open in a tab of their own, and a pod's or a container's menu also has **Forward a port…**, which
-forwards a port of this computer to the pod's (Forwards lists it, and stops it).
+## Your own clusters
+
+Where this computer has `kubectl`, the activity bar also has **Kubernetes** (**Show or hide your
+Kubernetes clusters** in the palette): the same tree of your own kubeconfig's clusters, without a
+server. Its sessions open in a tab of their own. A pod's or a container's menu also has **Forward a
+port…**, which forwards a **Port on this computer** (empty, a free one) to the **Pod's port**;
+[Forwards](forwards.md#starting-and-stopping-them) lists it and stops it. A service's port cannot be
+forwarded from the window yet.
+
+The app uses the `kubectl` on the `PATH` and the kubeconfig it reads by default. To use others, name
+them in `[kubernetes]` of your `ssh/settings.toml`, which has no page in Settings
+([`../configuration.md`](../configuration.md#sshsettingstoml)).
 
 ## Cluster entries
 
-A cluster entry is a file under `clusters/` that names one context, one namespace and which of
-its pods it means (see `docs/configuration.md`). The tree lists each one after its folder's
-servers: your own after your servers, a team folder's inside its group. Its row shows its
-environment type and namespace, and says when it cannot open as it is: **Not trusted**, **To
-review**, **N values missing**, **Not valid** or **Unreachable**.
+A cluster entry is a file under `clusters/` that names one context, one namespace and which of its
+pods it means ([`../configuration.md`](../configuration.md#clusters)). The tree lists each one
+after its folder's servers: your own after your servers, a team folder's inside its group. Its row
+shows its environment type and namespace, and says when it cannot open as it is: **Not trusted**,
+**To review**, **N values missing**, **Not valid** or **Unreachable**.
 
 **Open in Kubernetes** (or Enter, or a double click) opens it in the Kubernetes view, its tree
 open at its context and namespace and its first pod selected, through the `kubectl` of the server

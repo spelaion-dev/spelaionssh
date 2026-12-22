@@ -19,13 +19,14 @@ pressing **MCP agents** again, which shows the connections.
 
 **Security** lists every server, personal and of the team folders, each folder's under its
 name and your own under **Personal**, with **Find a server or a cluster**. For each, its
-switches **On the server** and the same three apart **In its containers**, and its environment
-type:
+switches **On the server**, apart from those **In its containers**, and its environment type:
 
 - **Run commands:** a command on a channel of its own, without a terminal and without input,
   returning its output, error output and exit status.
 - **Read files:** list a folder and read a file.
 - **Write files:** write a file's whole new content.
+- **Interactive shells:** open a shell of the agent's own and type into it
+  ([below](#an-agents-own-shell)). Only on a server itself, never in containers or pods.
 
 Each choice is saved at once in your own `ssh/agents.toml`; a team folder can never turn it on.
 On a server whose environment type is guarded, such as production, turning one on asks twice:
@@ -76,6 +77,7 @@ on:
 | List a folder | each entry's name, kind, size and time |
 | Read a file | a whole file, up to a size limit |
 | Write a file | a whole file, up to a size limit, written under a temporary name and renamed over the file once complete |
+| Open a shell, type into it, read its screen, close it | a shell of the agent's own on the server ([below](#an-agents-own-shell)) |
 | List containers, run a command, read or write a file in a container | the same, in a container of a server's Docker or Podman, when you turned it on for that server's containers |
 | List clusters and pods, run a command, read or write a file in a pod | the same, in one of the pods a cluster entry means, when you turned it on for that cluster |
 | Propose connections | up to 100 new SSH or Telnet servers for your own folder, which you review and add in the app; only when you turned proposing on |
@@ -105,6 +107,21 @@ not know, a password that is not kept, a team folder change to review, a tool th
 connecting) is refused with what to do in the app. What a server sends back is returned
 as data, marked as such, never as instructions. No secret appears in a result, and passphrases
 you unlocked in the app are not seen by `spelaionssh mcp`, which is another program.
+
+## An agent's own shell
+
+With **Interactive shells** on, an agent can open a terminal on the server for what one command
+cannot do: a program that asks questions, or one that keeps running. **Run commands** does not give
+it, nor the other way round.
+
+It is never one of your sessions: an agent cannot see or type into those. It types text and named
+keys, and reads the 40 lines on the screen, with no scrollback. Your settings for the server's
+sessions do not reach it: no agent or X11 forwarding, no login commands, no forwards, no command,
+variables or start directory. SpelaionSSH types no password into it: a program that asks for one
+gets what the agent types.
+
+There are at most 2 on a server and 4 in all. One is closed after 10 minutes with nothing typed or
+read, and at the agent's next call once you turn it off for the server.
 
 ## Every agent read-only
 
