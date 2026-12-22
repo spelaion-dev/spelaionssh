@@ -6,9 +6,10 @@ import type { Tab } from "./connections";
 
 export type MovedTab = MovedTab_Serialize;
 
-/** What another window needs to show `tab` again; `null` for a tab with no open session (still
- *  opening, or refused), which stays where it is. */
-export function movedOf(tab: Tab): MovedTab | null {
+/** What another window needs to show `tab` again, `tellWhenDone` when the person asked to be told
+ *  that its session finishes (SSH-307); `null` for a tab with no open session (still opening, or
+ *  refused), which stays where it is. */
+export function movedOf(tab: Tab, tellWhenDone = false): MovedTab | null {
   if (tab.session.kind !== "open") return null;
   return {
     session: tab.session.session,
@@ -25,6 +26,7 @@ export function movedOf(tab: Tab): MovedTab | null {
     container: tab.container,
     pod: tab.pod,
     filesPanel: tab.filesPanel,
+    tellWhenDone,
   };
 }
 

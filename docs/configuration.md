@@ -357,6 +357,9 @@ x11_display = ""                # where servers with `session.x11` show windows,
 [tree]
 follow_active_tab = false       # the tree selects the server of the tab in front
 
+[notices]                       # what you are told about sessions you are not looking at
+connection_lost = false         # one lost its connection (TERM-15)
+
 [updates]                       # the app's signed updates, from its GitHub releases
 check_on_start = true           # ask for a newer version when the app starts
 prereleases = false             # offer pre-releases too (0.3.0-rc.1)

@@ -182,6 +182,13 @@ into several of them, and move files between their machines and the servers.
   folder of the personal folder can use other ones. Only how the text looks changes: never what
   is copied, logged, searched or given to an agent. A program's own colors are kept,
   full-screen programs are left alone, and no pattern can hold up the window.
+- **TERM-15** Asked of a session, the app tells the person once when what runs in it finishes,
+  if they are not looking at it; as a setting, off by default, it tells them too when a session
+  they are not looking at loses its connection. The end of a command is known from the marks a
+  shell gives (OSC 133) or, without them, from output that goes quiet, which is said as quiet and
+  never as finished; nothing is typed into the shell. What is told names the session and what
+  happened, never its output, a command line or a secret. A server cannot raise a notice nobody
+  asked for.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.

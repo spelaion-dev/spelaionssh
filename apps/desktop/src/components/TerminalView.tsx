@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalColors } from "../schemes";
 import { environmentName } from "../environment";
+import type { Finish } from "../finish";
 import { pastePreview } from "../paste";
 import type { Settings } from "../settings";
 import { TerminalController } from "../terminal";
@@ -27,6 +28,9 @@ export function TerminalView({
   groupSize,
   tint,
   searchAsked,
+  watching,
+  inView,
+  onFinished,
   onTitle,
   onDirectory,
   onPath,
@@ -52,6 +56,12 @@ export function TerminalView({
   /** Counts the times the palette asked this terminal to search (SSH-49): each opens the search
    *  bar, or puts the keys back in it. */
   searchAsked: number;
+  /** The person asked to be told when what runs in it ends (SSH-307). */
+  watching: boolean;
+  /** The person has it in front of them. */
+  inView: boolean;
+  /** What runs in it was seen to end, while `watching`. */
+  onFinished: (how: Finish) => void;
   /** The program set the terminal's title: text from the server, as it came. */
   onTitle: (title: string) => void;
   /** The shell reported its directory (OSC 7, SSH-58). */
@@ -68,6 +78,8 @@ export function TerminalView({
   titleHandler.current = onTitle;
   const directoryHandler = useRef(onDirectory);
   directoryHandler.current = onDirectory;
+  const finishedHandler = useRef(onFinished);
+  finishedHandler.current = onFinished;
   /** The menu, with the text selected when it opened. */
   const [menu, setMenu] = useState<{ readonly x: number; readonly y: number; readonly selection: string } | null>(null);
   const [question, setQuestion] = useState<{ readonly text: string; readonly paste: () => void } | null>(null);
@@ -110,6 +122,7 @@ export function TerminalView({
         searchField.current?.focus();
       },
       onDirectory: (directory) => directoryHandler.current(directory),
+      onFinished: (how) => finishedHandler.current(how),
     });
     controller.current = terminal;
     return () => {
@@ -121,6 +134,14 @@ export function TerminalView({
   useEffect(() => {
     controller.current?.setVisible(visible, focused);
   }, [visible, focused]);
+
+  // `session` is listed so a new terminal gets them too.
+  useEffect(() => {
+    controller.current?.setInView(inView);
+  }, [inView, session]);
+  useEffect(() => {
+    controller.current?.setWatching(watching);
+  }, [watching, session]);
 
   useEffect(() => {
     controller.current?.applySettings(settings);

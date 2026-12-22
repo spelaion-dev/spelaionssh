@@ -94,6 +94,9 @@ pub struct Settings {
     /// The connection tree (SSH-35).
     #[serde(default)]
     pub tree: TreeSettings,
+    /// What the person is told about sessions they are not looking at (SSH-307, TERM-15).
+    #[serde(default)]
+    pub notices: NoticeSettings,
     /// The app's signed updates (SSH-76).
     #[serde(default)]
     pub updates: UpdateSettings,
@@ -133,6 +136,7 @@ impl Default for Settings {
             opening: Opening::default(),
             connection: ConnectionDefaults::default(),
             tree: TreeSettings::default(),
+            notices: NoticeSettings::default(),
             updates: UpdateSettings::default(),
             session_log: SessionLogSettings::default(),
             x_server: XServerSettings::default(),
@@ -533,6 +537,16 @@ pub enum CloseQuestion {
 pub struct TreeSettings {
     /// The server of the session in front is the one selected in the tree, and in view.
     pub follow_active_tab: bool,
+}
+
+/// `[notices]`: what the person is told about sessions they are not looking at (SSH-307,
+/// TERM-15). All of it is off until they turn it on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct NoticeSettings {
+    /// A session that is not in view and loses its connection is told: its tab is marked until
+    /// the person looks at it.
+    pub connection_lost: bool,
 }
 
 /// `[updates]`: where the app looks for a newer version of itself (SSH-76). Whatever these
@@ -1160,6 +1174,22 @@ mod tests {
         let text = fs::read_to_string(settings_path(dir.path())).unwrap();
         assert!(text.contains("[shortcuts]"), "{text}");
         assert_eq!(load_settings(dir.path()).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_lost_connection_is_told_only_once_the_person_asks_for_it() {
+        assert!(!Settings::default().notices.connection_lost);
+        let old = parse_settings(
+            Path::new("settings.toml"),
+            "schema_version = 1\n[tabs]\nremote_title = true\n",
+        )
+        .unwrap();
+        assert!(!old.notices.connection_lost, "a file from before it");
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.notices.connection_lost = true;
+        save_settings(dir.path(), &settings).unwrap();
+        assert!(load_settings(dir.path()).unwrap().notices.connection_lost);
     }
 
     #[test]

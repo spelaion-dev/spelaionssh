@@ -512,7 +512,7 @@ Rules:
   the absolute form the server gives (a relative path from the home folder) and what it is, a
   link followed. A missing path is `FilesError::NoSuchFile`. Through SFTP, or ADR-022's quoted
   commands without it. The directory a shell reports (OSC 7) is read by the page's terminal,
-  not by the core (ADR-020).
+  not by the core (ADR-020), and so are its marks of a command's start and end (OSC 133, TERM-15).
 - **X11 forwarding (SSH-72)** goes to the display of the person's settings, else the app's
   `DISPLAY`, only once it answers. Otherwise the session opens without it, with
   `SessionNotice::X11Unavailable { display, why }`; else `X11Forwarded { display }` (a

@@ -8,6 +8,7 @@ import {
   ArrowDownUp,
   AppWindow,
   ArrowUp,
+  Bell,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -122,6 +123,8 @@ const ICONS = {
   settings: Settings,
   show: Eye,
   teamFolder: FolderGit2,
+  // Told when a session finishes, and what was told (SSH-307).
+  tell: Bell,
   tool: AppWindow,
   transfers: ArrowDownUp,
   unencrypted: TriangleAlert,

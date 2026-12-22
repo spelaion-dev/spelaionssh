@@ -410,6 +410,13 @@ export function SettingsDialog({
               checked={settings.remoteTitle}
               onChange={(value) => change("remoteTitle", value)}
             />
+            <Check
+              id={`${id}-tell-lost`}
+              label={t("settings.tellLostConnections")}
+              help={t("settings.tellLostConnectionsHelp")}
+              checked={settings.tellLostConnections}
+              onChange={(value) => change("tellLostConnections", value)}
+            />
             <TypedText
               id={`${id}-title`}
               label={t("settings.windowTitle")}

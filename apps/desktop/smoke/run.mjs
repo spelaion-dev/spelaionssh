@@ -1990,6 +1990,55 @@ async function settingsLive(page) {
   await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
 }
 
+/** SSH-307 (TERM-15): asked to tell when a session finishes, its tab waits with a bell while the
+ *  command runs and says "Finished" once the shell marks its end (OSC 133, written here by the
+ *  command itself), because the person is on another tab; looking at it takes the mark down. The
+ *  tab in front is never marked. The page is told whether its window has the focus, so the step
+ *  does not depend on the real one. */
+async function tellWhenDone(page) {
+  const TABS = `[...document.querySelectorAll('.tab')]`;
+  const GO = "/tmp/spelaionssh-smoke-tell";
+  const tabs = await driver.evaluate(`${TABS}.length`);
+  // The two tabs by their own ids: the copy goes right after the one it copies, wherever that is.
+  const first = await driver.evaluate(`${TABS}.map((t) => t.querySelector('[role=tab]')).find((t) => t.textContent.includes("Smoke password")).id`);
+  const tabOf = (id) => `document.getElementById(${JSON.stringify(id)})?.closest('.tab')`;
+  const bringToFront = async (id) => {
+    await driver.evaluate(`(document.getElementById(${JSON.stringify(id)}).click(), true)`);
+    await page.waitFor("that tab in front", `${tabOf(id)}?.dataset.active === 'true'`);
+  };
+  await driver.evaluate(`(Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true }), window.dispatchEvent(new Event('focus')))`);
+  try {
+    await tabMenu(page, "Smoke password", "Duplicate");
+    await page.waitFor("the copy in a tab of its own", `${TABS}.length === ${tabs + 1}`);
+    await page.waitForStatus("Connected");
+    const copy = await driver.evaluate(`document.querySelector('.tab[data-active="true"] [role=tab]').id`);
+    if (copy === first) throw new Error("the copy did not come to the front");
+    if (await driver.evaluate(`!!document.querySelector('.tab-watched, .tab-told')`)) throw new Error("a tab is marked before anything was asked");
+    await fromPalette(page, "Tell me when the session finishes");
+    await page.waitFor("the bell on the tab asked about, and on no other", `!!${tabOf(copy)}.querySelector('.tab-watched') && document.querySelectorAll('.tab-watched').length === 1`);
+
+    // It runs until the other tab's session says so: nothing here depends on how long a step takes.
+    await page.typeInTerminal(`rm -f ${GO}; printf '\\033]133;C\\007'; echo smoke-running; until [ -e ${GO} ]; do sleep 1; done; rm -f ${GO}; printf '\\033]133;D;0\\007'`);
+    await page.waitForTerminal("smoke-running");
+    await bringToFront(first);
+    if (!(await driver.evaluate(`!!${tabOf(copy)}.querySelector('.tab-watched')`))) throw new Error("it told before the command ended");
+    await page.typeInTerminal(`touch ${GO}`);
+    await page.waitFor("the other tab says it finished", `${tabOf(copy)}.querySelector('.tab-told')?.textContent === 'Finished'`);
+    if (await driver.evaluate(`document.querySelectorAll('.tab-told, .tab-watched').length !== 1`)) throw new Error("another tab is marked too");
+    await page.accessible("a tab that says its session finished");
+    await page.shot("05t-told");
+
+    await bringToFront(copy);
+    await page.waitFor("the mark gone once looked at", `!document.querySelector('.tab-told, .tab-watched')`);
+    await page.typeInTerminal("exit");
+    await page.waitFor("the copy's tab closed", `${TABS}.length === ${tabs}`);
+    await page.waitForStatus("Connected");
+    log("a session out of view told that its command finished, once, and looking at it took the mark down");
+  } finally {
+    await driver.evaluate(`(delete document.hasFocus, window.dispatchEvent(new Event('focus')))`);
+  }
+}
+
 /** SSH-306 (TERM-14): a rule turned on in Settings' Highlighting, and a pattern added there, mark
  *  the output of the session already open in their tones, with its text as it was; a pattern that
  *  is not one is refused where it is written; the server's own choice of none wins over the
@@ -4297,6 +4346,14 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await settingsLive(page);
+      },
+    },
+    {
+      name: "a session out of view tells that its command finished, when asked to (SSH-307)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        if (config.shell === "sh") await tellWhenDone(page);
+        else log("SSH-307's step skipped: the server's shell is cmd, which has no printf");
       },
     },
     {
