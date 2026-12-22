@@ -570,6 +570,7 @@ impl Actor {
             number,
             lease,
         } = opened;
+        let own = lease.own(&shared);
         self.on_connection(number);
         self.recorder.line(format!(
             "the session's channel is on connection {number} of its server"
@@ -587,7 +588,7 @@ impl Actor {
         let found;
         let connection = match &connection.container {
             Some(saved) => {
-                let lookup = crate::containers::find_saved(&shared, saved);
+                let lookup = crate::containers::find_saved(&own, saved);
                 let target = match self.while_connecting(lookup, None, total).await {
                     Some(Ok(target)) => crate::containers::InContainer::Engine(target),
                     Some(Err(problem)) => {
@@ -622,7 +623,7 @@ impl Actor {
         };
         let requested = self.size;
         let x_server = self.core.upgrade().map(|core| core.x_server());
-        let starting = start_shell(channel, &shared, connection, requested, x_server);
+        let starting = start_shell(channel, &own, connection, requested, x_server);
         // A channel that does not start is dropped here, and then its lease: the connection
         // closes if it was its last.
         let channel = match self.while_connecting(starting, None, total).await {
@@ -650,7 +651,7 @@ impl Actor {
                 }),
                 Some(target),
             ) => Some(SessionState::Disconnected {
-                reason: container_reason(&shared, target, exit_status).await,
+                reason: container_reason(&own, target, exit_status).await,
             }),
             (stopped, _) => stopped,
         };
@@ -1586,7 +1587,7 @@ async fn next_stage(
 /// starts as usual, saying why.
 async fn start_shell(
     mut channel: SessionChannel,
-    shared: &Connection,
+    shared: &crate::routes::OwnConnection,
     connection: &ResolvedConnection,
     size: TerminalSize,
     x_server: Option<crate::x_server::XServer>,
@@ -1913,7 +1914,7 @@ enum ContainerAnswer {
 /// [`CONTAINER_ANSWER_GRACE`] longer. Asked on a channel of the same connection, with the
 /// checked name; the session's lease keeps that connection, though its own channel is closed.
 async fn container_reason(
-    connection: &Connection,
+    connection: &crate::routes::OwnConnection,
     target: &crate::containers::InContainer,
     exit_status: Option<u32>,
 ) -> DisconnectReason {
@@ -1943,12 +1944,12 @@ async fn container_reason(
 /// container runs, which it does when the command prints `runs`, waiting at most `limit` (at
 /// least a second) for the answer.
 async fn ask_container(
-    connection: &Connection,
+    connection: &crate::routes::OwnConnection,
     command: &str,
     runs: &str,
     limit: Duration,
 ) -> ContainerAnswer {
-    let Ok(mut channel) = connection.open_session().await else {
+    let Ok(mut channel) = connection.session().await else {
         return ContainerAnswer::Unknown;
     };
     let (mut out, mut status) = (Vec::new(), None);

@@ -602,7 +602,7 @@ const LOOKUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Runs `command`, built by this module, to its end on its own channel of `connection`, no
 /// PTY, no input; `None` when the channel could not be had or it did not end in time.
-async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str) -> Option<Ran> {
+async fn exec_to_end(connection: &crate::routes::OwnConnection, command: &str) -> Option<Ran> {
     exec_within(connection, command, LOOKUP_LIMIT).await
 }
 
@@ -610,11 +610,11 @@ async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str)
 /// no input, within `limit`; `None` when the channel could not be had or it did not end in time.
 /// The channel is not leased: it is for a caller whose own channel holds the connection.
 pub(crate) async fn exec_within(
-    connection: &spelaion_transport::Connection,
+    connection: &crate::routes::OwnConnection,
     command: &str,
     limit: std::time::Duration,
 ) -> Option<Ran> {
-    let mut channel = connection.open_session().await.ok()?;
+    let mut channel = connection.session().await.ok()?;
     let mut ran = Ran {
         stdout: Vec::new(),
         stderr: Vec::new(),
@@ -643,7 +643,7 @@ pub(crate) async fn exec_within(
 /// fixed listing (no name or label ever reaches a command line: they are compared here). None,
 /// or more than one, is a problem that says so and names what there is.
 pub(crate) async fn find_saved(
-    connection: &spelaion_transport::Connection,
+    connection: &crate::routes::OwnConnection,
     saved: &spelaionssh_config::SavedContainer,
 ) -> Result<ContainerTarget, SavedContainerProblem> {
     let engines: Vec<ContainerEngine> = match saved.engine {
