@@ -11,6 +11,7 @@ import {
   clock,
   clusterTarget,
   folderName,
+  guardedQuestion,
   isGuarded,
   loosened,
   matching,
@@ -19,7 +20,8 @@ import {
   turnsOn,
   withCapability,
 } from "../src/agents.ts";
-import { PROD_NAME, typeNameIn } from "./texts.mjs";
+import { sayText } from "../src/sessionState.ts";
+import { PROD_NAME, translator, typeNameIn } from "./texts.mjs";
 
 const none = { runCommands: false, readFiles: false, writeFiles: false, interactiveShells: false, approveInApp: false };
 const server = (id, guarded, access = none, folder = null, environment = null, containers = none) => ({
@@ -87,6 +89,104 @@ test("approval in the app is a server's box alone, and turning it off on a guard
   assert.equal(asksTwice(true, asked, { ...none, runCommands: true }), true);
   assert.equal(asksTwice(false, asked, { ...none, runCommands: true }), false);
   assert.deepEqual(capabilitiesOf(asked), ["runCommands"]);
+});
+
+const kinds = {
+  server: { kind: "server", server: server("db", true) },
+  containers: { kind: "containers", server: server("db", true) },
+  cluster: { kind: "cluster", cluster: { folder: null, id: "shop", access: none, guarded: true, environment: PROD_NAME } },
+};
+const read = { ...none, runCommands: true, readFiles: true };
+
+/** What the two dialogs say, in one language: their title, their paragraphs and their last button. */
+function asked(locale, about, endsApproval, next) {
+  const say = (text) => sayText(translator(locale), text);
+  return ["first", "second"].map((step) => {
+    const question = guardedQuestion({ about, endsApproval, next, step }, { server: "db", environment: "Production" });
+    return { title: say(question.title), body: question.body.map(say), confirm: say(question.confirm) };
+  });
+}
+
+test("turning agents on where it is guarded asks, twice, whether to turn them on", () => {
+  for (const [about, title, es] of [
+    ["server", "Turn agents on for a guarded server?", "¿Activar los agentes en un servidor protegido?"],
+    ["containers", "Turn agents on for a guarded server?", "¿Activar los agentes en un servidor protegido?"],
+    ["cluster", "Turn agents on for a guarded cluster?", "¿Activar los agentes en un clúster protegido?"],
+  ]) {
+    assert.deepEqual(asked("en", kinds[about], false, read), [
+      {
+        title,
+        body: ["db is of the type Production, which asks before anything runs or changes. Agents would be able to: Run commands, Read files."],
+        confirm: "Continue",
+      },
+      {
+        title: "Confirm again",
+        body: ["What agents will be able to do on db (Production), with everything its account may do: Run commands, Read files. Turn it on?"],
+        confirm: "Turn on for agents",
+      },
+    ]);
+    const [first, second] = asked("es", kinds[about], false, read);
+    assert.equal(first.title, es);
+    assert.deepEqual(second, {
+      title: "Confirma de nuevo",
+      body: ["Lo que los agentes podrán hacer en db (Production), con todo lo que pueda hacer su cuenta: Ejecutar comandos, Leer archivos. ¿Activarlo?"],
+      confirm: "Activar para los agentes",
+    });
+  }
+});
+
+test("turning the person's approval off where it is guarded asks, twice, about that and never about turning agents on", () => {
+  for (const [about, title, es] of [
+    ["server", "Turn off your approval on a guarded server?", "¿Desactivar tu aprobación en un servidor protegido?"],
+    ["containers", "Turn off your approval on a guarded server?", "¿Desactivar tu aprobación en un servidor protegido?"],
+    ["cluster", "Turn off your approval on a guarded cluster?", "¿Desactivar tu aprobación en un clúster protegido?"],
+  ]) {
+    assert.deepEqual(asked("en", kinds[about], true, read), [
+      {
+        title,
+        body: [
+          "db is of the type Production, which asks before anything runs or changes. Agents already have access there: Run commands, Read files.",
+          "Their commands, files written and input typed will then run without your approval in the app.",
+        ],
+        confirm: "Continue",
+      },
+      {
+        title: "Confirm again",
+        body: ["Agents will no longer wait for your approval on db (Production). What they may do there: Run commands, Read files. Turn approval off?"],
+        confirm: "Turn off approval",
+      },
+    ]);
+    assert.deepEqual(asked("es", kinds[about], true, read), [
+      {
+        title: es,
+        body: [
+          "db es del tipo Production, que pregunta antes de que algo se ejecute o cambie. Los agentes ya tienen acceso ahí: Ejecutar comandos, Leer archivos.",
+          "Sus comandos, archivos escritos y texto tecleado se ejecutarán entonces sin tu aprobación en la app.",
+        ],
+        confirm: "Continuar",
+      },
+      {
+        title: "Confirma de nuevo",
+        body: ["Los agentes dejarán de esperar tu aprobación en db (Production). Lo que pueden hacer ahí: Ejecutar comandos, Leer archivos. ¿Desactivar la aprobación?"],
+        confirm: "Desactivar la aprobación",
+      },
+    ]);
+  }
+});
+
+test("turning the approval off where agents may do nothing says so, and leaves no list empty", () => {
+  const [first, second] = asked("en", kinds.server, true, none);
+  assert.deepEqual(first.body, [
+    "db is of the type Production, which asks before anything runs or changes. Agents may do nothing there now: this counts once you turn something on for them.",
+    "Their commands, files written and input typed will then run without your approval in the app.",
+  ]);
+  assert.deepEqual(second.body, ["Agents will no longer wait for your approval on db (Production). They may do nothing there now. Turn approval off?"]);
+  const [primero, segundo] = asked("es", kinds.server, true, none);
+  assert.deepEqual(primero.body, [
+    "db es del tipo Production, que pregunta antes de que algo se ejecute o cambie. Los agentes no pueden hacer nada ahí ahora: esto cuenta en cuanto les actives algo.",
+    "Sus comandos, archivos escritos y texto tecleado se ejecutarán entonces sin tu aprobación en la app.",
+  ]);
+  assert.deepEqual(segundo.body, ["Los agentes dejarán de esperar tu aprobación en db (Production). Ahora no pueden hacer nada ahí. ¿Desactivar la aprobación?"]);
 });
 
 test("servers are told apart by folder and id, and found by id, folder or type", () => {

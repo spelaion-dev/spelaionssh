@@ -484,8 +484,9 @@ answers (`ApprovalButtons`, the Activity's too) are plain buttons, so no key typ
 answers it. The third, `refuse_and_make_agents_read_only`, refuses in the core first and then
 writes the file; when that fails the card says so. The agents
 page's server place has the box "Approve each in the app" (`SERVER_SWITCHES`, `Switch` in
-`agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, with a
-line saying calls will run unapproved. What holds for every agent is `McpEveryAgent.tsx`, at the
+`agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, in words of
+its own: `guardedQuestion` gives both dialogs' texts for each case (SSH-353), and says so when
+agents may do nothing there, where the list would be empty. What holds for every agent is `McpEveryAgent.tsx`, at the
 top of the Security: `loosened` in `agents.ts` finds where turning one off loosens something, as
 the core's `first_loosened`, for the question that says what comes back and the second one for
 guarded places; `AgentRulesChanged` makes every open page read them again. The smoke step turns it on for a server, approves one

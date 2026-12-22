@@ -4092,6 +4092,92 @@ async function agentProposals(page) {
   await page.waitFor("agents-dest closed", `document.querySelector(${JSON.stringify(folder)})?.getAttribute('aria-expanded') === 'false'`);
 }
 
+/** SSH-353, MCP-8: on a guarded server, turning agents on and turning off the person's approval of
+ *  each call are each asked about twice, as what they are, in English and in Spanish. The Production
+ *  server is its own, taken away at the end with its access, as other steps move the others. */
+async function guardedQuestions(page) {
+  const server = join(dirs.personal, "servers", "agent-guarded.toml");
+  writeFileSync(server, `schema_version = 1\nname = "Smoke guarded"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\nenv = "prod"\n`);
+  const inTree = `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke guarded'))`;
+  await page.waitFor("Smoke guarded in the tree", inTree);
+  const agentsFile = join(dirs.personal, "ssh", "agents.toml");
+  const row = `[...document.querySelectorAll('#agents-panel input[type=checkbox]')]`;
+  const press = (label) => page.act(`the box ${label}`, `${row}.find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`, `(e) => e.click()`);
+  const shows = (label, on) => page.waitFor(`${label} ${on ? "ticked" : "unticked"}`, `${row}.find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})?.checked === ${on} || undefined`);
+  const closed = () => page.waitFor("the question closed", `!document.querySelector('dialog[open]')`);
+  /** Both dialogs, by their words, each with a picture; then goes on, or cancels (in English). */
+  const twice = async (name, [title, ...first], [button, ...second], next, goesOn) => {
+    for (const text of [title, ...first]) await page.waitForDialog(text);
+    await page.shot(`17-guarded-${name}-first`);
+    await page.accessible(`${name}, asked once`);
+    await page.clickButton(next);
+    for (const text of [button, ...second]) await page.waitForDialog(text);
+    await page.shot(`17-guarded-${name}-second`);
+    await page.clickButton(goesOn ? button : "Cancel");
+    await closed();
+  };
+
+  await openMcpPage(page, "Security");
+  await page.waitFor("agent-guarded on the page", `document.querySelector('#agents-panel')?.innerText.includes('agent-guarded') || undefined`);
+  const [run, approve] = ["Run commands on agent-guarded", "Approve each in the app on agent-guarded"];
+  // With nothing on, no list is left empty.
+  await press(approve);
+  await shows(approve, true);
+  await press(approve);
+  await twice("approval-off-nothing-on", ["Turn off your approval on a guarded server?", "Agents may do nothing there now"], ["Turn off approval", "They may do nothing there now."], "Continue", false);
+  await shows(approve, true);
+
+  await press(run);
+  await twice("agents-on", ["Turn agents on for a guarded server?", "Agents would be able to: Run commands."], ["Turn on for agents", "with everything its account may do: Run commands. Turn it on?"], "Continue", true);
+  await shows(run, true);
+  await press(approve);
+  await twice(
+    "approval-off",
+    ["Turn off your approval on a guarded server?", "Agents already have access there: Run commands.", "will then run without your approval in the app."],
+    ["Turn off approval", "Agents will no longer wait for your approval on agent-guarded (Production). What they may do there: Run commands. Turn approval off?"],
+    "Continue",
+    false,
+  );
+  await shows(approve, true);
+
+  await saveSettings({ language: "es" });
+  const aprobar = "Aprobar cada una en la app en agent-guarded";
+  await shows(aprobar, true);
+  await press(aprobar);
+  await twice(
+    "approval-off-es",
+    ["¿Desactivar tu aprobación en un servidor protegido?", "Los agentes ya tienen acceso ahí: Ejecutar comandos."],
+    ["Desactivar la aprobación", "Los agentes dejarán de esperar tu aprobación en agent-guarded (Producción). Lo que pueden hacer ahí: Ejecutar comandos. ¿Desactivar la aprobación?"],
+    "Continuar",
+    true,
+  );
+  await shows(aprobar, false);
+  await press("Leer archivos en agent-guarded");
+  await twice(
+    "agents-on-es",
+    ["¿Activar los agentes en un servidor protegido?"],
+    ["Activar para los agentes", "Lo que los agentes podrán hacer en agent-guarded (Producción), con todo lo que pueda hacer su cuenta: Ejecutar comandos, Leer archivos. ¿Activarlo?"],
+    "Continuar",
+    true,
+  );
+  // Seen before the next change: a box sends the whole row as the page has it.
+  await shows("Leer archivos en agent-guarded", true);
+  await saveSettings({ language: "en" });
+  for (const on of [run, "Read files on agent-guarded"]) {
+    await shows(on, true);
+    await press(on);
+    await shows(on, false);
+  }
+  for (let waited = 0; readFileSync(agentsFile, "utf8").includes("agent-guarded"); waited += 100) {
+    if (waited > 5000) throw new Error(`the access given to agent-guarded is still in ssh/agents.toml: ${readFileSync(agentsFile, "utf8")}`);
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  await leaveMcpPage(page);
+  rmSync(server, { force: true });
+  await page.waitFor("Smoke guarded gone from the tree", `!(${inTree})`);
+  log("on a guarded server, turning agents on and turning the person's approval off are asked twice, each in its own words, in English and Spanish");
+}
+
 /** SSH-217, ADR-034: a server whose agents' commands the person approves in the app. Its run
  *  commands and Approve each in the app are ticked in the MCP agents page's Security; a command an agent
  *  sends through `spelaionssh mcp` then waits for the card, which shows exactly that command,
@@ -5273,6 +5359,12 @@ function steps() {
         await page.shot("17-agents");
         await page.accessible("the MCP agents page's Security");
         await agentsActivity(page);
+      },
+    },
+    {
+      name: "on a guarded server, turning agents on and turning the person's approval off are asked twice, each as what it is (SSH-353)",
+      run: async (page) => {
+        await guardedQuestions(page);
       },
     },
     {

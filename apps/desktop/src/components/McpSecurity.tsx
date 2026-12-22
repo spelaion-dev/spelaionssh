@@ -14,9 +14,10 @@ import {
   type About,
   accessAt,
   asksTwice,
-  capabilitiesOf,
   clusterTarget,
   folderName,
+  type GuardedChange,
+  guardedQuestion,
   has,
   INSIDE_CAPABILITIES,
   matching,
@@ -43,14 +44,7 @@ type State =
   | { readonly kind: "failed"; readonly message: string };
 
 /** A change to something guarded waiting for the person's two answers (MCP-8). */
-type Confirming = {
-  readonly about: About;
-  readonly target: AgentTargetItem;
-  readonly next: AgentAccessItem;
-  /** It turns off the person's approval of each call in the app (ADR-034). */
-  readonly endsApproval: boolean;
-  readonly step: "first" | "second";
-};
+type Confirming = GuardedChange & { readonly target: AgentTargetItem };
 
 /** Servers or cluster entries under one folder: a team folder's, by its root, or the person's
  *  own (`null`), which come last, as SpelaionDB's MCP page lists its connections. */
@@ -264,6 +258,10 @@ export function McpSecurity() {
     );
   }
   const { listing } = state;
+  const question =
+    confirming === null
+      ? null
+      : guardedQuestion(confirming, { server: aboutName(confirming.about), environment: typeOf(confirming.about) });
   /** The boxes of one thing agents may be allowed in. */
   const boxes = (about: About, access: AgentAccessItem, key: string) => (
     <div className="agents-capabilities">
@@ -504,26 +502,13 @@ export function McpSecurity() {
         </Dialog>
       )}
 
-      {confirming !== null && (
-        <Dialog
-          title={
-            confirming.step === "first"
-              ? confirming.about.kind === "cluster"
-                ? t("agents.confirmTitleCluster")
-                : t("agents.confirmTitle")
-              : t("agents.confirmAgainTitle")
-          }
-          size="md"
-          onCancel={() => setConfirming(null)}
-        >
-          <p className="dialog-text">
-            {t(confirming.step === "first" ? "agents.confirmBody" : "agents.confirmAgainBody", {
-              server: aboutName(confirming.about),
-              environment: typeOf(confirming.about),
-              capabilities: capabilitiesOf(confirming.next).map(capabilityName).join(", "),
-            })}
-          </p>
-          {confirming.endsApproval && <p className="dialog-text">{t("agents.confirmEndsApproval")}</p>}
+      {question !== null && confirming !== null && (
+        <Dialog title={sayText(t, question.title)} size="md" onCancel={() => setConfirming(null)}>
+          {question.body.map((line) => (
+            <p key={line.key} className="dialog-text">
+              {sayText(t, line)}
+            </p>
+          ))}
           <p className="dialog-note">{t("agents.boundary")}</p>
           <div className="dialog-actions">
             <button type="button" className="button" data-autofocus onClick={() => setConfirming(null)}>
@@ -531,7 +516,7 @@ export function McpSecurity() {
             </button>
             {confirming.step === "first" ? (
               <button type="button" className="button button-primary" onClick={() => setConfirming({ ...confirming, step: "second" })}>
-                {t("agents.confirmContinue")}
+                {sayText(t, question.confirm)}
               </button>
             ) : (
               <button
@@ -543,7 +528,7 @@ export function McpSecurity() {
                   void save(target, next, true);
                 }}
               >
-                {t("agents.confirmTurnOn")}
+                {sayText(t, question.confirm)}
               </button>
             )}
           </div>
