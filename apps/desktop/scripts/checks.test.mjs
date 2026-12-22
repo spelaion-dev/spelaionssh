@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import postcss from "postcss";
+import ts from "typescript";
 import { directCommands } from "./check-commands.mjs";
 import { localeProblems, missingKeys } from "./check-i18n.mjs";
+import { objectValues } from "./check-text-values.mjs";
 import { writtenTexts } from "./check-ui-text.mjs";
 import { codeViolations, cssViolations } from "./check-ui-tokens.mjs";
 
@@ -126,4 +128,23 @@ test("a command declared with Tauri's or specta's attribute is found, #[command]
     "#[specta::specta]",
   ].join("\n");
   assert.deepEqual(directCommands(code).map((f) => f.line), [4, 6, 7]);
+});
+
+test("an object given to a text is found, whatever hides it; texts and numbers pass", () => {
+  const code = [
+    "export {}; declare function t(key: string, values?: { [name: string]: any }): string;",
+    "type Name = { kind: 'written'; text: string } | { kind: 'builtIn'; id: string };",
+    "declare const name: Name; declare const maybe: Name | null; declare const said: { key: string; values: Record<string, string> };",
+    "declare const branded: string & { readonly brand: 'x' }; declare const listed: Record<string, Name>;",
+    "t('a', { type: name });",
+    "t('a', { type: maybe ?? '' });",
+    "const values = { name: 'web', type: maybe }; t('a', values);",
+    "t('a', listed);",
+    "t('a', { name: 'web', count: 2, on: true, brand: branded }); t(said.key, said.values); t('a');",
+  ].join("\n");
+  const host = ts.createCompilerHost({});
+  const read = host.getSourceFile;
+  host.getSourceFile = (file, ...rest) => (file === "a.ts" ? ts.createSourceFile(file, code, ts.ScriptTarget.ES2022) : read(file, ...rest));
+  const program = ts.createProgram(["a.ts"], { strict: true, target: ts.ScriptTarget.ES2022, types: [] }, host);
+  assert.deepEqual(objectValues(program).map((found) => found.line), [5, 6, 7, 8]);
 });

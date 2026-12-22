@@ -2614,7 +2614,16 @@
       "start": "¿Iniciar {{name}}?",
       "stop": "¿Detener {{name}}?",
       "restart": "¿Reiniciar {{name}}?",
-      "body": "El contenedor {{name}} de {{host}} cambia para todos los que lo usan.",
+      "body": {
+        "start": "{{name}} se inicia en {{host}}, para todos los que lo usan.",
+        "stop": "Se detiene todo lo que se ejecuta en {{name}}, en {{host}}, para todos los que lo usan, hasta que alguien lo inicie de nuevo.",
+        "restart": "Todo lo que se ejecuta en {{name}}, en {{host}}, se detiene y vuelve a empezar. Quien lo esté usando se queda sin servicio mientras tanto."
+      },
+      "confirm": {
+        "start": "Iniciar el contenedor",
+        "stop": "Detener el contenedor",
+        "restart": "Reiniciar el contenedor"
+      },
       "guarded": "{{name}} funciona en un servidor de {{type}}. ¿Hacerlo de todos modos?"
     },
     "local": {
@@ -2622,7 +2631,11 @@
       "loading": "Preguntando a este equipo por sus contenedores…",
       "noEngine": "Este equipo no tiene docker ni podman.",
       "none": "Este equipo no tiene contenedores.",
-      "body": "El contenedor {{name}} de este equipo cambia para todos los que lo usan."
+      "body": {
+        "start": "{{name}} se inicia, para todos los que lo usan.",
+        "stop": "Se detiene todo lo que se ejecuta en {{name}}, para todos los que lo usan, hasta que alguien lo inicie de nuevo.",
+        "restart": "Todo lo que se ejecuta en {{name}} se detiene y vuelve a empezar. Quien lo esté usando se queda sin servicio mientras tanto."
+      }
     }
   },
   "pods": {

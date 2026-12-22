@@ -25,8 +25,10 @@ For the selected container:
   them.
 - **Files** opens its files in the explorer ([below](#a-containers-files)).
 - **Open in** chooses where these go: **a pane beside** the host's session, or **a tab**.
-- **Start**, **Stop** and **Restart** ask first, saying that the container changes for everyone
-  who uses it. On a server whose environment type is guarded, they ask a second time.
+- **Start**, **Stop** and **Restart** ask first, saying what happens to what runs in it and to
+  whoever uses it: stopping `web` on `db-prod` says "Everything running in web on db-prod stops,
+  for everyone who uses it, until someone starts it again." On a server whose environment type is
+  guarded, they ask a second time, naming the type.
 
 | Keys, in the panel | |
 | --- | --- |

@@ -2,8 +2,10 @@
 // CONT-13), the logic that needs no window: what a container's state says, which ones a filter
 // keeps, how many times a change asks, and the tab a container's session becomes. The core
 // lists them and checks every name.
-import type { ContainerEngineItem, ContainerItem, ContainerPlaceItem, ContainerSessionItem, ContainerStateItem } from "./bindings";
+import type { TFunction } from "i18next";
+import type { ContainerActionItem, ContainerEngineItem, ContainerItem, ContainerPlaceItem, ContainerSessionItem, ContainerStateItem } from "./bindings";
 import type { ConnectionKey, Tab } from "./connections";
+import { environmentName } from "./environment.ts";
 
 /** A container a session was opened in: kept with its tab, so a split or a duplicate opens
  *  the same container again, on its tab's host or on this machine. */
@@ -66,6 +68,30 @@ export function confirmationsOf(of: ContainersOf): 1 | 2 {
       return confirmations(of.tab.guardedType !== null);
     case "local":
       return 1;
+    default: {
+      const unknown: never = of;
+      return unknown;
+    }
+  }
+}
+
+/** What a change to one of `of`'s containers says before it is done: what happens to what runs
+ *  in it and to whoever uses it and, asked again on a guarded server, the environment type's
+ *  name in the interface's language. */
+export function askedText(
+  t: TFunction<"shell">,
+  of: ContainersOf,
+  { action, name, step }: { readonly action: ContainerActionItem; readonly name: string; readonly step: 1 | 2 },
+): string {
+  switch (of.kind) {
+    case "host": {
+      const { guardedType } = of.tab;
+      return step === 2 && guardedType !== null
+        ? t("shell:containers.ask.guarded", { name, type: environmentName(t, guardedType) })
+        : t(`shell:containers.ask.body.${action}`, { name, host: of.tab.name });
+    }
+    case "local":
+      return t(`shell:containers.local.body.${action}`, { name });
     default: {
       const unknown: never = of;
       return unknown;

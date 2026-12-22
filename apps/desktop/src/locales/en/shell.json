@@ -2614,7 +2614,16 @@
       "start": "Start {{name}}?",
       "stop": "Stop {{name}}?",
       "restart": "Restart {{name}}?",
-      "body": "The container {{name}} on {{host}} changes for everyone who uses it.",
+      "body": {
+        "start": "{{name}} starts on {{host}}, for everyone who uses it.",
+        "stop": "Everything running in {{name}} on {{host}} stops, for everyone who uses it, until someone starts it again.",
+        "restart": "Everything running in {{name}} on {{host}} stops and starts again. Whoever is using it is cut off meanwhile."
+      },
+      "confirm": {
+        "start": "Start container",
+        "stop": "Stop container",
+        "restart": "Restart container"
+      },
       "guarded": "{{name}} runs on a {{type}} server. Do it anyway?"
     },
     "local": {
@@ -2622,7 +2631,11 @@
       "loading": "Asking this machine for its containers…",
       "noEngine": "This machine has neither docker nor podman.",
       "none": "This machine has no containers.",
-      "body": "The container {{name}} on this machine changes for everyone who uses it."
+      "body": {
+        "start": "{{name}} starts, for everyone who uses it.",
+        "stop": "Everything running in {{name}} stops, for everyone who uses it, until someone starts it again.",
+        "restart": "Everything running in {{name}} stops and starts again. Whoever is using it is cut off meanwhile."
+      }
     }
   },
   "pods": {
