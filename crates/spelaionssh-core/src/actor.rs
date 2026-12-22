@@ -1932,12 +1932,11 @@ async fn ask_container(
     let Ok(mut channel) = connection.open_session().await else {
         return ContainerAnswer::Unknown;
     };
-    if channel.exec(command).await.is_err() {
-        return ContainerAnswer::Unknown;
-    }
-    let _ = channel.eof().await;
     let (mut out, mut status) = (Vec::new(), None);
+    // The server's answer to the start counts too: it may never come.
     let asked = tokio::time::timeout(limit.max(Duration::from_secs(1)), async {
+        channel.exec(command).await?;
+        let _ = channel.eof().await;
         while let Some(event) = channel.next().await {
             match event {
                 spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
@@ -1947,15 +1946,16 @@ async fn ask_container(
                 | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
             }
         }
+        Ok::<(), TransportError>(())
     })
     .await;
     channel.close().await;
     let running = String::from_utf8_lossy(&out).trim() == runs;
     match (asked, status) {
-        (Ok(()), Some(0)) if running => ContainerAnswer::Running,
-        (Ok(()), Some(0)) => ContainerAnswer::Stopped,
+        (Ok(Ok(())), Some(0)) if running => ContainerAnswer::Running,
+        (Ok(Ok(())), Some(0)) => ContainerAnswer::Stopped,
         // The engine has no such container any more.
-        (Ok(()), Some(code)) if code != 127 => ContainerAnswer::Stopped,
+        (Ok(Ok(())), Some(code)) if code != 127 => ContainerAnswer::Stopped,
         _ => ContainerAnswer::Unknown,
     }
 }

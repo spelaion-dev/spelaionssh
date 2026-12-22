@@ -5,13 +5,12 @@
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg, ChannelOpenFailure};
-use tokio::sync::{oneshot, watch};
 
 use crate::log::Log;
 use crate::route::{ByteStream, Route};
@@ -68,15 +67,14 @@ async fn open(
         Route::connect_logged(route, known_hosts, interaction, &observer, log.clone()).await?;
     Ok(Connection {
         inner: Arc::new(Shared {
-            route: Arc::new(opened),
+            route: opened,
             hop,
             host,
             port,
             user,
-            opening_limit: route.options.connect_timeout,
+            answer_limit: route.options.connect_timeout,
             sessions: Arc::new(AtomicUsize::new(0)),
             log,
-            in_use: watch::Sender::new(()),
         }),
     })
 }
@@ -84,23 +82,35 @@ async fn open(
 /// What a connection's handles and channels share. The route closes when the last of them is
 /// dropped.
 struct Shared {
-    /// Shared only with the openings the server has not answered, which let go of it as soon as
-    /// this is dropped ([`Shared::in_use`]).
-    route: Arc<Route>,
+    route: Route,
     /// The last hop, which channels are opened on (0-based) and its host, for messages.
     hop: usize,
     host: String,
     /// The last hop's port and user, for [`AnotherConnection`].
     port: u16,
     user: String,
-    /// How long the server may take to answer the opening of a session channel.
-    opening_limit: Duration,
+    /// How long the server may take to answer the opening of a session channel, what is asked on
+    /// one, or a remote forward.
+    answer_limit: Duration,
     /// Session channels open on the connection: each holds a [`SessionSlot`].
     sessions: Arc<AtomicUsize>,
     /// Where the channels opened are told (the connection log).
     log: Log,
-    /// Never sends: its receivers learn from its end that no handle or channel is left.
-    in_use: watch::Sender<()>,
+}
+
+impl Shared {
+    /// The error for something the server did not answer in time: the connection's own end when
+    /// that came first.
+    fn no_answer(&self) -> TransportError {
+        match self.route.usable() {
+            Err(down) => down,
+            Ok(()) => TransportError::Timeout {
+                hop: self.hop,
+                host: self.host.clone(),
+                after: self.answer_limit,
+            },
+        }
+    }
 }
 
 /// One session channel counted in [`Connection::sessions_open`], from the moment the server
@@ -229,41 +239,30 @@ impl Connection {
     /// working, and nothing says it is full. A channel the server confirms once nobody waits for
     /// it (after the limit, or this future dropped) is closed, never handed to anyone.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError> {
-        self.session()?;
-        let (answer, answered) = oneshot::channel();
-        tokio::spawn(await_opening(
-            self.inner.route.clone(),
-            Arc::downgrade(&self.inner),
-            self.inner.in_use.subscribe(),
-            answer,
-        ));
-        match tokio::time::timeout(self.inner.opening_limit, answered).await {
-            Ok(Ok(Ok(channel))) => {
+        let session = self.session()?.clone();
+        let shared = Arc::downgrade(&self.inner);
+        let opened = self
+            .answer(async move {
+                let channel = session.channel_open_session().await?;
+                // With no handle left the connection closes, and the channel with it.
+                let shared = shared.upgrade().ok_or(russh::Error::Disconnect)?;
+                Ok(SessionChannel::new(channel, shared))
+            })
+            .await?;
+        match opened {
+            Ok(channel) => {
                 self.inner.log.emit(|| LogEvent::ChannelOpened {
                     kind: ChannelKind::Session,
                 });
                 Ok(channel)
             }
-            Ok(Ok(Err(russh::Error::ChannelOpenFailure(failure)))) => {
-                Err(TransportError::SessionRefused {
-                    hop: self.inner.hop,
-                    host: self.inner.host.clone(),
-                    reason: describe(&failure),
-                    open: self.sessions_open(),
-                })
-            }
-            Ok(Ok(Err(error))) => Err(self.failed(ChannelStep::OpenSession, &error)),
-            // The task answers while a handle is left, and `self` is one: only a runtime that
-            // is shutting down ends it before.
-            Ok(Err(_)) => Err(self.failed(ChannelStep::OpenSession, &russh::Error::Disconnect)),
-            Err(_) => {
-                self.inner.route.usable()?;
-                Err(TransportError::Timeout {
-                    hop: self.inner.hop,
-                    host: self.inner.host.clone(),
-                    after: self.inner.opening_limit,
-                })
-            }
+            Err(russh::Error::ChannelOpenFailure(failure)) => Err(TransportError::SessionRefused {
+                hop: self.inner.hop,
+                host: self.inner.host.clone(),
+                reason: describe(&failure),
+                open: self.sessions_open(),
+            }),
+            Err(error) => Err(self.failed(ChannelStep::OpenSession, &error)),
         }
     }
 
@@ -287,7 +286,9 @@ impl Connection {
 
     /// A `direct-tcpip` channel from the server to `target`: a forward, or a stream to another
     /// host. Servers do not count these against `MaxSessions`. One the server cannot open is
-    /// [`TransportError::Target`].
+    /// [`TransportError::Target`]. It has no time limit, as OpenSSH's forwards have none: the
+    /// server answers once it has reached the target, or given up. One it opens once this future
+    /// is dropped is closed.
     pub async fn open_direct_tcpip(&self, target: &Target) -> Result<ByteStream, TransportError> {
         let stream = self.inner.route.stream(target).await?;
         self.inner.log.emit(|| LogEvent::ChannelOpened {
@@ -301,31 +302,30 @@ impl Connection {
 
     /// A remote forward (SSH-67): the server listens on `address`:`port` (0: a port it
     /// chooses) and each connection to it arrives as a stream on the forward. Refused when the
-    /// server does not allow it.
+    /// server does not allow it; [`TransportError::Timeout`] when it does not answer within the
+    /// route's [`crate::ConnectOptions::connect_timeout`]. One the server starts once nobody
+    /// waits for it is stopped.
     pub async fn forward_remote(
         &self,
         address: &str,
         port: u32,
     ) -> Result<RemoteForward, TransportError> {
-        let session = self.session()?;
-        let chosen = session
-            .tcpip_forward(address, port)
-            .await
-            .map_err(|error| self.failed(ChannelStep::RemoteForward, &error))?;
-        let port = if port == 0 { chosen } else { port };
-        let (sender, incoming) = tokio::sync::mpsc::unbounded_channel();
-        self.inner
-            .route
-            .forwarded()
-            .lock()
-            .expect("lock poisoned")
-            .insert((address.to_owned(), port), sender);
-        Ok(RemoteForward {
-            address: address.to_owned(),
-            port,
-            incoming,
-            connection: self.clone(),
+        let session = self.session()?.clone();
+        let shared = Arc::downgrade(&self.inner);
+        let address = address.to_owned();
+        self.answer(async move {
+            let chosen = session.tcpip_forward(address.clone(), port).await?;
+            // With no handle left the connection closes, and the forward with it.
+            let shared = shared.upgrade().ok_or(russh::Error::Disconnect)?;
+            let port = if port == 0 { chosen } else { port };
+            Ok(RemoteForward::new(
+                address,
+                port,
+                Connection { inner: shared },
+            ))
         })
+        .await?
+        .map_err(|error| self.failed(ChannelStep::RemoteForward, &error))
     }
 
     /// Closes every hop, in an orderly way, for every handle of it. Its channels end. A
@@ -334,8 +334,24 @@ impl Connection {
         self.inner.route.close().await;
     }
 
+    /// The server's answer to `asked`, within the time limit; [`Route::answer`] says what
+    /// becomes of one that comes later. The connection stays up: its other channels may be
+    /// working.
+    async fn answer<T: Send + 'static>(
+        &self,
+        asked: impl Future<Output = Result<T, russh::Error>> + Send + 'static,
+    ) -> Result<Result<T, russh::Error>, TransportError> {
+        let limit = self.inner.answer_limit;
+        match tokio::time::timeout(limit, self.inner.route.answer(asked)).await {
+            Ok(answer) => Ok(answer),
+            Err(_) => Err(self.inner.no_answer()),
+        }
+    }
+
     /// The last hop's session, if the connection is still up.
-    fn session(&self) -> Result<&russh::client::Handle<crate::route::HopHandler>, TransportError> {
+    fn session(
+        &self,
+    ) -> Result<&Arc<russh::client::Handle<crate::route::HopHandler>>, TransportError> {
         self.inner.route.usable()?;
         self.inner.route.last_session().ok_or(
             // `connect` refuses a route with no hops, so it always has a last session.
@@ -358,33 +374,6 @@ impl Connection {
             },
         }
     }
-}
-
-/// Opens a session channel on `route`'s last hop and gives it to `answer`. It is a task of its
-/// own, so the server's answer is always taken: `russh` leaves a channel open on the server when
-/// whoever was opening it stops waiting before the server confirms it. Here it becomes a
-/// [`SessionChannel`] at once, which closes when dropped, as it is if nobody waits any more. The
-/// wait holds nothing of the connection: it ends with `in_use`, when no handle is left.
-async fn await_opening(
-    route: Arc<Route>,
-    shared: Weak<Shared>,
-    mut in_use: watch::Receiver<()>,
-    answer: oneshot::Sender<Result<SessionChannel, russh::Error>>,
-) {
-    let Some(session) = route.last_session() else {
-        return;
-    };
-    let opened = tokio::select! {
-        opened = session.channel_open_session() => opened,
-        _ = in_use.changed() => return,
-    };
-    let opened = match (opened, shared.upgrade()) {
-        (Ok(channel), Some(shared)) => Ok(SessionChannel::new(channel, shared)),
-        // The connection closes, and the channel with it.
-        (Ok(_), None) => return,
-        (Err(error), _) => Err(error),
-    };
-    let _ = answer.send(opened);
 }
 
 /// The reason an SSH server gave for not opening a channel, in words.
@@ -437,6 +426,24 @@ pub struct RemoteForward {
 }
 
 impl RemoteForward {
+    /// The forward the server just started on `address`:`port`.
+    fn new(address: String, port: u32, connection: Connection) -> Self {
+        let (sender, incoming) = tokio::sync::mpsc::unbounded_channel();
+        connection
+            .inner
+            .route
+            .forwarded()
+            .lock()
+            .expect("lock poisoned")
+            .insert((address.clone(), port), sender);
+        Self {
+            address,
+            port,
+            incoming,
+            connection,
+        }
+    }
+
     /// The port the server listens on.
     pub fn port(&self) -> u32 {
         self.port
@@ -459,7 +466,12 @@ impl Drop for RemoteForward {
             let (address, port) = (self.address.clone(), self.port);
             runtime.spawn(async move {
                 if let Ok(session) = connection.session() {
-                    let _ = session.cancel_tcpip_forward(address.clone(), port).await;
+                    // Not waited for longer: this holds the connection.
+                    let _ = tokio::time::timeout(
+                        connection.inner.answer_limit,
+                        session.cancel_tcpip_forward(address.clone(), port),
+                    )
+                    .await;
                 }
                 let mut forwards = connection
                     .inner
@@ -482,6 +494,11 @@ impl Drop for RemoteForward {
 /// on the server: by [`SessionChannel::close`], or when it is dropped (phase 0 found that a
 /// dropped `russh` channel is not, and keeps its session on the server). It keeps its
 /// connection alive while it is open.
+///
+/// What is asked on it, except a command ([`SessionChannel::exec`]), is answered within the
+/// route's [`crate::ConnectOptions::connect_timeout`] or is [`TransportError::Timeout`], and the
+/// channel is closed: its answers carry no name, so a late one would be taken for the next
+/// request's. Nothing of it waits for the person, who logged in before.
 pub struct SessionChannel {
     /// `None` once closed, or handed to a byte stream.
     channel: Option<Channel<Msg>>,
@@ -597,10 +614,13 @@ impl SessionChannel {
         Ok(())
     }
 
-    /// Runs `command` (through the user's shell on the server).
+    /// Runs `command` (through the user's shell on the server). Its start has no time limit
+    /// here: once asked for, it may be running, so only its caller, who knows how long it may
+    /// take and what to say of it, ends the wait.
     pub async fn exec(&mut self, command: &str) -> Result<(), TransportError> {
         let sent = self.channel()?.exec(true, command).await;
-        self.reply(ChannelRequest::Command, sent).await?;
+        let started = self.answer_in(None, ChannelRequest::Command, sent).await?;
+        self.agreed(ChannelRequest::Command, started)?;
         self.nudge().await;
         Ok(())
     }
@@ -808,7 +828,13 @@ impl SessionChannel {
         request: ChannelRequest,
         sent: Result<(), russh::Error>,
     ) -> Result<(), TransportError> {
-        if self.answer(request.clone(), sent).await? {
+        let agreed = self.answer(request.clone(), sent).await?;
+        self.agreed(request, agreed)
+    }
+
+    /// The error for a request the server did not agree to.
+    fn agreed(&self, request: ChannelRequest, agreed: bool) -> Result<(), TransportError> {
+        if agreed {
             Ok(())
         } else {
             Err(TransportError::Hop {
@@ -819,13 +845,39 @@ impl SessionChannel {
         }
     }
 
-    /// Waits for the server's answer to a request: `true` when it agreed.
+    /// Waits for the server's answer to a request, within the time limit: `true` when it agreed.
     async fn answer(
         &mut self,
         request: ChannelRequest,
         sent: Result<(), russh::Error>,
     ) -> Result<bool, TransportError> {
+        self.answer_in(Some(self._connection.answer_limit), request, sent)
+            .await
+    }
+
+    /// [`SessionChannel::answer`] within `limit`, if any: the channel is closed at it.
+    async fn answer_in(
+        &mut self,
+        limit: Option<Duration>,
+        request: ChannelRequest,
+        sent: Result<(), russh::Error>,
+    ) -> Result<bool, TransportError> {
         sent.map_err(|e| self.failed(ChannelStep::Ask(request), &e))?;
+        let Some(limit) = limit else {
+            return self.answered().await;
+        };
+        match tokio::time::timeout(limit, self.answered()).await {
+            Ok(answer) => answer,
+            Err(_) => {
+                self.mark_closed();
+                self.let_go();
+                Err(self._connection.no_answer())
+            }
+        }
+    }
+
+    /// Waits for the server's answer to the request just sent.
+    async fn answered(&mut self) -> Result<bool, TransportError> {
         loop {
             let Some(channel) = self.channel.as_mut() else {
                 return Err(self.gone());
@@ -851,6 +903,19 @@ impl SessionChannel {
     fn mark_closed(&mut self) {
         self.closed = true;
         self.slot = None;
+    }
+
+    /// Closes the channel on the server from a task, for who cannot wait. Outside a runtime there
+    /// is none to send it from, and then the connection's own task has ended too, which ends the
+    /// session on the server with it.
+    fn let_go(&mut self) {
+        if let Some(channel) = self.channel.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move {
+                let _ = channel.close().await;
+            });
+        }
     }
 
     /// What a message means to the caller; `None` for what is the transport's business.
@@ -891,17 +956,8 @@ fn signal_name_of(signal: &russh::Sig) -> String {
 }
 
 impl Drop for SessionChannel {
-    /// A channel dropped without [`SessionChannel::close`] is closed all the same: its close
-    /// is sent from a task, since dropping cannot wait. Outside a runtime there is none to
-    /// send it from, and then the connection's own task has ended too, which ends the session
-    /// on the server with it.
+    /// A channel dropped without [`SessionChannel::close`] is closed all the same.
     fn drop(&mut self) {
-        if let Some(channel) = self.channel.take()
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            runtime.spawn(async move {
-                let _ = channel.close().await;
-            });
-        }
+        self.let_go();
     }
 }

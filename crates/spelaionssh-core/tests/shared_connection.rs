@@ -4,11 +4,15 @@
 //! A server that leaves the opening of a channel unanswered (SSH-335): whoever asked gets an
 //! error that says so, the route's other requests are served, and nothing logs in again.
 //!
+//! A server that leaves what a channel asks unanswered (SSH-337): a server that does not say
+//! whether it has SFTP is not taken for one without it, and a session opens in the home
+//! directory when the question about its start directory gets no answer.
+//!
 //! A server whose legacy algorithms the person turned off (SSH-336): the connection made with
 //! them serves nothing new.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,11 +20,15 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
-use russh::{Channel, ChannelId};
+use russh::{Channel, ChannelId, Pty};
 use spelaionssh_config::{AGENTS_FILE, ConnectionId};
 use spelaionssh_core::agents::{CommandLimits, CommandOutput};
 use spelaionssh_core::approval::Withdrawal;
-use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts};
+use spelaionssh_core::files::FilesError;
+use spelaionssh_core::{
+    Config, ConnectionKey, Core, CoreEvent, KnownHosts, NonInteractive, SessionNotice,
+    SessionState, StartDirectoryProblem, TerminalSize,
+};
 use spelaionssh_store::{FILE_NAME, Store};
 use tokio::sync::watch;
 
@@ -35,7 +43,9 @@ struct Seen {
     silent: AtomicUsize,
     /// The openings it left unanswered.
     unanswered: Mutex<Vec<(Channel<Msg>, ChannelOpenHandle)>>,
-    /// The commands it ran.
+    /// Whether it leaves the commands it is asked for unanswered.
+    silent_commands: AtomicBool,
+    /// The commands it was asked for.
     ran: Mutex<Vec<String>>,
     /// How many channels the client closed, and how many connections ended.
     closed: watch::Sender<usize>,
@@ -85,9 +95,44 @@ impl russh::server::Handler for Ssh {
     ) -> Result<(), Self::Error> {
         let command = String::from_utf8_lossy(command).into_owned();
         self.0.ran.lock().unwrap().push(command);
+        if self.0.silent_commands.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         session.channel_success(channel)?;
         session.exit_status_request(channel, 0)?;
         session.close(channel)
+    }
+
+    /// Never answered.
+    async fn subsystem_request(
+        &mut self,
+        _channel: ChannelId,
+        _name: &str,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    async fn pty_request(
+        &mut self,
+        channel: ChannelId,
+        _term: &str,
+        _columns: u32,
+        _rows: u32,
+        _width: u32,
+        _height: u32,
+        _modes: &[(Pty, u32)],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)
+    }
+
+    async fn shell_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)
     }
 
     async fn channel_close(
@@ -286,6 +331,62 @@ async fn a_new_connection_whose_first_opening_is_unanswered_is_closed() {
     reaches(&fixture.seen.ended, 1).await;
     assert_eq!(fixture.logins(), 1);
     assert!(fixture.ran().is_empty());
+}
+
+/// Falling back to commands and SCP is for a server that says it has no SFTP.
+#[tokio::test]
+async fn a_server_that_does_not_answer_for_sftp_is_not_taken_for_one_without_it() {
+    let fixture = fixture(russh::Preferred::default(), SHORT).await;
+    let key = ConnectionKey::personal(ConnectionId::new("web"));
+    let opened = tokio::time::timeout(
+        LIMIT,
+        fixture.core.open_files(&key, Arc::new(NonInteractive)),
+    )
+    .await
+    .expect("it ends at its limit");
+    let Err(error) = opened else {
+        panic!("nobody answered");
+    };
+    assert!(matches!(error, FilesError::Unavailable(_)), "{error:?}");
+    assert!(error.to_string().contains("no response in 3 s"), "{error}");
+    assert!(fixture.ran().is_empty(), "nothing else is tried");
+}
+
+#[tokio::test]
+async fn a_session_opens_when_its_start_directory_gets_no_answer() {
+    let extra = "[session]\nstart_directory = \"/srv\"";
+    let fixture = fixture(russh::Preferred::default(), extra).await;
+    fixture.seen.silent_commands.store(true, Ordering::SeqCst);
+    let mut events = fixture.core.subscribe();
+    let key = ConnectionKey::personal(ConnectionId::new("web"));
+    let size = TerminalSize { cols: 80, rows: 24 };
+    fixture
+        .core
+        .open(&key, size, Arc::new(NonInteractive))
+        .await
+        .expect("the server resolves");
+    let mut said = Vec::new();
+    tokio::time::timeout(LIMIT, async {
+        loop {
+            match events.recv().await.expect("the core is there") {
+                CoreEvent::SessionNotices { notices, .. } => said = notices,
+                CoreEvent::SessionChanged {
+                    state: SessionState::Connected,
+                    ..
+                } => return,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the question ends at its limit");
+    assert_eq!(
+        said,
+        [SessionNotice::StartDirectoryNotUsed {
+            directory: "/srv".into(),
+            problem: StartDirectoryProblem::NoAnswer,
+        }]
+    );
 }
 
 /// ADR-019: a legacy algorithm is used only while the server's switch is on. The server here

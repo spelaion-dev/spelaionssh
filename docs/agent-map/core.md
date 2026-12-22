@@ -727,6 +727,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `Timeout`, the shared connection stays for the rest, and nothing connects again. A connection
   opened for that channel alone closes with it. `tests/shared_connection.rs`, against a server of
   its own.
+- **A command's start waits with no limit in the transport** (SSH-337): put the caller's limit
+  around `exec` as well as around its output, as `containers::exec_within`, `ask_container` and
+  `agents::run_on_channel` do. Those with no limit at all (`files::run_on`, `run_on_host`, the
+  installing of a key) still wait for a server that never answers. An SFTP subsystem the server
+  does not answer for is `Unavailable`, never `NoSftp`: SCP is for a server that says it has none.
 - A request whose requester went away (the session closed while connecting) is abandoned:
   the actor watches the reply's `closed()` while it connects or asks.
 - A connection is reused only for the same resolution of the connection (endpoint, route,
