@@ -7,7 +7,8 @@ use std::time::{Duration, Instant, SystemTime};
 use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 
 use crate::audit::{
-    AuditAction, AuditEntry, AuditOutcome, AuditPage, AuditQuery, AuditRecord, AuditSession,
+    AuditAction, AuditClearable, AuditCleared, AuditEntry, AuditOutcome, AuditPage, AuditQuery,
+    AuditRecord, AuditSession,
 };
 use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
@@ -27,6 +28,10 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The pause between two tries of a step SQLite refused as busy without waiting.
 const RETRY_PAUSE: Duration = Duration::from_millis(5);
+
+/// How long a clearing waits for other programs' reads to end before it leaves the log for later:
+/// it is done by then, and the person is waiting for its answer.
+const EMPTY_LOG_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) struct Database {
     conn: Connection,
@@ -272,6 +277,83 @@ impl Database {
     pub(crate) fn append_audit(&mut self, entry: &AuditEntry) -> Result<u64, StoreError> {
         let row = AuditRow::of(entry)?;
         self.write(|tx| row.insert(tx))
+    }
+
+    /// What a clearing would delete now; `None` when there is nothing.
+    pub(crate) fn audit_clearable(&mut self) -> Result<Option<AuditClearable>, StoreError> {
+        clearable(&self.conn, i64::MAX).map_err(|source| self.database_error(source))
+    }
+
+    /// Appends the record of a clearing and deletes the entries up to `up_to`, together
+    /// (ADR-038), and leaves nothing of them in the file.
+    pub(crate) fn clear_audit(
+        &mut self,
+        up_to: u64,
+        record: impl FnOnce(&AuditCleared) -> AuditEntry,
+    ) -> Result<Option<AuditCleared>, StoreError> {
+        // SQLite leaves what is deleted in the file's free space unless this is on: the rest of
+        // it is `wipe_deleted`'s.
+        self.conn
+            .pragma_update(None, "secure_delete", true)
+            .map_err(|source| self.database_error(source))?;
+        let up_to = i64::try_from(up_to).unwrap_or(i64::MAX);
+        let mut failed = None;
+        let result = self.write(|tx| {
+            let Some(AuditClearable { what, .. }) = clearable(tx, up_to)? else {
+                return Ok(None);
+            };
+            let row = match AuditRow::of(&record(&what)) {
+                Ok(row) => AuditRow {
+                    cleared: Some(what),
+                    ..row
+                },
+                Err(error) => {
+                    failed = Some(error);
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+            };
+            // The record first: the table lets an entry go only when a later one says so, and
+            // the record takes the next number before any is free.
+            row.insert(tx)?;
+            tx.execute(
+                "DELETE FROM audit_entry WHERE sequence <= ?1 AND action <> ?2",
+                params![up_to, AuditAction::ClearAudit.as_text()],
+            )?;
+            Ok(Some(what))
+        });
+        let cleared = match failed {
+            Some(error) => return Err(error),
+            None => result?,
+        };
+        if cleared.is_some() {
+            self.wipe_deleted();
+        }
+        Ok(cleared)
+    }
+
+    /// Leaves nothing of what a clearing deleted in the file or its log. `secure_delete` blanked
+    /// the pages it freed, and they reach the file when the log is emptied into it; but SQLite
+    /// does not blank what is unused in a page it still uses, where a small table's last entries
+    /// stay, so the file is written anew too, and the log emptied again.
+    ///
+    /// The clearing is committed by now, so a step that cannot be done is no failure of it and
+    /// there is nothing to tell the person: a log another program is reading is emptied later.
+    fn wipe_deleted(&self) {
+        self.empty_log();
+        // In memory: the copy it makes of the file goes nowhere else on the disk.
+        let _ = self.conn.pragma_update(None, "temp_store", "MEMORY");
+        let _ = self.conn.execute_batch("VACUUM");
+        self.empty_log();
+    }
+
+    /// Moves the write-ahead log into the file and empties it, unless another program goes on
+    /// reading it.
+    fn empty_log(&self) {
+        let _ = self.conn.busy_timeout(EMPTY_LOG_TIMEOUT);
+        let _ = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let _ = self.conn.busy_timeout(BUSY_TIMEOUT);
     }
 
     /// The latest audit entries `query` keeps, the latest first.
@@ -870,7 +952,31 @@ const AUDIT_KEPT: &str = "(?1 IS NULL OR (folder = ?1 AND id = ?2))
     AND (?5 IS NULL OR (cluster_folder = ?5 AND cluster_id = ?6))
     AND (?7 IS NULL OR request LIKE ?7 ESCAPE '!' OR message LIKE ?7 ESCAPE '!'
          OR id LIKE ?7 ESCAPE '!' OR cluster_id LIKE ?7 ESCAPE '!')
-    AND (?8 IS NULL OR session = ?8)";
+    AND (?8 IS NULL OR session = ?8)
+    AND (NOT ?9 OR action <> 'clear_audit')";
+
+/// What a clearing up to the sequence `up_to` deletes: every entry but the records of clearings.
+fn clearable(conn: &Connection, up_to: i64) -> rusqlite::Result<Option<AuditClearable>> {
+    conn.query_row(
+        "SELECT count(*), min(at_ms), max(at_ms), max(sequence) FROM audit_entry
+         WHERE sequence <= ?1 AND action <> ?2",
+        params![up_to, AuditAction::ClearAudit.as_text()],
+        |row| {
+            let count = u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0);
+            if count == 0 {
+                return Ok(None);
+            }
+            Ok(Some(AuditClearable {
+                what: AuditCleared {
+                    count,
+                    oldest: from_millis(row.get(1)?),
+                    newest: from_millis(row.get(2)?),
+                },
+                up_to: u64::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
+            }))
+        },
+    )
+}
 
 /// The filters of an [`AuditQuery`], as [`AUDIT_KEPT`] takes them.
 struct AuditFilter {
@@ -882,6 +988,7 @@ struct AuditFilter {
     cluster_id: Option<String>,
     search: Option<String>,
     session: Option<String>,
+    calls_only: bool,
 }
 
 impl AuditFilter {
@@ -909,10 +1016,11 @@ impl AuditFilter {
             cluster_id,
             search: query.search.as_deref().map(like_pattern),
             session: query.session.clone(),
+            calls_only: query.calls_only,
         })
     }
 
-    fn params(&self) -> [&dyn rusqlite::ToSql; 8] {
+    fn params(&self) -> [&dyn rusqlite::ToSql; 9] {
         [
             &self.folder,
             &self.id,
@@ -922,6 +1030,7 @@ impl AuditFilter {
             &self.cluster_id,
             &self.search,
             &self.session,
+            &self.calls_only,
         ]
     }
 }
@@ -941,10 +1050,11 @@ fn read_audit(
     params.push(&limit);
     conn.prepare(&format!(
         "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message,
-             cluster_folder, cluster_id, inside, proposal, session, duration_ms
+             cluster_folder, cluster_id, inside, proposal, session, duration_ms,
+             cleared_count, cleared_oldest_ms, cleared_newest_ms
          FROM audit_entry
-         WHERE {AUDIT_KEPT} AND (?9 IS NULL OR sequence < ?9)
-         ORDER BY sequence DESC LIMIT ?10"
+         WHERE {AUDIT_KEPT} AND (?10 IS NULL OR sequence < ?10)
+         ORDER BY sequence DESC LIMIT ?11"
     ))?
     .query_map(params.as_slice(), audit_record)?
     .collect()
@@ -997,6 +1107,18 @@ fn audit_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditRecord> {
                 .and_then(|id| u64::try_from(id).ok())
                 .map(ProposalId),
         },
+        cleared: match (
+            row.get::<_, Option<i64>>(15)?,
+            row.get::<_, Option<i64>>(16)?,
+            row.get::<_, Option<i64>>(17)?,
+        ) {
+            (Some(count), Some(oldest), Some(newest)) => Some(AuditCleared {
+                count: u64::try_from(count).unwrap_or(0),
+                oldest: from_millis(oldest),
+                newest: from_millis(newest),
+            }),
+            _ => None,
+        },
     })
 }
 
@@ -1016,6 +1138,8 @@ struct AuditRow {
     proposal: Option<i64>,
     session: Option<String>,
     duration_ms: Option<i64>,
+    /// Only for the record of a clearing: the table refuses an entry where it is otherwise.
+    cleared: Option<AuditCleared>,
 }
 
 impl AuditRow {
@@ -1053,6 +1177,7 @@ impl AuditRow {
             duration_ms: entry
                 .duration
                 .map(|took| i64::try_from(took.as_millis()).unwrap_or(i64::MAX)),
+            cleared: None,
         })
     }
 
@@ -1061,8 +1186,9 @@ impl AuditRow {
         tx.execute(
             "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
                  message, cluster_folder, cluster_id, inside, proposal,
-                 session, duration_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 session, duration_ms,
+                 cleared_count, cleared_oldest_ms, cleared_newest_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 self.at,
                 self.client,
@@ -1077,7 +1203,11 @@ impl AuditRow {
                 self.inside,
                 self.proposal,
                 self.session,
-                self.duration_ms
+                self.duration_ms,
+                self.cleared
+                    .map(|what| i64::try_from(what.count).unwrap_or(i64::MAX)),
+                self.cleared.map(|what| to_millis(what.oldest)),
+                self.cleared.map(|what| to_millis(what.newest))
             ],
         )?;
         Ok(u64::try_from(tx.last_insert_rowid()).unwrap_or(0))

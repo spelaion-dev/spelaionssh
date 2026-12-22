@@ -1176,8 +1176,8 @@ impl Core {
 pub use crate::agents_inside::PodListing;
 pub use spelaionssh_config::{AgentCluster, AgentServer, AgentTarget, AgentsWriteError};
 pub use spelaionssh_store::{
-    AuditAction, AuditOutcome, AuditPage, AuditQuery, AuditRecord, AuditSession, ConnectionRef,
-    StoreError,
+    AuditAction, AuditClearable, AuditCleared, AuditOutcome, AuditPage, AuditQuery, AuditRecord,
+    AuditSession, ConnectionRef, StoreError,
 };
 
 /// Whether the person confirmed, twice, turning agents on for a guarded server (MCP-8). The

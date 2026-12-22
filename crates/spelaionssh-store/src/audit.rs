@@ -1,7 +1,8 @@
 //! The audit (ADR-011, ADR-013, MCP-5): one entry per call of an agent, allowed or refused,
-//! appended before its result is returned. Entries are never changed or deleted: the table
-//! refuses it itself, whoever asks. Never a secret, never a session's output: what an entry
-//! holds is what the agent asked and how it ended, as the core describes it.
+//! appended before its result is returned. Entries are never changed, and never deleted but all
+//! at once by the person's clearing, whose record stays (ADR-038): the table refuses anything
+//! else itself, whoever asks. Never a secret, never a session's output: what an entry holds is
+//! what the agent asked and how it ended, as the core describes it.
 
 use std::time::{Duration, SystemTime};
 
@@ -37,6 +38,9 @@ pub enum AuditAction {
     ApproveInApp,
     /// An agent called a tool that does not exist (ADR-036). The name it used is never kept.
     UnknownTool,
+    /// The person cleared the audit, in the app (ADR-038): the record that stays of the entries
+    /// that went. Not a call; only [`Store::clear_audit`](crate::Store::clear_audit) writes it.
+    ClearAudit,
 }
 
 impl AuditAction {
@@ -58,6 +62,7 @@ impl AuditAction {
             AuditAction::CloseShell => "close_shell",
             AuditAction::ApproveInApp => "approve_in_app",
             AuditAction::UnknownTool => "unknown_tool",
+            AuditAction::ClearAudit => "clear_audit",
         }
     }
 
@@ -78,6 +83,7 @@ impl AuditAction {
             AuditAction::CloseShell,
             AuditAction::ApproveInApp,
             AuditAction::UnknownTool,
+            AuditAction::ClearAudit,
         ]
         .into_iter()
         .find(|action| action.as_text() == text)
@@ -157,6 +163,27 @@ pub struct AuditRecord {
     /// Counted from 1, in the order entries were appended by every process.
     pub sequence: u64,
     pub entry: AuditEntry,
+    /// What went, for the record of a clearing ([`AuditAction::ClearAudit`]); none for any other.
+    pub cleared: Option<AuditCleared>,
+}
+
+/// Entries that a clearing deletes, or deleted (ADR-038). Never the record of a clearing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditCleared {
+    /// At least one.
+    pub count: u64,
+    /// When the oldest and the newest of them ended.
+    pub oldest: SystemTime,
+    pub newest: SystemTime,
+}
+
+/// What a clearing asked for now would delete, to say it to the person before they answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditClearable {
+    pub what: AuditCleared,
+    /// The sequence of the last entry counted: what [`Store::clear_audit`](crate::Store::clear_audit)
+    /// takes, so an entry appended after this count stays.
+    pub up_to: u64,
 }
 
 /// A page of the audit, and how many entries its filters keep in all.
@@ -207,6 +234,9 @@ pub struct AuditQuery {
     /// that ended with it. Stable while another process keeps appending, since a sequence is
     /// never given again.
     pub older_than: Option<u64>,
+    /// Leaves out the records of the person's clearings ([`AuditAction::ClearAudit`]), which are
+    /// not calls.
+    pub calls_only: bool,
     pub limit: usize,
 }
 
@@ -221,6 +251,7 @@ impl AuditQuery {
             session: None,
             search: None,
             older_than: None,
+            calls_only: false,
             limit,
         }
     }

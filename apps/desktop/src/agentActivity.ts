@@ -34,6 +34,7 @@ export const TOOLS: readonly AuditToolItem[] = [
   "closeShell",
   "approveInApp",
   "unknownTool",
+  "clearAudit",
 ];
 
 export const OUTCOMES: readonly AuditOutcomeItem[] = ["done", "failed", "refused"];
@@ -80,6 +81,7 @@ export function auditFilter(
     session,
     search: search === "" ? null : search,
     olderThan,
+    callsOnly: false,
     limit: AUDIT_PAGE + 1,
   };
 }
@@ -133,6 +135,12 @@ export function relativeTime(atMs: number, nowMs: number, language: string): str
     if (ago >= seconds) return format.format(-Math.floor(ago / seconds), unit);
   }
   return format.format(0, "second");
+}
+
+/** The day of the oldest or the newest call of a clearing (ADR-038), in `language`: "October 3,
+ *  2026", "3 de octubre de 2026". */
+export function dayText(atMs: number, language: string): string {
+  return new Intl.DateTimeFormat(language, { dateStyle: "long" }).format(new Date(atMs));
 }
 
 /** How long a call took, in `language`: "80 ms", then seconds with one decimal at most ("1.2

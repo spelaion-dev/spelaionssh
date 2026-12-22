@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   AUDIT_PAGE,
   auditFilter,
+  dayText,
   durationText,
   NO_CALLS,
   NO_FILTER,
@@ -11,6 +12,7 @@ import {
   pageOf,
   relativeTime,
   sessionsOf,
+  TOOLS,
   whereOfCluster,
   whereOfServer,
   withPage,
@@ -54,6 +56,7 @@ test("with no filter, the core is asked for the latest page and one more", () =>
     session: null,
     search: null,
     olderThan: null,
+    callsOnly: false,
     limit: AUDIT_PAGE + 1,
   });
 });
@@ -68,6 +71,7 @@ test("each filter goes to the core, the search trimmed, a team's server by its f
     session: null,
     search: "100%_x",
     olderThan: 42,
+    callsOnly: false,
     limit: AUDIT_PAGE + 1,
   });
   const personal = auditFilter({ ...NO_FILTER, where: whereOfServer(listing.servers[0]) }, listing, null, null);
@@ -98,6 +102,13 @@ test("a call's duration reads in milliseconds, then in seconds, in the interface
   assert.equal(read(1234, "en"), "1.2 sec");
   assert.equal(read(1234, "es"), "1,2 s");
   assert.equal(read(95_000, "es"), "95 s");
+});
+
+test("the days of a clearing read in the interface's language, and its record can be filtered for", () => {
+  const noon = new Date(2026, 9, 3, 12).getTime();
+  assert.equal(dayText(noon, "en"), "October 3, 2026");
+  assert.equal(dayText(noon, "es"), "3 de octubre de 2026");
+  assert.ok(TOOLS.includes("clearAudit"));
 });
 
 test("a search of spaces is no search, and a server no longer listed filters by nothing", () => {

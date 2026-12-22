@@ -32,8 +32,19 @@ entry and NULL in the ones from before and in what the person did in the app. `a
 `audit_query` with how many entries the filters keep in all, one condition (`AUDIT_KEPT`) for
 both in one read transaction; `audit_sessions` groups the entries by session, its counts without
 `approve_in_app`, which is the person's answer and no call. `tests/fixtures/state-0.10.0.db` is a
-file the released 0.10.0's own store wrote, kept to see it migrated. Each adds its tables as a new migration. Retention (ADR-013: a setting)
-will need a migration that replaces the delete trigger with a rule of its own.
+file the released 0.10.0's own store wrote, kept to see it migrated. The person's clearing of the audit, migration 9
+(SSH-317, ADR-038): `audit_entry.cleared_count`, `cleared_oldest_ms` and `cleared_newest_ms`,
+which a `clear_audit` entry must have and no other may (`CHECK`), so `append_audit` cannot write
+one; and the rule that replaces "never deleted": an entry goes only when a later `clear_audit`
+exists, and a `clear_audit` never goes. An insert over an entry is refused by a trigger too:
+`REPLACE` deletes the row in its way without firing a delete trigger. `clear_audit` appends the
+record and then deletes, in one transaction, so the record takes the next number before any is
+free; `audit_clearable` counts first, and its `up_to` keeps what is appended meanwhile. Then
+`wipe_deleted` leaves nothing of it in the file: `secure_delete` blanks the pages freed, the log is
+truncated, and the file is rewritten (`VACUUM`), because SQLite does not blank what is unused in a
+page it still uses and a small table's text stayed there. `calls_only` leaves the clearings out.
+Its tests are `tests/clearing.rs`. Each adds its tables as a new migration. Retention (ADR-013: a
+setting) fits the same rule: it writes its record first.
 
 ## How it is built
 - `Store` is a handle to an actor: one thread owns the `rusqlite` connection and runs the
@@ -58,7 +69,8 @@ will need a migration that replaces the delete trigger with a rule of its own.
 - Typed functions only: no SQL leaves the crate.
 - WAL mode. The app and `spelaionssh mcp` open it at the same time.
 - Migrations are numbered and run at open. A file from a newer version is refused.
-- Audit entries are appended, never changed. An agent's call is written before its result is
+- Audit entries are appended, never changed, and deleted only by the person's clearing, which
+  leaves its record (ADR-038). An agent's call is written before its result is
   returned, and a refused call is written too.
 - Never a secret, and never a session's output.
 - Losing the file loses history and layout, never a connection: connections are files.

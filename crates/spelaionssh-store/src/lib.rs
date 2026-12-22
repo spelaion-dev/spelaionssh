@@ -27,7 +27,8 @@ use std::time::SystemTime;
 use tokio::sync::oneshot;
 
 pub use crate::audit::{
-    AuditAction, AuditEntry, AuditOutcome, AuditPage, AuditQuery, AuditRecord, AuditSession,
+    AuditAction, AuditClearable, AuditCleared, AuditEntry, AuditOutcome, AuditPage, AuditQuery,
+    AuditRecord, AuditSession,
 };
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
@@ -177,8 +178,8 @@ impl Store {
     }
 
     /// Appends one call of an agent to the audit, committed before this returns; its sequence
-    /// number. There is no function that changes or deletes an entry, and the table refuses
-    /// both from any process.
+    /// number. No function changes an entry, and only [`Store::clear_audit`] deletes any; the
+    /// table refuses the rest from any process, and an entry that says it is a clearing.
     pub async fn append_audit(&self, entry: AuditEntry) -> Result<u64, StoreError> {
         self.call(move |db| db.append_audit(&entry)).await
     }
@@ -204,6 +205,28 @@ impl Store {
     /// without a session (written before it was kept, or the person's) is in none.
     pub async fn audit_sessions(&self, limit: usize) -> Result<Vec<AuditSession>, StoreError> {
         self.call(move |db| db.audit_sessions(limit)).await
+    }
+
+    /// What clearing the audit now would delete (ADR-038): every entry but the records of
+    /// earlier clearings. `None` when there is nothing to clear.
+    pub async fn audit_clearable(&self) -> Result<Option<AuditClearable>, StoreError> {
+        self.call(|db| db.audit_clearable()).await
+    }
+
+    /// Deletes every entry up to the sequence `up_to`, the records of earlier clearings apart,
+    /// and appends the record of this one, in one transaction: both, or neither. `record` builds
+    /// it from what goes, and must be an [`AuditAction::ClearAudit`]. Nothing of what went is
+    /// left in the file, nor in its log unless another program is reading it just then; that
+    /// copy goes when the log is next emptied. `None` when there was nothing up to `up_to`: no
+    /// record is written then.
+    ///
+    /// For the person alone, in the app: an agent never reaches it.
+    pub async fn clear_audit(
+        &self,
+        up_to: u64,
+        record: impl FnOnce(&AuditCleared) -> AuditEntry + Send + 'static,
+    ) -> Result<Option<AuditCleared>, StoreError> {
+        self.call(move |db| db.clear_audit(up_to, record)).await
     }
 
     /// Records an agent's proposal of connections (ADR-035) and the call's audit entry, in one

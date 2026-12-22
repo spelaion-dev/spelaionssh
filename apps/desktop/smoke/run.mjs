@@ -3735,8 +3735,9 @@ async function installInClients(page) {
  *  request, client and message. SSH-301: the first 150 calls have neither a session nor a
  *  duration, as calls recorded before both were kept, and the rest are of two sessions; the
  *  count is of every call the filters keep, and the Sessions open one's calls. What the filters
- *  keep is exported, as CSV with no cell a spreadsheet would run, and as JSON. Pressed again,
- *  the activity bar's button leaves the page. */
+ *  keep is exported, as CSV with no cell a spreadsheet would run, and as JSON. SSH-317: the log
+ *  is cleared, whatever the filters keep; a call that comes while the dialog is open stays, with
+ *  the record of the clearing. Pressed again, the activity bar's button leaves the page. */
 async function agentsActivity(page) {
   const { DatabaseSync } = await import("node:sqlite");
   const file = join(dirs.personal, "ssh", "state.db");
@@ -3869,6 +3870,54 @@ async function agentsActivity(page) {
   await page.clickButton("Show every call");
   await counted("450 events");
   log("the sessions are listed, and one shows and exports its calls alone");
+
+  // Cancel, which has the focus, clears nothing.
+  const shown = await page.mark("the page's search again", `document.querySelector('#agents-panel input[type=search]')`);
+  await driver.evaluate(
+    `(() => { const e = document.querySelector(${JSON.stringify(shown)});
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, 'call-44');
+              e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`,
+  );
+  await counted("11 events");
+  await page.clickButton("Clear log…");
+  const about = await page.waitForDialog("Clear the agents' activity?");
+  if (!about.includes("450 recorded calls, from ")) throw new Error(`the dialog reads "${about}"`);
+  if ((await driver.evaluate(`document.activeElement?.innerText.trim()`)) !== "Cancel") throw new Error("Cancel does not have the focus");
+  await page.shot("17-agents-clear");
+  await page.accessible("clearing the agents' activity");
+  await page.clickButton("Cancel");
+  await page.waitFor("the dialog closed", `!document.querySelector('dialog[open]') || undefined`);
+  await counted("11 events");
+
+  await page.clickButton("Clear log…");
+  await page.waitForDialog("450 recorded calls, from ");
+  const late = new DatabaseSync(file);
+  late.exec("PRAGMA busy_timeout = 10000");
+  late
+    .prepare(
+      "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message, session, duration_ms) VALUES (?, 'smoke-client 1', '', 'changed', 'run_command', 'echo late', 'done', 'exit 0', 'smoke-2', 5)",
+    )
+    .run(Date.now());
+  late.close();
+  await page.clickButton("Clear the log");
+  await count("the record of the clearing and the late call", 2);
+  await counted("2 events");
+  const [record, kept] = await driver.evaluate(`[...document.querySelectorAll('#agents-panel .mcp-call')].map((r) => r.innerText)`);
+  if (!record.includes("Log cleared: 450 calls, from ") || !record.includes("the person, in SpelaionSSH")) throw new Error(`the record reads "${record}"`);
+  if (!kept.includes("echo late")) throw new Error(`the call that came late reads "${kept}"`);
+  await page.shot("17-agents-cleared");
+
+  // Cleared again: only the two records are left, and there is nothing to clear nor a last call.
+  await page.clickButton("Clear log…");
+  await page.waitForDialog("1 recorded call, of ");
+  await page.clickButton("Clear the log");
+  await page.waitFor("the two records and no call", `${rows} === 2 && [...document.querySelectorAll('#agents-panel .mcp-call')].every((r) => r.innerText.includes('Log cleared: '))`);
+  await page.waitFor(
+    "Clear log… with nothing to clear",
+    `[...document.querySelectorAll('#agents-panel button')].find((b) => b.textContent.trim() === 'Clear log…')?.disabled || undefined`,
+  );
+  await page.waitFor("no last call in the page's state", `!/Last call/.test(document.querySelector('#agents-panel .mcp-server-state')?.innerText ?? '') || undefined`);
+  log("the log of agents' calls is cleared, and its record and a call that came meanwhile stay");
 
   // Pressed again, the page leaves for the connections, as the steps after this one expect.
   await leaveMcpPage(page);

@@ -141,6 +141,16 @@ export const commands = {
 	 *  file that is there: the person chose it, in the page's dialog.
 	 */
 	exportAgentAudit: (filter: AuditFilterItem_Deserialize, format: AuditFormatItem, path: string) => typedError<AuditExportedItem, CommandError_Serialize>(__TAURI_INVOKE("export_agent_audit", { filter, format, path })),
+	/**
+	 *  What clearing the record of calls would delete now (ADR-038), for the page's dialog; none when
+	 *  there is nothing to clear.
+	 */
+	agentAuditClearable: () => typedError<AuditClearableItem | null, CommandError_Serialize>(__TAURI_INVOKE("agent_audit_clearable")),
+	/**
+	 *  Deletes the calls recorded up to `up_to`, the last one the person was told of, and leaves a
+	 *  record of it: both, or neither.
+	 */
+	clearAgentAudit: (upTo: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("clear_agent_audit", { upTo })),
 	/**  Every AI client: its file, whether it starts our server, and its configuration to copy. */
 	mcpClients: () => typedError<McpClientsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("mcp_clients")),
 	/**  The change that sets `client` up. Nothing is written. */
@@ -1106,6 +1116,25 @@ export type AtHandItem_Serialize = {
 	recent: ConnectionKeyItem_Serialize[],
 };
 
+/**
+ *  What clearing the record of calls would delete now, and the sequence of the last call
+ *  counted: a call recorded after it stays.
+ */
+export type AuditClearableItem = {
+	what: AuditClearedItem,
+	upTo: number,
+};
+
+/**
+ *  Calls that a clearing deletes, or deleted: how many, and when the oldest and the newest ended,
+ *  in milliseconds since the Unix epoch.
+ */
+export type AuditClearedItem = {
+	count: number,
+	oldestMs: number | null,
+	newestMs: number | null,
+};
+
 /**  A connection, as an audit entry names it. */
 export type AuditConnectionItem = AuditConnectionItem_Serialize | AuditConnectionItem_Deserialize;
 
@@ -1149,6 +1178,8 @@ export type AuditEntryItem_Deserialize = {
 	outcome: AuditOutcomeItem,
 	/**  The core's words for how it ended: an exit status, a size, why it was refused. */
 	message: string,
+	/**  What went, for the record of a clearing; none for any other. */
+	cleared?: AuditClearedItem | null,
 };
 
 /**  One call of an agent. */
@@ -1176,6 +1207,8 @@ export type AuditEntryItem_Serialize = {
 	outcome: AuditOutcomeItem,
 	/**  The core's words for how it ended: an exit status, a size, why it was refused. */
 	message: string,
+	/**  What went, for the record of a clearing; none for any other. */
+	cleared: AuditClearedItem | null,
 };
 
 /**  An export that was written: how many entries, and where. */
@@ -1212,6 +1245,8 @@ export type AuditFilterItem_Deserialize = {
 	 *  ended with it.
 	 */
 	olderThan?: number | null,
+	/**  Leaves out the records of the person's clearings, which are not calls. */
+	callsOnly: boolean,
 	limit: number,
 };
 
@@ -1237,6 +1272,8 @@ export type AuditFilterItem_Serialize = {
 	 *  ended with it.
 	 */
 	olderThan: number | null,
+	/**  Leaves out the records of the person's clearings, which are not calls. */
+	callsOnly: boolean,
 	limit: number,
 };
 
@@ -1285,7 +1322,9 @@ export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" |
 /**  The person's answer to an agent's call they approve in the app (ADR-034). */
 "approveInApp" | 
 /**  A call of a tool that does not exist (ADR-036). */
-"unknownTool";
+"unknownTool" | 
+/**  The person cleared the record of calls (ADR-038): what stays of the ones that went. */
+"clearAudit";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";

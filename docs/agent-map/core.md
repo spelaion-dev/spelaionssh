@@ -327,6 +327,9 @@ an entry later; its session is the core's own (`new_agent_session`), since a run
 the person is asked, where they approve. `src/audit_export.rs` writes what an `AuditQuery` keeps
 as CSV or JSON (`Core::export_agent_audit`): `harmless` puts a `'` where a spreadsheet would
 start a formula, after a `;`, a tab or a new line too, since a spreadsheet may split there.
+`src/audit_clear.rs` (SSH-317, ADR-038): `Core::agent_audit_clearable` and
+`Core::clear_agent_audit`, the person's clearing, for the app alone; `apps/cli/tests/clearing.rs`
+fails when the MCP server or the command line names them.
 The config lock is held only inside `agent_check`, never across the call.
 
 `src/agent_shells.rs` (SSH-216, ADR-028): agents' shells of their own. `AgentShells` (in

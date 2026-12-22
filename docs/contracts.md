@@ -1142,8 +1142,10 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
 `AuditEntry` (with the `proposal` it is about, ADR-035, and the `session` and `duration` of an
-agent's call, SSH-301), `AuditRecord`, `AuditAction`,
-`AuditOutcome`; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
+agent's call, SSH-301), `AuditRecord` (with what went, for the record of a clearing),
+`AuditAction`, `AuditOutcome`; its clearing (SSH-317, ADR-038): `Store::audit_clearable` counts
+what would go (`AuditClearable`: an `AuditCleared` and the last sequence counted) and
+`Store::clear_audit(up_to, record)` deletes up to it and writes the record; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
 `Store::proposal`, `Store::answer_proposal`, `Store::proposal_origin`,
 `Store::proposal_origins` (every mark, for the tree, SSH-276) and
 `Store::clear_proposal_origin`, with `ProposalId`, `ProposalState`, `NewProposal`,
@@ -1187,7 +1189,7 @@ keychain did not remove its password. A move is refused while something of the s
 both while a cluster that cannot follow is reached through it.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
-  never changed, and an agent's call is written before its result is returned.
+  never changed, and deleted only all at once by the person's clearing; an agent's call is written before its result is returned.
 - `spelaionssh-mcp` drives the core like any adapter, with `NonInteractive`. A command an
   agent runs has its own channel and no view; its input is `InputOrigin::Agent`.
 - **Every call of an agent goes through `spelaionssh_core::agents`** (SSH-60):
@@ -1197,7 +1199,15 @@ both while a cluster that cannot follow is reached through it.
   and appends the `AuditEntry` (a refusal's too) before returning. When the entry cannot be
   written, the result is dropped (`AgentError::NotAudited`). An adapter never checks access
   itself and never writes the audit itself; `AuditLog` is implemented for `Store`.
-- The table refuses an update or a delete of an audit entry from any program.
+- The table refuses, from any program, an update of an audit entry, an insert over one, and a
+  delete of one with no later record of a clearing; the record of a clearing is never deleted
+  (ADR-038).
+- **Only the app clears the audit** (SSH-317, ADR-038): `Core::agent_audit_clearable` says how
+  many calls there are, from when to when and the last one counted, and
+  `Core::clear_agent_audit(up_to)` deletes up to that one and leaves an
+  `AuditAction::ClearAudit` entry by `PERSON`, both or neither; `None` when nothing was left. The
+  MCP server and the CLI never call them. That entry is of no session and is not a call:
+  `AuditQuery::calls_only` leaves it out.
 - `Core::agent_run_command(audit, client, key, command, CommandLimits, Withdrawal)` (SSH-61) runs a
   command for an agent through `agent_call`: its own channel, no PTY, no input, never asking
   (`NonInteractive`, and a server out of sessions refuses at once). `spelaionssh-mcp` turns
