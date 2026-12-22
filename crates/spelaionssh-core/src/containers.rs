@@ -317,6 +317,10 @@ pub enum ContainerError {
     /// an engine still starting, or hung, answers nothing at all.
     #[error("{} did not answer within {} s, and was stopped", engine.program(), LOCAL_LIMIT.as_secs())]
     NoAnswer { engine: ContainerEngine },
+    /// The host did not answer in time when `name` was to be started, stopped or restarted. Once
+    /// asked for, it may have been done.
+    #[error("{name}: the server did not answer in time, and what was asked may have been done")]
+    MayHaveRun { name: String },
     /// This machine's engine could not start: the system's words.
     #[error("{} could not start: {detail}", engine.program())]
     EngineDidNotStart {
@@ -406,7 +410,12 @@ impl Core {
     ) -> Result<HostContainers, ContainerError> {
         for engine in ContainerEngine::ALL {
             let ran = self
-                .run_on_host(key, interaction.clone(), engine.list_command())
+                .run_on_host(
+                    key,
+                    interaction.clone(),
+                    engine.list_command(),
+                    HostCommand::Lists,
+                )
                 .await?;
             match ran.status {
                 Some(0) => {
@@ -441,7 +450,9 @@ impl Core {
         let name = container_name(name)?;
         // ADR-022: a fixed program, a fixed verb, and the checked name, bare.
         let command = format!("{} {} {name}", engine.program(), action.verb());
-        let ran = self.run_on_host(key, interaction, &command).await?;
+        let ran = self
+            .run_on_host(key, interaction, &command, HostCommand::Changes(name))
+            .await?;
         match ran.status {
             Some(0) => Ok(()),
             Some(_) | None => Err(ContainerError::Failed {
@@ -510,18 +521,34 @@ impl Core {
     }
 
     /// Runs `command`, built by this module or `kube` (ADR-022), on `key`'s host to its end: its
-    /// own channel of the host's connection, no PTY, no input.
+    /// own channel of the host's connection, no PTY, no input. Its start has the server's
+    /// `connect_timeout`, and `kind` says what else is limited.
     pub(crate) async fn run_on_host(
         &self,
         key: &ConnectionKey,
         interaction: std::sync::Arc<dyn Interaction>,
         command: &str,
+        kind: HostCommand<'_>,
     ) -> Result<Ran, ContainerError> {
         let (mut channel, lease) = self.host_channel(key, interaction).await?;
         let unavailable = |error: spelaion_transport::TransportError| {
             ContainerError::Unavailable(crate::Unreached::transport(&error))
         };
-        channel.exec(command).await.map_err(unavailable)?;
+        channel
+            .exec_answered(command)
+            .await
+            .map_err(|error| match kind {
+                HostCommand::Changes(name)
+                    if matches!(error, spelaion_transport::TransportError::Timeout { .. }) =>
+                {
+                    ContainerError::MayHaveRun {
+                        name: name.to_owned(),
+                    }
+                }
+                HostCommand::Changes(_) | HostCommand::Lists | HostCommand::Limited => {
+                    unavailable(error)
+                }
+            })?;
         // No input: the engine reads end of file at once.
         let _ = channel.eof().await;
         let mut ran = Ran {
@@ -529,7 +556,14 @@ impl Core {
             stderr: Vec::new(),
             status: None,
         };
-        while let Some(event) = channel.next().await {
+        loop {
+            let event = match kind {
+                HostCommand::Lists => channel.next_answered().await.map_err(unavailable)?,
+                HostCommand::Changes(_) | HostCommand::Limited => channel.next().await,
+            };
+            let Some(event) = event else {
+                break;
+            };
             match event {
                 ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
                 ChannelEvent::Stderr(bytes) => ran.stderr.extend(bytes),
@@ -595,6 +629,19 @@ impl From<spelaionssh_config::ContainerSessionKind> for ContainerSession {
             spelaionssh_config::ContainerSessionKind::Logs => ContainerSession::Logs,
         }
     }
+}
+
+/// What a command of [`Core::run_on_host`] does: how long it is waited for once it started
+/// (SSH-341).
+#[derive(Clone, Copy)]
+pub(crate) enum HostCommand<'a> {
+    /// It lists containers, which is short: its silence has the server's `connect_timeout`.
+    Lists,
+    /// It starts, stops or restarts this container: never cut (a stop waits for the container to
+    /// end), and one the server did not answer may have been done.
+    Changes(&'a str),
+    /// Whoever runs it limits the whole of it.
+    Limited,
 }
 
 /// How long a saved container's lookup may take on its host.

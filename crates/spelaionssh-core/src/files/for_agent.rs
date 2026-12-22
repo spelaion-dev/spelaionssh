@@ -87,7 +87,7 @@ impl Files {
             .await?;
         let mut channel = opened.channel;
         channel
-            .exec(&command)
+            .exec_answered(&command)
             .await
             .map_err(|e| FilesError::Unavailable(crate::Unreached::transport(&e)))?;
         let mut status = None;
@@ -211,7 +211,7 @@ impl Files {
         let mut channel = opened.channel;
         let transport = |e| FilesError::Unavailable(crate::Unreached::transport(&e));
         channel
-            .exec(&format!("scp -f -- {}", quote(path)?))
+            .exec_answered(&format!("scp -f -- {}", quote(path)?))
             .await
             .map_err(transport)?;
         channel.write(&[0]).await.map_err(transport)?;

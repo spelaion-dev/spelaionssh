@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use tokio::io::AsyncWriteExt;
 
 use super::{
-    Files, FilesError, Names, Opener, RemotePath, SHELL_PROBE, Script, local_error,
+    Effect, Files, FilesError, Names, Opener, RemotePath, SHELL_PROBE, Script, local_error,
     reads_quotes_as_posix, run_on, shell_failure,
     upload::{CAT_IN_PRIVATE, ShellUpload},
 };
@@ -212,7 +212,7 @@ impl Files {
                 }
                 Unavailable::Closing => FilesError::Unavailable(crate::Unreached::closing()),
             })?;
-        let (status, out, _, _) = run_on(&opener, SHELL_PROBE).await?;
+        let (status, out, _, _) = run_on(&opener, SHELL_PROBE, Effect::ReadsShort).await?;
         if !reads_quotes_as_posix(status, &out) {
             return Err(FilesError::Failed {
                 path: inside.name().to_owned(),
@@ -222,7 +222,7 @@ impl Files {
             });
         }
         let command = opener.command(&Script::new(LACKING), false);
-        let (status, out, err, number) = run_on(&opener, &command).await?;
+        let (status, out, err, number) = run_on(&opener, &command, Effect::Reads).await?;
         if status != 0 {
             // Docker writes its runtime's error on its output, not its error output.
             let said = if err.trim().is_empty() {
@@ -316,9 +316,9 @@ impl Files {
         let opened = self.opener.session(self.opener.route()?, asker).await?;
         let mut channel = opened.channel;
         channel
-            .exec(&command)
+            .exec_answered(&command)
             .await
-            .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
+            .map_err(|error| Effect::Reads.failed(&error))?;
         let (local, out) = output;
         let (mut written, mut err, mut status) = (0u64, Vec::new(), None);
         while let Some(event) = channel.next().await {
@@ -374,9 +374,9 @@ impl Files {
             let opened = self.opener.session(self.opener.route()?, asker).await?;
             let mut channel = opened.channel;
             channel
-                .exec(&command)
+                .exec_answered(&command)
                 .await
-                .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
+                .map_err(|error| Effect::Changes(remote).failed(&error))?;
             let mut buffer = vec![0u8; 256 * 1024];
             let mut sent = 0u64;
             // The command can end before it has read everything (it could not create the

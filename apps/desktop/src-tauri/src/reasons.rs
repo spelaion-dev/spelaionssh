@@ -709,6 +709,9 @@ pub enum ReasonItem {
     FileTimedOut {
         path: String,
     },
+    MayHaveRun {
+        path: String,
+    },
     ConnectionLost {
         path: String,
         server: String,
@@ -1464,6 +1467,7 @@ pub fn container(error: ContainerError) -> Reasoned {
             engine: engine.program().to_owned(),
         }
         .into(),
+        ContainerError::MayHaveRun { name } => ReasonItem::MayHaveRun { path: name }.into(),
         ContainerError::NoAnswer { engine } => ReasonItem::EngineNoAnswer {
             engine: engine.program().to_owned(),
             seconds: small64(spelaionssh_core::containers::LOCAL_LIMIT.as_secs()),
@@ -1635,6 +1639,7 @@ pub fn files(error: FilesError) -> Reasoned {
         FilesError::StartupFileNotLogin { file } => ReasonItem::StartupFileNotLogin { file }.into(),
         FilesError::UnsafeName { folder, name } => ReasonItem::UnsafeName { folder, name }.into(),
         FilesError::TimedOut { path } => ReasonItem::FileTimedOut { path }.into(),
+        FilesError::MayHaveRun { path } => ReasonItem::MayHaveRun { path }.into(),
         FilesError::Local { path, message } => ReasonItem::Io {
             file: path,
             detail: message,
@@ -2854,6 +2859,14 @@ mod tests {
     fn file_operations_name_the_path_and_the_server() {
         let cases = [
             (FilesError::NotSsh, ReasonItem::NotSsh),
+            (
+                FilesError::MayHaveRun {
+                    path: "/srv/app.conf".into(),
+                },
+                ReasonItem::MayHaveRun {
+                    path: "/srv/app.conf".into(),
+                },
+            ),
             (
                 FilesError::NoSuchFile {
                     path: "/etc/x".into(),

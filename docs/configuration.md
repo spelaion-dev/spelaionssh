@@ -179,7 +179,8 @@ A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
 - The profile's `keepalive_interval`, `keepalive_count` and `connect_timeout` apply to the
   whole route; a server's own apply only when it has no profile. `connect_timeout` is how many
   seconds each hop may take to connect and, once connected, the server to open one more session,
-  a terminal, a shell, SFTP or a remote forward, or to reach a Telnet device. A local forward
+  a terminal, a shell, SFTP or a remote forward, to start a command of the app's own (not a
+  session's), or to reach a Telnet device. A local forward
   waits for as long as the server tries to reach its target, as OpenSSH's does.
 - A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
   SpelaionDB only: a server that names one is refused, saying which.

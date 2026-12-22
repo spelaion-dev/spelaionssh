@@ -1471,7 +1471,7 @@ impl Core {
         public_line: &str,
         interaction: Arc<dyn Interaction>,
     ) -> Result<bool, crate::files::FilesError> {
-        use crate::files::FilesError;
+        use crate::files::{Effect, FilesError, RemotePath, output_of};
         let line = spelaion_transport::canonical_public_line(public_line).map_err(|error| {
             FilesError::Failed {
                 path: "authorized_keys".into(),
@@ -1489,10 +1489,10 @@ impl Core {
             .await?;
         let mut channel = probe.channel;
         channel
-            .exec(crate::files::SHELL_PROBE)
+            .exec_answered(crate::files::SHELL_PROBE)
             .await
             .map_err(unavailable)?;
-        let (status, out, _) = answer_of(&mut channel).await;
+        let (status, out, _) = output_of(&mut channel, Effect::ReadsShort).await?;
         drop(channel);
         drop(probe.lease);
         if !crate::files::reads_quotes_as_posix(status, &out) {
@@ -1504,10 +1504,12 @@ impl Core {
         }
         let opened = self.person_channel(&connection, route, interaction).await?;
         let mut channel = opened.channel;
+        let keys = RemotePath::from("~/.ssh/authorized_keys");
+        let installs = Effect::Changes(&keys);
         channel
-            .exec(INSTALL_PUBLIC_KEY)
+            .exec_answered(INSTALL_PUBLIC_KEY)
             .await
-            .map_err(unavailable)?;
+            .map_err(|error| installs.failed(&error))?;
         channel
             .write(
                 format!(
@@ -1519,7 +1521,7 @@ impl Core {
             .await
             .map_err(unavailable)?;
         channel.eof().await.map_err(unavailable)?;
-        let (status, out, err) = answer_of(&mut channel).await;
+        let (status, out, err) = output_of(&mut channel, installs).await?;
         drop(channel);
         drop(opened.lease);
         let said = String::from_utf8_lossy(&out);
@@ -2561,22 +2563,6 @@ pub(crate) fn in_container(
     };
     connection.name = target.name();
     Ok(connection)
-}
-
-/// What a command on `channel` answered until it ended: its exit status (255 when it gave
-/// none), its output and its error output.
-async fn answer_of(channel: &mut spelaion_transport::SessionChannel) -> (u32, Vec<u8>, Vec<u8>) {
-    let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
-    while let Some(event) = channel.next().await {
-        match event {
-            spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
-            spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
-            spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
-            spelaion_transport::ChannelEvent::Eof
-            | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
-        }
-    }
-    (status, out, err)
 }
 
 /// What a local session starts with ([`Core::spawn_local`]).

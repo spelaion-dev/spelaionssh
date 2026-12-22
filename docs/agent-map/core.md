@@ -764,11 +764,21 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `Timeout`, the shared connection stays for the rest, and nothing connects again. A connection
   opened for that channel alone closes with it. `tests/shared_connection.rs`, against a server of
   its own.
-- **A command's start waits with no limit in the transport** (SSH-337): put the caller's limit
-  around `exec` as well as around its output, as `containers::exec_within`, `ask_container` and
-  `agents::run_on_channel` do. Those with no limit at all (`files::run_on`, `run_on_host`, the
-  installing of a key) still wait for a server that never answers. An SFTP subsystem the server
-  does not answer for is `Unavailable`, never `NoSftp`: SCP is for a server that says it has none.
+- **Every command the core runs says how long it is waited for** (SSH-341). One whose caller
+  limits the whole of it puts that limit around `exec` too (`containers::exec_within`,
+  `ask_container`, `agents::run_on_channel`). Any other starts with `exec_answered`, limited by
+  `connect_timeout`, and says what it does (`files::Effect`, `containers::HostCommand`). One that
+  only reads and is short by nature (the probes, the search for the SFTP program, the containers)
+  has its silence limited too. One that changes something is never cut once it started, and when
+  its start is not answered it is `MayHaveRun`. A listing or `stat` by commands, `scp`, `cat` and
+  the installing of a key have no limit once started: a slow disk cannot be told from a stuck
+  server. A session's own command has none at all: the person sees it and closes it. An upload
+  by commands that is not answered may leave its private folder (`.spelaion-upload-…`) beside
+  the file: removing it is one more command, which a server that does not answer never runs,
+  and nothing removes it later (comparing folders leaves it out by its name).
+  `tests/commands_silent.rs`, against a server of its own.
+- An SFTP subsystem the server does not answer for is `Unavailable`, never `NoSftp`: SCP is for a
+  server that says it has none (SSH-337).
 - A request whose requester went away (the session closed while connecting) is abandoned:
   the actor watches the reply's `closed()` while it connects or asks.
 - A connection is reused only for the same resolution of the connection (endpoint, route,

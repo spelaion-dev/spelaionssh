@@ -214,6 +214,7 @@ impl From<FilesError> for TransferFailure {
             | FilesError::UnsafeName { .. }
             | FilesError::NotARegularFile { .. }
             | FilesError::TimedOut { .. }
+            | FilesError::MayHaveRun { .. }
             | FilesError::NoShellInContainer { .. }
             | FilesError::ContainerLacks { .. }
             | FilesError::StartupFileNotLogin { .. }
