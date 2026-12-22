@@ -676,6 +676,7 @@ fn turning_read_only_or_every_approval_off_asks_twice_where_a_guarded_place_is_l
         assert!(!needs(&fx, read_only(true)), "{target:?}");
         assert!(!needs(&fx, every_write(true)), "{target:?}");
         assert!(!needs(&fx, AgentRule::ApprovalWaitSeconds(60)));
+        assert!(!needs(&fx, AgentRule::ApprovalNotice(false)));
         assert_eq!(needs(&fx, read_only(false)), by_read_only, "{target:?}");
         assert_eq!(needs(&fx, every_write(false)), by_every_write, "{target:?}");
         for rule in [read_only(false), every_write(false)] {
@@ -687,5 +688,6 @@ fn turning_read_only_or_every_approval_off_asks_twice_where_a_guarded_place_is_l
         let rules = fx.core.agent_servers().rules;
         assert!(!rules.read_only && !rules.approve_every_write);
         assert_eq!(rules.approval_wait_seconds, 60);
+        assert!(!rules.approval_notice);
     }
 }

@@ -1,5 +1,8 @@
 {
   "finished": "What was running has finished.",
   "quiet": "It has gone quiet: it may have finished, or still be working.",
-  "lost": "Its connection was lost."
+  "lost": "Its connection was lost.",
+  "runCommand": "{{client}} asks to run a command on {{server}}",
+  "writeFile": "{{client}} asks to write a file on {{server}}",
+  "sendInput": "{{client}} asks to type into its shell on {{server}}"
 }

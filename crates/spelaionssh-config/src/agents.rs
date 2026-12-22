@@ -16,8 +16,8 @@
 //! too: it is the person's second look at what an agent runs on that server, and an entry that
 //! sets it for containers or pods names nothing it may, so the file gives nothing to anyone.
 //!
-//! Three fields at the top hold for every agent, wherever it calls (ADR-039, [`AgentRules`]):
-//! `read_only`, `approve_every_write` and `approval_wait_seconds`. None of
+//! Four fields at the top hold for every agent, wherever it calls (ADR-039, [`AgentRules`]):
+//! `read_only`, `approve_every_write`, `approval_wait_seconds` and `approval_notice`. None of
 //! them gives an agent anything. A wait out of its range makes the file give nothing to anyone.
 
 use std::io;
@@ -51,12 +51,19 @@ struct AgentsFile {
     /// How long such a call waits for the answer, in seconds.
     #[serde(default = "default_wait", deserialize_with = "wait_in_range")]
     approval_wait_seconds: u32,
+    /// The app shows a notification of the system when a call waits.
+    #[serde(default = "default_notice")]
+    approval_notice: bool,
     #[serde(default)]
     access: Vec<AccessEntry>,
 }
 
 fn default_wait() -> u32 {
     AgentRules::default().approval_wait_seconds
+}
+
+fn default_notice() -> bool {
+    AgentRules::default().approval_notice
 }
 
 /// `approval_wait_seconds`, refused out of its range where the file says it, so the problem
@@ -132,6 +139,8 @@ pub struct AgentRules {
     pub approve_every_write: bool,
     /// How long it waits, within [`APPROVAL_WAIT_SECONDS`].
     pub approval_wait_seconds: u32,
+    /// The app shows a notification of the system when a call waits and no window has the focus.
+    pub approval_notice: bool,
 }
 
 impl Default for AgentRules {
@@ -140,6 +149,7 @@ impl Default for AgentRules {
             read_only: false,
             approve_every_write: false,
             approval_wait_seconds: 120,
+            approval_notice: true,
         }
     }
 }
@@ -150,6 +160,7 @@ pub enum AgentRule {
     ReadOnly(bool),
     ApproveEveryWrite(bool),
     ApprovalWaitSeconds(u32),
+    ApprovalNotice(bool),
 }
 
 /// `ssh/agents.toml` as loaded.
@@ -256,6 +267,7 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
             read_only: parsed.read_only,
             approve_every_write: parsed.approve_every_write,
             approval_wait_seconds: parsed.approval_wait_seconds,
+            approval_notice: parsed.approval_notice,
         },
     }
 }
@@ -380,6 +392,7 @@ pub fn set_agent_rule(personal: &Path, rule: AgentRule) -> Result<(), AgentsWrit
             "approval_wait_seconds",
             toml_edit::Value::from(i64::from(seconds)),
         ),
+        AgentRule::ApprovalNotice(on) => ("approval_notice", toml_edit::Value::from(on)),
     };
     match document.get_mut(name).and_then(|item| item.as_value_mut()) {
         // In place, with the comment beside it.

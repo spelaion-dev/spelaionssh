@@ -1269,7 +1269,8 @@ both while a cluster that cannot follow is reached through it.
   server's alone: `Core::set_agent_target_access` refuses it for containers and clusters
   (`AgentAccessError::ShellsOnAServerOnly`), and the config's writer never writes it there.
 - **What holds for every agent** (SSH-318, ADR-039): `AgentRules` (`read_only`,
-  `approve_every_write`, `approval_wait_seconds` within `APPROVAL_WAIT_SECONDS`) is `Config::agent_rules`, at the top of the person's `ssh/agents.toml`, and
+  `approve_every_write`, `approval_wait_seconds` within `APPROVAL_WAIT_SECONDS`, and
+  `approval_notice`, which only the app reads) is `Config::agent_rules`, at the top of the person's `ssh/agents.toml`, and
   `AgentServers::rules`. Every call of an agent, on a server, in a container or in a pod, passes
   one function of `agents.rs`, `every_agent`, before what it names is looked at: with `read_only`
   one that runs, writes, opens a shell or uses one is `AgentError::ReadOnly`, and otherwise it

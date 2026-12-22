@@ -157,6 +157,12 @@ your answer are in the audit, as **Approve in the app**. It is written to your
 `ssh/agents.toml` as `approve_in_app = true`; a production server asks twice before you turn
 it off.
 
+When a call waits and no SpelaionSSH window is in front, your system shows a notification, such
+as "Claude Code asks to run a command on web-1". It never says the command, the file or the
+text, and it has no buttons: you answer in SpelaionSSH, where you see the whole call. The window
+never comes to the front by itself. On Windows it needs the installed app. **Show a notification
+when a call waits**, in **MCP agents → Security**, turns it off.
+
 After you update SpelaionSSH, start your AI client again: a client started before the update may
 not be able to ask for your approval, and its calls are then refused.
 

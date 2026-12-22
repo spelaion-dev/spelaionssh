@@ -23,6 +23,23 @@ use crate::sessions::{SessionIdItem, Sessions, core};
 pub(crate) enum Notice {
     /// Something happened in a session the person is not looking at.
     Session { name: String, what: ToldItem },
+    /// An agent's call waits for the person's approval (ADR-039, SSH-318).
+    Approval {
+        /// The agent's client, as it named itself.
+        client: String,
+        /// The server or the cluster entry, as the person sees it: never the container or the
+        /// pod, which the agent named.
+        server: String,
+        asks: Asks,
+    },
+}
+
+/// What kind of call waits, with nothing of what it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asks {
+    RunCommand,
+    WriteFile,
+    SendInput,
 }
 
 /// What there is to tell of a session, as `src/tell.ts` names it.
@@ -63,11 +80,14 @@ const KEPT: usize = 8;
 
 /// The texts, which the page's own checks keep in both languages.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Texts {
     finished: String,
     quiet: String,
     lost: String,
+    run_command: String,
+    write_file: String,
+    send_input: String,
 }
 
 fn texts(language: InterfaceLanguageItem) -> Result<Texts, serde_json::Error> {
@@ -77,7 +97,8 @@ fn texts(language: InterfaceLanguageItem) -> Result<Texts, serde_json::Error> {
     })
 }
 
-/// A notification's two parts, as plain text. The name of what it is about is the title.
+/// A notification's two parts, as plain text. The name of what it is about is in the title, and
+/// an agent's call waiting is said there whole, with no body.
 #[derive(Debug, PartialEq, Eq)]
 struct Message {
     title: String,
@@ -87,12 +108,28 @@ struct Message {
 fn message(notice: Notice, texts: Texts) -> Message {
     match notice {
         Notice::Session { name, what } => Message {
-            title: one_line(&name),
+            title: one_line(&name, NAME_CHARS),
             body: match what {
                 ToldItem::Finished => texts.finished,
                 ToldItem::Quiet => texts.quiet,
                 ToldItem::Lost => texts.lost,
             },
+        },
+        Notice::Approval {
+            client,
+            server,
+            asks,
+        } => Message {
+            title: named(
+                &match asks {
+                    Asks::RunCommand => texts.run_command,
+                    Asks::WriteFile => texts.write_file,
+                    Asks::SendInput => texts.send_input,
+                },
+                &one_line(&client, CLIENT_CHARS),
+                &one_line(&server, NAME_CHARS),
+            ),
+            body: String::new(),
         },
     }
 }
@@ -100,17 +137,34 @@ fn message(notice: Notice, texts: Texts) -> Message {
 /// The longest name shown, in characters: the systems cut a title much sooner.
 const NAME_CHARS: usize = 100;
 
-/// A name on one line and of a sensible length. It may come from a team's file.
-fn one_line(name: &str) -> String {
+/// The longest name of an agent's client: it is the agent's own word, and what it asks and on
+/// which server come after it.
+const CLIENT_CHARS: usize = 60;
+
+/// A name on one line and of at most `most` characters. It may come from a team's file or from an
+/// agent, so none of its characters turns the direction of the text around it either.
+fn one_line(name: &str, most: usize) -> String {
+    let turns = |c: char| matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
     let mut line: String = name
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(NAME_CHARS)
+        .filter(|c| !turns(*c))
+        .map(|c| if breaks(c) { ' ' } else { c })
         .collect();
-    if name.chars().count() > NAME_CHARS {
+    if let Some((cut, _)) = line.char_indices().nth(most) {
+        line.truncate(cut);
         line.push('…');
     }
     line
+}
+
+/// `text` with its `{{client}}` and `{{server}}` filled in. A name that holds one of them is shown
+/// as it is, never filled in itself.
+fn named(text: &str, client: &str, server: &str) -> String {
+    text.split("{{client}}")
+        .map(|part| part.replace("{{server}}", server))
+        .collect::<Vec<_>>()
+        .join(client)
 }
 
 /// Shows `notice` as a system notification, in the interface's language. It returns at once:
@@ -289,8 +343,86 @@ mod tests {
 
     #[test]
     fn a_name_stays_on_one_line_and_is_cut_when_too_long() {
-        assert_eq!(one_line("web\n1\u{1b}[31m"), "web 1 [31m");
-        assert_eq!(one_line(&"é".repeat(100)), "é".repeat(100));
-        assert_eq!(one_line(&"é".repeat(101)), format!("{}…", "é".repeat(100)));
+        assert_eq!(one_line("web\n1\u{1b}[31m", 100), "web 1 [31m");
+        assert_eq!(one_line("web\u{202e}1\u{2028}", 100), "web1 ");
+        assert_eq!(one_line(&"é".repeat(100), 100), "é".repeat(100));
+        assert_eq!(
+            one_line(&"é".repeat(101), 100),
+            format!("{}…", "é".repeat(100))
+        );
+    }
+
+    /// The whole notification of a call waiting, as the app would show it.
+    fn waiting(client: &str, server: &str, asks: Asks, language: InterfaceLanguageItem) -> Message {
+        let notice = Notice::Approval {
+            client: client.into(),
+            server: server.into(),
+            asks,
+        };
+        message(notice, texts(language).unwrap())
+    }
+
+    #[test]
+    fn a_call_waiting_says_who_asks_for_what_and_where_and_nothing_else() {
+        let (en, es) = (InterfaceLanguageItem::En, InterfaceLanguageItem::Es);
+        for (asks, language, said) in [
+            (
+                Asks::RunCommand,
+                en,
+                "Claude Code asks to run a command on web-1",
+            ),
+            (
+                Asks::WriteFile,
+                en,
+                "Claude Code asks to write a file on web-1",
+            ),
+            (
+                Asks::SendInput,
+                en,
+                "Claude Code asks to type into its shell on web-1",
+            ),
+            (
+                Asks::RunCommand,
+                es,
+                "Claude Code pide ejecutar un comando en web-1",
+            ),
+            (
+                Asks::WriteFile,
+                es,
+                "Claude Code pide escribir un archivo en web-1",
+            ),
+            (
+                Asks::SendInput,
+                es,
+                "Claude Code pide escribir en su shell de web-1",
+            ),
+        ] {
+            let shown = waiting("Claude Code", "web-1", asks, language);
+            assert_eq!((shown.title.as_str(), shown.body.as_str()), (said, ""));
+        }
+    }
+
+    #[test]
+    fn a_client_cannot_make_its_notification_say_another_thing() {
+        let long = waiting(
+            &"x".repeat(200),
+            "web-1",
+            Asks::RunCommand,
+            InterfaceLanguageItem::En,
+        );
+        assert_eq!(
+            long.title,
+            format!("{}… asks to run a command on web-1", "x".repeat(60))
+        );
+        let odd = waiting(
+            "a\n{{server}}\u{202e}",
+            "{{client}}",
+            Asks::RunCommand,
+            InterfaceLanguageItem::En,
+        );
+        assert_eq!(
+            odd.title,
+            "a {{server}} asks to run a command on {{client}}"
+        );
     }
 }

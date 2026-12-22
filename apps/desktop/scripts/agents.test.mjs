@@ -137,6 +137,7 @@ test("turning read-only off, or the asking, names each place where agents could 
     { kind: "readOnly", on: true },
     { kind: "approveEveryWrite", on: true },
     { kind: "approvalWaitSeconds", seconds: 10 },
+    { kind: "approvalNotice", on: false },
   ]) {
     assert.deepEqual(loosened(listing, rule), [], `${rule.kind} loosens nothing`);
   }

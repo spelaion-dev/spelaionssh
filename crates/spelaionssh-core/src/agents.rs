@@ -1439,7 +1439,8 @@ fn first_loosened(config: &Config, rule: AgentRule) -> Option<(String, Option<En
         AgentRule::ApproveEveryWrite(false) => changes(access) && !access.approve_in_app,
         AgentRule::ReadOnly(true)
         | AgentRule::ApproveEveryWrite(true)
-        | AgentRule::ApprovalWaitSeconds(_) => false,
+        | AgentRule::ApprovalWaitSeconds(_)
+        | AgentRule::ApprovalNotice(_) => false,
     };
     let server = config
         .agent_servers()

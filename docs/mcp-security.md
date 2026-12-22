@@ -250,8 +250,8 @@ nothing is written until the person accepts them in the app.
 
 ## What holds for every agent (ADR-039)
 
-At the top of the person's `ssh/agents.toml`: `read_only`, `approve_every_write` and
-`approval_wait_seconds`. The first takes away what the boxes give; the
+At the top of the person's `ssh/agents.toml`: `read_only`, `approve_every_write`,
+`approval_wait_seconds` and `approval_notice`. The first takes away what the boxes give; the
 second asks about it; none of them gives anything.
 
 - With `read_only`, nothing an agent asks runs a command, writes a file, opens a shell, types
@@ -283,6 +283,13 @@ second asks about it; none of them gives anything.
 - A card's third button refuses the call and makes every agent read-only. The refusal goes
   first: when the file cannot be written, the call stays refused and the person is told.
   - `crates/spelaionssh-core/tests/approval.rs: refusing_and_making_every_agent_read_only_refuses_even_when_the_file_is_not_written`
+- The system notification that a call waits, raised when no window of the app is in front and
+  `approval_notice` is on, says the client's name, the kind of call and the server's or the
+  cluster entry's name: never the command, the path or the text, nor the container or the pod the
+  agent named. The client's name is its own word: it is cut, kept on one line and cannot fill in
+  another part of the sentence. The page cannot raise one, and no window comes to the front.
+  - `apps/desktop/src-tauri/src/approvals.rs: the_notification_holds_nothing_of_the_call`
+  - `apps/desktop/src-tauri/src/notifications.rs: a_client_cannot_make_its_notification_say_another_thing`
 
 ## Approval in the app, where the person turns it on (ADR-034, ADR-039)
 

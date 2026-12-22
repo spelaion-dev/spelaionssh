@@ -4184,7 +4184,7 @@ async function approveInApp(page) {
  *  no card; turned off, it says first what comes back. Asking before every write asks where the
  *  server's own box is off, for as long as the page says, and the card counts it down. The card's
  *  third button refuses the call and turns read-only on, which an open page shows. Both are left
- *  off at the end, and the wait as it was. */
+ *  off at the end, and the wait and the notice as they were. */
 async function everyAgent(page, { agent, asked, answer, tick, written }) {
   const input = (name) => `document.querySelector('#agents-panel .${name} input')`;
   const set = async (name, on) => {
@@ -4216,6 +4216,8 @@ async function everyAgent(page, { agent, asked, answer, tick, written }) {
   };
 
   await openMcpPage(page, "Security");
+  await set("agents-notice", false);
+  await written("the notice turned off", (text) => /^approval_notice = false$/m.test(text));
   await set("agents-read-only", true);
   await shows("agents-read-only", true);
   await written("read-only turned on", (text) => /^read_only = true$/m.test(text));
@@ -4259,8 +4261,9 @@ async function everyAgent(page, { agent, asked, answer, tick, written }) {
   await set("agents-every-write", false);
   await shows("agents-every-write", false);
   await waitSeconds("120");
+  await set("agents-notice", true);
   await written("everything as it was", (text) =>
-    ["read_only = false", "approve_every_write = false", "approval_wait_seconds = 120"].every((line) => text.split(/\r?\n/).includes(line)),
+    ["read_only = false", "approve_every_write = false", "approval_wait_seconds = 120", "approval_notice = true"].every((line) => text.split(/\r?\n/).includes(line)),
   );
   await leaveMcpPage(page);
   log("every agent read-only and asked about before every write, turned on and off; a card's third button refuses the call and makes every agent read-only");
