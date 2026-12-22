@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs one Linux installer in a fresh container and starts the installed app (SSH-75): the
 # release workflow's check that it installs and starts on a clean system. It passes when the
-# app is still running 20 seconds later with its window open on a virtual display.
+# app is still running 20 seconds later with its window open on a virtual display, and the same
+# program started as an AI client starts it (`mcp`, SSH-300) answers as the MCP server.
 #
 #   sh start-in-container.sh deb /dist/spelaionssh_0.2.0_amd64.deb      (Debian, Ubuntu)
 #   sh start-in-container.sh rpm /dist/SpelaionSSH-0.2.0-1.x86_64.rpm   (Fedora)
@@ -74,3 +75,15 @@ if ! xwininfo -root -tree | grep -q '"SpelaionSSH"'; then
 fi
 echo "started, with its window open"
 kill "$pid"
+
+# No display: the server of an AI client has no window. It ends when its input does.
+hello='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"container","version":"1"}}}'
+answer=$({ echo "$hello"; sleep 5; } | env -u DISPLAY "$app" mcp 2> /tmp/mcp.log | head -n 1) || true
+case "$answer" in
+  '{'*'"serverInfo"'*) echo "answered as the MCP server" ;;
+  *)
+    cat /tmp/mcp.log
+    echo "started with mcp, it did not answer as the MCP server: $answer" >&2
+    exit 1
+    ;;
+esac

@@ -99,14 +99,18 @@ you will see while the installers are not signed, and how a release is made, are
 ## For AI agents (MCP)
 
 `spelaionssh mcp` gives an agent the servers you turned on for agents, and only what you
-allowed on each. **MCP agents → Configuration**, in the activity bar, shows how to add it to
-Claude Code, Claude Desktop or Codex; from a terminal, for Claude Code:
+allowed on each. **MCP agents → Configuration**, in the activity bar, sets it up in Claude Code,
+Claude Desktop or Codex: it shows the change to the client's file and writes it when you say so.
+The installed app is the server clients start (its own program, with `mcp`), so there is nothing
+else to install.
+
+From a terminal, `spelaionssh mcp` is the same server. The `spelaionssh` program is built from
+`apps/cli` ([Build from source](#build-from-source)); for Claude Code:
 
 ```bash
-claude mcp add spelaionssh -- spelaionssh mcp
+claude mcp add --scope user spelaionssh -- spelaionssh mcp
 ```
 
-The `spelaionssh` program is built from `apps/cli` ([Build from source](#build-from-source)).
 What agents may and may not do is in the [guide](docs/guide/agents.md), and its threat model,
 each claim with the test that proves it, in [`docs/mcp-security.md`](docs/mcp-security.md).
 

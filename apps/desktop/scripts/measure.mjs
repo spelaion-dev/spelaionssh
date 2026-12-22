@@ -365,6 +365,8 @@ async function measure() {
   const env = {
     ...process.env,
     SPELAION_USER_DIR: dirs.personal,
+    // Never the AI clients' files of whoever measures (SSH-300).
+    SPELAION_MCP_CLIENTS_HOME: path.join(dirs.data, 'ai-clients'),
     // A WebView2 profile of its own, as the smoke test has.
     WEBVIEW2_USER_DATA_FOLDER: dirs.data,
     XDG_DATA_HOME: dirs.data,

@@ -201,7 +201,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Request::Check { strict, root }) => check(&root, strict),
-        Ok(Request::Mcp) => mcp(),
+        Ok(Request::Mcp) => spelaionssh_mcp::run_stdio(),
         Ok(Request::Import {
             source,
             write,
@@ -210,25 +210,6 @@ fn main() -> ExitCode {
         Err(message) => {
             eprintln!("spelaionssh: {message}\n\n{USAGE}");
             ExitCode::from(2)
-        }
-    }
-}
-
-/// Serves MCP on standard input and output until the client goes away. Notes go to standard
-/// error: standard output is the MCP stream.
-fn mcp() -> ExitCode {
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("spelaionssh mcp: could not start: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match runtime.block_on(spelaionssh_mcp::serve_stdio()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("spelaionssh mcp: {error}");
-            ExitCode::FAILURE
         }
     }
 }

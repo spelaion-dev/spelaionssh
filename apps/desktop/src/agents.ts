@@ -1,5 +1,5 @@
 // The agents page's logic (SSH-64, SSH-232, MCP-2, MCP-4, MCP-6, MCP-8, CONT-12): which changes ask
-// twice, what each switch is about, and how an MCP client starts SpelaionSSH's server. Whether
+// twice and what each switch is about. Whether
 // a guarded server or cluster may be turned on is the core's to refuse; this only decides when
 // the page asks.
 import type {
@@ -8,7 +8,6 @@ import type {
   AgentServerItem,
   AgentTargetItem,
   EnvironmentNameItem,
-  McpSetupItem,
 } from "./bindings";
 
 /** One thing agents may be allowed to do on a server, turned on alone. */
@@ -164,34 +163,4 @@ export function matching<T extends Findable>(
       text.toLowerCase().includes(wanted),
     ),
   );
-}
-
-/** The MCP clients the page gives a snippet for. */
-export type Client = "claudeCode" | "claudeDesktop" | "codex";
-
-export const CLIENTS: readonly Client[] = ["claudeCode", "claudeDesktop", "codex"];
-
-/** A word of a command line, quoted when it has spaces or quotes. */
-function shellWord(word: string): string {
-  return /[\s"']/.test(word) ? `"${word.replace(/"/g, '\\"')}"` : word;
-}
-
-/** What to add to `client`'s configuration so it starts SpelaionSSH's server. The server is
- *  named `spelaionssh`; the strings are quoted as each format wants (JSON's escaping is also
- *  TOML's for a basic string). */
-export function snippet(client: Client, setup: McpSetupItem): string {
-  const command = JSON.stringify(setup.command);
-  const args = `[${setup.args.map((arg) => JSON.stringify(arg)).join(", ")}]`;
-  switch (client) {
-    case "claudeCode":
-      return ["claude", "mcp", "add", "spelaionssh", "--", setup.command, ...setup.args].map(shellWord).join(" ");
-    case "claudeDesktop":
-      return JSON.stringify({ mcpServers: { spelaionssh: { command: setup.command, args: setup.args } } }, null, 2);
-    case "codex":
-      return `[mcp_servers.spelaionssh]\ncommand = ${command}\nargs = ${args}\n`;
-    default: {
-      const unknown: never = client;
-      return unknown;
-    }
-  }
 }

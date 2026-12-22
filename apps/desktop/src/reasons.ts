@@ -287,7 +287,18 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "quickTelnetUser":
     case "quickNoHost":
     case "quickHost":
+    case "homeFolderNotFound":
+    case "programWillNotLast":
       return bare(key);
+    case "clientFileNotText":
+    case "clientFileNotSettings":
+    case "clientServersNotATable":
+    case "clientEntryNotOurs":
+    case "clientFileOtherWay":
+    case "clientFileChanged":
+      return { key, values: { file: reason.file } };
+    case "clientFileMistake":
+      return { key, values: { file: reason.file, line: String(reason.line), column: String(reason.column) } };
     case "io":
     case "wouldNotReadBack":
       return { key, values: { file: reason.file, detail: reason.detail } };

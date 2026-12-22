@@ -98,7 +98,7 @@
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
 import { execFile, execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -309,6 +309,7 @@ function folders() {
     personal,
     data,
     configHome,
+    aiClients: join(top, "ai-clients"),
     team,
     teamFile,
     teamCluster: join(team, ".spelaion", "clusters", "panes.toml"),
@@ -320,6 +321,9 @@ const dirs = folders();
 const env = {
   ...process.env,
   SPELAION_USER_DIR: dirs.personal,
+  // The AI clients' files the MCP agents page reads and writes (SSH-300): the test's own, never
+  // those of whoever runs it.
+  SPELAION_MCP_CLIENTS_HOME: dirs.aiClients,
   SMOKE_SCREEN_FILE: join(config.artifacts, "screen-when-unreachable.png"),
   // A WebView2 profile of its own: one in use by another copy of the app with other
   // switches refuses to start ("the resource is in use").
@@ -3372,6 +3376,84 @@ async function leaveMcpPage(page) {
  *  page's state shows the last call, and the table the calls 200 at a time with Load more,
  *  searched with `%` taken literally and filtered by outcome past a page, each row with its
  *  request, client and message. Pressed again, the activity bar's button leaves the page. */
+async function installInClients(page) {
+  // Claude Code's file has another server with a token, and Codex's a mistake; Claude Desktop's
+  // is not there. All in the test's own folder.
+  const token = "smoke-other-servers-token";
+  const claude = join(dirs.aiClients, ".claude.json");
+  const codex = join(dirs.aiClients, ".codex", "config.toml");
+  const before = `{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "command": "other", "env": { "TOKEN": "${token}" } }\n  }\n}\n`;
+  const broken = `model = ${token}\n`;
+  mkdirSync(dirname(codex), { recursive: true });
+  writeFileSync(claude, before);
+  writeFileSync(codex, broken);
+  const files = () => readdirSync(dirs.aiClients).sort();
+  const row = (name) => `[...document.querySelectorAll('#agents-panel .mcp-client-row')].find((e) => e.getAttribute('aria-label') === ${JSON.stringify(name)})`;
+  const waitForRow = (name, text) => page.waitFor(`${name}: ${text}`, `${row(name)}?.innerText.includes(${JSON.stringify(text)}) || undefined`);
+  const button = async (name) => {
+    const selector = await page.mark(`${name}'s button`, `${row(name)}?.querySelector(':scope > .button')`);
+    return { selector, disabled: await driver.evaluate(`document.querySelector(${JSON.stringify(selector)}).disabled`) };
+  };
+
+  await openMcpPage(page, "Security");
+  await openMcpPage(page, "Configuration");
+  await waitForRow("Claude Code", "Not set up");
+  await waitForRow("Claude Desktop", "Not set up");
+  await waitForRow("Codex", "has a mistake at line 1");
+  if (!(await button("Codex")).disabled) throw new Error("a file that does not parse can be written");
+  await page.noSecretInPage(token);
+  await page.shot("16b-ai-clients");
+
+  // The change is seen; Cancel writes nothing.
+  const install = await button("Claude Code");
+  await driver.evaluate(`document.querySelector(${JSON.stringify(install.selector)}).click()`);
+  const shown = await page.waitForDialog("Set up Claude Code");
+  if (!shown.includes('+     "spelaionssh"') || !shown.includes("…")) throw new Error(`the change is not shown: ${shown}`);
+  await page.noSecretInPage(token);
+  await page.shot("16c-ai-client-change");
+  await page.accessible("the change to an AI client's file");
+  await page.clickButton("Cancel");
+  await page.waitFor("the dialog closed", `!document.querySelector('dialog[open]') || undefined`);
+  if (readFileSync(claude, "utf8") !== before || files().length !== 2) throw new Error("Cancel wrote something");
+
+  // A file changed after its change was shown is not written.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(install.selector)}).click()`);
+  await page.waitForDialog("Set up Claude Code");
+  const changed = before.replace("dark", "light");
+  writeFileSync(claude, changed);
+  await page.clickButton("Write the file");
+  await page.waitForDialog("changed since its change was shown");
+  if (readFileSync(claude, "utf8") !== changed || files().length !== 2) throw new Error("a change that was not the one shown was written");
+  await page.clickButton("Cancel");
+
+  // Written: only our entry is new, the file as it was is kept, and the page says so.
+  await driver.evaluate(`document.querySelector(${JSON.stringify(install.selector)}).click()`);
+  await page.waitForDialog("Set up Claude Code");
+  await page.clickButton("Write the file");
+  await page.waitFor("the copy kept, said", `document.querySelector('#agents-panel .mcp-notice')?.innerText.includes('spelaionssh-backup-') || undefined`);
+  await page.waitFor("Claude Code set up", `${row("Claude Code")}?.querySelector('.status-chip-success') ? true : undefined`);
+  const after = JSON.parse(readFileSync(claude, "utf8"));
+  const entry = after.mcpServers.spelaionssh;
+  delete after.mcpServers.spelaionssh;
+  if (JSON.stringify(after) !== JSON.stringify(JSON.parse(changed))) throw new Error("something besides SpelaionSSH's entry changed");
+  const backup = files().find((name) => name.includes("spelaionssh-backup-"));
+  if (backup === undefined || readFileSync(join(dirs.aiClients, backup), "utf8") !== changed) throw new Error("the file as it was is not kept");
+  if (readFileSync(codex, "utf8") !== broken) throw new Error("another client's file was written");
+  await page.waitFor(
+    "the page's state",
+    `/Set up in 1 AI client|Last call/.test(document.querySelector('#agents-panel .mcp-server-state')?.innerText ?? '') || undefined`,
+  );
+  await page.noSecretInPage(token);
+  await page.shot("16d-ai-client-set-up");
+
+  // What was written starts the server: the app's own program, with no window.
+  if (JSON.stringify(entry.args) !== '["mcp"]') throw new Error(`unexpected arguments: ${JSON.stringify(entry.args)}`);
+  // `startAgent` ends well only once it has answered; no tool is called, so the audit that the
+  // next step counts has nothing of this one.
+  const agent = await startAgent({ cli: entry.command, env });
+  await agent.close();
+}
+
 async function agentsActivity(page) {
   const { DatabaseSync } = await import("node:sqlite");
   const file = join(dirs.personal, "ssh", "state.db");
@@ -4576,15 +4658,21 @@ function steps() {
       },
     },
     {
+      name: "the MCP server is installed in an AI client once its change is seen, and the app answers as that server (SSH-300)",
+      run: async (page) => {
+        await installInClients(page);
+      },
+    },
+    {
       name: "agent access is turned on in the MCP agents page, and the audit is shown",
       run: async (page) => {
         // The page's Configuration first: the clients, the chosen one's configuration to copy.
         await openMcpPage(page, "Configuration");
         await page.waitFor(
-          "Claude Code's configuration, which runs spelaionssh mcp",
-          `(() => { const t = document.querySelector('#agents-panel .mcp-code pre')?.textContent ?? ''; return t.startsWith('claude mcp add spelaionssh --') && t.endsWith(' mcp') && t; })()`,
+          "Claude Code's configuration and its command line, which run the app with mcp",
+          `(() => { const [json, line] = [...document.querySelectorAll('#agents-panel .mcp-code pre')].map((e) => e.textContent); return JSON.parse(json ?? '{}').mcpServers?.spelaionssh?.args?.[0] === 'mcp' && line?.startsWith('claude mcp add --scope user spelaionssh -- ') && line.endsWith(' mcp') && line; })()`,
         );
-        const codex = await page.mark("the client Codex", `[...document.querySelectorAll('#agents-panel .mcp-client-row')].find((b) => b.querySelector('.mcp-client-name')?.textContent.trim() === 'Codex')`);
+        const codex = await page.mark("the client Codex", `[...document.querySelectorAll('#agents-panel .mcp-client-name')].find((b) => b.textContent.trim() === 'Codex')`);
         await driver.evaluate(`document.querySelector(${JSON.stringify(codex)}).click()`);
         await page.waitFor(
           "Codex's table",

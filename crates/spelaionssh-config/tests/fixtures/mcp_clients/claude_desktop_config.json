@@ -1,0 +1,11 @@
+{
+	"globalShortcut": "",
+	"mcpServers": {
+		"spelaionssh": {
+			"env": { "MY_OWN": "hidden-1 }\"," },
+			"args": ["old", "mcp"],
+			"command": "C:\\old\\spelaionssh-desktop.exe"
+		},
+		"other": { "command": "other-server", "env": { "OTHER_TOKEN": "hidden-2" } }
+	}
+}

@@ -213,7 +213,9 @@
       "deleteFolder": "delete the folder",
       "readFolder": "read the folder's defaults",
       "saveFolder": "save the folder's defaults",
-      "compareFolders": "compare the folders"
+      "compareFolders": "compare the folders",
+      "readClients": "read the AI clients' files",
+      "setUpClient": "set the client up"
     },
     "internal": "an internal error in {{command}}. Try again; if it happens again, please report it.",
     "noPersonalFolder": "the personal folder was not found. Set SPELAION_USER_DIR to the folder to use.",
@@ -429,7 +431,16 @@
       "itemNotWritten": "an item could not be written as a file: {{detail}}",
       "noProposal": "there is no such proposal any more.",
       "proposalAnswered": "the proposal was answered already: {{state}}.",
-      "proposalDestination": "{{destination}} cannot hold them: {{rule}}"
+      "proposalDestination": "{{destination}} cannot hold them: {{rule}}",
+      "homeFolderNotFound": "the system does not say where your home folder is.",
+      "programWillNotLast": "SpelaionSSH is running from a temporary copy, whose path a client could not use later. Move the app to where you keep your programs and open it from there.",
+      "clientFileNotText": "{{file}} is not text in UTF-8, so it is left as it is.",
+      "clientFileMistake": "{{file}} has a mistake at line {{line}}, column {{column}}, so it is left as it is. Fix it there, then come back.",
+      "clientFileNotSettings": "{{file}} does not hold settings as its client writes them, so it is left as it is.",
+      "clientServersNotATable": "what {{file}} has where the MCP servers go is not a list of servers, so it is left as it is.",
+      "clientEntryNotOurs": "{{file}} already has another kind of server under the name spelaionssh, so it is left as it is. Rename or remove that one there first.",
+      "clientFileOtherWay": "{{file}} has its MCP servers written in a way SpelaionSSH does not change, so it is left as it is. Add the configuration by hand.",
+      "clientFileChanged": "{{file}} changed since its change was shown, so nothing was written. Look at the change again."
     },
     "settingProblem": {
       "interfaceSize": "{{found}} is not an interface size: use 90, 100, 110, 125 or 150",
@@ -1696,8 +1707,7 @@
     "confirmAgainBody": "Agents will be able to {{capabilities}} on {{server}} ({{environment}}), with everything its account may do. Turn it on?",
     "confirmEndsApproval": "Their commands, files written and input typed will then run without your approval in the app.",
     "confirmTurnOn": "Turn on for agents",
-    "clientsHelp": "Add SpelaionSSH's server to the client that runs your agent. It starts \"spelaionssh mcp\", which works with this app closed and asks nothing: what needs you is refused with what to do here.",
-    "programNotFound": "The spelaionssh program is not beside this app: install it where the client can find it, or write its full path.",
+    "clientsHelp": "The server works with this app closed and asks nothing: what needs you is refused with what to do here. If you move the app, come back and update each client: until then they cannot start it.",
     "copy": "Copy",
     "copied": "Copied",
     "approvalHelp": "A client may ask you to approve each tool call, and some cancel calls they cannot get approved. Whether to allow the tools without asking is your choice, in the client's own settings.",
@@ -1749,25 +1759,51 @@
       "security": "Security"
     },
     "state": {
-      "noCalls": "No calls yet",
-      "noCallsHint": "No call of an agent is recorded. The app does not run the server: each AI client starts its own when it needs it.",
+      "notSetUp": "Not set up",
+      "notSetUpHint": "None of the AI clients listed here has spelaionssh mcp in its configuration, and no call is recorded.",
+      "setUpOne": "Set up in 1 AI client",
+      "setUpMany": "Set up in {{count}} AI clients",
+      "setUpHint": "No call is recorded. The app does not run the server: each AI client starts its own when it needs it.",
       "called": "Last call {{time}}",
       "calledHint": "{{client}} last called spelaionssh mcp at {{time}}. The app does not run the server: each AI client starts its own when it needs it."
     },
     "config": {
       "clients": "AI clients",
-      "program": "Clients will run the program beside the app:",
+      "program": "Clients will run this app's own server, with no window:",
       "claudeCode": "Claude Code",
       "claudeDesktop": "Claude Desktop",
       "codex": "Codex",
-      "claudeCodeWhere": "Command line",
-      "claudeDesktopWhere": "claude_desktop_config.json",
-      "codexWhere": "~/.codex/config.toml",
       "manualFor": "Manual configuration for {{client}}",
-      "claudeCodeHow": "Run this in a terminal to add SpelaionSSH's server to Claude Code.",
-      "claudeDesktopHow": "Add this to claude_desktop_config.json, inside its mcpServers if it already has one.",
-      "codexHow": "Add this table to ~/.codex/config.toml.",
-      "configuration": "Configuration for {{client}}"
+      "configuration": "Configuration for {{client}}",
+      "programWillNotLast": "SpelaionSSH is running from a temporary copy, so no client can be set up from here. Move the app to where you keep your programs (Applications on macOS), open it from there and come back.",
+      "state": {
+        "noFile": "Not set up",
+        "notSetUp": "Not set up",
+        "setUp": "Set up",
+        "otherCommand": "Set up with another command",
+        "unreadable": "File cannot be read"
+      },
+      "install": "Install configuration",
+      "update": "Update configuration",
+      "manualJson": "To set it up by hand, add this to {{file}}, inside its mcpServers if it already has one.",
+      "manualToml": "To set it up by hand, add this table to {{file}}.",
+      "orCommand": "Or run this in a terminal:",
+      "addCommand": "claude mcp add command",
+      "copyConfiguration": "Copy the configuration",
+      "copyCommand": "Copy the command"
+    },
+    "install": {
+      "title": "Set up {{client}}",
+      "creates": "This file will be created:",
+      "changes": "Only SpelaionSSH's entry changes in:",
+      "backup": "A copy of the current file is kept next to it before it is written.",
+      "hidden": "The file's other values are not shown: each reads “…”.",
+      "diff": "Change to the file",
+      "gap": "… unchanged lines",
+      "restart": "Restart {{client}} for it to load SpelaionSSH's tools. Which servers agents may use is still your choice, in Security.",
+      "write": "Write the file",
+      "done": "{{client}} is set up. Restart it to load SpelaionSSH's tools.",
+      "doneBackup": "{{client}} is set up; the previous file was kept as {{backup}}. Restart it to load SpelaionSSH's tools."
     },
     "activity": {
       "approvalsTitle": "Waiting for your approval ({{count}})",

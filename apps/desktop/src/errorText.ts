@@ -45,6 +45,8 @@ export type Action =
   | "startXServer"
   | "readAgents"
   | "saveAgents"
+  | "readClients"
+  | "setUpClient"
   | "readAudit"
   | "openFiles"
   | "listFiles"
@@ -161,6 +163,10 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.readAgents");
     case "saveAgents":
       return t("shell:errors.actions.saveAgents");
+    case "readClients":
+      return t("shell:errors.actions.readClients");
+    case "setUpClient":
+      return t("shell:errors.actions.setUpClient");
     case "readAudit":
       return t("shell:errors.actions.readAudit");
     case "openFiles":

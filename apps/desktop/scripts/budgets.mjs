@@ -202,6 +202,8 @@ async function launch(binary, out) {
     ...process.env,
     SPELAION_REPORT_STARTUP: "1",
     SPELAION_USER_DIR: join(folder, "personal"),
+    // Never the AI clients' files of whoever runs this (SSH-300).
+    SPELAION_MCP_CLIENTS_HOME: join(folder, "ai-clients"),
     WEBVIEW2_USER_DATA_FOLDER: join(folder, "webview2"),
   };
   try {

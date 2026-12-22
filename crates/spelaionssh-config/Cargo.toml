@@ -20,8 +20,13 @@ thiserror.workspace = true
 # WinSSHTerm's connections file, for its import: read only, with no `unsafe`, keeping where
 # each node is so the report names its line.
 roxmltree = "0.20"
-# An agent's proposed connections arrive as JSON (ADR-035), checked here field by field.
+# An agent's proposed connections arrive as JSON (ADR-035), checked here field by field; and the
+# Claude clients' files (mcp_clients.rs).
 serde_json = "1"
+# The change to an AI client's file that was shown is the one written (mcp_clients.rs), and the
+# date in the name of the copy kept of it: the versions the core already brings.
+sha2 = "0.11"
+jiff = "1"
 # Reading a file, with the line of each error; `preserve_order` keeps a session's variables
 # in the file's order.
 toml = { version = "1", features = ["preserve_order"] }

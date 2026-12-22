@@ -213,7 +213,9 @@
       "deleteFolder": "eliminar la carpeta",
       "readFolder": "leer los valores predeterminados de la carpeta",
       "saveFolder": "guardar los valores predeterminados de la carpeta",
-      "compareFolders": "comparar las carpetas"
+      "compareFolders": "comparar las carpetas",
+      "readClients": "leer los archivos de los clientes de IA",
+      "setUpClient": "configurar el cliente"
     },
     "internal": "un error interno en {{command}}. Vuelve a intentarlo; si se repite, avísanos.",
     "noPersonalFolder": "no se encontró la carpeta personal. Indica en SPELAION_USER_DIR qué carpeta usar.",
@@ -429,7 +431,16 @@
       "itemNotWritten": "un elemento no se pudo escribir como archivo: {{detail}}",
       "noProposal": "esa propuesta ya no existe.",
       "proposalAnswered": "la propuesta ya tenía respuesta: {{state}}.",
-      "proposalDestination": "{{destination}} no puede contenerlas: {{rule}}"
+      "proposalDestination": "{{destination}} no puede contenerlas: {{rule}}",
+      "homeFolderNotFound": "el sistema no dice dónde está tu carpeta personal.",
+      "programWillNotLast": "SpelaionSSH se está ejecutando desde una copia temporal, cuya ruta no le serviría después a un cliente. Mueve la aplicación a donde guardas tus programas y ábrela desde allí.",
+      "clientFileNotText": "{{file}} no es texto en UTF-8, así que se deja como está.",
+      "clientFileMistake": "{{file}} tiene un error en la línea {{line}}, columna {{column}}, así que se deja como está. Corrígelo allí y vuelve.",
+      "clientFileNotSettings": "{{file}} no contiene ajustes como los escribe su cliente, así que se deja como está.",
+      "clientServersNotATable": "lo que {{file}} tiene donde van los servidores MCP no es una lista de servidores, así que se deja como está.",
+      "clientEntryNotOurs": "{{file}} ya tiene otro tipo de servidor con el nombre spelaionssh, así que se deja como está. Antes cámbiale el nombre o quítalo allí.",
+      "clientFileOtherWay": "{{file}} tiene sus servidores MCP escritos de una forma que SpelaionSSH no modifica, así que se deja como está. Añade la configuración a mano.",
+      "clientFileChanged": "{{file}} ha cambiado desde que se mostró su cambio, así que no se ha escrito nada. Vuelve a ver el cambio."
     },
     "settingProblem": {
       "interfaceSize": "{{found}} no es un tamaño de interfaz: usa 90, 100, 110, 125 o 150",
@@ -1696,8 +1707,7 @@
     "confirmAgainBody": "Los agentes podrán {{capabilities}} en {{server}} ({{environment}}), con todo lo que pueda hacer su cuenta. ¿Activarlo?",
     "confirmEndsApproval": "Sus comandos, archivos escritos y texto tecleado se ejecutarán entonces sin tu aprobación en la app.",
     "confirmTurnOn": "Activar para los agentes",
-    "clientsHelp": "Añade el servidor de SpelaionSSH al cliente que ejecuta tu agente. Arranca \"spelaionssh mcp\", que funciona con esta aplicación cerrada y no pregunta nada: lo que te necesita se rechaza diciendo qué hacer aquí.",
-    "programNotFound": "El programa spelaionssh no está junto a esta aplicación: instálalo donde el cliente pueda encontrarlo, o escribe su ruta completa.",
+    "clientsHelp": "El servidor funciona con esta aplicación cerrada y no pregunta nada: lo que te necesita se rechaza diciendo qué hacer aquí. Si mueves la aplicación, vuelve y actualiza cada cliente: hasta entonces no podrán arrancarlo.",
     "copy": "Copiar",
     "copied": "Copiado",
     "approvalHelp": "Un cliente puede pedirte que apruebes cada llamada a una herramienta, y algunos cancelan las que no consiguen aprobar. Permitir las herramientas sin preguntar es decisión tuya, en los ajustes del propio cliente.",
@@ -1749,25 +1759,51 @@
       "security": "Seguridad"
     },
     "state": {
-      "noCalls": "Aún no hay llamadas",
-      "noCallsHint": "No hay registrada ninguna llamada de un agente. La aplicación no ejecuta el servidor: cada cliente de IA arranca el suyo cuando lo necesita.",
+      "notSetUp": "Sin configurar",
+      "notSetUpHint": "Ninguno de los clientes de IA de esta lista tiene spelaionssh mcp en su configuración, y no hay ninguna llamada registrada.",
+      "setUpOne": "Configurado en 1 cliente de IA",
+      "setUpMany": "Configurado en {{count}} clientes de IA",
+      "setUpHint": "No hay ninguna llamada registrada. La aplicación no ejecuta el servidor: cada cliente de IA arranca el suyo cuando lo necesita.",
       "called": "Última llamada {{time}}",
       "calledHint": "{{client}} llamó por última vez a spelaionssh mcp a las {{time}}. La aplicación no ejecuta el servidor: cada cliente de IA arranca el suyo cuando lo necesita."
     },
     "config": {
       "clients": "Clientes de IA",
-      "program": "Los clientes ejecutarán el programa que está junto a la aplicación:",
+      "program": "Los clientes ejecutarán el servidor de esta misma aplicación, sin ventana:",
       "claudeCode": "Claude Code",
       "claudeDesktop": "Claude Desktop",
       "codex": "Codex",
-      "claudeCodeWhere": "Línea de órdenes",
-      "claudeDesktopWhere": "claude_desktop_config.json",
-      "codexWhere": "~/.codex/config.toml",
       "manualFor": "Configuración manual de {{client}}",
-      "claudeCodeHow": "Ejecuta esto en un terminal para añadir el servidor de SpelaionSSH a Claude Code.",
-      "claudeDesktopHow": "Añade esto a claude_desktop_config.json, dentro de su mcpServers si ya tiene uno.",
-      "codexHow": "Añade esta tabla a ~/.codex/config.toml.",
-      "configuration": "Configuración de {{client}}"
+      "configuration": "Configuración de {{client}}",
+      "programWillNotLast": "SpelaionSSH se está ejecutando desde una copia temporal, así que no se puede configurar ningún cliente desde aquí. Mueve la aplicación a donde guardas tus programas (Aplicaciones en macOS), ábrela desde allí y vuelve.",
+      "state": {
+        "noFile": "Sin configurar",
+        "notSetUp": "Sin configurar",
+        "setUp": "Configurado",
+        "otherCommand": "Configurado con otro comando",
+        "unreadable": "No se puede leer el archivo"
+      },
+      "install": "Instalar configuración",
+      "update": "Actualizar configuración",
+      "manualJson": "Para configurarlo a mano, añade esto a {{file}}, dentro de su mcpServers si ya tiene uno.",
+      "manualToml": "Para configurarlo a mano, añade esta tabla a {{file}}.",
+      "orCommand": "O ejecuta esto en un terminal:",
+      "addCommand": "Comando claude mcp add",
+      "copyConfiguration": "Copiar la configuración",
+      "copyCommand": "Copiar el comando"
+    },
+    "install": {
+      "title": "Configurar {{client}}",
+      "creates": "Se creará este archivo:",
+      "changes": "Solo cambia la entrada de SpelaionSSH en:",
+      "backup": "Antes de escribirlo se guarda una copia del archivo actual a su lado.",
+      "hidden": "Los demás valores del archivo no se muestran: en su lugar se lee «…».",
+      "diff": "Cambio en el archivo",
+      "gap": "… líneas sin cambios",
+      "restart": "Reinicia {{client}} para que cargue las herramientas de SpelaionSSH. Qué servidores pueden usar los agentes lo sigues decidiendo tú, en Seguridad.",
+      "write": "Escribir el archivo",
+      "done": "{{client}} está configurado. Reinícialo para que cargue las herramientas de SpelaionSSH.",
+      "doneBackup": "{{client}} está configurado; el archivo anterior se ha guardado como {{backup}}. Reinícialo para que cargue las herramientas de SpelaionSSH."
     },
     "activity": {
       "approvalsTitle": "Esperando tu aprobación ({{count}})",

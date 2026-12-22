@@ -23,7 +23,7 @@ spelaionssh-config.workspace = true
 spelaionssh-core.workspace = true
 spelaionssh-store.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "io-std", "sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-std", "sync"] }
 # The token rmcp ends when a client cancels a call (`notifications/cancelled`): a call waiting
 # for the person's approval is withdrawn with it (ADR-034). The version rmcp uses.
 tokio-util = "0.7"
