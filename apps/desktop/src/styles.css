@@ -1450,40 +1450,19 @@ button {
   white-space: nowrap;
 }
 /* ---------------------------------------------------------------- split panes */
-/* A split tab's panes (SSH-40, SSH-173): a split lays its places out side by side (row) or one
-   under another (column), each growing by its share; the divider sits after each place but the
-   last, on the split's axis. A pane fills its place; the focused one of a split shows it. A
-   zoomed pane covers the whole tab, the others keeping their place under it. */
+/* A tab's panes (SSH-40, SSH-173), split or not, and the dividers between them: each is put
+   where the layout says (`placed` in panes.ts, inline), a divider in the gap between two panes.
+   A pane fills its place; the focused one of a split shows it. A zoomed pane covers the whole
+   tab, the others keeping their place under it. */
 .panes {
   position: relative;
-  display: flex;
   flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.pane-split {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.pane-split-row,
-.pane-split-row > .pane-slot {
-  flex-direction: row;
-}
-.pane-split-column,
-.pane-split-column > .pane-slot {
-  flex-direction: column;
-}
-.pane-slot {
-  display: flex;
-  flex-basis: 0;
   min-width: 0;
   min-height: 0;
 }
 .pane {
+  position: absolute;
   display: flex;
-  flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -1496,8 +1475,10 @@ button {
 .pane[hidden] {
   display: none;
 }
-.pane-zoomed {
+.pane-divider {
   position: absolute;
+}
+.pane-zoomed {
   inset: 0;
   z-index: var(--z-sticky);
   background: var(--bg);

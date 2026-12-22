@@ -1,8 +1,9 @@
 // Split panes (src/panes.ts and the pane-aware tabs of src/connections.ts, SSH-40).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closed, focusedPane, NO_TABS, opened, splitTab, stripTabs, withGroup } from "../src/connections.ts";
-import { leaderOf, neighbour, paneIds, rects, removeFromLayout, resized, splitLayout, swapped, tiled, withSizes } from "../src/panes.ts";
+import { closed, focusedPane, NO_TABS, opened, panelOf, splitTab, stripTabs, withGroup } from "../src/connections.ts";
+import { gathered, spread } from "../src/openMany.ts";
+import { cssLength, leaderOf, neighbour, paneIds, placed, rects, removeFromLayout, resized, splitLayout, swapped, tiled, withSizes } from "../src/panes.ts";
 import { cycled, duplicated, moved } from "../src/tabs.ts";
 
 const server = (id, name) => ({ key: { folder: null, id }, listing: { kind: "server", name, description: null, protocol: "ssh", host: id } });
@@ -103,4 +104,83 @@ test("closing panes: the others take the room, a closed leader passes the tab to
   assert.equal(tabs.active, 3);
   tabs = closed(tabs, 3);
   assert.equal(tabs.active, 2, "a tab with no pane left is closed, its neighbour in front");
+});
+
+/** What React tells a tab's drawn parts apart by (`components/Panes.tsx`): its panel's key and,
+ *  one flat list under it, each place's. A pane whose pair does not change keeps its terminal's
+ *  view (SSH-290). */
+const drawn = (tabs, leader) =>
+  placed(tabs.groups.get(leader)?.layout ?? leaf(leader))
+    .filter((place) => place.kind === "pane")
+    .map((place) => [place.id, `${panelOf(tabs, leader)}/${place.key}`]);
+/** The panes of `before` that are still drawn, each where it was in React's tree. */
+const kept = (before, after) => before.filter(([id, key]) => after.some(([other, now]) => other === id && now === key)).map(([id]) => id);
+
+test("splitting and closing, at any depth, leave the panes that stay where they were drawn", () => {
+  let tabs = opened(NO_TABS, server("a", "A"), 1);
+  const lone = drawn(tabs, 1);
+  tabs = splitTab(tabs, 1, "row", pane(2));
+  const two = drawn(tabs, 1);
+  assert.deepEqual(kept(lone, two), [1], "the first split");
+  tabs = splitTab(tabs, 2, "column", pane(3));
+  const three = drawn(tabs, 1);
+  assert.deepEqual(kept(two, three), [1, 2], "a split inside a split");
+  assert.deepEqual(kept(three, drawn(closed(tabs, 3), 1)), [1, 2], "closing it");
+  // The leader closes: the tab passes to pane 2, its panel the same.
+  const led = closed(tabs, 1);
+  assert.equal(led.active, 2);
+  assert.deepEqual(kept(three, drawn(led, 2)), [2, 3], "closing the pane that names the tab");
+  assert.deepEqual(kept(three, drawn(closed(led, 2), 3)), [3], "closing the last split, twice led on");
+  // Swapped and tiled, every pane is the same one somewhere else.
+  const layout = tabs.groups.get(1).layout;
+  assert.deepEqual(kept(three, drawn(withGroup(tabs, 1, (g) => ({ ...g, layout: swapped(layout, 1, 3) })), 1)), [1, 2, 3]);
+  assert.deepEqual(kept(three, drawn(withGroup(tabs, 1, (g) => ({ ...g, layout: tiled([1, 2, 3]) })), 1)), [1, 2, 3]);
+});
+
+test("no two tabs ever share a panel, whatever passed from one pane to another", () => {
+  const panels = (tabs) => stripTabs(tabs).map((tab) => panelOf(tabs, tab.id));
+  let tabs = opened(NO_TABS, server("a", "A"), 1);
+  tabs = opened(tabs, server("b", "B"), 2);
+  tabs = splitTab(tabs, 1, "row", pane(3));
+  tabs = closed(tabs, 1);
+  assert.deepEqual(panels(tabs), [1, 2], "pane 3 leads the tab pane 1 did, in its panel");
+  // Split again and copied, the copy has a panel of its own.
+  tabs = splitTab(tabs, 3, "row", pane(4));
+  tabs = duplicated(tabs, tabs.tabs.find((tab) => tab.id === 3), 5);
+  assert.equal(new Set(panels(tabs)).size, 3);
+  // Gathered into one tab, that one's leader closed, and spread again.
+  tabs = closed(gathered(tabs, 2), 2);
+  assert.equal(stripTabs(tabs).length, 1);
+  tabs = spread(tabs, tabs.active);
+  assert.equal(stripTabs(tabs).length, 3);
+  assert.equal(new Set(panels(tabs)).size, 3);
+  for (const id of [3, 4, 5]) tabs = closed(tabs, id);
+  assert.equal(tabs.panels.size, 0, "a closed tab leaves nothing behind");
+});
+
+test("panes and dividers are placed in reading order, each divider in the gap after its pane", () => {
+  // 1 | 2 over 3
+  const layout = splitLayout(splitLayout(leaf(1), 1, "row", 2), 2, "column", 3);
+  const places = placed(layout);
+  assert.deepEqual(places.map((place) => place.key), ["pane-1", "divider-2", "pane-2", "divider-3", "pane-3"]);
+  const at = (key) => {
+    const { box } = places.find((place) => place.key === key);
+    return [box.x, box.y, box.w, box.h].map((length) => [length.share, length.gaps]);
+  };
+  // Pane 1 gives up the gap at its right; the split beside it reaches the tab's edge.
+  assert.deepEqual(at("pane-1"), [[0, 0], [0, 0], [0.5, -1], [1, 0]]);
+  assert.deepEqual(at("divider-2"), [[0.5, -1], [0, 0], [0, 1], [1, 0]]);
+  assert.deepEqual(at("pane-2"), [[0.5, 0], [0, 0], [0.5, 0], [0.5, -1]]);
+  assert.deepEqual(at("divider-3"), [[0.5, 0], [0.5, -1], [0.5, 0], [0, 1]]);
+  assert.deepEqual(at("pane-3"), [[0.5, 0], [0.5, 0], [0.5, 0], [0.5, 0]]);
+  // A split inside a place shares what the gap leaves of it.
+  const inner = placed(splitLayout(splitLayout(leaf(1), 1, "row", 2), 1, "column", 3)).find((place) => place.key === "pane-3");
+  assert.deepEqual([inner.box.w.share, inner.box.w.gaps], [0.5, -1]);
+  // Each divider names the split it resizes, and that split's length along it.
+  const dividers = places.filter((place) => place.kind === "divider");
+  assert.deepEqual(dividers.map((d) => [d.direction, d.path, d.index, d.sizes, d.along.share]), [
+    ["row", [], 0, [0.5, 0.5], 1],
+    ["column", [1], 0, [0.5, 0.5], 1],
+  ]);
+  assert.equal(cssLength({ share: 0.5, gaps: -1 }), "calc(50% + -1 * var(--space-sm))");
 });

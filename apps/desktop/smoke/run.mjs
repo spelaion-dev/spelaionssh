@@ -151,7 +151,7 @@ const SHELLS = {
   sh: {
     setMark: "SMOKE_MARK=mark-$((40 + 1))",
     bar: "echo bar-$((40 + 2))",
-    // Typed until answered, to know a terminal takes input (SSH-286); it prints ready-<n>-42.
+    // Typed as the pane beside closes (SSH-290); it prints ready-<n>-42.
     ready: (n) => `echo ready-${n}-$((40 + 2))`,
     // A snippet's `$$` is the shell's `$`: the line sent is `echo snip-$((40 + 3))`.
     snip: "echo snip-$$((40 + 3))",
@@ -195,7 +195,7 @@ const SHELLS = {
   },
 };
 const SHELL = SHELLS[config.shell];
-/** How many times `takesInput` has run: its `n`. Up here, since the steps run before the
+/** How many lines `closedAndTyped` has typed: its `n`. Up here, since the steps run before the
  *  functions' part of the file is reached. */
 let readyProbes = 0;
 if (!SHELL) throw new Error(`SMOKE_SHELL is sh or cmd, not ${config.shell}`);
@@ -531,9 +531,6 @@ function pressCtrlShift(key) {
 /** SSH-41 (WORK-3, ADR-004): a tab moves to a new window and back with its session, never a
  *  reconnect; its screen is rebuilt there; and a question is asked in the window that asked. */
 async function moveTopAndBack(page) {
-  // The mark is the first line typed: it must not be lost to a terminal still drawn anew by
-  // the step before, whichever ran (SSH-286).
-  await takesInput(page, "the terminal");
   await page.typeInTerminal(SHELL.setMark);
   await page.typeInTerminal(SHELL.program);
   await page.waitFor(`"${SHELL.program}" on the screen`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
@@ -1221,10 +1218,11 @@ async function panesFill(page) {
   if (!(terminal && terminal.h >= panel.h * 0.85 && terminal.w >= panel.w * 0.95)) {
     throw new Error(`the terminal does not fill its tab: ${JSON.stringify({ panel, terminal })}`);
   }
+  await markViews();
   // Alt+Shift+Plus splits to the right, Alt+Shift+Minus down: each time a second session of
   // the same server, in a pane of its own; then Ctrl+Shift+W closes it, asking first.
   for (const [key, row] of [["+", true], ["-", false]]) {
-    await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', altKey: true, shiftKey: true, bubbles: true }))`);
+    await pressAlt(key, true);
     await page.waitFor("two panes and a divider", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && !!document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
     await page.waitFor("the second pane connected", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
     const [split, one, other] = await boxes();
@@ -1236,39 +1234,78 @@ async function panesFill(page) {
       }
     }
     await page.shot(row ? "05g-split-right" : "05h-split-down");
-    await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'W', ctrlKey: true, shiftKey: true, bubbles: true }))`);
-    await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
-    const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
-    await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+    await viewsKept([1, null], "the first split");
+    await closedAndTyped(page, 0);
     await page.waitFor("one terminal again", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1 && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+    await viewsKept([1], "the last split closed");
     const [again, alone] = await boxes();
     if (!(alone && alone.h >= again.h * 0.85)) throw new Error(`the terminal does not fill its tab again: ${JSON.stringify({ again, alone })}`);
   }
   log(`a terminal fills its tab (${Math.round(terminal.h)} of ${Math.round(panel.h)} px high), and each pane its half`);
-  // The pane left draws its terminal anew each time: the next step may type at once.
-  await takesInput(page, "the pane left");
+
+  // A split inside a split: the second pane split down, closed, then closed itself.
+  const TERMINALS = `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length`;
+  await pressAlt("+", true);
+  await page.waitFor("the second pane's terminal", `${TERMINALS} === 2`);
+  await markViews();
+  await pressAlt("-", true);
+  await page.waitFor("the third pane's terminal, inside the second's split", `${TERMINALS} === 3`);
+  await viewsKept([1, 2, null], "a split inside a split");
+  await page.shot("05ha-split-nested");
+  await closedAndTyped(page, 1);
+  await page.waitFor("two terminals again", `${TERMINALS} === 2`);
+  await viewsKept([1, 2], "the inner split closed");
+  await pressAlt("ArrowRight", false);
+  await page.waitFor("the focus in the second pane", `!!document.activeElement?.closest('.pane[data-focused]') && document.querySelectorAll('.tab-panel:not([hidden]) .pane')[1]?.dataset.focused === 'true'`);
+  await closedAndTyped(page, 0);
+  await page.waitFor("one terminal again", `${TERMINALS} === 1`);
+  await viewsKept([1], "both splits closed");
+  log("splits opened and closed, one inside the other, and no pane that stayed was attached again");
 }
 
-/** Waits until the terminal in front takes what is typed in it: types `SHELL.ready(n)` until
- *  its answer, "ready-<n>-42", is a row of its own, and nothing more once it is. A terminal drawn
- *  anew (a pane closed beside it remounts it, SSH-260) is attached again, and what is typed in
- *  it goes nowhere until its rebuilt screen is drawn (ADR-020): a step that types right after
- *  one waits here first (SSH-286). `n` is new each time, so neither an earlier answer redrawn
- *  by the rebuild nor rows scrolled away can pass for this one. `what` names the terminal. */
-async function takesInput(page, what) {
-  readyProbes += 1;
-  const answer = `ready-${readyProbes}-42`;
-  const answered = () => driver.evaluate(`${rows()}.some((r) => r.trim() === ${JSON.stringify(answer)})`);
-  let attempt = 0;
-  while (!(await answered())) {
-    attempt += 1;
-    if (attempt > 10) throw new Error(`${what} never answered a line typed in it`);
-    await page.typeInTerminal(SHELL.ready(readyProbes));
-    const until = Date.now() + 2_000;
-    while (!(await answered()) && Date.now() < until) await new Promise((done) => setTimeout(done, 100));
+/** A pane's key: Alt, with Shift or not, and `key`. */
+function pressAlt(key, shift) {
+  return driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, altKey: true, shiftKey: ${shift}, bubbles: true }))`,
+  );
+}
+
+/** Numbers the terminals of the tab in front, from 1 in their order, for `viewsKept`. The number
+ *  is on what xterm.js puts in the page, which lives as long as the view: it goes when the view
+ *  detaches, and a view attached anew has none. */
+function markViews() {
+  return driver.evaluate(`document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host .xterm').forEach((e, at) => { e.dataset.smokeView = String(at + 1); })`);
+}
+
+/** The terminals of the tab in front are those `markViews` numbered so, in this order (`null`:
+ *  one opened since): none of them was detached and attached again (SSH-290). */
+async function viewsKept(expected, when) {
+  const views = await driver.evaluate(
+    `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')].map((e) => { const n = e.querySelector('.xterm')?.dataset.smokeView; return n ? Number(n) : null; })`,
+  );
+  if (JSON.stringify(views) !== JSON.stringify(expected)) {
+    throw new Error(`after ${when}, the terminals' views are ${JSON.stringify(views)}, not ${JSON.stringify(expected)}: one was attached again`);
   }
-  // More than one attempt means a line was lost: the log says so, for the next flake hunt.
-  log(`${what} takes input (answered at attempt ${attempt})`);
+}
+
+/** Closes the focused pane with Ctrl+Shift+W, answering its question, and types a line in the
+ *  tab's terminal number `left` (from 0) the moment it has closed: it reaches the shell, sent
+ *  once (SSH-290). `n` is new each time, so an earlier answer cannot pass for this one. */
+async function closedAndTyped(page, left) {
+  readyProbes += 1;
+  const input = await page.mark("the input of the pane left", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')[${left}]?.querySelector('.xterm-helper-textarea')`);
+  await pressCtrlShift("W");
+  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+  await driver.typeInto(input, SHELL.ready(readyProbes));
+  await driver.pressEnter(input);
+  const answer = `ready-${readyProbes}-42`;
+  await page.waitFor(
+    `"${answer}" in the pane left`,
+    `[...(document.querySelector(${JSON.stringify(input)})?.closest('.terminal-host')?.querySelectorAll('.xterm-rows > div') ?? [])].some((r) => r.textContent.trim() === ${JSON.stringify(answer)})`,
+  );
+  log(`a line typed as the pane beside closed reached its shell ("${answer}")`);
 }
 
 /** Runs the palette's command whose name starts with `name` (SSH-47). */
@@ -1450,9 +1487,12 @@ async function cleanExitClosesPane(page) {
   const SESSIONS = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length)`;
   const open = await driver.evaluate(SESSIONS);
 
-  await typeIn(`${PANES}.at(-1)`, "exit");
+  // The tab's first pane exits, the one that names it: the tab passes to the other (SSH-290).
+  await markViews();
+  await typeIn(`${PANES}[0]`, "exit");
   await page.waitFor("that pane closed, the other alone in the tab", `${PANES}.length === 1 && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
   if ((await driver.evaluate(TABS)) !== tabs + 1) throw new Error("a clean exit in one pane of two closed the tab");
+  await viewsKept([2], "the tab's first pane closed");
   await page.waitFor("its session gone", `${SESSIONS}.then((n) => n === ${open - 1})`);
   const left = await driver.evaluate(STATUSES);
   if (!(left.length === 1 && left[0].includes("Connected"))) throw new Error(`the pane left says ${JSON.stringify(left)}`);
@@ -1572,13 +1612,8 @@ async function commandBar(page) {
   // Escape in its line closes the bar; the second pane closes, asking first.
   await driver.evaluate(`document.querySelector(${JSON.stringify(line)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await page.waitFor("the command bar closed", `!document.querySelector('.command-bar')`);
-  await pressCtrlShift("W");
-  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
-  const confirm = await page.mark("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`);
-  await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
+  await closedAndTyped(page, 0);
   await page.waitFor("one pane again", `${PANES}.length === 1`);
-  // The pane left draws its terminal anew: the next step types at once.
-  await takesInput(page, "the pane left");
 }
 
 /** SSH-73 (WORK-9): a snippet written in Settings' Snippets, pinned as a button, goes to the
@@ -2164,18 +2199,20 @@ async function containersPanel(page) {
   await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', ctrlKey: true, shiftKey: true, bubbles: true }))`);
   await page.waitFor("the containers, with their state as text", `[...document.querySelectorAll('.containers-row')].some((r) => r.textContent.startsWith('app') && r.textContent.includes('Running'))`);
   await page.shot("17-containers-panel");
+  await driver.evaluate(`document.querySelector('.tab-panel:not([hidden]) .containers-panel').dataset.smokePanel = 'first'`);
   const opened = await focusElsewhere(".tab-panel:not([hidden]) .containers-list");
   if (opened !== null) throw new Error(`the containers' list did not take the focus as the panel opened: ${opened} has it`);
   // The list has the focus: "app" is the first, Enter opens its shell beside.
   const list = await page.mark("the containers' list", `document.querySelector('.containers-list')`);
   await driver.pressEnter(list);
   await page.waitFor("the container's shell in a second pane", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
-  // The split mounts the panel again, which lists the containers again; once listed, the new
-  // shell still has the focus. Taken back by the list, what was being typed into the shell
-  // went to the list (SSH-260: "echo in" ran, the rest of the line lost).
-  await page.waitFor("the containers listed again beside the two panes", `document.querySelectorAll('.tab-panel:not([hidden]) .containers-row').length > 0`);
-  const relisted = await focusElsewhere(".tab-panel:not([hidden]) .pane[data-focused] .xterm-helper-textarea");
-  if (relisted !== null) throw new Error(`the container's shell lost the focus to ${relisted} once its host's containers were listed again`);
+  // The split leaves the panel as it was, its containers still listed (SSH-290), and the new
+  // shell has the focus. Taken back by the list, what was being typed into the shell went to
+  // the list (SSH-260: "echo in" ran, the rest of the line lost).
+  const kept = await driver.evaluate(`(() => { const p = document.querySelector('.tab-panel:not([hidden]) .containers-panel'); return { same: p?.dataset.smokePanel === 'first', rows: p?.querySelectorAll('.containers-row').length ?? 0 }; })()`);
+  if (!kept.same || kept.rows === 0) throw new Error(`the split drew the containers panel anew: ${JSON.stringify(kept)}`);
+  const elsewhere = await focusElsewhere(".tab-panel:not([hidden]) .pane[data-focused] .xterm-helper-textarea");
+  if (elsewhere !== null) throw new Error(`the container's shell does not have the focus beside its host's containers: ${elsewhere} has it`);
   // What is typed before the container's shell prints its prompt is lost: wait for it.
   await page.waitFor("the container's prompt", `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane[data-focused] .xterm-rows > div')].some((r) => /[#$] *$/.test(r.textContent.trimEnd()))`);
   const input = await page.mark("the container pane's input", `document.querySelector('.tab-panel:not([hidden]) .pane[data-focused] .xterm-helper-textarea')`);

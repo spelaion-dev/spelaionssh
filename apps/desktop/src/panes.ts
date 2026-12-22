@@ -104,25 +104,76 @@ export function removeFromLayout(layout: Layout, id: number): Layout | null {
   return { ...layout, children: kept, sizes: sizes.map((size) => size / total) };
 }
 
+/** A length in a tab: a share of the tab's own, from 0 to 1, and a number of the gaps between
+ *  two panes (`--space-sm`). */
+export type Length = { readonly share: number; readonly gaps: number };
+export type Box = { readonly x: Length; readonly y: Length; readonly w: Length; readonly h: Length };
+
+/** A pane or a divider of a split tab, and where it is drawn (SSH-290). `key` is what React
+ *  tells it apart by: a pane's never changes, whatever the layout does around it. */
+export type Place =
+  | { readonly kind: "pane"; readonly key: string; readonly id: number; readonly box: Box }
+  | {
+      readonly kind: "divider";
+      readonly key: string;
+      readonly box: Box;
+      readonly direction: Direction;
+      /** The split it resizes, by child indexes from the top, and the child it comes after. */
+      readonly path: readonly number[];
+      readonly index: number;
+      readonly sizes: readonly number[];
+      /** The split's length on its axis, which its sizes share. */
+      readonly along: Length;
+    };
+
+const NOTHING: Length = { share: 0, gaps: 0 };
+const WHOLE: Length = { share: 1, gaps: 0 };
+const GAP: Length = { share: 0, gaps: 1 };
+const plus = (a: Length, b: Length): Length => ({ share: a.share + b.share, gaps: a.gaps + b.gaps });
+const minus = (a: Length, b: Length): Length => ({ share: a.share - b.share, gaps: a.gaps - b.gaps });
+const times = (a: Length, by: number): Length => ({ share: a.share * by, gaps: a.gaps * by });
+
+/** Every pane and divider of `layout` as one flat list, in reading order. Flat, because a pane
+ *  drawn inside its split would move in React's tree each time a split around it opened or
+ *  closed, and its terminal would be attached and rebuilt again (ADR-020). Each child of a
+ *  split takes its share of it, and gives up the gap after it, where its divider is. */
+export function placed(layout: Layout, path: readonly number[] = [], area: Box = { x: NOTHING, y: NOTHING, w: WHOLE, h: WHOLE }): Place[] {
+  if (layout.kind === "pane") return [{ kind: "pane", key: `pane-${layout.id}`, id: layout.id, box: area }];
+  const { direction, sizes } = layout;
+  const row = direction === "row";
+  const along = row ? area.w : area.h;
+  let start = row ? area.x : area.y;
+  return layout.children.flatMap((child, index) => {
+    const room = times(along, sizes[index] ?? 0);
+    const next = layout.children[index + 1];
+    const size = next === undefined ? room : minus(room, GAP);
+    const on = (from: Length, length: Length): Box => (row ? { ...area, x: from, w: length } : { ...area, y: from, h: length });
+    const places = placed(child, [...path, index], on(start, size));
+    if (next !== undefined) {
+      // Named by the pane it comes before: no other divider comes right before that one.
+      const key = `divider-${paneIds(next)[0]}`;
+      places.push({ kind: "divider", key, box: on(plus(start, size), GAP), direction, path, index, sizes, along });
+    }
+    start = plus(start, room);
+    return places;
+  });
+}
+
+/** `length` as CSS. */
+export function cssLength(length: Length): string {
+  return `calc(${length.share * 100}% + ${length.gaps} * var(--space-sm))`;
+}
+
 /** Where each pane is, as shares of the tab: `x`, `y`, `w`, `h` from 0 to 1. */
 export type Rect = { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 
-export function rects(layout: Layout, area: Rect = { x: 0, y: 0, w: 1, h: 1 }): Map<number, Rect> {
+export function rects(layout: Layout): Map<number, Rect> {
   const out = new Map<number, Rect>();
-  if (layout.kind === "pane") {
-    out.set(layout.id, area);
-    return out;
+  for (const place of placed(layout)) {
+    if (place.kind !== "pane") continue;
+    const { x, y, w, h } = place.box;
+    out.set(place.id, { x: x.share, y: y.share, w: w.share, h: h.share });
   }
-  let offset = 0;
-  layout.children.forEach((child, index) => {
-    const share = layout.sizes[index] ?? 0;
-    const part =
-      layout.direction === "row"
-        ? { x: area.x + offset * area.w, y: area.y, w: share * area.w, h: area.h }
-        : { x: area.x, y: area.y + offset * area.h, w: area.w, h: share * area.h };
-    for (const [id, rect] of rects(child, part)) out.set(id, rect);
-    offset += share;
-  });
   return out;
 }
 

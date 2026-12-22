@@ -248,8 +248,11 @@ export class TerminalController {
     if (visible) {
       this.useWebgl(this.renderer === "webgl");
       this.refit();
-      // Of a split tab's panes, only the focused one takes the keys (SSH-40).
+      // Of a split tab's panes, only the focused one takes the keys (SSH-40): one that is no
+      // longer it lets them go at once, or what is typed while the pane beside it still
+      // connects would go to this session (SSH-290).
       if (focus) this.term.focus();
+      else this.term.blur();
     } else {
       this.useWebgl(false);
     }

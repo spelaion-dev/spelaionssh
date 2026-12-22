@@ -87,8 +87,17 @@ Split panes (SSH-40, WORK-2): every pane is a `Tab` with its session; a split ta
 (`stripTabs` shows it as its focused pane), the group holds the layout, the focused pane and
 whether it fills the tab. Panes that are not leaders come after every leader in `Tabs.tabs`,
 so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the tab to the
-next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
-on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
+next pane. `components/Panes.tsx` draws the layout with draggable dividers, and a tab that is not
+split the same way; a terminal refits on its own (`ResizeObserver`). **A pane that stays is never
+drawn anew** (SSH-290): mounted again, its terminal's view detaches and another attaches, and
+what is typed until that one has drawn its rebuilt screen is dropped (ADR-020). So the panes are
+one flat list keyed by pane id, in reading order (`placed`), never nested as the layout is, and
+the tab's panel is keyed by `panelOf` (`Tabs.panels`), which a new leader takes from the pane
+that closed. `scripts/panes.test.mjs` checks both keys; the smoke test marks each terminal
+(`markViews`) and finds it again after every split and close (`viewsKept`), and types a line the
+moment a pane beside closes. Only gathering tabs into a grid, spreading it and moving to another
+window attach views again. A pane that stops being the focused one gives up the keys at once
+(`setVisible`), even while the new pane still connects. The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
 by a focused terminal's key handler instead of being sent, and the window acts on them.
 Each pane's status line (SSH-264) starts with its tab's `name` (the connection's, a container's
 or pod's, a local shell's program; never the person's name for the tab nor the server's title),
@@ -237,15 +246,11 @@ says which one, so a split or a duplicate opens the same container again on the 
 connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
 `scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
 lost, so the smoke step waits for the prompt before typing.
-The first split of a tab renders its pane inside `Panes` instead of bare, so React mounts the
-pane's subtree again, the containers panel with it, and the panel lists the containers again.
 When the panel opens its filter takes the focus (the list is not there until the listing
 arrives); when a listing arrives the list takes the focus only from the panel or from nowhere.
-Mounted again by a split, the panel focuses its filter first and the new pane's terminal, later
-in the page, takes the focus after it. Taking it from the new shell's terminal, as it once did, sent the rest
-of what was being typed there to the list (SSH-260: in 2 Linux smoke runs of about 390, "echo
-in" ran and the rest of the line was lost). The smoke step checks that the shell still has the
-focus once the panel has listed again.
+Taking it from a new shell's terminal, as it once did, sent the rest of what was being typed
+there to the list (SSH-260). Opening a container's shell beside keeps the panel as it was, its
+containers listed (SSH-290); the smoke step checks that, and that the shell has the focus.
 A container's tab moves to another window with its container (`MovedTab.container`), and is
 left out of the saved workspace like a quick connection: restored, it would be the host's.
 A container's files (SSH-97, CONT-5): the panel's "Files" opens a pane or tab with no terminal
@@ -650,9 +655,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   the passphrase as `SecretText`, read from its field when sent and the field emptied after.
   `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
   preview lists each server's host and warns when it forwards the agent (both from the core).
-- The split panes' layout (SSH-173): `.panes`, `.pane-split-row|column`, `.pane-slot` (its
-  inline `flex-grow` is the layout's share), `.pane` (a zoomed one covers the tab, absolutely
-  placed) and `.pane-divider` (a `Splitter` since SSH-266: the 6px gap, `--space-sm`,
+- The split panes' layout (SSH-173, SSH-290): `.panes` holds every `.pane` and `.pane-divider`,
+  each absolutely placed by its inline style (`placed` and `cssLength` in `src/panes.ts`: a share
+  of the tab and a number of gaps; a pane gives up the gap after it); a zoomed `.pane` covers
+  the tab. `.pane-divider` (a `Splitter` since SSH-266: the 6px gap, `--space-sm`,
   transparent, `--accent` on hover).
   They shipped with SSH-40 without styles, so a terminal filled half its tab. The smoke test
   measures a terminal against its tab, and each pane of a split to the right and down against
@@ -711,7 +717,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   owner chose them over F6, which a terminal's programs use) run `moveRegion` in
   `src/regions.ts`. The regions are found in the page each time, in order: `.activity-bar`,
   `aside.sidebar`, the tab strip or `.welcome`, then within the focused pane (a tab that is not
-  split has no `.pane`: its `.tab-panel`) `.xterm`, `.files`
+  split marks none with `data-focused`: its `.tab-panel`) `.xterm`, `.files`
   and `.containers-panel` (the pods panel is one too). A `focusin` listener keeps what last had
   the focus in each (a `WeakMap` of App's), and a region gets it back there, else at its entry:
   a terminal's input, else its first control in the tab order. Nothing moves while a dialog is
