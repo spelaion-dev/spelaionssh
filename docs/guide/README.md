@@ -55,5 +55,5 @@ Every picture in this guide is the real app, in the light and the dark theme, ma
 `db-prod`, a team folder `ops-team`) against `testing/docker`. A page shows the one of the
 reader's theme. When the window changes, make them again: build the app as for the smoke test
 (`npm run smoke:build` in `apps/desktop`), start `testing/docker`, and run
-`node smoke/guide-shots.mjs` in `apps/desktop`. It also makes the website's picture of the
-window (`docs/website/`).
+`node smoke/guide-shots.mjs` in `apps/desktop`, on Windows. The app's window stays off the screen
+meanwhile. It also makes the website's picture of the window (`docs/website/`).

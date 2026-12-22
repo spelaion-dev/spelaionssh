@@ -38,6 +38,11 @@ can. Give agents a dedicated account restricted to what they need.
 
 A local shell of this computer is never offered to agents.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/agents-servers-dark.png">
+  <img src="images/agents-servers-light.png" alt="What agents can do on each server, in the MCP agents page's Security" width="1280">
+</picture>
+
 ### Access with no server
 
 What you give at a server's path is for that server. A new server never starts with the access an
@@ -59,11 +64,6 @@ path, on the server and in its containers, and the password saved for it in the 
 the server was only on another branch, or in a folder you open again later, it will be there without
 agent access, and its password is asked for again. If a server is at that path by the time you
 answer, nothing is removed.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/agents-page-dark.png">
-  <img src="images/agents-page-light.png" alt="The MCP agents page's Security" width="1280">
-</picture>
 
 ## What an agent can do
 
@@ -144,6 +144,11 @@ A command that is already running is not stopped. Your boxes keep their ticks, a
 when you turn it off: SpelaionSSH says first what comes back, and asks a second time when a
 production server or cluster is among it. Agents are told, so they stop trying. It is
 `read_only = true` at the top of your `ssh/agents.toml`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/agents-page-dark.png">
+  <img src="images/agents-page-light.png" alt="What holds for every agent, at the top of the MCP agents page's Security" width="1280">
+</picture>
 
 ## Approving each command in the app
 
