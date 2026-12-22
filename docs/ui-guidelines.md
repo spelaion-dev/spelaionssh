@@ -93,7 +93,7 @@ Each role is defined for both themes:
 |---|---|---|
 | Surfaces | `--bg`, `--panel`, `--sidebar`, `--activity-bg` | flat; separate regions with a hairline or a change of surface, never both |
 | Text | `--fg`, `--muted`, `--faint` | `--fg` and `--muted` reach 4.5:1 on every surface they appear on; a field's placeholder is `--muted` (an inherited value is one, SSH-359); `--faint` is for what is disabled, never for information |
-| Lines | `--line`, `--line-strong` | `--line` for dividers; `--line-strong` for the borders of inputs, selects and secondary buttons, so a control is visible without hovering it |
+| Lines | `--line`, `--line-strong`, `--line-field` | `--line` for dividers; `--line-strong` for secondary buttons, panes and tables; `--line-field` for the border of a field (an input, a select, the tree's filter, a color's swatch), which alone shows its shape: 3:1 on the panel, the side panel and the window (SSH-360) |
 | Interaction | `--hover`, `--accent`, `--accent-soft`, `--accent-text` | hover is a neutral tint; a selected row or item is `--accent-soft` with `--fg` text, its secondary text too (`--muted` falls under 4.5:1 on the fill); only the primary button is filled with the accent |
 | Status | `--success`, `--warning`, `--danger`, `--info`, each with `-soft` and `-fg` | always beside text or an icon; `-fg` text reaches 4.5:1 on `-soft` |
 | Tones | `--tone-{neutral,green,blue,amber,red}`, each with `-soft` and `-fg` | SpelaionDB's fixed palette, for the kinds of things the app marks (a connection's environment type, shared with SpelaionDB): no free colors, no stripes |
