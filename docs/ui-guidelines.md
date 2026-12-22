@@ -582,6 +582,26 @@ Connecting through hops, transfers and listing a remote folder follow the same r
   `scripts/counted.test.mjs`. i18next's own plurals are not used: the numbers reach a text already
   written in the interface's language.
 
+### Words in Spanish
+
+Each thing has one word in the Spanish texts, and the build refuses the others:
+
+| In English | In Spanish | Not |
+|---|---|---|
+| personal folder (the app's) | carpeta personal | |
+| home folder, home directory (the person's) | carpeta de usuario | carpeta personal, carpeta de inicio, directorio personal |
+| start directory (a session's) | directorio de inicio | |
+| file | archivo | fichero |
+| passphrase | frase de paso | frase de contraseña |
+| forward | reenvío, reenviar | redirección, redirigir |
+| command | comando | orden, which is only a sequence: "en este orden" |
+| shell | la shell | el shell, intérprete |
+| terminal | el terminal | la terminal |
+| computer, machine | equipo | ordenador |
+| delete | eliminar | borrar |
+| post-quantum | poscuántica | post-cuántica |
+| tile, grid | cuadrícula | mosaico |
+
 ## Checks in the build
 
 `npm run build` in `apps/desktop` runs, before the type check and the bundle:
@@ -589,6 +609,9 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 - `scripts/check-i18n.mjs`: the same namespaces, keys and `{{placeholders}}` in English and
   Spanish, no empty text, and every literal key the code asks for (`t("a.b")`) exists. Removing
   one Spanish key fails the build.
+- `scripts/check-spanish-words.mjs`: no Spanish text uses a word of the last column of "Words in
+  Spanish" (SSH-364). "Orden" and "carpeta personal" are right in their own sense, so only the
+  phrases that give them the other one are refused ("la orden", "~ es tu carpeta personal").
 - `scripts/check-text-values.mjs`: no text is given an object for a `{{placeholder}}`, which it
   would show as "[object Object]" (SSH-352): TypeScript lets it through.
 - `scripts/check-ui-text.mjs`: no words between JSX tags, no string written as a JSX child and no
