@@ -4,6 +4,7 @@
 // writes one table, which goes into the notes of the release.
 //
 //   node scripts/budgets.mjs launch <app binary> <out.json>   PERF-1 and PERF-3 of the built app
+//                      (on Windows with --show-window: it opens the app's window six times)
 //   node scripts/budgets.mjs tree <out.json>                  PERF-7, the tree's filter
 //   node scripts/budgets.mjs report <dist dir> <json...>      the table, on stdout
 //
@@ -21,6 +22,7 @@ import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import { checkSizes } from "./release.mjs";
+import { measurementRefusal } from "../smoke/offscreen.mjs";
 
 /** The line the app writes on stderr when a page is usable (src-tauri/src/startup.rs). */
 export const READY_LINE = "spelaionssh: a window is usable";
@@ -523,8 +525,11 @@ function report(dist, files) {
 async function main([command, ...args]) {
   switch (command) {
     case "launch": {
-      const [binary, out] = args;
-      if (!binary || !out) throw new Error("Usage: budgets.mjs launch <app binary> <out.json>");
+      const [binary, out] = args.filter((arg) => arg !== "--show-window");
+      if (!binary || !out) throw new Error("Usage: budgets.mjs launch <app binary> <out.json> [--show-window]");
+      // Measured as people start it, on the screen: never on a computer in use without asking.
+      const refused = measurementRefusal("This opens the app's window six times on this screen", "--show-window", args.includes("--show-window"));
+      if (refused) throw new Error(refused);
       await launch(binary, out);
       return;
     }

@@ -1130,6 +1130,35 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
 - `smoke/drivers.mjs`: CDP (Windows; the environment variable too, for a workstation) or WebDriver (Linux, `tauri-driver`, started by the script with the test's environment,
   which the app inherits); `smoke/page.mjs`: finding things as a person does (a button by its
   text, a field by its label) and waiting for what the app shows.
+- **The tests never take the focus or show a window on the computer they run on** (SSH-326):
+  its owner uses it meanwhile, and what they type would fail a step. `smoke/offscreen.mjs` says
+  how the app is started, and whatever starts it for a test takes its environment from there
+  (`scripts/offscreen.test.mjs` fails otherwise). On Windows it sets `SPELAION_E2E_OFFSCREEN`:
+  `build_window` (`src-tauri/src/windows.rs`, where every window is built) makes the window hidden
+  and not focusable, moves it left of every monitor and never shows it, and `approvals.rs` asks for
+  no attention. WebView2 draws such a window at the display's rate, its page `visible`, and
+  pictures it: the smoke build's switches (`smoke/build.mjs`) keep Chromium from treating it as
+  hidden. The window driven is told it has the focus (`Emulation.setFocusEmulationEnabled`), and
+  the app gets a console that is not shown (`windowsHide`), which the programs it starts inherit.
+  On Linux `xvfb-run` does it, and `run.mjs` refuses to start without one.
+  `SMOKE_SHOW_WINDOW=1` shows the windows, to watch a run by hand or through `full-smoke.ps1`.
+  - Never make a step depend on the window being on the screen or in front, and never find it by
+    a process's `MainWindowHandle`, which only a window that is shown has.
+  - Why it is never shown, when SpelaionDB's are shown off the screen: the title bar's step
+    maximises the window, and Windows maximises a shown window onto the nearest monitor, wherever
+    it was, and activates it. tao does not call Windows' maximise on a window that is not shown,
+    so the step goes through the page, Tauri and tao with nothing on the screen. Making the
+    window layered with no attributes does not hide it: WebView2's page still shows.
+  - It is kept narrower than every monitor's work area (`too_wide_by`). Windows takes a hidden
+    window at least as wide and as tall as one for a full screen window when it is maximised, and
+    gives it the maximised place for good: on the runner's 1024 × 768 screen the restored window
+    was 52 pixels shorter, and a later step's file was below the rows the file list draws.
+  - `scripts/measure.mjs` (real keys, the window in front) and `scripts/budgets.mjs launch` (the
+    window as people see it) cannot do this: on Windows they refuse without `--take-focus` and
+    `--show-window`, which the release workflow passes.
+- A window's page may still be listed by the debugging port as the window closes: it takes a call
+  and closes its connection with no answer. `cdpCalls` fails the calls of a closed connection at
+  once; waiting out their 20 s held the steps that close a window.
 - CDP's keys and text (`Input.insertText`, `Input.dispatchKeyEvent`) are answered once the page
   has handled them. Right after a tab moved back and its window closed, WebView2 on a Windows
   runner sometimes holds `Input.insertText` (SSH-287), though the window is visible, focused and

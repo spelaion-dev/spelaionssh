@@ -373,7 +373,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a node scripts/budgets.mjs launch "$binary" "$out"
           else
-            node scripts/budgets.mjs launch "$binary" "$out"
+            node scripts/budgets.mjs launch "$binary" "$out" --show-window
           fi
       # PERF-7: the tree's filter over 2,000 servers, in Node as its test runs it.
       - name: Time the tree's filter (PERF-7)
@@ -563,7 +563,7 @@ jobs:
           . ../../testing/docker/test.env
           set +a
           mkdir -p "$RUNNER_TEMP/budgets"
-          xvfb-run -a -s "-screen 0 1920x1080x24"             node scripts/measure.mjs --skip-build --label linux-runner --out "$RUNNER_TEMP/budgets/measure-Linux.json"
+          xvfb-run -a -s "-screen 0 1920x1080x24"             node scripts/measure.mjs --take-focus --skip-build --label linux-runner --out "$RUNNER_TEMP/budgets/measure-Linux.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: budgets-measure-Linux

@@ -18,6 +18,9 @@
 //
 // Options:
 //   --label <name>          Name of the result files. Default: the platform.
+//   --take-focus            On Windows, needed: the window comes to the front, the mouse clicks it
+//                           and real keys are pressed, on the screen of whoever uses the
+//                           computer (SSH-326). Without it the script says so and stops.
 //   --out <file>            Also write the figures `budgets.mjs report` reads, to <file>.
 //   --app <binary>          The measurement build. Default: target/release/spelaionssh-desktop.
 //   --skip-build            Use the binary already built.
@@ -55,6 +58,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cdp, webdriver } from '../smoke/drivers.mjs';
+import { measurementRefusal } from '../smoke/offscreen.mjs';
 import { memoryOf, summarize } from './budgets.mjs';
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,6 +75,15 @@ function parseArgs(argv) {
   return options;
 }
 const options = parseArgs(process.argv.slice(2));
+const refused = measurementRefusal(
+  'This takes over the computer for about ten minutes: its window comes to the front, the mouse clicks it and real keys are pressed',
+  '--take-focus',
+  options['take-focus'] !== undefined,
+);
+if (refused) {
+  console.error(refused);
+  process.exit(1);
+}
 const system = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] ?? process.platform;
 const label = options.label ?? system.toLowerCase();
 const binary = path.resolve(options.app ?? path.join(targetDir, 'release', windows ? 'spelaionssh-desktop.exe' : 'spelaionssh-desktop'));

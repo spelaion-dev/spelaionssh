@@ -141,7 +141,7 @@ impl Windows {
 /// webview asking each time (SSH-24), as SpelaionDB's windows do on Linux. The page draws its
 /// own title bar (SSH-235): on Windows and Linux the window has no system decorations, and on
 /// macOS the system's title bar is laid over the page, its traffic lights kept and its title
-/// hidden.
+/// hidden. Every window of the app is built here, so [`OFFSCREEN_SWITCH`] places them all.
 pub(crate) fn build_window(
     app: &tauri::AppHandle,
     label: &str,
@@ -162,10 +162,87 @@ pub(crate) fn build_window(
         .hidden_title(true);
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
+    let offscreen = offscreen();
+    // Without the switch the builder keeps the configuration's visibility and focus.
+    let builder = if offscreen {
+        builder.visible(false).focused(false).focusable(false)
+    } else {
+        builder
+    };
     let window = builder.build()?;
     let size = crate::settings::current().appearance.interface_size;
     let _ = window.set_zoom(crate::settings::interface_scale(size));
+    if offscreen {
+        move_offscreen(&window)?;
+    }
     Ok(window)
+}
+
+/// The tests that start the app on Windows set this (`apps/desktop/smoke/offscreen.mjs`,
+/// SSH-326), so that it stays out of the way of whoever uses the computer: each window is built
+/// hidden and never shown, it can never be activated, and nothing asks for attention in the
+/// taskbar. WebView2 goes on drawing the page of a window that is not shown, which the tests
+/// drive over its debugging port. SpelaionDB's tests show theirs off the screen; here a step
+/// maximises the window, and Windows maximises a shown one onto a monitor. It only hides windows
+/// and silences notices: no question, check or answer changes with it.
+const OFFSCREEN_SWITCH: &str = "SPELAION_E2E_OFFSCREEN";
+
+/// Whether the app's windows stay off the screen ([`OFFSCREEN_SWITCH`]). On Windows only:
+/// elsewhere the tests use a virtual display.
+pub(crate) fn offscreen() -> bool {
+    cfg!(windows) && std::env::var_os(OFFSCREEN_SWITCH).is_some()
+}
+
+/// The gap between an off-screen window and the leftmost monitor, in pixels.
+const OFFSCREEN_GAP: i32 = 200;
+
+/// Moves the hidden `window` entirely left of every monitor, so that nothing that ever showed it
+/// would put it on the screen. It is moved once built: the window system ignores a starting
+/// position outside every monitor. It keeps its height, and its width where that is less than
+/// every monitor's ([`too_wide_by`]).
+fn move_offscreen(window: &WebviewWindow) -> tauri::Result<()> {
+    let monitors = window.available_monitors()?;
+    let width = window.outer_size()?.width;
+    let narrowest = monitors
+        .iter()
+        .map(|monitor| monitor.work_area().size.width)
+        .min();
+    let excess = too_wide_by(width, narrowest);
+    if excess > 0 {
+        let inside = window.inner_size()?;
+        window.set_size(tauri::PhysicalSize::new(
+            inside.width.saturating_sub(excess),
+            inside.height,
+        ))?;
+    }
+    let corners = monitors
+        .iter()
+        .map(|monitor| (monitor.position().x, monitor.position().y));
+    let (x, y) = left_of_every_monitor(corners, width);
+    window.set_position(tauri::PhysicalPosition::new(x, y))
+}
+
+/// How many pixels a hidden window `width` pixels wide has to lose to be narrower than the
+/// narrowest work area. One as wide as a monitor's work area, and as tall, is taken for a full
+/// screen one when it is maximised: Windows gives it the maximised place as its own, and the
+/// restore leaves it there, smaller than it was (seen on a runner's 1024 × 768 screen, SSH-326).
+fn too_wide_by(width: u32, narrowest: Option<u32>) -> u32 {
+    narrowest.map_or(0, |narrowest| {
+        width.saturating_sub(narrowest.saturating_sub(1))
+    })
+}
+
+/// Where a window `width` pixels wide is left of every monitor, given each one's top left corner:
+/// a monitor left of the main one has a negative `x`.
+fn left_of_every_monitor(corners: impl Iterator<Item = (i32, i32)>, width: u32) -> (i32, i32) {
+    let (left, top) = corners
+        .reduce(|(left, top), (x, y)| (left.min(x), top.min(y)))
+        .unwrap_or((0, 0));
+    let width = i32::try_from(width).unwrap_or(i32::MAX / 2);
+    (
+        left.saturating_sub(width).saturating_sub(OFFSCREEN_GAP),
+        top,
+    )
 }
 
 impl Windows {
@@ -282,4 +359,39 @@ pub async fn close_window(window: WebviewWindow) -> CmdResult<()> {
     window.destroy().map_err(|error| CommandError::Internal {
         command: format!("close_window: {error}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_off_screen_window_ends_left_of_every_monitor() {
+        // One monitor; one to the left of the main one, higher; one to its right.
+        for corners in [
+            vec![(0, 0)],
+            vec![(0, 0), (-2560, -300)],
+            vec![(1920, 100), (0, 0)],
+        ] {
+            let left = corners.iter().map(|corner| corner.0).min().unwrap();
+            let (x, _) = left_of_every_monitor(corners.into_iter(), 1280);
+            assert!(x + 1280 < left, "{x} reaches the monitor at {left}");
+        }
+    }
+
+    #[test]
+    fn an_off_screen_window_is_narrower_than_every_work_area() {
+        // The runner's window and screen, one exactly as wide, and one that already fits.
+        assert_eq!(1044 - too_wide_by(1044, Some(1024)), 1023);
+        assert_eq!(1024 - too_wide_by(1024, Some(1024)), 1023);
+        assert_eq!(too_wide_by(1023, Some(1024)), 0);
+        assert_eq!(too_wide_by(1296, None), 0);
+    }
+
+    #[test]
+    fn no_monitor_and_an_absurd_width_still_give_a_place() {
+        assert_eq!(left_of_every_monitor(std::iter::empty(), 1000), (-1200, 0));
+        let (x, _) = left_of_every_monitor([(i32::MIN, 0)].into_iter(), u32::MAX);
+        assert_eq!(x, i32::MIN);
+    }
 }

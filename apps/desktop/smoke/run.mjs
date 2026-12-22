@@ -98,6 +98,8 @@
 //                         (testing/docker's k3s, 127.0.0.1:24260 by default, with
 //                         `--profile kube`; where none answers, that step says it was skipped)
 //   SMOKE_ARTIFACTS       where screenshots and the log go (default smoke/out)
+//   SMOKE_SHOW_WINDOW     1 opens the app's windows on the screen, to watch a run. By default they
+//                         never show there nor take the focus (smoke/offscreen.mjs, SSH-326)
 import { execFile, execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -106,6 +108,7 @@ import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { proposeAsAnAgent, startAgent } from "./agent.mjs";
 import { cdp, webdriver } from "./drivers.mjs";
+import { appEnv, refusal } from "./offscreen.mjs";
 import { Page } from "./page.mjs";
 import { StepError, listText, numberSteps, parseStepArguments, planText, selectSteps, usage } from "./steps.mjs";
 
@@ -319,9 +322,14 @@ function folders() {
   };
 }
 
+const refused = refusal();
+if (refused) {
+  console.error(refused);
+  process.exit(2);
+}
 const dirs = folders();
 const env = {
-  ...process.env,
+  ...appEnv(process.env),
   SPELAION_USER_DIR: dirs.personal,
   // The AI clients' files the MCP agents page reads and writes (SSH-300): the test's own, never
   // those of whoever runs it.
@@ -2518,7 +2526,7 @@ function localContainer(engine) {
     const names = execFileSync(
       engine,
       ["ps", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "label=com.docker.compose.service=target", "--format", "{{.Names}}"],
-      { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] },
+      { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
     );
     return names.split(/\r?\n/).find((name) => name.trim() !== "")?.trim() ?? null;
   } catch {
@@ -3145,10 +3153,20 @@ async function titleBar(page) {
   if (decorated !== false) throw new Error(`the window has the system's decorations: ${decorated}`);
   if (windows) {
     const app = realpathSync(config.app).replaceAll("'", "''");
-    const script = `Add-Type -Namespace Smoke -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetMenu(System.IntPtr hWnd);';
-      $p = Get-Process | Where-Object { $_.Path -ieq '${app}' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1;
-      if ($p) { [Smoke.User]::GetMenu($p.MainWindowHandle).ToInt64() } else { 'no window' }`;
-    const menu = execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8", timeout: 60_000 }).trim();
+    // The app's windows by their class ("Tauri Window"): a process's MainWindowHandle is only
+    // ever a window that is shown, and the tests' are not (smoke/offscreen.mjs).
+    const script = `Add-Type -Namespace Smoke -Name User -MemberDefinition '
+        [DllImport("user32.dll")] public static extern System.IntPtr GetMenu(System.IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, string name, System.IntPtr title);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint pid);';
+      $ids = @(Get-Process | Where-Object { $_.Path -ieq '${app}' } | ForEach-Object { $_.Id });
+      $found = 'no window'; $window = [IntPtr]::Zero;
+      while (($window = [Smoke.User]::FindWindowEx([IntPtr]::Zero, $window, 'Tauri Window', [IntPtr]::Zero)) -ne [IntPtr]::Zero) {
+        $owner = [uint32]0; [void][Smoke.User]::GetWindowThreadProcessId($window, [ref]$owner);
+        if ($ids -contains $owner) { $found = [Smoke.User]::GetMenu($window).ToInt64(); break }
+      }
+      $found`;
+    const menu = execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8", timeout: 60_000, windowsHide: true }).trim();
     if (menu !== "0") throw new Error(`the window has a menu bar (GetMenu answered ${menu})`);
   } else {
     const sizes = await driver.evaluate(
@@ -3172,11 +3190,15 @@ async function titleBar(page) {
   await page.shot("01b-title-bar");
   if (windows) {
     const MAXIMIZED = `window.__TAURI_INTERNALS__.invoke('plugin:window|is_maximized', { label: ${LABEL} })`;
+    const SIZE = `[window.innerWidth, window.innerHeight].join(' × ')`;
+    const before = await driver.evaluate(SIZE);
     await page.clickButton("Maximize", { label: true });
     await page.waitFor("the window maximised, its button saying Restore", `${MAXIMIZED}.then((m) => m && ${named("Restore")})`);
     await page.clickButton("Restore", { label: true });
     await page.waitFor("the window restored", `${MAXIMIZED}.then((m) => !m && ${named("Maximize")})`);
-    log("the title bar's button maximised the window and restored it");
+    // The steps after this one count on the window's height (the rows a file list draws).
+    await page.waitFor(`the window's size as it was, ${before}`, `${SIZE} === ${JSON.stringify(before)}`);
+    log(`the title bar's button maximised the window and restored it to ${before}`);
   }
   const search = await page.mark("the title bar's search", `${BAR}.querySelector('.title-bar-search')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(search)}).click()`);

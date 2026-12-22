@@ -21,6 +21,8 @@
 //                    environment of scripts/testenv.ps1 has its own)
 //   SMOKE_KUBE       testing/docker's kubehost, a host with kubectl (default 127.0.0.1:24261,
 //                    with `--profile kube`); without one the Kubernetes picture is skipped
+//   SMOKE_SHOW_WINDOW  1 opens the window on the screen, to watch: by default it never shows there
+//                    nor takes the focus (smoke/offscreen.mjs), and the pictures are the same
 //   SHOTS_OUT        where the guide's images go (default docs/guide/images)
 //   SHOTS_HOME       the folder the made-up configuration goes in, its folders replaced (default
 //                    C:\spelaion-demo on Windows, /tmp/spelaion-demo elsewhere): a short path
@@ -34,6 +36,7 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { proposeAsAnAgent } from "./agent.mjs";
 import { cdp } from "./drivers.mjs";
+import { appEnv } from "./offscreen.mjs";
 import { Page } from "./page.mjs";
 
 const here = import.meta.dirname;
@@ -113,7 +116,7 @@ function folders(theme) {
 async function shots(theme) {
   const dirs = folders(theme);
   const log = (line) => console.log(`[${theme}] ${line}`);
-  const env = { ...process.env, SPELAION_USER_DIR: dirs.personal, WEBVIEW2_USER_DATA_FOLDER: dirs.data, SPELAION_MCP_CLIENTS_HOME: dirs.aiClients };
+  const env = { ...appEnv(process.env), SPELAION_USER_DIR: dirs.personal, WEBVIEW2_USER_DATA_FOLDER: dirs.data, SPELAION_MCP_CLIENTS_HOME: dirs.aiClients };
   const driver = await cdp({ app, env, port: cdpPort, log });
   const page = new Page(driver, log, out);
   const shot = async (name) => {
