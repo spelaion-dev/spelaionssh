@@ -9,7 +9,6 @@
 //! directory that cannot be entered is known before the shell starts: the session then opens
 //! in the home directory, as without the field, and says why. Nothing is typed into the shell.
 
-
 use crate::event::StartDirectoryProblem;
 use crate::files::{RemotePath, SHELL_PROBE, quote, reads_quotes_as_posix};
 use crate::routes::OwnConnection;

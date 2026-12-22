@@ -64,7 +64,7 @@ mod routes;
 pub mod runner;
 mod screen;
 pub mod secrets;
-pub mod server_figures;
+mod server_figures;
 pub mod session;
 mod session_forwards;
 mod session_log;
@@ -93,6 +93,7 @@ pub use groups::{GroupError, InputGroup, Joining};
 pub use held::HereFile;
 pub use left::import_connections;
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
+pub use server_figures::{Figures, MemoryFigures, NoFigures, ServerFigures};
 pub use session::{
     AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,
     ConnectFailure, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,

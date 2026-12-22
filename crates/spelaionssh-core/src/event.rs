@@ -66,6 +66,13 @@ pub enum CoreEvent {
         session: SessionId,
         notices: Vec<SessionNotice>,
     },
+    /// What the session's status line shows of its server's CPU, memory and disk (ADR-041):
+    /// numbers alone, for the windows and nobody else. `None`: the person did not turn it on for
+    /// the server, or the session is not connected.
+    ServerFigures {
+        session: SessionId,
+        figures: Option<crate::ServerFigures>,
+    },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },
     /// An input group, after its members changed or one of them connected or stopped being

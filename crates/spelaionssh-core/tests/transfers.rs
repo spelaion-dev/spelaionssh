@@ -124,6 +124,7 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Se
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }
                 | CoreEvent::HostKeyOffers { .. }
+                | CoreEvent::ServerFigures { .. }
                 | CoreEvent::SessionLogFailed { .. }
                 | CoreEvent::SessionLog { .. } => {}
             }

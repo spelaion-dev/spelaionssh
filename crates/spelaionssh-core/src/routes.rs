@@ -181,6 +181,11 @@ pub(crate) struct Lent {
 }
 
 impl FiguresDoor {
+    /// Which connection of its route it is: never another's, even one that opens later.
+    pub(crate) fn connection(&self) -> u64 {
+        self.connection
+    }
+
     /// A session channel for the figures, on the connection they are of and no other: nothing
     /// is opened for them, nobody is asked, and the connection still closes with the last
     /// channel that is not theirs.
@@ -1276,10 +1281,13 @@ mod tests {
 
     /// The figures' channel, with SFTP running on it, let go of when it is wanted back.
     async fn figures(door: &FiguresDoor) -> tokio::task::JoinHandle<()> {
-        let Lent {
+        let Ok(Lent {
             mut channel,
             borrowed: Borrowed { wanted_back, held },
-        } = door.channel().await.ok().expect("a session for the figures");
+        }) = door.channel().await
+        else {
+            panic!("no session for the figures");
+        };
         channel.subsystem("sftp").await.expect("SFTP");
         tokio::spawn(async move {
             let _ = wanted_back.await;

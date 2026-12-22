@@ -2,7 +2,7 @@
 //!
 //! They are read over one SFTP channel of the sessions' own connection, with no command run on
 //! the server, and only when the person turned them on for it. One reader per connection
-//! ([`reader`]), shared by the sessions on it, reads while the pane of one of them is visible. It
+//! ([`reader`]), shared by the sessions on it ([`panes`]), reads while one of them is visible. It
 //! never opens a connection, never keeps one open and asks the person nothing: the route lends it
 //! a channel on a connection that is up, and takes it back as soon as anything else needs the
 //! session (`routes.rs`).
@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod loan;
+pub(crate) mod panes;
 mod parse;
 mod reader;
 mod sftp;
