@@ -8,6 +8,7 @@
 //! (ADR-009), and who subscribed.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 
@@ -356,6 +357,11 @@ impl Core {
     pub(crate) fn with_config<R>(&self, read: impl FnOnce(&Config) -> R) -> R {
         let config = self.shared.config();
         read(&config)
+    }
+
+    /// The person's own folder.
+    pub(crate) fn personal(&self) -> PathBuf {
+        self.with_config(|config| config.personal_folder().to_path_buf())
     }
 
     /// Where a server's own saved password is.
@@ -1001,6 +1007,7 @@ impl Core {
             session,
             connection,
             routes: self.shared.routes.clone(),
+            personal: self.personal(),
             keychain: self.shared.keychain.clone(),
             programs: self.shared.programs.clone(),
             interaction,
@@ -1031,14 +1038,16 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(CheckError::Resolve)?;
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1065,14 +1074,16 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve_personal_profile(name)
             .map_err(CheckError::Profile)?;
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             route.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_route_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1421,14 +1432,16 @@ impl Core {
         {
             server.port = port;
         }
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1562,14 +1575,16 @@ impl Core {
         &self,
         connection: &spelaionssh_config::ResolvedConnection,
     ) -> Result<(spelaion_transport::SessionChannel, crate::routes::Lease), String> {
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1659,14 +1674,16 @@ impl Core {
             let port = tool.port.ok_or_else(|| StartToolError::NoPort {
                 name: name.to_owned(),
             })?;
-            let (owned, keychain, programs) = (
+            let (owned, personal, keychain, programs) = (
                 connection.clone(),
+                self.personal(),
                 self.shared.keychain.clone(),
                 self.shared.programs.clone(),
             );
             let read = tokio::task::spawn_blocking(move || {
                 read_secrets_with(
                     &owned,
+                    &personal,
                     keychain.as_ref(),
                     &|name| std::env::var(name).ok(),
                     programs.as_ref(),
@@ -1739,14 +1756,16 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(OpenForwardError::Resolve)?;
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1852,14 +1871,16 @@ impl Core {
         &self,
         connection: &spelaionssh_config::ResolvedConnection,
     ) -> Result<crate::files::Files, String> {
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),

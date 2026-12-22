@@ -538,6 +538,8 @@ nothing to change. A team folder does not have to be a git repository: any folde
 its changes. A folder that cannot be reached (a share that is down) stays in the tree, its
 servers listed as you last trusted them, and none opens until it is back. Opening a folder lists its connections and
 trusts nothing; closing it keeps its trust, so opening it again asks nothing you accepted. A
+folder that moved and left a link at its old path, or whose name only changed case, stays open by
+the path it has now, and is trusted again as a new one. A
 file of this name inside a repository is never read. If it does not load, no team folder is
 open and the app says why; it is never written over.
 
@@ -1360,19 +1362,30 @@ Which keychain entry a reference reads, all in the keychain service `Spelaion`, 
 SpelaionDB:
 
 - `keychain` is the entry of that one server: `ssh~/<id>/password` for a personal server,
-  `ssh-repo:<folder>/<id>/password` for a team folder's, with the folder's path. A network
-  profile's hop or proxy uses SpelaionDB's own names (`~/tunnel/<profile>/<n>/password`,
-  `~/tunnel/<profile>/proxy/password`, or `repo:<folder>/tunnel/…` in a team folder), so a
-  bastion's password is typed once for both products.
+  `ssh-repo:<folder>//<id>/password` for a team folder's. A network profile's hop or proxy uses
+  SpelaionDB's own names (`~/tunnel/<profile>/<n>/password`, `~/tunnel/<profile>/proxy/password`,
+  or `repo:<folder>//tunnel/…` in a team folder), so a bastion's password is typed once for both
+  products.
 - `keychain:<name>` in **your personal files** is the entry `<name>`, exactly the one
   SpelaionDB reads: one name is one secret in both products.
-- `keychain:<name>` in **a team folder's files** is the entry `repo:<folder>/<name>`, with the
-  folder's path. A repository's files cannot choose that path, so two repositories never share
-  an entry, and one cannot read another's password by naming it (ADR-008). SpelaionDB reads
-  the bare `<name>` in every layer, so a team's named secret is not shared with it.
+- `keychain:<name>` in **a team folder's files** is the entry `repo:<folder>//<name>`, the one
+  SpelaionDB reads for that folder. A repository's files cannot choose the folder's path, so two
+  repositories never share an entry, and one cannot read another's password by naming it
+  (ADR-008).
+- `<folder>` is the folder's full path, on Windows in its long form (`\\?\C:\work\payments`), as
+  SpelaionDB writes it. The `//` after it is where the folder ends, so a folder inside another
+  never reaches the other's entries (ADR-042).
 - A name that starts the way another kind of entry does (`~/`, `repo:`, `key:`, `ssh~/`,
   `ssh-repo:`) is refused in every file: no file can name an entry that is not its own, such as
   another repository's, a personal server's or a key's remembered passphrase.
+
+A team folder's entries had one `/` after the folder before, and on Windows the short path. One
+saved under such a name is moved to its new name the first time it is used, and only when no
+other folder can have written it. On Linux and macOS, team folders inside one another may leave
+that in doubt: the old entry is then left alone, and the password is asked once more. For this
+check SpelaionSSH reads the folders' paths in SpelaionDB's `trusted-workspaces.toml`; it never
+writes that file, and trusts nothing because of it. Neither SpelaionDB before 0.22 nor an earlier
+SpelaionSSH finds an entry that moved: they ask for it.
 
 ## What a server inherits
 

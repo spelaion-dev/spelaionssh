@@ -1115,6 +1115,10 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   it, and it is dropped when the route is up.
 - `SecretRef::Keychain` is the entry the configuration named (`ssh~/<id>/password` for a
   personal server's own), in the brand's keychain service `Spelaion` (`spelaionssh_core::secrets`).
+  A team folder's is `repo:<folder>//…` or `ssh-repo:<folder>//…`, named as SpelaionDB names them
+  (ADR-042). The core reads, asks for and deletes one only through its `entries.rs`, which also
+  looks under the older names that `spelaionssh_config::old_entries(personal, entry)` gives: only
+  those that no other folder can have written. A value found under one is moved when it is read.
   An empty entry is asked through `Interaction::ask_password` with `can_remember`, and the
   transport calls `Interaction::remember_password` only once the server accepted the password;
   the core writes it and reads it back. A write not kept is `CoreEvent::SecretNotSaved`.

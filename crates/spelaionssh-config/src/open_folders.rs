@@ -146,7 +146,7 @@ pub fn team_folder_root(path: &Path) -> Result<FolderRoot, OpenFolderError> {
 
 /// Windows' canonical paths start with `\\?\`; a path on a drive is written without it, as the
 /// person and every other program writes it. A share keeps its `\\?\UNC\` form.
-fn plain(path: PathBuf) -> PathBuf {
+pub(crate) fn plain(path: PathBuf) -> PathBuf {
     let mut components = path.components();
     if let Some(Component::Prefix(prefix)) = components.next()
         && let std::path::Prefix::VerbatimDisk(letter) = prefix.kind()
@@ -156,6 +156,21 @@ fn plain(path: PathBuf) -> PathBuf {
         return plain;
     }
     path
+}
+
+/// [`plain`] undone: `path` in the system's full form, as `canonicalize` gives it and SpelaionDB
+/// writes it. It is built from the path's parts, so two texts of one path give the same: `/work/a/`
+/// finds what `/work/a` does.
+pub(crate) fn full(path: &Path) -> PathBuf {
+    let mut components = path.components();
+    if let Some(Component::Prefix(prefix)) = components.next()
+        && let std::path::Prefix::Disk(letter) = prefix.kind()
+    {
+        let mut full = PathBuf::from(format!(r"\\?\{}:\", char::from(letter)));
+        full.extend(components.skip_while(|c| matches!(c, Component::RootDir)));
+        return full;
+    }
+    path.components().collect()
 }
 
 /// Opens the team folder at `path`, remembered for the next start; its root. Opening one that
@@ -187,6 +202,10 @@ pub fn close_team_folder(personal: &Path, root: &FolderRoot) -> Result<(), OpenF
     Ok(())
 }
 
+/// The list, each folder by the canonical path it has now. The one it was opened by may not be:
+/// its letters changed case, or it moved and a link was left there. SpelaionDB names keychain
+/// entries by the path of the moment, and trust is of a path, so a folder that has another now is
+/// asked about again. One that cannot be reached keeps the path it was opened by.
 fn load(personal: &Path) -> Result<OpenFoldersFile, FileProblem> {
     let file = personal.join(OPEN_FOLDERS_FILE);
     let text = match std::fs::read_to_string(&file) {
@@ -202,7 +221,21 @@ fn load(personal: &Path) -> Result<OpenFoldersFile, FileProblem> {
         }
     };
     crate::model::check_version(&file, &text)?;
-    toml::from_str(&text).map_err(|error| FileProblem::from_toml(&file, &text, &error))
+    let listed: OpenFoldersFile =
+        toml::from_str(&text).map_err(|error| FileProblem::from_toml(&file, &text, &error))?;
+    let mut folders: Vec<OpenFolder> = Vec::new();
+    for OpenFolder { root, read_only } in listed.folders {
+        let root = std::fs::canonicalize(&root)
+            .map_or(root, |canonical| plain(canonical).display().to_string());
+        match folders.iter_mut().find(|folder| folder.root == root) {
+            Some(same) => same.read_only |= read_only,
+            None => folders.push(OpenFolder { root, read_only }),
+        }
+    }
+    Ok(OpenFoldersFile {
+        schema_version: listed.schema_version,
+        folders,
+    })
 }
 
 fn save(personal: &Path, open: &OpenFoldersFile) -> Result<(), OpenFolderError> {
@@ -284,5 +317,16 @@ mod tests {
             plain(PathBuf::from(r"\\?\UNC\server\share\team")),
             PathBuf::from(r"\\?\UNC\server\share\team")
         );
+    }
+
+    #[test]
+    fn the_full_form_of_a_plain_path_is_the_one_it_came_from() {
+        for path in [
+            r"\\?\C:\repos\team",
+            r"\\?\C:\",
+            r"\\?\UNC\server\share\team",
+        ] {
+            assert_eq!(full(&plain(PathBuf::from(path))), PathBuf::from(path));
+        }
     }
 }

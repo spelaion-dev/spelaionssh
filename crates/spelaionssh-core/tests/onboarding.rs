@@ -132,7 +132,12 @@ impl Newcomer {
     }
 
     fn entry(&self, name: &str) -> String {
-        format!("repo:{}/{name}", self.root)
+        format!(
+            "repo:{}//{name}",
+            std::fs::canonicalize(self.root.as_path())
+                .unwrap()
+                .display()
+        )
     }
 }
 

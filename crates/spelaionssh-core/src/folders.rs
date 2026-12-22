@@ -13,6 +13,7 @@
 //! returns.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use spelaionssh_config::{
     ClearedAt, ConnectionKey, FolderContents, FolderError, FolderMoved, LeftPassword, ServersMoved,
@@ -20,8 +21,9 @@ use spelaionssh_config::{
 };
 
 use crate::Core;
+use crate::entries;
 use crate::forwards::ForwardOwner;
-use crate::left::{KeychainPasswords, forget};
+use crate::left::forget;
 use crate::secrets::{Keychain, remember};
 use crate::transfers::TransferState;
 
@@ -143,7 +145,7 @@ impl Core {
         folder: &TreeFolder,
         name: &str,
     ) -> Result<FolderCopied, FolderChangeError> {
-        let mut passwords = KeychainPasswords::new(self.keychain());
+        let mut passwords = self.passwords();
         let (folder, cleared) =
             self.with_config(|config| config.duplicate_folder(folder, name, &mut passwords))?;
         Ok(FolderCopied { folder, cleared })
@@ -222,11 +224,11 @@ impl Core {
 
     /// Takes the saved password of each server that moved to its new path.
     fn passwords_follow(&self, moves: &[(ConnectionKey, ConnectionKey)]) -> Passwords {
-        let keychain = self.keychain();
+        let (keychain, personal) = (self.keychain(), self.personal());
         let mut passwords = Passwords::default();
         if keychain.available() {
             for (from, to) in moves.iter().filter(|(from, to)| from != to) {
-                move_password(keychain, from, to, &mut passwords);
+                move_password(keychain, &personal, from, to, &mut passwords);
             }
         }
         passwords
@@ -234,13 +236,13 @@ impl Core {
 
     /// Removes the saved passwords of `servers`; those the keychain did not remove.
     fn forget_passwords(&self, servers: &[ConnectionKey]) -> Vec<ConnectionKey> {
-        let keychain = self.keychain();
+        let (keychain, personal) = (self.keychain(), self.personal());
         if !keychain.available() {
             return Vec::new();
         }
         servers
             .iter()
-            .filter(|key| forget(keychain, key) == LeftPassword::MayRemain)
+            .filter(|key| forget(keychain, &personal, key) == LeftPassword::MayRemain)
             .cloned()
             .collect()
     }
@@ -260,13 +262,20 @@ fn inside(folder: &TreeFolder, key: &ConnectionKey) -> bool {
 /// removed too, and asked again, for another server may be put at `from`.
 fn move_password(
     keychain: &dyn Keychain,
+    personal: &Path,
     from: &ConnectionKey,
     to: &ConnectionKey,
     passwords: &mut Passwords,
 ) {
     let entry = server_password_entry;
-    let to_remove: &[&ConnectionKey] = match keychain.get(&entry(from)) {
-        Ok(Some(secret)) if remember(keychain, &entry(to), &secret).is_ok() => &[from],
+    let to_remove: &[&ConnectionKey] = match entries::look(keychain, personal, &entry(from)) {
+        Ok(Some(secret)) if remember(keychain, &entry(to), &secret).is_ok() => {
+            // The one left there went with that, but for what it was under an older name.
+            if entries::forget_old(keychain, personal, &entry(to)).is_err() {
+                passwords.left.push(to.clone());
+            }
+            &[from]
+        }
         Ok(None) => &[to],
         Ok(Some(_)) | Err(_) => {
             passwords.lost.push(to.clone());
@@ -274,7 +283,7 @@ fn move_password(
         }
     };
     for key in to_remove {
-        if forget(keychain, key) == LeftPassword::MayRemain {
+        if forget(keychain, personal, key) == LeftPassword::MayRemain {
             passwords.left.push((*key).clone());
         }
     }

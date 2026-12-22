@@ -16,6 +16,7 @@ use spelaionssh_config::{
     remove_user_variable, set_user_variables,
 };
 
+use crate::entries;
 use crate::secrets::{Keychain, KeychainError, remember};
 
 /// What a connection needs that this person has not given.
@@ -76,7 +77,12 @@ pub fn missing_values(
             .secrets
             .into_iter()
             // An entry the keychain cannot read now is asked again: typing it saves it.
-            .filter(|secret| !matches!(keychain.get(&secret.entry), Ok(Some(_))))
+            .filter(|secret| {
+                !matches!(
+                    entries::is_saved(keychain, config.personal_folder(), &secret.entry),
+                    Ok(true)
+                )
+            })
             .collect()
     } else {
         Vec::new()
@@ -183,10 +189,7 @@ pub fn named_secrets(config: &Config, keychain: &dyn Keychain) -> Vec<StoredSecr
         .into_iter()
         .map(|secret| {
             let stored = if available {
-                keychain
-                    .get(&secret.entry)
-                    .ok()
-                    .map(|value| value.is_some())
+                entries::is_saved(keychain, config.personal_folder(), &secret.entry).ok()
             } else {
                 None
             };
@@ -234,12 +237,12 @@ pub fn forget_named_secret(
             source: KeychainError::Unavailable,
         });
     }
-    keychain
-        .delete(&named.entry)
-        .map_err(|source| OnboardingError::Keychain {
+    entries::forget(keychain, config.personal_folder(), &named.entry).map_err(|source| {
+        OnboardingError::Keychain {
             name: named.name,
             source,
-        })
+        }
+    })
 }
 
 /// Removes a variable's value from `user.toml`: it is asked again the next time a connection

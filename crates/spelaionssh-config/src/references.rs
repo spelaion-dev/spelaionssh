@@ -5,20 +5,23 @@
 //! Which entry a name reads:
 //!
 //! - `keychain` is the owner's own entry. A server's is `ssh~/<id>/password` (personal) or
-//!   `ssh-repo:<folder>/<id>/password` (a team folder's, with its canonical path), apart from any
-//!   SpelaionDB connection's. A network profile's hop and proxy use SpelaionDB's names
-//!   (`~/tunnel/<name>/<n>/password`, `~/tunnel/<name>/proxy/password`, or `repo:<folder>/…`
+//!   `ssh-repo:<folder>//<id>/password` (a team folder's), apart from any SpelaionDB
+//!   connection's. A network profile's hop and proxy use SpelaionDB's names
+//!   (`~/tunnel/<name>/<n>/password`, `~/tunnel/<name>/proxy/password`, or `repo:<folder>//…`
 //!   for a team folder's profile), so a bastion's password is typed once for both products.
-//! - `keychain:<name>` in a personal file is the entry `<name>`, exactly SpelaionDB's: one name,
-//!   one secret in both products. In a team folder's file it is `repo:<folder>/<name>`: the
-//!   folder's path, which no file can choose, keeps two repositories apart (ADR-008), where
-//!   SpelaionDB reads the raw name in every layer.
+//! - `keychain:<name>` in a personal file is the entry `<name>`, and in a team folder's file
+//!   `repo:<folder>//<name>`, both exactly SpelaionDB's: one name, one secret in both products.
+//! - `<folder>` is the folder's full path, which no file can choose, so two repositories never
+//!   share an entry (ADR-008). It is written as SpelaionDB does, with the `\\?\` of the system's
+//!   full form on Windows, and ends in `//`, which no full path holds: a folder inside another
+//!   has names of its own (ADR-042). The names before that are in `old_entries.rs`.
 //! - A name that starts as another kind of entry does (`~/`, `repo:`, `key:`, `ssh~/`,
 //!   `ssh-repo:`) is refused in every layer: no file can name an entry that is not its own.
 //!
 //! No message here repeats what is written: a password typed in a reference by mistake would be
 //! shown.
 
+use crate::open_folders::full;
 use crate::{ConnectionKey, FolderRoot, SecretRef, SecretReferenceProblem};
 
 /// What a reference belongs to: which entry `keychain` is, and which layer the file is in.
@@ -53,33 +56,49 @@ impl SecretOwner {
     /// The entry `password = { secret = "keychain" }` reads.
     pub fn own_entry(&self) -> String {
         match self {
-            SecretOwner::Server(key) => match &key.folder {
-                None => format!("ssh~/{}/password", key.id),
-                Some(folder) => format!("ssh-repo:{folder}/{}/password", key.id),
-            },
+            SecretOwner::Server(key) => app_entry(
+                Reader::SpelaionSsh,
+                key.folder.as_ref(),
+                format!("{}/password", key.id),
+            ),
             // SpelaionDB's `tunnel_account` and `proxy_account` (its `accounts.rs`): the hop
             // counts from 1.
             SecretOwner::ProfileHop {
                 layer,
                 profile,
                 hop,
-            } => format!(
-                "{}/tunnel/{profile}/{}/password",
-                scope(layer.as_ref()),
-                hop + 1
+            } => app_entry(
+                Reader::Both,
+                layer.as_ref(),
+                format!("tunnel/{profile}/{}/password", hop + 1),
             ),
-            SecretOwner::ProfileProxy { layer, profile } => {
-                format!("{}/tunnel/{profile}/proxy/password", scope(layer.as_ref()))
-            }
+            SecretOwner::ProfileProxy { layer, profile } => app_entry(
+                Reader::Both,
+                layer.as_ref(),
+                format!("tunnel/{profile}/proxy/password"),
+            ),
         }
     }
 }
 
-/// SpelaionDB's `keychain_scope`: `~`, or `repo:` and the folder.
-fn scope(layer: Option<&FolderRoot>) -> String {
+/// Which products read an entry the app names.
+#[derive(Clone, Copy)]
+enum Reader {
+    /// SpelaionDB too, under the same name (its `keychain_prefix`).
+    Both,
+    SpelaionSsh,
+}
+
+/// The name of the entry `own` of the folder `layer`, or of the personal files: every name the
+/// app gives one is made here.
+fn app_entry(reader: Reader, layer: Option<&FolderRoot>, own: String) -> String {
+    let (personal, team) = match reader {
+        Reader::Both => ("~/", "repo:"),
+        Reader::SpelaionSsh => ("ssh~/", "ssh-repo:"),
+    };
     match layer {
-        None => "~".to_owned(),
-        Some(folder) => format!("repo:{folder}"),
+        None => format!("{personal}{own}"),
+        Some(folder) => format!("{team}{}//{own}", full(folder.as_path()).display()),
     }
 }
 
@@ -124,7 +143,7 @@ pub fn secret_reference(
             }
             let entry = match owner.layer() {
                 None => name.to_owned(),
-                Some(folder) => format!("repo:{folder}/{name}"),
+                Some(folder) => app_entry(Reader::Both, Some(folder), name.to_owned()),
             };
             Ok(SecretRef::Keychain { entry })
         }
@@ -150,6 +169,12 @@ mod tests {
     fn personal() -> SecretOwner {
         SecretOwner::Server(ConnectionKey::personal(ConnectionId::new("prod/web-1")))
     }
+
+    /// A folder's root, and how its path is written in an entry's name.
+    #[cfg(windows)]
+    const A: (&str, &str) = (r"C:\work\a", r"\\?\C:\work\a");
+    #[cfg(not(windows))]
+    const A: (&str, &str) = ("/work/a", "/work/a");
 
     fn team(root: &str) -> SecretOwner {
         SecretOwner::Server(ConnectionKey::in_folder(
@@ -207,16 +232,16 @@ mod tests {
                 entry: "directory".into()
             })
         );
-        let a = named(&team("/work/a")).unwrap();
+        let a = named(&team(A.0)).unwrap();
         let b = named(&team("/work/b")).unwrap();
         assert_ne!(a, b, "two repositories never share an entry");
         assert_eq!(
             a,
             SecretRef::Keychain {
-                entry: format!("repo:{}/directory", FolderRoot::new("/work/a"))
+                entry: format!("repo:{}//directory", A.1)
             }
         );
-        for owner in [personal(), team("/work/a")] {
+        for owner in [personal(), team(A.0)] {
             for name in [
                 "keychain:~/prod/web-1/password",
                 "keychain:repo:/work/b/directory",
@@ -232,7 +257,7 @@ mod tests {
     #[test]
     fn a_team_folder_runs_no_program_before_it_is_trusted() {
         for text in ["cmd: pass show web", "op://Infra/web/password"] {
-            assert!(secret_reference(text, &team("/work/a")).is_err(), "{text}");
+            assert!(secret_reference(text, &team(A.0)).is_err(), "{text}");
             assert!(secret_reference(text, &personal()).is_ok(), "{text}");
         }
     }
@@ -240,11 +265,8 @@ mod tests {
     #[test]
     fn a_servers_and_a_profiles_own_entries() {
         assert_eq!(
-            team("/work/a").own_entry(),
-            format!(
-                "ssh-repo:{}/prod/web-1/password",
-                FolderRoot::new("/work/a")
-            )
+            team(A.0).own_entry(),
+            format!("ssh-repo:{}//prod/web-1/password", A.1)
         );
         let hop = SecretOwner::ProfileHop {
             layer: None,
@@ -253,15 +275,12 @@ mod tests {
         };
         assert_eq!(hop.own_entry(), "~/tunnel/bastion-eu/2/password");
         let proxy = SecretOwner::ProfileProxy {
-            layer: Some(FolderRoot::new("/work/a")),
+            layer: Some(FolderRoot::new(A.0)),
             profile: "bastion-eu".into(),
         };
         assert_eq!(
             proxy.own_entry(),
-            format!(
-                "repo:{}/tunnel/bastion-eu/proxy/password",
-                FolderRoot::new("/work/a")
-            )
+            format!("repo:{}//tunnel/bastion-eu/proxy/password", A.1)
         );
     }
 
