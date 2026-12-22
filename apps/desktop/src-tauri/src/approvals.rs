@@ -225,6 +225,9 @@ fn forward(app: AppHandle, mut notices: ApprovalNotices) {
     tauri::async_runtime::spawn(async move {
         while let Some(notice) = notices.recv().await {
             match notice {
+                // A test's windows never reach the person's taskbar (SSH-326): the question still
+                // goes to every page below, as ever.
+                ApprovalNotice::Asked(_) if crate::windows::offscreen() => {}
                 ApprovalNotice::Asked(_) => {
                     for window in app.webview_windows().values() {
                         if !window.is_focused().unwrap_or(false) {
