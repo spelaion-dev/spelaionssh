@@ -4434,6 +4434,10 @@ button {
 .snippet-button {
   flex: none;
 }
+/* Inside the button: the bar scrolls, and would cut a ring drawn around it. */
+.snippet-button:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring));
+}
 /* A snippet's dialog: the line each session will get, under its name. */
 .snippet-preview-title {
   margin: var(--space-sm) 0 var(--space-xs);
