@@ -182,8 +182,8 @@ In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMet
 ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
 KeyPassphraseAnswer, AnotherConnection, Secret, RouteStage, ConnectionState, TransportError,
 ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream,
-KnockSequence, Knock, KnockProtocol, knock, Algorithms, connect_logged, LogEvent, Via,
-HostKeyVerdict, AuthOutcome, ChannelKind}`.
+ProgramEnd, KnockSequence, Knock, KnockProtocol, knock, Algorithms, connect_logged, LogEvent,
+Via, HostKeyVerdict, AuthOutcome, ChannelKind}`.
 They are SpelaionDB's, so the code SSH-107 brings from there fits them, but for port knocking
 (`RouteSpec::knock` and the rest, SSH-121), which is new here: `Route::connect` knocks at the
 first hop before connecting to it, and refuses a route that starts with a proxy or with a
@@ -248,7 +248,8 @@ impl Connection {
     /// one it does not answer within the route's `connect_timeout` is `Timeout`.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError>;
     /// Session channels open now: each `SessionChannel` until it is closed (by either side)
-    /// or dropped, and each stream made from one until it is dropped. Forwards never count.
+    /// or dropped, and each stream made from one until it is dropped, with its `ProgramEnd` if
+    /// it has one. Forwards never count.
     pub fn sessions_open(&self) -> usize;
     /// What to ask before a second connection of this route: its last hop and `limit`.
     pub fn another_connection(&self, limit: usize) -> AnotherConnection;
@@ -301,6 +302,9 @@ Rules:
 - **Prompts go through `Interaction` and nowhere else.** The transport never reads a
   terminal or an environment variable for a secret.
 - `ByteStream` is `AsyncRead + AsyncWrite + Send + Unpin`.
+- `SessionChannel::into_stream_and_end` gives a `ByteStream` and its `ProgramEnd`, whose
+  `exit_status` is asked once the stream ended: a server sends the status after the end of file.
+  It has no time limit of its own (SSH-344).
 
 ## Core → adapters
 
@@ -785,9 +789,10 @@ impl Files {
   `FilesError::NotARegularFile`, refused before anything is sent. A request that times out
   replaces the explorer's channel and is not sent again (`FilesError::TimedOut`).
 - **SCP is only for a server that may have no SFTP**: one that refuses the subsystem, or closes
-  the channel without an answer while its connection stays up. A connection lost while SFTP
-  starts is `FilesError::StartLost`, and a channel closed once the server agreed is
-  `StartClosed`: neither tries SCP, connects again or asks again.
+  the channel without an answer while its connection stays up, or agrees and has no program for it
+  (exit status 127, a shell's "not found"; SSH-344). A connection lost while SFTP starts is
+  `FilesError::StartLost`, and a channel closed once the server agreed, with any other status or
+  none, is `StartClosed`: neither tries SCP, connects again or asks again.
 - **A command the server does not answer** ends at the server's `connect_timeout` (SSH-341): files
   by commands and SCP, installing a key, a host's containers. It is `Unavailable` when the command
   only reads, and `MayHaveRun` (of `FilesError` and of `ContainerError`) when it changes something:

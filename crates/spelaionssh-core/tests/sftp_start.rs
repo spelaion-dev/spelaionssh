@@ -1,8 +1,8 @@
 //! What a person is told when SFTP does not start, against an SSH server of this test's own that
 //! answers the request for it in every way: it refuses it, closes the channel or the connection
 //! before or after answering, or answers with something that is not SFTP. SCP is tried only for a
-//! server that may have no SFTP: it refused it, or closed the channel without an answer, as some
-//! do. A lost connection is said as one, nothing connects again, and nothing is asked twice.
+//! server that may have no SFTP: it refused it, closed the channel without an answer, as some
+//! do, or agreed and has no program for it. A lost connection is said as one, nothing connects again, and nothing is asked twice.
 //! And what an explorer says once its channel, the connection's only one, ended later on.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,6 +35,10 @@ enum Asked {
     LeavesUnanswered,
     /// It agrees, then closes the channel: a server whose SFTP program is missing, or stopped.
     AgreesThenCloses,
+    /// It agrees, and the program it starts ends at once, or a little later, with this exit
+    /// status: 127 is what a shell says of a program that is not there. In the order OpenSSH and
+    /// Dropbear tell it: end of file, status, close.
+    AgreesThenExits { status: u32, after: Duration },
     /// It agrees, then ends the connection.
     AgreesThenLeaves,
     /// It agrees, and what it sends is a greeting from the account's startup files.
@@ -161,6 +165,24 @@ impl russh::server::Handler for Ssh {
                 session.channel_success(channel)?;
                 session.close(channel)?;
             }
+            Asked::AgreesThenExits { status, after } => {
+                session.channel_success(channel)?;
+                session.extended_data(channel, 1, b"sh: sftp-server: not found\n".to_vec())?;
+                if after.is_zero() {
+                    session.eof(channel)?;
+                    session.exit_status_request(channel, status)?;
+                    session.close(channel)?;
+                } else {
+                    let handle = session.handle();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(after).await;
+                        let _ = handle.eof(channel).await;
+                        tokio::time::sleep(after).await;
+                        let _ = handle.exit_status_request(channel, status).await;
+                        let _ = handle.close(channel).await;
+                    });
+                }
+            }
             Asked::AgreesThenLeaves => {
                 session.channel_success(channel)?;
                 let handle = session.handle();
@@ -208,6 +230,11 @@ struct Setup {
 }
 
 async fn setup(first: Asked) -> Setup {
+    setup_with(first, "").await
+}
+
+/// [`setup`], with `more` at the end of the server's file.
+async fn setup_with(first: Asked, more: &str) -> Setup {
     let host_key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -271,7 +298,7 @@ async fn setup(first: Asked) -> Setup {
         dir.path().join("servers/odd.toml"),
         format!(
             "schema_version = 1\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"spelaion\"\n\
-             auth = [\"key\"]\nidentity_file = '{}'\n",
+             auth = [\"key\"]\nidentity_file = '{}'\n{more}",
             identity.display()
         ),
     )
@@ -359,6 +386,58 @@ async fn a_channel_closed_once_sftp_was_agreed_says_so_and_scp_is_not_tried() {
     assert_eq!(setup.seen.counts(), (1, 1, 0));
 }
 
+/// The program of the subsystem may end before the client has said anything, or after.
+const ENDS_AFTER: [Duration; 2] = [Duration::ZERO, Duration::from_millis(100)];
+
+/// A Dropbear with no SFTP program, or an OpenSSH whose `Subsystem` names one that is not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_agrees_to_sftp_and_has_no_program_for_it_is_used_through_scp() {
+    for after in ENDS_AFTER {
+        let setup = setup(Asked::AgreesThenExits { status: 127, after }).await;
+        let files = setup
+            .open()
+            .await
+            .unwrap_or_else(|error| panic!("{after:?}: {error}"));
+        assert!(files.without_sftp_subsystem(), "{after:?}");
+        let (connections, sftp, commands) = setup.seen.counts();
+        assert_eq!((connections, sftp), (1, 1), "{after:?}");
+        assert!(commands > 0, "{after:?}");
+    }
+}
+
+/// A program that ran and failed, an account with no shell (1) or a program that cannot be run
+/// (126): the server may have SFTP.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_ends_with_any_other_status_does_not_lead_to_scp() {
+    for status in [0, 1, 126, 128, 255] {
+        for after in ENDS_AFTER {
+            let setup = setup(Asked::AgreesThenExits { status, after }).await;
+            assert_eq!(
+                setup.refused().await,
+                "odd closed the file channel while SFTP was starting; it may not have SFTP \
+                 installed",
+                "{status}, {after:?}"
+            );
+            assert_eq!(setup.seen.counts(), (1, 1, 0), "{status}, {after:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_whose_file_says_sftp_is_not_used_through_scp_when_the_program_is_missing() {
+    let missing = Asked::AgreesThenExits {
+        status: 127,
+        after: Duration::ZERO,
+    };
+    let setup = setup_with(missing, "[files]\nprotocol = \"sftp\"\n").await;
+    assert_eq!(
+        setup.refused().await,
+        "the server has no SFTP subsystem: it accepts SFTP and has no program for it (exit \
+         status 127); files.protocol is sftp, so SCP is not tried"
+    );
+    assert_eq!(setup.seen.counts(), (1, 1, 0));
+}
+
 /// The session ends here too, but the server closed nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_that_is_not_sftp_is_not_said_as_a_closed_channel() {
@@ -387,6 +466,13 @@ async fn a_transfer_whose_sftp_does_not_start_says_what_ended() {
     for (asked, expected) in [
         (Asked::ClosesUnanswered, &closed),
         (Asked::AgreesThenCloses, &closed),
+        (
+            Asked::AgreesThenExits {
+                status: 127,
+                after: Duration::ZERO,
+            },
+            &closed,
+        ),
         (Asked::LeavesUnanswered, &lost),
         (Asked::AgreesThenLeaves, &lost),
     ] {

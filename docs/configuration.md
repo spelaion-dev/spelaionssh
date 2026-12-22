@@ -919,8 +919,8 @@ name_encoding = "iso-8859-1"  # absent: utf-8
 ```
 
 - `protocol` forces one. Without it the app uses SFTP, and on a server that has no SFTP
-  subsystem it lists by commands and copies by SCP (FILE-6). `scp` goes by commands and SCP
-  even when the server has SFTP; `sftp` never falls back to SCP, and a server without it says
+  subsystem, or accepts it and has no program for it, it lists by commands and copies by SCP
+  (FILE-6). `scp` goes by commands and SCP even when the server has SFTP; `sftp` never falls back to SCP, and a server without it says
   so. Browsing as another account through `sudo` (FILE-8) needs SFTP.
 - `port` is for a server whose SFTP listens on a port that is not the shell's. The files then
   go on a connection of their own, through the same route and with the same credentials: the

@@ -27,7 +27,7 @@ use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use spelaion_transport::{
-    ConnectionState, HopProblem, Interaction, RouteSpec, Secret, TransportError,
+    ConnectionState, HopProblem, Interaction, ProgramEnd, RouteSpec, Secret, TransportError,
 };
 use spelaionssh_config::{FilesProtocol, ResolvedConnection, ResolvedEndpoint};
 use tokio::io::AsyncWriteExt;
@@ -53,6 +53,11 @@ const WRITES_IN_FLIGHT: usize = 64;
 /// How long a stopped SFTP session's connection is given to say it went down: the route learns
 /// it from the transport just after the connection's channels end.
 const CONNECTION_SETTLES: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a server is given, once its SFTP ended while starting, to say with which status.
+const STATUS_ARRIVES: std::time::Duration = std::time::Duration::from_secs(2);
+/// The exit status with which a shell says that the program it was given is not there: OpenSSH
+/// and Dropbear start the SFTP program through the account's shell.
+const NOT_FOUND: u32 = 127;
 
 /// The most user or group ids asked in one `users-groups-by-id@openssh.com` request: 4 bytes
 /// each, far below OpenSSH's 256 KiB packet limit, whose excess closes the channel.
@@ -491,6 +496,8 @@ enum Started {
 /// stream goes before the lease.
 struct Channel {
     stream: spelaion_transport::ByteStream,
+    /// How the subsystem's program ended, if SFTP does not start; `None` through `sudo`.
+    program: Option<ProgramEnd>,
     /// Which connection of the route it is on (1 for the first).
     number: u32,
     /// What tells, once its SFTP session stopped, whether that connection went with it.
@@ -530,11 +537,12 @@ impl Opener {
                 _ => ended.while_starting().await,
             });
         }
-        let stream = channel
-            .into_stream()
+        let (stream, program) = channel
+            .into_stream_and_end()
             .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
         Ok(Channel {
             stream,
+            program: Some(program),
             number: opened.number,
             ended,
             lease: Arc::new(opened.lease),
@@ -703,6 +711,7 @@ fn running(
         .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
     Ok(Channel {
         stream,
+        program: None,
         number,
         ended,
         lease: Arc::new(lease),
@@ -944,7 +953,6 @@ impl Files {
         let name_encoding = encoding_rs::Encoding::for_label(label.as_bytes())
             .ok_or_else(|| FilesError::UnknownNameEncoding(label.to_owned()))?;
         let forced = opener.connection.files.protocol;
-        let asker = opener.asker;
         let in_container = opener.inside.is_some();
         if in_container {
             return Files::in_container(opener, route, name_encoding).await;
@@ -961,33 +969,23 @@ impl Files {
                 }),
             };
         }
-        let opened = match opener.channel(route, asker).await {
-            // Some servers without SFTP close the channel instead of answering (Cisco's IOS XE):
-            // on a connection still up it counts as a refusal. A channel that ended for another
-            // reason just then cannot be told from it.
-            Err(closed @ FilesError::StartClosed { .. }) => {
-                Err(FilesError::NoSftp(closed.to_string()))
-            }
-            answered => answered,
-        };
-        let channel = match opened {
-            Ok(channel) => channel,
-            // No SFTP subsystem: listings by commands, contents by SCP (FILE-6, SSH-57), unless
-            // the server's file says SFTP.
-            Err(FilesError::NoSftp(why))
+        let (number, explorer, version) = match explore(&opener, route).await {
+            Ok(started) => started,
+            // Listings by commands, contents by SCP (FILE-6, SSH-57), unless the server's file
+            // says SFTP.
+            Err(NotStarted::WithoutSftp(why))
                 if matches!(opener.how, How::Subsystem) && forced.is_none() =>
             {
                 return Files::without_sftp(opener, why, name_encoding).await;
             }
-            Err(FilesError::NoSftp(why)) if forced == Some(FilesProtocol::Sftp) => {
+            Err(NotStarted::WithoutSftp(why)) if forced == Some(FilesProtocol::Sftp) => {
                 return Err(FilesError::NoSftp(format!(
                     "{why}; files.protocol is sftp, so SCP is not tried"
                 )));
             }
-            Err(error) => return Err(error),
+            Err(NotStarted::WithoutSftp(why)) => return Err(FilesError::NoSftp(why)),
+            Err(NotStarted::Failed(error)) => return Err(error),
         };
-        let number = channel.number;
-        let (explorer, version) = start(channel).await?;
         let offers = |name: &str| version.extensions.contains_key(name);
         let features = Features {
             posix_rename: offers("posix-rename@openssh.com"),
@@ -1833,8 +1831,39 @@ async fn abandon(file: &mut SftpFile) {
     }
 }
 
+/// Why SFTP did not start for an explorer.
+enum NotStarted {
+    /// The server may have no SFTP, for this reason: it refused the subsystem, closed the
+    /// channel instead of answering, or agreed and has no program for it.
+    WithoutSftp(String),
+    /// Anything else, which says nothing of whether the server has it.
+    Failed(FilesError),
+}
+
+/// Opens a channel of `opener` and starts an explorer on it: which connection of the route it
+/// is on, the explorer and what the server offers.
+async fn explore(
+    opener: &Opener,
+    route: RouteSpec,
+) -> Result<(u32, Explorer, russh_sftp::protocol::Version), NotStarted> {
+    let channel = match opener.channel(route, opener.asker).await {
+        Ok(channel) => channel,
+        Err(FilesError::NoSftp(why)) => return Err(NotStarted::WithoutSftp(why)),
+        // Some servers without SFTP close the channel instead of answering (Cisco's IOS XE):
+        // on a connection still up it counts as a refusal. A channel that ended for another
+        // reason just then cannot be told from it.
+        Err(closed @ FilesError::StartClosed { .. }) => {
+            return Err(NotStarted::WithoutSftp(closed.to_string()));
+        }
+        Err(error) => return Err(NotStarted::Failed(error)),
+    };
+    let number = channel.number;
+    let (explorer, version) = start(channel).await?;
+    Ok((number, explorer, version))
+}
+
 /// Starts SFTP on `channel`: its raw session, with the request timeout set.
-async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Version), FilesError> {
+async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Version), NotStarted> {
     let config = SftpConfig {
         request_timeout_secs: REQUEST_TIMEOUT_SECS,
         ..SftpConfig::default()
@@ -1843,7 +1872,7 @@ async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Vers
     let raw = RawSftpSession::new_with_config(stream, config);
     let version = match raw.init().await {
         Ok(version) => version,
-        Err(error) => return Err(starting.failed(&error).await),
+        Err(error) => return Err(starting.explorer_failed(&error).await),
     };
     Ok((
         Explorer {
@@ -1857,11 +1886,28 @@ async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Vers
 /// What says why SFTP did not start on a channel.
 struct Starting {
     ended: Ended,
+    program: Option<ProgramEnd>,
     /// [`KeepLease::closed`].
     closed: Arc<AtomicBool>,
 }
 
 impl Starting {
+    /// [`Starting::failed`] for a server's first SFTP session. Only here does a missing program
+    /// mean a server without SFTP: a later session is of a server that had it.
+    async fn explorer_failed(mut self, error: &SftpError) -> NotStarted {
+        if session_stopped(error)
+            && self.closed.load(Ordering::SeqCst)
+            && let Some(program) = self.program.take()
+            && let Ok(Some(NOT_FOUND)) =
+                tokio::time::timeout(STATUS_ARRIVES, program.exit_status()).await
+        {
+            return NotStarted::WithoutSftp(format!(
+                "it accepts SFTP and has no program for it (exit status {NOT_FOUND})"
+            ));
+        }
+        NotStarted::Failed(self.failed(error).await)
+    }
+
     /// `error` of the SFTP session's first exchange. A session stops when its channel ends, and
     /// also when what arrives is not SFTP (a greeting printed by the account's startup files),
     /// which `russh-sftp` says in the same words.
@@ -1885,10 +1931,11 @@ struct KeepLease {
 }
 
 impl KeepLease {
-    fn new(channel: Channel) -> (Self, Starting) {
+    fn new(mut channel: Channel) -> (Self, Starting) {
         let closed = Arc::new(AtomicBool::new(false));
         let starting = Starting {
             ended: channel.ended.clone(),
+            program: channel.program.take(),
             closed: closed.clone(),
         };
         (Self { channel, closed }, starting)
