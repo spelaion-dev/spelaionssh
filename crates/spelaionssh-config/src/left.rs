@@ -25,6 +25,7 @@ use crate::agents::{AgentsState, changing_access, load_agents, take_access_at};
 use crate::config::{Writing, valid_id};
 use crate::folder::{TEAM_DIR, invalid_id, server_path};
 use crate::open_folders::open_team_folders;
+use crate::server_figures::{self, FiguresTarget};
 use crate::{
     AgentAccess, AgentTarget, AgentsWriteError, ClusterFile, ClusterKey, Config, ConnectionKey,
     FolderRoot, LayerError, ServerFile, TrustError,
@@ -155,7 +156,8 @@ fn says_something(access: AgentAccess) -> bool {
 
 /// Clears `paths`, where something new goes, then does `write`. The caller holds
 /// [`changing_access`]. When `write` fails, what was cleared is put back, unless `is_there` says
-/// that the new server is there in spite of it: it never gets what was left.
+/// that the new server is there in spite of it: it never gets what was left. Whether the figures
+/// of a server left at a path are shown (ADR-041) goes too, once `write` is done.
 ///
 /// Whatever else is kept by a server's path in the person's files is cleared here too.
 pub(crate) fn clearing<T, E: From<AgentsWriteError>>(
@@ -197,13 +199,21 @@ pub(crate) fn clearing<T, E: From<AgentsWriteError>>(
             write()
         });
     match done {
-        Ok(done) => Ok((
-            done,
-            cleared
-                .into_iter()
-                .filter(|at| !at.cleared.is_nothing())
-                .collect(),
-        )),
+        Ok(done) => {
+            server_figures::follow(personal, &|target| match target {
+                FiguresTarget::Server(key) if paths.contains(&ItemPath::Server(key.clone())) => {
+                    None
+                }
+                FiguresTarget::Server(_) | FiguresTarget::Folder(_) => Some(target.clone()),
+            });
+            Ok((
+                done,
+                cleared
+                    .into_iter()
+                    .filter(|at| !at.cleared.is_nothing())
+                    .collect(),
+            ))
+        }
         Err(error) => {
             if !is_there() {
                 if let Some(access) = access {
