@@ -58,13 +58,18 @@ a server itself only (`INSIDE_CAPABILITIES` for containers and clusters).
 
 Approval in the app (SSH-217, ADR-034): on a server with `approve_in_app`, `run_command`,
 `write_file` and `send_input` wait in the core (`spelaionssh_core::approval`) for the person's
-answer in a running app; `list_connections` says `approve_in_app` per server. This crate only
+answer in a running app; `list_connections` says `approve_in_app` per server. With
+`approve_every_write` (ADR-039, SSH-318) they wait everywhere, and so do the four tools that run
+or write in containers and pods. With `read_only` the core refuses every tool that does not read.
+`listed` adds a second text block to the listings when either holds; the rows stay alone in the
+first. A new tool that reads goes in `WITH_EVERY_AGENT_READ_ONLY` of `tests/approval.rs`; any
+other must be refused there. This crate only
 says when the client gives the call up: each of those handlers takes rmcp's
 `CancellationToken` (ended by `notifications/cancelled`) and builds a `Withdrawal` from it and
 from `client_gone`, which `serve_io` sets the moment the client's input ends (`WatchedInput`):
 rmcp's own token for a closed input comes only after its drain of up to 5 s. `serve_stdio`
 goes through `serve_io`; a test that serves another transport with `serve` has no
-closed-input withdrawal. `set_approval_limits` shortens the 2-minute wait for tests. Its
+closed-input withdrawal. `set_approval_limits` sets the wait for tests. Its
 end-to-end test is `tests/approval.rs`, with no SSH server: the server is a port that counts
 who knocks.
 

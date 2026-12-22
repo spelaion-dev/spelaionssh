@@ -33,8 +33,8 @@ use tokio::time::Instant;
 
 use crate::Core;
 use crate::agents::{
-    AgentCall, AgentError, AuditLog, Audited, Capability, Failure, Record, connection_ref, gate,
-    same_server,
+    Admitted, AgentCall, AgentError, AuditLog, Audited, Capability, Failure, Record,
+    connection_ref, every_agent, gate, same_server,
 };
 
 /// The terminal type an agent's shell asks for, whatever the server's `[terminal]` says.
@@ -903,6 +903,15 @@ fn came_back(before: &Before, now: &vt100::Screen, text: &str, width: u16) -> bo
         && now.contents_between(row, column, row, end).trim_end() == wanted
 }
 
+/// Why a shell whose next call is refused is closed.
+fn closed_because(refused: &AgentError) -> &'static str {
+    if matches!(refused, AgentError::ReadOnly) {
+        "the person made every agent read-only, so it was closed"
+    } else {
+        "agents may no longer use shells on its server, so it was closed"
+    }
+}
+
 impl Core {
     /// Sets how many shells agents may have, and for how long (tests set small ones). A shell
     /// open already keeps the idle time it opened with.
@@ -930,7 +939,7 @@ impl Core {
         let shells = self.agent_shells().clone();
         let checked = self
             .agent_check(&call)
-            .and_then(|resolved| Ok((resolved, shells.reserve(&connection)?)));
+            .and_then(|admitted| Ok((admitted.on, shells.reserve(&connection)?)));
         let record = Record {
             started,
             client: call.client,
@@ -961,21 +970,32 @@ impl Core {
     }
 
     /// The open shell `shell` whose server agents may still use for shells: an ended one, or
-    /// one whose access was turned off (it is closed then), is refused.
+    /// one whose access was turned off (it is closed then, and so when every agent was made
+    /// read-only), is refused.
     fn agent_shell(
         &self,
         shell: &str,
         call: &AgentCall,
-    ) -> Result<(ShellId, Handle, ResolvedConnection), AgentError> {
-        let (id, handle) = self.agent_shells().find(shell)?;
+    ) -> Result<(ShellId, Handle, Admitted<ResolvedConnection>), AgentError> {
+        let found = self.agent_shells().find(shell);
+        // With every agent read-only that is the answer, whether or not there is such a shell.
+        if let Err(refused) =
+            self.with_config(|config| every_agent(config, call.action, Some(call.capability)))
+        {
+            if let Ok((_, handle)) = found {
+                handle.close(closed_because(&refused));
+            }
+            return Err(refused);
+        }
+        let (id, handle) = found?;
         let call = AgentCall {
             connection: handle.connection.clone(),
             ..call.clone()
         };
         match self.agent_check(&call) {
-            Ok(resolved) => Ok((id, handle, resolved)),
+            Ok(admitted) => Ok((id, handle, admitted)),
             Err(refused) => {
-                handle.close("agents may no longer use shells on its server, so it was closed");
+                handle.close(closed_because(&refused));
                 Err(refused)
             }
         }
@@ -1008,7 +1028,7 @@ impl Core {
     /// program asked for one. The audit keeps the input's size and keys, and each line of its
     /// text only when the line came back on the screen where it was typed.
     ///
-    /// On a server with `approve_in_app` (ADR-034) the person is asked first, with the shell's
+    /// Where the person approves each input (ADR-034, ADR-039) they are asked first, with the shell's
     /// screen as it is; the approval holds for that screen only, so input whose screen changed
     /// before the person answered is not sent. Once approved the call passes the gate again
     /// ([`Core::agent_check_again`]); refused there, the shell is closed, since it is one on the
@@ -1036,12 +1056,25 @@ impl Core {
             Ok((found, input))
         });
         let checked = match checked {
-            Ok(((id, handle, resolved), input)) if resolved.agent_access.approve_in_app => {
+            Ok((
+                (
+                    id,
+                    handle,
+                    Admitted {
+                        on: resolved,
+                        approval: Some(wait),
+                    },
+                ),
+                input,
+            )) => {
                 let seen = Seen::of(&handle.state);
+                let target = crate::approval::ApprovalTarget::Server {
+                    connection: handle.connection.clone(),
+                    name: resolved.name.clone(),
+                };
                 let asking = crate::approval::Asking {
                     client: client.to_owned(),
-                    connection: handle.connection.clone(),
-                    server_name: resolved.name.clone(),
+                    target: target.clone(),
                     action: AuditAction::SendInput,
                     request: record.request.clone(),
                     call: crate::approval::ApprovalCall::SendInput {
@@ -1052,7 +1085,7 @@ impl Core {
                     },
                 };
                 let approved = self
-                    .agent_approval(audit, asking, &mut withdrawal)
+                    .agent_approval(audit, asking, wait, &mut withdrawal)
                     .await
                     .and_then(|()| {
                         let call = AgentCall {
@@ -1060,25 +1093,26 @@ impl Core {
                             ..call
                         };
                         self.agent_check_again(&resolved, |now| gate(now, &call), same_server)
-                            .inspect_err(|_| {
-                                handle.close(
+                            .inspect_err(|refused| {
+                                handle.close(if matches!(refused, AgentError::ReadOnly) {
+                                    closed_because(refused)
+                                } else {
                                     "its server, or what agents may do on it, changed while the \
-                                     person was being asked, so it was closed",
-                                );
+                                     person was being asked, so it was closed"
+                                });
                             })
                     });
                 match approved {
                     Ok(_) if Seen::of(&handle.state) == seen => {
                         Ok(((id, handle), input, Some(seen)))
                     }
-                    Ok(_) => Err(self.not_approved(
-                        &handle.connection,
-                        crate::approval::NotApproved::ScreenChanged,
-                    )),
+                    Ok(_) => Err(crate::approval::NotApproved::ScreenChanged.refusal(&target)),
                     Err(refused) => Err(refused),
                 }
             }
-            Ok(((id, handle, _), input)) => Ok(((id, handle), input, None)),
+            Ok(((id, handle, Admitted { approval: None, .. }), input)) => {
+                Ok(((id, handle), input, None))
+            }
             Err(refused) => Err(refused),
         };
         self.agent_audited(

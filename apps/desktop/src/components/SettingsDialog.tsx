@@ -909,7 +909,7 @@ function TypedText({
 }
 
 /** A typed whole number, checked against its range before it is saved. */
-function TypedNumber({
+export function TypedNumber({
   id,
   label,
   help,

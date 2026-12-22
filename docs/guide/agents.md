@@ -99,12 +99,32 @@ read_files = true
 A production cluster or server asks twice before agents get its containers or pods. Inside a
 container or a pod, commands run in its own `sh`, so an image without one cannot be used.
 
-It works with the app closed and asks nothing, except on the servers where you turned on
-approving their commands in the app (below). A connection that needs you (a host key it does
+It works with the app closed and asks nothing, except where you turned on approving their
+commands in the app (below). A connection that needs you (a host key it does
 not know, a password that is not kept, a team folder change to review, a tool that runs before
 connecting) is refused with what to do in the app. What a server sends back is returned
 as data, marked as such, never as instructions. No secret appears in a result, and passphrases
 you unlocked in the app are not seen by `spelaionssh mcp`, which is another program.
+
+## Every agent read-only
+
+At the top of **MCP agents → Security**, **Every agent is read-only** stops every change an
+agent could make, on every server, container and pod, from its next call:
+
+| What an agent asks | With every agent read-only |
+|---|---|
+| Run a command, on a server, in a container or in a pod | Refused, whatever the command is, `ls` included |
+| Write a file, on a server, in a container or in a pod | Refused |
+| Open a shell of its own, or type into one | Refused |
+| Read the screen of a shell that was already open | Refused, and that shell is closed |
+| Read a file, or list a folder | As you gave it |
+| List the servers, containers, clusters and pods | As you gave it |
+| Propose new connections | As its own switch says |
+
+A command that is already running is not stopped. Your boxes keep their ticks, and count again
+when you turn it off: SpelaionSSH says first what comes back, and asks a second time when a
+production server or cluster is among it. Agents are told, so they stop trying. It is
+`read_only = true` at the top of your `ssh/agents.toml`.
 
 ## Approving each command in the app
 
@@ -113,13 +133,22 @@ the app** on its line "On the server". Then every command an agent runs there, e
 writes and everything it types into its own shell waits for you in a running SpelaionSSH: a
 card at the bottom right shows the server, the agent's client as it names itself, and exactly
 what would run (the command, the file's path and size, or the text and keys with the shell's
-screen as the server sent it), with **Approve** and **Refuse**. The card takes no focus and has
+screen as the server sent it), with the time left to answer, **Refuse** and **Approve**. **Refuse
+and make every agent read-only** refuses that call and stops the rest at once. The card takes no focus and has
 no default button, so nothing you were typing in a terminal answers it; the window asks for
 your attention when it is not in front.
 
-Nothing runs until you approve it. With SpelaionSSH not running, no answer within 2 minutes,
-or the agent giving the call up, it is refused and nothing runs. One call waits at a time on
-a server, and an approval is for that call alone: there is no "approve all like this". If the
+To be asked everywhere, turn on **Ask me before every agent's write** at the top of the same
+page: every command, file written and input typed then waits for you on every server, and in
+containers and pods too, where the card names the container or the pod. Each server's own box
+still counts when you turn it off.
+
+Nothing runs until you approve it. With SpelaionSSH not running, no answer in time, or the agent
+giving the call up, it is refused and nothing runs. **Wait for an answer** says how long a call
+waits, from 10 seconds to 10 minutes; it is 2 minutes until you change it. Some clients give up
+sooner: Codex waits 5 minutes for a tool unless you tell it otherwise. One call waits at a time on
+a server, its containers included, or in a cluster entry's pods, and five in all; another one is
+refused, saying why. An approval is for that call alone: there is no "approve all like this". If the
 shell's screen changes before you answer, the input is not sent, and the agent is told. If
 you take the server's access away, change the server or stop trusting its folder while a call
 waits, approving it runs nothing: the agent is told to call again, and if it was typing into
@@ -127,6 +156,9 @@ its shell, the shell is closed. Reading files and screens is not asked. Each que
 your answer are in the audit, as **Approve in the app**. It is written to your
 `ssh/agents.toml` as `approve_in_app = true`; a production server asks twice before you turn
 it off.
+
+After you update SpelaionSSH, start your AI client again: a client started before the update may
+not be able to ask for your approval, and its calls are then refused.
 
 ## Agents proposing connections
 

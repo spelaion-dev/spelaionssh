@@ -105,7 +105,7 @@ impl Fixture {
                 .expect("a question within 10 s")
                 .expect("the endpoint is open")
             {
-                ApprovalNotice::Asked(request) => return request,
+                ApprovalNotice::Asked(request) => return *request,
                 ApprovalNotice::Ended { .. } => {}
             }
         }
@@ -347,5 +347,153 @@ async fn an_approval_after_the_access_was_taken_away_runs_nothing() {
             (AuditAction::RunCommand, AuditOutcome::Refused),
             (AuditAction::RunCommand, AuditOutcome::Refused),
         ]
+    );
+}
+
+/// The tools that work while every agent is read-only (ADR-039): what reads, lists or proposes,
+/// and closing a shell. A new tool goes here only if it runs nothing, writes nothing and types
+/// nothing.
+const WITH_EVERY_AGENT_READ_ONLY: [&str; 10] = [
+    "list_connections",
+    "list_directory",
+    "read_file",
+    "list_containers",
+    "read_container_file",
+    "list_clusters",
+    "list_pods",
+    "read_pod_file",
+    "propose_connections",
+    "close_shell",
+];
+
+/// Arguments `tool` decodes, about the fixture's server, a container of it, its cluster entry.
+fn arguments(tool: &rmcp::model::Tool) -> serde_json::Map<String, serde_json::Value> {
+    let schema = serde_json::to_value(&tool.input_schema).unwrap();
+    let required = schema["required"].as_array().cloned().unwrap_or_default();
+    required
+        .iter()
+        .map(|name| {
+            let name = name.as_str().unwrap();
+            let value = match name {
+                "connection" => "asks".into(),
+                "cluster" => "shop".into(),
+                "path" => "/tmp/x".into(),
+                "connections" => serde_json::json!([]),
+                "container" | "pod" | "command" | "content" | "shell" | "text" => "x".into(),
+                other => panic!("teach this test a value of {other} of {}", tool.name),
+            };
+            (name.to_owned(), value)
+        })
+        .collect()
+}
+
+/// With every agent read-only, every tool the server lists but the ones that read is refused,
+/// asks nobody and reaches nothing; and none of them all changes the person's file.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_every_agent_read_only_every_tool_that_does_not_read_is_refused() {
+    let mut fx = Fixture::new().await;
+    write(
+        fx.personal.path(),
+        "clusters/shop.toml",
+        "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\nserver = \"asks\"\n",
+    );
+    let all = "run_commands = true\nread_files = true\nwrite_files = true\n";
+    let file = format!(
+        "schema_version = 1\nread_only = true\napprove_every_write = true\n\
+         propose_connections = true\n\n\
+         [[access]]\nserver = \"asks\"\n{all}interactive_shells = true\napprove_in_app = true\n\n\
+         [[access]]\nserver = \"asks\"\ncontainers = true\n{all}\n\
+         [[access]]\ncluster = \"shop\"\n{all}"
+    );
+    write(fx.personal.path(), AGENTS_FILE, &file);
+
+    let tools = fx.client.peer().list_all_tools().await.unwrap();
+    for named in WITH_EVERY_AGENT_READ_ONLY {
+        assert!(
+            tools.iter().any(|tool| tool.name == named),
+            "there is no tool {named} any more"
+        );
+    }
+    let mut refused = 0;
+    for tool in tools
+        .iter()
+        .filter(|tool| !WITH_EVERY_AGENT_READ_ONLY.contains(&tool.name.as_ref()))
+    {
+        let mut params = CallToolRequestParams::new(tool.name.clone());
+        params.arguments = Some(arguments(tool));
+        let result = tokio::time::timeout(Duration::from_secs(10), fx.client.call_tool(params))
+            .await
+            .unwrap_or_else(|_| panic!("{} waited for something", tool.name))
+            .unwrap();
+        assert_eq!(result.is_error, Some(true), "{} ran", tool.name);
+        let said = text(&result);
+        assert!(
+            said.contains("the person made every agent read-only"),
+            "{}: {said}",
+            tool.name
+        );
+        refused += 1;
+    }
+    assert!(refused >= 8, "only {refused} tools were refused");
+    assert!(!fx.reached().await, "a refused call reached the server");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), fx.notices.recv())
+            .await
+            .is_err(),
+        "the person was asked"
+    );
+
+    // The listings say so, with what is left.
+    for (listing, name) in [("list_connections", "asks"), ("list_clusters", "shop")] {
+        let mut params = CallToolRequestParams::new(listing);
+        params.arguments = Some(serde_json::Map::new());
+        let listed = fx.client.call_tool(params).await.unwrap();
+        let blocks: Vec<&str> = listed
+            .content
+            .iter()
+            .filter_map(|content| content.as_text().map(|text| text.text.as_str()))
+            .collect();
+        assert!(blocks[0].contains(name), "{listing}: {blocks:?}");
+        assert!(!blocks[0].contains("run_commands"), "{listing}: {blocks:?}");
+        assert!(
+            blocks[1].contains("The person made every agent read-only"),
+            "{listing}: {blocks:?}"
+        );
+    }
+
+    // A proposal changes nothing until the person reviews it, so it still arrives, unasked.
+    let mut params = CallToolRequestParams::new("propose_connections");
+    params.arguments =
+        serde_json::json!({ "connections": [{ "name": "New", "host": "10.0.0.1" }] })
+            .as_object()
+            .cloned();
+    let proposed = tokio::time::timeout(Duration::from_secs(10), fx.client.call_tool(params))
+        .await
+        .expect("a proposal waits for nobody")
+        .unwrap();
+    assert_ne!(proposed.is_error, Some(true), "{}", text(&proposed));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), fx.notices.recv())
+            .await
+            .is_err(),
+        "the person was asked about a proposal"
+    );
+
+    let now = std::fs::read_to_string(fx.personal.path().join("ssh").join("agents.toml")).unwrap();
+    assert_eq!(now, file, "a tool changed the person's file");
+    // Every call is still in the audit: the refused ones, the two listings and the proposal.
+    let audit = fx.audit().await;
+    assert_eq!(audit.len(), refused + 3, "{audit:?}");
+    assert!(
+        audit
+            .iter()
+            .all(|(action, ..)| *action != AuditAction::ClearAudit),
+        "{audit:?}"
+    );
+    let (action, outcome, message) = audit.last().unwrap();
+    assert_eq!(
+        (*action, *outcome),
+        (AuditAction::ProposeConnections, AuditOutcome::Done),
+        "{message}"
     );
 }

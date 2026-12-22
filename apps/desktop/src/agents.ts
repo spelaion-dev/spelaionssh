@@ -5,7 +5,9 @@
 import type {
   AgentAccessItem,
   AgentClusterItem,
+  AgentRuleItem,
   AgentServerItem,
+  AgentServersItem,
   AgentTargetItem,
   EnvironmentNameItem,
 } from "./bindings";
@@ -94,6 +96,81 @@ export function accessAt(server: AgentServerItem, place: Place): AgentAccessItem
       return unknown;
     }
   }
+}
+
+/** What a switch, or a question about one, is about: a server itself, its containers, or a
+ *  cluster entry's pods. */
+export type About =
+  | { readonly kind: "server"; readonly server: AgentServerItem }
+  | { readonly kind: "containers"; readonly server: AgentServerItem }
+  | { readonly kind: "cluster"; readonly cluster: AgentClusterItem };
+
+/** What agents may do at `about`. */
+export function accessOf(about: About): AgentAccessItem {
+  switch (about.kind) {
+    case "server":
+      return about.server.access;
+    case "containers":
+      return about.server.containers;
+    case "cluster":
+      return about.cluster.access;
+    default: {
+      const unknown: never = about;
+      return unknown;
+    }
+  }
+}
+
+/** Whether turning something on at `about` is asked twice (MCP-8). */
+export function isGuarded(about: About): boolean {
+  switch (about.kind) {
+    case "server":
+    case "containers":
+      return about.server.guarded;
+    case "cluster":
+      return about.cluster.guarded;
+    default: {
+      const unknown: never = about;
+      return unknown;
+    }
+  }
+}
+
+/** The capabilities `access` turns on that change something, in order: every one but reading. */
+export function changingOf(access: AgentAccessItem): Capability[] {
+  return capabilitiesOf(access).filter((capability) => capability !== "readFiles");
+}
+
+/** Where setting `rule` (ADR-039) lets agents change something they could not, or not without
+ *  the person's yes: with read-only turned off, wherever a box lets them; with asking before
+ *  every write turned off, there too, but where each call is approved anyway. */
+export function loosened(listing: Pick<AgentServersItem, "servers" | "clusters">, rule: AgentRuleItem): About[] {
+  const everywhere: About[] = [
+    ...listing.servers.flatMap((server): About[] => [
+      { kind: "server", server },
+      { kind: "containers", server },
+    ]),
+    ...listing.clusters.map((cluster): About => ({ kind: "cluster", cluster })),
+  ];
+  const changing = everywhere.filter((about) => changingOf(accessOf(about)).length > 0);
+  switch (rule.kind) {
+    case "readOnly":
+      return rule.on ? [] : changing;
+    case "approveEveryWrite":
+      return rule.on ? [] : changing.filter((about) => !accessOf(about).approveInApp);
+    case "approvalWaitSeconds":
+      return [];
+    default: {
+      const unknown: never = rule;
+      return unknown;
+    }
+  }
+}
+
+/** A time left as a clock shows it, `1:58`: whole seconds, rounded up, never under zero. */
+export function clock(milliseconds: number): string {
+  const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /** What a change at `place` on `server` is about, as the core is told. */

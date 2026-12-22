@@ -10,7 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    AgentAccess, AgentTarget, ClusterKey, ConnectionId, FolderRoot, ItemPath, LeftAccess, LeftPlace,
+    APPROVAL_WAIT_SECONDS, AgentAccess, AgentRule, AgentRules, AgentTarget, ClusterKey,
+    ConnectionId, FolderRoot, ItemPath, LeftAccess, LeftPlace,
 };
 use spelaionssh_core::ConnectionKey;
 use spelaionssh_core::agents::{
@@ -20,7 +21,8 @@ use spelaionssh_core::agents::{
 use spelaionssh_core::audit_export::{AuditExportError, AuditFormat};
 use spelaionssh_desktop_macros::command;
 
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_specta::Event;
 
 use crate::error::{CmdResult, CommandError};
 use crate::left::LeftPasswordItem;
@@ -126,10 +128,63 @@ impl From<AgentCluster> for AgentClusterItem {
     }
 }
 
+/// What holds for every agent (ADR-039), as the person's file says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRulesItem {
+    /// Nothing runs, is written or typed, whatever each server says.
+    pub read_only: bool,
+    /// The person approves every write, on every server, container and pod.
+    pub approve_every_write: bool,
+    /// How long a call waits for the person's answer.
+    pub approval_wait_seconds: u32,
+    /// The shortest and the longest wait the file may say.
+    pub shortest_wait_seconds: u32,
+    pub longest_wait_seconds: u32,
+}
+
+impl From<AgentRules> for AgentRulesItem {
+    fn from(rules: AgentRules) -> Self {
+        Self {
+            read_only: rules.read_only,
+            approve_every_write: rules.approve_every_write,
+            approval_wait_seconds: rules.approval_wait_seconds,
+            shortest_wait_seconds: *APPROVAL_WAIT_SECONDS.start(),
+            longest_wait_seconds: *APPROVAL_WAIT_SECONDS.end(),
+        }
+    }
+}
+
+/// One of them, set to a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AgentRuleItem {
+    ReadOnly { on: bool },
+    ApproveEveryWrite { on: bool },
+    ApprovalWaitSeconds { seconds: u32 },
+}
+
+impl From<AgentRuleItem> for AgentRule {
+    fn from(rule: AgentRuleItem) -> Self {
+        match rule {
+            AgentRuleItem::ReadOnly { on } => Self::ReadOnly(on),
+            AgentRuleItem::ApproveEveryWrite { on } => Self::ApproveEveryWrite(on),
+            AgentRuleItem::ApprovalWaitSeconds { seconds } => Self::ApprovalWaitSeconds(seconds),
+        }
+    }
+}
+
+/// What holds for every agent was set, on the page or from a waiting call: every window reads it
+/// again.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct AgentRulesChanged;
+
 /// Every server and cluster entry, and why the person's file does not load, when it does not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentServersItem {
+    /// What holds for every agent.
+    pub rules: AgentRulesItem,
     /// Agents may propose new connections (ADR-035): the person's `propose_connections`.
     pub propose_connections: bool,
     pub servers: Vec<AgentServerItem>,
@@ -572,6 +627,7 @@ pub async fn agent_servers(state: State<'_, Option<Sessions>>) -> CmdResult<Agen
     let core = sessions(&state)?.reloaded_core()?;
     let servers = core.agent_servers();
     Ok(AgentServersItem {
+        rules: servers.rules.into(),
         propose_connections: core.agents_may_propose(),
         servers: servers.servers.into_iter().map(Into::into).collect(),
         clusters: servers.clusters.into_iter().map(Into::into).collect(),
@@ -633,6 +689,30 @@ pub async fn set_propose_connections(
     let result = sessions.reloaded_core()?.set_propose_connections(on);
     sessions.reloaded_core()?;
     result.map_err(|error| crate::reasons::not_saved(crate::reasons::agents_write(error)))
+}
+
+/// Sets one of what holds for every agent (ADR-039), at once. `confirmed_twice` says the person
+/// answered the page's two questions; without it the core refuses to turn read-only, or asking
+/// before every write, off where that loosens a guarded server or cluster.
+#[command]
+pub async fn set_agent_rule(
+    rule: AgentRuleItem,
+    confirmed_twice: bool,
+    app: AppHandle,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    let sessions = sessions(&state)?;
+    let confirmation = if confirmed_twice {
+        GuardedConfirmation::GivenTwice
+    } else {
+        GuardedConfirmation::NotGiven
+    };
+    let result = sessions
+        .reloaded_core()?
+        .set_agent_rule(rule.into(), confirmation);
+    sessions.reloaded_core()?;
+    let _ = AgentRulesChanged.emit(&app);
+    result.map_err(|error| crate::reasons::not_saved(crate::reasons::agent_access(error)))
 }
 
 /// The latest audit entries the filter keeps, the latest first, from before `older_than`, and

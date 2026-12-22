@@ -116,7 +116,7 @@ pub(crate) async fn ask(
     })?;
     let id = request.id.clone();
     let line = session
-        .seal(Side::Mcp, &ToApp::Request(request))
+        .seal(Side::Mcp, &ToApp::Request(Box::new(request)))
         .map_err(|error| match error {
             WireError::TooLong => NotApproved::TooLong,
             WireError::Io(_)
@@ -144,7 +144,10 @@ pub(crate) async fn ask(
                     if approved { Ok(()) } else { Err(NotApproved::Refused) }
                 }
                 Ok(ToMcp::Busy { id: busy }) if busy == id => Err(NotApproved::Waiting),
-                Ok(ToMcp::Answer { .. } | ToMcp::Busy { .. }) => Err(NotApproved::Untrusted),
+                Ok(ToMcp::TooMany { id: full }) if full == id => Err(NotApproved::TooManyWaiting),
+                Ok(ToMcp::Answer { .. } | ToMcp::Busy { .. } | ToMcp::TooMany { .. }) => {
+                    Err(NotApproved::Untrusted)
+                }
                 Err(_) => Err(NotApproved::Untrusted),
             },
             Ok(None) | Err(_) => Err(NotApproved::AppClosed),

@@ -4170,11 +4170,100 @@ async function approveInApp(page) {
       throw new Error(`the refused command was not refused: ${notRun.text}`);
     }
     log(`an agent's command waits for the person's approval in the app (${byKey ? "a key" : "a password in the keychain"}): approved it runs, refused it does not`);
+
+    await everyAgent(page, { agent, asked, answer, tick, written });
   } finally {
     if (agent !== null) await agent.close();
     await turnOff();
     rmSync(server, { force: true });
   }
+}
+
+/** SSH-318, ADR-039: what holds for every agent, at the top of the page's Security, with an agent
+ *  and its server at hand. Read-only turned on asks nothing and refuses the agent's command with
+ *  no card; turned off, it says first what comes back. Asking before every write asks where the
+ *  server's own box is off, for as long as the page says, and the card counts it down. The card's
+ *  third button refuses the call and turns read-only on, which an open page shows. Both are left
+ *  off at the end, and the wait as it was. */
+async function everyAgent(page, { agent, asked, answer, tick, written }) {
+  const input = (name) => `document.querySelector('#agents-panel .${name} input')`;
+  const set = async (name, on) => {
+    const found = await page.mark(`the switch ${name}`, input(name));
+    if ((await driver.evaluate(`${input(name)}.checked`)) !== on) await driver.evaluate(`document.querySelector(${JSON.stringify(found)}).click()`);
+  };
+  const shows = (name, on) => page.waitFor(`${name} ${on ? "on" : "off"} on the page`, `${input(name)}?.checked === ${on} || undefined`);
+  const waitSeconds = async (seconds) => {
+    const field = await page.mark("Wait for an answer", input("settings-number"));
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(field)});
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '');
+                e.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+    );
+    await driver.typeInto(field, seconds);
+    await driver.pressEnter(field);
+  };
+  const run = () => agent.call("run_command", { connection: "agent-approve", command: SHELL.refused }, 150_000);
+  const refusedAsReadOnly = async (what) => {
+    const result = await run();
+    if (!result.isError || !result.text.includes("the person made every agent read-only")) throw new Error(`${what}, the command was not refused as read-only: ${result.text}`);
+    if (await driver.evaluate(`!!document.querySelector('.approval-card')`)) throw new Error(`${what}, the person was asked`);
+  };
+  const turnReadOnlyOff = async () => {
+    await set("agents-read-only", false);
+    await page.waitForDialog("Turn read-only off?");
+    await page.waitForDialog("agent-approve: Run commands");
+    await shows("agents-read-only", true);
+  };
+
+  await openMcpPage(page, "Security");
+  await set("agents-read-only", true);
+  await shows("agents-read-only", true);
+  await written("read-only turned on", (text) => /^read_only = true$/m.test(text));
+  await page.shot("17-agents-read-only");
+  await page.accessible("what holds for every agent");
+  await refusedAsReadOnly("with every agent read-only");
+
+  // Turned off, it says first what comes back; cancelled, nothing changes.
+  await turnReadOnlyOff();
+  await page.shot("17-agents-read-only-off");
+  await page.accessible("turning read-only off");
+  await page.clickButton("Cancel");
+  await refusedAsReadOnly("with turning read-only off cancelled");
+  await turnReadOnlyOff();
+  await page.clickButton("Turn read-only off");
+  await shows("agents-read-only", false);
+  await written("read-only turned off", (text) => /^read_only = false$/m.test(text));
+
+  // Every write is asked about, though the server's own box is off, for five minutes.
+  await tick("Approve each in the app on agent-approve", false);
+  await set("agents-every-write", true);
+  await shows("agents-every-write", true);
+  await waitSeconds("300");
+  await written("asking before every write, for 300 seconds", (text) => /^approve_every_write = true$/m.test(text) && /^approval_wait_seconds = 300$/m.test(text));
+  await leaveMcpPage(page);
+  const stopped = run();
+  await asked(SHELL.refused);
+  await page.waitFor("the time left, counted down from 5 minutes", `/refused in 4:[0-5][0-9]\\./.test(document.querySelector('.approval-card')?.innerText ?? '') || undefined`);
+  await page.shot("17-agents-approval-every-write");
+  await answer("Refuse and make every agent read-only");
+  const notRun = await stopped;
+  if (!notRun.isError || !notRun.text.includes("the person refused it")) throw new Error(`the third button did not refuse the command: ${notRun.text}`);
+  await written("read-only by the card's third button", (text) => /^read_only = true$/m.test(text));
+  await refusedAsReadOnly("after the card's third button");
+
+  await openMcpPage(page, "Security");
+  await shows("agents-read-only", true);
+  await turnReadOnlyOff();
+  await page.clickButton("Turn read-only off");
+  await shows("agents-read-only", false);
+  await set("agents-every-write", false);
+  await shows("agents-every-write", false);
+  await waitSeconds("120");
+  await written("everything as it was", (text) =>
+    ["read_only = false", "approve_every_write = false", "approval_wait_seconds = 120"].every((line) => text.split(/\r?\n/).includes(line)),
+  );
+  await leaveMcpPage(page);
+  log("every agent read-only and asked about before every write, turned on and off; a card's third button refuses the call and makes every agent read-only");
 }
 
 function steps() {
@@ -5131,7 +5220,7 @@ function steps() {
       },
     },
     {
-      name: "an agent's command waits for the person's approval in the app: one approved, one refused (SSH-217)",
+      name: "an agent's command waits for the person's approval in the app: one approved, one refused; and every agent read-only or asked about (SSH-217, SSH-318)",
       needs: ["accept the host key, then cancel the password"],
       run: async (page) => {
         await approveInApp(page);

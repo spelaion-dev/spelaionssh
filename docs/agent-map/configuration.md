@@ -233,7 +233,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   ADR-034) is the fifth field, and not a capability: `AgentAccess::any()` leaves it out (alone
   it gives nothing, and an entry is written when `any() || approve_in_app`), `target_of`
   refuses it beside `containers` or a `cluster` and the writer never writes it there, as
-  `interactive_shells`. `access()` ORs it across a server's entries.
+  `interactive_shells`. `access()` ORs it across a server's entries. What holds for every agent
+  (SSH-318, ADR-039) is three more top-level fields, `Config::agent_rules` (`AgentRules`, the
+  defaults when the file does not load, which gives nothing to anyone anyway). `wait_in_range`
+  refuses an `approval_wait_seconds` outside `APPROVAL_WAIT_SECONDS` as the file is read, so the
+  problem has its line. `set_agent_rule` writes one in place, keeping its comment, and writes
+  `false` rather than taking the field out.
 - `proposals.rs` (SSH-275, ADR-035): what an agent may propose, and the person's review.
   `check_proposal` checks each JSON item alone (`check_proposed`) against the allowlist
   (`PROPOSABLE_FIELDS`, every other field refused by name with a `ProposalRule`), the bounds,

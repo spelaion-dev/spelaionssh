@@ -169,6 +169,12 @@ export const commands = {
 	 *  agent withdrew it, its time ran out): the answer went nowhere and nothing ran.
 	 */
 	answerApproval: (id: string, answer: ApprovalAnswerItem) => __TAURI_INVOKE<boolean>("answer_approval", { id, answer }),
+	/**
+	 *  Refuses the call `id` and makes every agent read-only (ADR-039), the card's third button. The
+	 *  core refuses first, so when the file is not written the call stays refused and the error
+	 *  says why every agent is not read-only.
+	 */
+	refuseAndMakeAgentsReadOnly: (id: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("refuse_and_make_agents_read_only", { id })),
 	/**  The proposals waiting for the person's review, the oldest first. */
 	waitingProposals: () => typedError<WaitingProposalItem[], CommandError_Serialize>(__TAURI_INVOKE("waiting_proposals")),
 	/**
@@ -193,6 +199,12 @@ export const commands = {
 	 *  proposal is reviewed in the app.
 	 */
 	setProposeConnections: (on: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_propose_connections", { on })),
+	/**
+	 *  Sets one of what holds for every agent (ADR-039), at once. `confirmed_twice` says the person
+	 *  answered the page's two questions; without it the core refuses to turn read-only, or asking
+	 *  before every write, off where that loosens a guarded server or cluster.
+	 */
+	setAgentRule: (rule: AgentRuleItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_rule", { rule, confirmedTwice })),
 	/**  The servers at hand. */
 	atHand: () => typedError<AtHandItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("at_hand")),
 	/**  Pins a server: it stays at hand, after the ones pinned before it. */
@@ -814,6 +826,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	agentRulesChanged: makeEvent<AgentRulesChanged, AgentRulesChanged>("agent-rules-changed"),
 	approvalsChanged: makeEvent<ApprovalsChanged, ApprovalsChanged>("approvals-changed"),
 	atHandChanged: makeEvent<AtHandChanged, AtHandChanged>("at-hand-changed"),
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
@@ -931,6 +944,28 @@ export type AgentKindItem =
 /**  Windows' OpenSSH agent (the `ssh-agent` service). */
 "openSsh" | "pageant";
 
+/**  One of them, set to a value. */
+export type AgentRuleItem = { kind: "readOnly"; on: boolean } | { kind: "approveEveryWrite"; on: boolean } | { kind: "approvalWaitSeconds"; seconds: number };
+
+/**
+ *  What holds for every agent was set, on the page or from a waiting call: every window reads it
+ *  again.
+ */
+export type AgentRulesChanged = null;
+
+/**  What holds for every agent (ADR-039), as the person's file says it. */
+export type AgentRulesItem = {
+	/**  Nothing runs, is written or typed, whatever each server says. */
+	readOnly: boolean,
+	/**  The person approves every write, on every server, container and pod. */
+	approveEveryWrite: boolean,
+	/**  How long a call waits for the person's answer. */
+	approvalWaitSeconds: number,
+	/**  The shortest and the longest wait the file may say. */
+	shortestWaitSeconds: number,
+	longestWaitSeconds: number,
+};
+
 /**  A server, as the page lists it. */
 export type AgentServerItem = AgentServerItem_Serialize | AgentServerItem_Deserialize;
 
@@ -967,6 +1002,8 @@ export type AgentServersItem = AgentServersItem_Serialize | AgentServersItem_Des
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Deserialize = {
+	/**  What holds for every agent. */
+	rules: AgentRulesItem,
 	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
 	proposeConnections: boolean,
 	servers: AgentServerItem_Deserialize[],
@@ -978,6 +1015,8 @@ export type AgentServersItem_Deserialize = {
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Serialize = {
+	/**  What holds for every agent. */
+	rules: AgentRulesItem,
 	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
 	proposeConnections: boolean,
 	servers: AgentServerItem_Serialize[],
@@ -1067,26 +1106,49 @@ export type ApprovalRequestItem = ApprovalRequestItem_Serialize | ApprovalReques
 /**  An agent's call waiting for the person's answer, as the core shows it. */
 export type ApprovalRequestItem_Deserialize = {
 	id: string,
-	/**  The server it would run on. */
-	connection: ConnectionKeyItem_Deserialize,
-	/**  The server's name, as the tree shows it. */
-	serverName: string,
+	target: ApprovalTargetItem_Deserialize,
 	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
 	client: string,
 	call: ApprovalCallItem,
+	/**  How long the person has left to answer, in milliseconds from now. */
+	leftMs: number,
 };
 
 /**  An agent's call waiting for the person's answer, as the core shows it. */
 export type ApprovalRequestItem_Serialize = {
 	id: string,
-	/**  The server it would run on. */
-	connection: ConnectionKeyItem_Serialize,
-	/**  The server's name, as the tree shows it. */
-	serverName: string,
+	target: ApprovalTargetItem_Serialize,
 	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
 	client: string,
 	call: ApprovalCallItem,
+	/**  How long the person has left to answer, in milliseconds from now. */
+	leftMs: number,
 };
+
+/**  Where it would run. The names of a container and of a pod are the agent's own words. */
+export type ApprovalTargetItem = ApprovalTargetItem_Serialize | ApprovalTargetItem_Deserialize;
+
+/**  Where it would run. The names of a container and of a pod are the agent's own words. */
+export type ApprovalTargetItem_Deserialize = { kind: "server"; connection: ConnectionKeyItem_Deserialize; 
+/**  The server's name, as the tree shows it. */
+name: string } | { kind: "container"; connection: ConnectionKeyItem_Deserialize; name: string; 
+/**  The engine the agent named, `docker` or `podman`; `null` when it named none. */
+engine?: string | null; container: string } | { kind: "pod"; 
+/**  The cluster entry's team folder; `null` for a personal one. */
+folder?: string | null; 
+/**  The cluster entry's name. */
+name: string; pod: string; container?: string | null };
+
+/**  Where it would run. The names of a container and of a pod are the agent's own words. */
+export type ApprovalTargetItem_Serialize = { kind: "server"; connection: ConnectionKeyItem_Serialize; 
+/**  The server's name, as the tree shows it. */
+name: string } | { kind: "container"; connection: ConnectionKeyItem_Serialize; name: string; 
+/**  The engine the agent named, `docker` or `podman`; `null` when it named none. */
+engine: string | null; container: string } | { kind: "pod"; 
+/**  The cluster entry's team folder; `null` for a personal one. */
+folder: string | null; 
+/**  The cluster entry's name. */
+name: string; pod: string; container: string | null };
 
 /**
  *  The calls waiting for the person's answer changed (one was asked, answered, withdrawn or
@@ -4588,7 +4650,9 @@ export type ReasonItem_Deserialize =
 /**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
 { kind: "shellsOnAServerOnly"; target: string } | 
 /**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
-{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "approvalOnAServerOnly"; target: string } | 
+/**  A wait for the person's answer out of the range `ssh/agents.toml` takes (ADR-039). */
+{ kind: "waitOutOfRange"; seconds: number; shortest: number; longest: number } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */
@@ -4810,7 +4874,9 @@ export type ReasonItem_Serialize =
 /**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
 { kind: "shellsOnAServerOnly"; target: string } | 
 /**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
-{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "approvalOnAServerOnly"; target: string } | 
+/**  A wait for the person's answer out of the range `ssh/agents.toml` takes (ADR-039). */
+{ kind: "waitOutOfRange"; seconds: number; shortest: number; longest: number } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */

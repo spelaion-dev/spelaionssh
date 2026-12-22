@@ -4,6 +4,10 @@
 //! and then approve: nothing may run. An SSH server of this file's own writes down everything it
 //! is asked, so a call that reached it at all would be seen; a second one, with the same key, is
 //! where a changed server leads.
+//!
+//! Every call that runs, writes or types is made each time: on the server, in a container of it
+//! and in a pod of a cluster entry its `kubectl` reaches. The server's own ask by
+//! `approve_in_app`; the containers' and the pods' by `approve_every_write` (ADR-039).
 
 #[path = "../../spelaionssh-config/tests/support/passwords.rs"]
 mod passwords;
@@ -18,12 +22,14 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, Pty};
 use spelaionssh_config::{
-    AGENTS_FILE, ConnectionId, close_team_folder, open_team_folder, open_team_folders,
+    AGENTS_FILE, ClusterKey, ConnectionId, KubernetesSettings, close_team_folder, open_team_folder,
+    open_team_folders,
 };
 use spelaionssh_core::agent_shells::WaitFor;
 use spelaionssh_core::agents::{AgentError, CommandLimits, FileLimits};
 use spelaionssh_core::approval::{
-    ApprovalAnswer, ApprovalEndpoint, ApprovalLimits, ApprovalNotice, ApprovalNotices, Withdrawal,
+    ApprovalAnswer, ApprovalEndpoint, ApprovalLimits, ApprovalNotice, ApprovalNotices,
+    ApprovalTarget, Withdrawal,
 };
 use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts};
 use spelaionssh_store::{AuditAction, AuditOutcome, AuditRecord, FILE_NAME, Store};
@@ -183,25 +189,61 @@ enum Call {
     Run,
     Write,
     Type,
+    RunInContainer,
+    WriteInContainer,
+    RunInPod,
+    WriteInPod,
 }
 
 impl Call {
-    const ALL: [Call; 3] = [Call::Run, Call::Write, Call::Type];
+    const ALL: [Call; 7] = [
+        Call::Run,
+        Call::Write,
+        Call::Type,
+        Call::RunInContainer,
+        Call::WriteInContainer,
+        Call::RunInPod,
+        Call::WriteInPod,
+    ];
 
     /// The capability it needs, as `agents.toml` writes it.
     fn capability(self) -> &'static str {
         match self {
-            Call::Run => "run_commands",
-            Call::Write => "write_files",
+            Call::Run | Call::RunInContainer | Call::RunInPod => "run_commands",
+            Call::Write | Call::WriteInContainer | Call::WriteInPod => "write_files",
             Call::Type => "interactive_shells",
         }
     }
 
     fn action(self) -> AuditAction {
         match self {
-            Call::Run => AuditAction::RunCommand,
-            Call::Write => AuditAction::WriteFile,
+            Call::Run | Call::RunInContainer | Call::RunInPod => AuditAction::RunCommand,
+            Call::Write | Call::WriteInContainer | Call::WriteInPod => AuditAction::WriteFile,
             Call::Type => AuditAction::SendInput,
+        }
+    }
+
+    /// The tool's name, as the approval's own entry says it.
+    fn tool(self) -> &'static str {
+        match self {
+            Call::Run => "run_command",
+            Call::Write => "write_file",
+            Call::Type => "send_input",
+            Call::RunInContainer => "run_in_container",
+            Call::WriteInContainer => "write_container_file",
+            Call::RunInPod => "run_in_pod",
+            Call::WriteInPod => "write_pod_file",
+        }
+    }
+
+    /// What the server hears first of a call that runs.
+    fn heard(self) -> String {
+        match self {
+            Call::Run => format!("ran touch {MARKER}"),
+            Call::Write => "subsystem sftp".to_owned(),
+            Call::Type => format!("typed touch {MARKER}"),
+            Call::RunInContainer | Call::WriteInContainer => "ran docker".to_owned(),
+            Call::RunInPod | Call::WriteInPod => "ran kubectl".to_owned(),
         }
     }
 }
@@ -271,6 +313,8 @@ impl Fixture {
         let server = server_file(port, "asked", &identity, "");
         write(personal.path(), "servers/web.toml", &server);
         write(team.path(), ".spelaion/servers/web.toml", &server);
+        write(personal.path(), "clusters/shop.toml", CLUSTER);
+        write(team.path(), ".spelaion/clusters/shop.toml", CLUSTER);
         open_team_folder(personal.path(), team.path()).unwrap();
         let roots = open_team_folders(personal.path()).unwrap();
         Config::load(personal.path(), &roots)
@@ -322,8 +366,32 @@ impl Fixture {
         }
     }
 
-    /// Writes what agents may do on the server: `lines` of its entry.
+    fn cluster(&self) -> ClusterKey {
+        ClusterKey {
+            folder: self.key().folder,
+            id: "shop".to_owned(),
+        }
+    }
+
+    /// Writes what agents may do on the server, in its containers and in the cluster entry's
+    /// pods: `lines`, less what only a server has. Where they say each call on the server is
+    /// approved, every agent's write is, which is how the others ask.
     fn grant(&self, lines: &str) {
+        self.grant_under("", lines);
+    }
+
+    /// The same, with `every` at the top of the file, for every agent.
+    fn grant_under(&self, every: &str, lines: &str) {
+        let asked = if lines.contains("approve_in_app = true") {
+            "approve_every_write = true\n"
+        } else {
+            ""
+        };
+        let inside: String = lines
+            .lines()
+            .filter(|line| !line.starts_with("interactive_shells") && !line.starts_with("approve"))
+            .map(|line| format!("{line}\n"))
+            .collect();
         let folder = match self.whose {
             Whose::Persons => String::new(),
             Whose::Teams => format!(
@@ -334,7 +402,11 @@ impl Fixture {
         write(
             self.personal.path(),
             AGENTS_FILE,
-            &format!("schema_version = 1\n\n[[access]]\n{folder}server = \"web\"\n{lines}"),
+            &format!(
+                "schema_version = 1\n{asked}{every}\n[[access]]\n{folder}server = \"web\"\n{lines}\n\
+                 [[access]]\n{folder}server = \"web\"\ncontainers = true\n{inside}\n\
+                 [[access]]\n{folder}cluster = \"shop\"\n{inside}"
+            ),
         );
     }
 
@@ -380,7 +452,12 @@ impl Fixture {
     /// The agent's shell, open before anything changes, when the call types into one.
     async fn shell(&self, call: Call) -> String {
         match call {
-            Call::Run | Call::Write => String::new(),
+            Call::Run
+            | Call::Write
+            | Call::RunInContainer
+            | Call::WriteInContainer
+            | Call::RunInPod
+            | Call::WriteInPod => String::new(),
             Call::Type => {
                 let shell = self
                     .core
@@ -406,6 +483,110 @@ impl Fixture {
         }
     }
 
+    /// Makes `call`, in the background.
+    fn make(&self, call: Call, shell: &str) -> tokio::task::JoinHandle<Result<(), AgentError>> {
+        let (core, store) = (self.core.clone(), self.store.clone());
+        let (key, cluster) = (self.key(), self.cluster());
+        let shell = shell.to_owned();
+        tokio::spawn(async move {
+            let (command, path) = (format!("touch {MARKER}"), format!("/tmp/{MARKER}"));
+            let content = b"content".to_vec();
+            let settings = KubernetesSettings::default();
+            match call {
+                Call::Run => core
+                    .agent_run_command(
+                        &*store,
+                        CLIENT,
+                        key,
+                        &command,
+                        CommandLimits::default(),
+                        Withdrawal::never(),
+                    )
+                    .await
+                    .map(drop),
+                Call::Write => core
+                    .agent_write_file(
+                        &*store,
+                        CLIENT,
+                        key,
+                        &path,
+                        content,
+                        FileLimits::default(),
+                        Withdrawal::never(),
+                    )
+                    .await
+                    .map(drop),
+                Call::Type => core
+                    .agent_send_input(
+                        &*store,
+                        CLIENT,
+                        &shell,
+                        &format!("{command}\n"),
+                        &[],
+                        Withdrawal::never(),
+                    )
+                    .await
+                    .map(drop),
+                Call::RunInContainer => core
+                    .agent_run_in_container(
+                        &*store,
+                        CLIENT,
+                        key,
+                        None,
+                        "app",
+                        &command,
+                        CommandLimits::default(),
+                        Withdrawal::never(),
+                    )
+                    .await
+                    .map(drop),
+                Call::WriteInContainer => core
+                    .agent_write_container_file(
+                        &*store,
+                        CLIENT,
+                        key,
+                        None,
+                        "app",
+                        &path,
+                        content,
+                        FileLimits::default(),
+                        Withdrawal::never(),
+                    )
+                    .await
+                    .map(drop),
+                Call::RunInPod => core
+                    .agent_run_in_pod(
+                        &*store,
+                        CLIENT,
+                        cluster,
+                        &settings,
+                        "app-1",
+                        Some("app"),
+                        &command,
+                        CommandLimits::default(),
+                        Withdrawal::never(),
+                    )
+                    .await
+                    .map(drop),
+                Call::WriteInPod => core
+                    .agent_write_pod_file(
+                        &*store,
+                        CLIENT,
+                        cluster,
+                        &settings,
+                        "app-1",
+                        None,
+                        &path,
+                        content,
+                        FileLimits::default(),
+                        Withdrawal::never(),
+                    )
+                    .await
+                    .map(drop),
+            }
+        })
+    }
+
     /// Makes `call`, does `meanwhile` to the files while its card waits, and answers.
     // The core's own error, as an adapter gets it: its size is the core's.
     #[allow(clippy::result_large_err)]
@@ -418,46 +599,7 @@ impl Fixture {
     ) -> Result<(), AgentError> {
         self.heard.clear();
         self.other.clear();
-        let (core, store, key) = (self.core.clone(), self.store.clone(), self.key());
-        let shell = shell.to_owned();
-        let mut made = tokio::spawn(async move {
-            match call {
-                Call::Run => core
-                    .agent_run_command(
-                        &*store,
-                        CLIENT,
-                        key,
-                        &format!("touch {MARKER}"),
-                        CommandLimits::default(),
-                        Withdrawal::never(),
-                    )
-                    .await
-                    .map(drop),
-                Call::Write => core
-                    .agent_write_file(
-                        &*store,
-                        CLIENT,
-                        key,
-                        &format!("/tmp/{MARKER}"),
-                        b"content".to_vec(),
-                        FileLimits::default(),
-                        Withdrawal::never(),
-                    )
-                    .await
-                    .map(drop),
-                Call::Type => core
-                    .agent_send_input(
-                        &*store,
-                        CLIENT,
-                        &shell,
-                        &format!("touch {MARKER}\n"),
-                        &[],
-                        Withdrawal::never(),
-                    )
-                    .await
-                    .map(drop),
-            }
-        });
+        let mut made = self.make(call, shell);
         let question = tokio::select! {
             question = self.asked() => question,
             ended = &mut made => panic!("{call:?} ended before the person was asked: {ended:?}"),
@@ -488,6 +630,9 @@ impl Fixture {
     }
 }
 
+/// A cluster entry whose pods the server's own `kubectl` reaches.
+const CLUSTER: &str = "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\nserver = \"web\"\n";
+
 const EVERYTHING: &str = "run_commands = true\nread_files = true\nwrite_files = true\n\
                           interactive_shells = true\napprove_in_app = true\n";
 
@@ -495,14 +640,24 @@ const EVERYTHING: &str = "run_commands = true\nread_files = true\nwrite_files = 
 type Change = fn(&Fixture, Call);
 
 /// Makes every call with each of `changes` done to the files while its card waits, approves it,
-/// and says each that was not refused as it must be. They run at once, each with a fixture and
+/// and says each that was not refused as it must be.
+fn refused_after(whose: Whose, changes: &[(&'static str, Change)]) {
+    refused_each(whose, &Call::ALL, changes, REFUSAL);
+}
+
+/// The same for `calls`, each refused with `why`. They run at once, each with a fixture and
 /// a runtime of its own: a fixture flushes its files to the disk on the thread it runs on, and
 /// on a shared runtime the slow flushes of some would hold every worker while the question of
 /// another waits for one, past the time the core gives the app to prove its key.
-fn refused_after(whose: Whose, changes: &[(&'static str, Change)]) {
+fn refused_each(
+    whose: Whose,
+    calls: &[Call],
+    changes: &[(&'static str, Change)],
+    why: &'static str,
+) {
     let wrong: Vec<String> = std::thread::scope(|scope| {
         let mut cases = Vec::new();
-        for call in Call::ALL {
+        for call in calls.iter().copied() {
             for (what, change) in changes.iter().copied() {
                 let case = scope.spawn(move || {
                     tokio::runtime::Builder::new_multi_thread()
@@ -510,7 +665,7 @@ fn refused_after(whose: Whose, changes: &[(&'static str, Change)]) {
                         .enable_all()
                         .build()
                         .unwrap()
-                        .block_on(refused_after_one(whose, call, what, change))
+                        .block_on(refused_after_one(whose, call, what, change, why))
                 });
                 cases.push((call, what, case));
             }
@@ -528,7 +683,13 @@ fn refused_after(whose: Whose, changes: &[(&'static str, Change)]) {
 
 /// What was wrong with one: it must be heard by neither server, ask one question, end in the
 /// fixed refusal, and leave in the audit the approval and then that refusal.
-async fn refused_after_one(whose: Whose, call: Call, what: &str, change: Change) -> Vec<String> {
+async fn refused_after_one(
+    whose: Whose,
+    call: Call,
+    what: &str,
+    change: Change,
+    why: &str,
+) -> Vec<String> {
     let mut wrong = Vec::new();
     let mut fx = Fixture::new(whose).await;
     let shell = fx.shell(call).await;
@@ -540,7 +701,8 @@ async fn refused_after_one(whose: Whose, call: Call, what: &str, change: Change)
         wrong.push(format!("{call:?}, {what}: the server heard {heard:?}"));
     }
     match result {
-        Err(AgentError::ChangedSinceAsked) => {}
+        Err(error @ (AgentError::ChangedSinceAsked | AgentError::ReadOnly))
+            if error.to_string() == why => {}
         other => wrong.push(format!("{call:?}, {what}: {other:?}")),
     }
     if fx.asked_again().await {
@@ -549,9 +711,16 @@ async fn refused_after_one(whose: Whose, call: Call, what: &str, change: Change)
     let [approval, refusal] = fx.last_two().await;
     if approval.entry.action != AuditAction::ApproveInApp
         || approval.entry.outcome != AuditOutcome::Done
+        || !approval
+            .entry
+            .request
+            .starts_with(&format!("{}: ", call.tool()))
+        || (&approval.entry.connection, &approval.entry.cluster)
+            != (&refusal.entry.connection, &refusal.entry.cluster)
+        || approval.entry.inside != refusal.entry.inside
         || refusal.entry.action != call.action()
         || refusal.entry.outcome != AuditOutcome::Refused
-        || refusal.entry.message != REFUSAL
+        || refusal.entry.message != why
     {
         wrong.push(format!(
             "{call:?}, {what}: the audit has {approval:?} and {refusal:?}"
@@ -691,13 +860,8 @@ async fn a_call_runs_once_approved_when_only_what_it_is_not_about_changed() {
                 "{call:?}: {ran:?}"
             );
             let heard = fx.heard().await;
-            let expected = match call {
-                Call::Run => format!("ran touch {MARKER}"),
-                Call::Write => "subsystem sftp".to_owned(),
-                Call::Type => format!("typed touch {MARKER}"),
-            };
             assert!(
-                heard.iter().any(|what| what.starts_with(&expected)),
+                heard.iter().any(|what| what.starts_with(&call.heard())),
                 "{call:?}: {heard:?}"
             );
             assert!(fx.other.all().is_empty());
@@ -754,5 +918,251 @@ async fn a_shell_that_changed_while_its_input_waited_is_closed() {
             "{what}: asked about a closed shell"
         );
         assert_eq!(fx.heard().await, Vec::<String>::new(), "{what}");
+    }
+}
+
+/// A pod's call is about its cluster entry too: another context, namespace, selector or way to
+/// reach it is another place (ADR-039).
+#[test]
+fn a_call_in_a_pod_approved_after_its_cluster_entry_changed_runs_nowhere() {
+    fn entry(fx: &Fixture, text: &str) {
+        write(fx.personal.path(), "clusters/shop.toml", text);
+    }
+    refused_each(
+        Whose::Persons,
+        &[Call::RunInPod, Call::WriteInPod],
+        &[
+            ("another context", |fx, _| {
+                entry(fx, &CLUSTER.replace("\"c\"", "\"prod\""));
+            }),
+            ("another namespace", |fx, _| {
+                entry(fx, &CLUSTER.replace("\"n\"", "\"other\""));
+            }),
+            ("other pods", |fx, _| {
+                entry(fx, &format!("{CLUSTER}selector = {{ app = \"other\" }}\n"));
+            }),
+            ("this machine's kubectl", |fx, _| {
+                entry(fx, &CLUSTER.replace("server = \"web\"\n", ""));
+            }),
+            ("its file gone", |fx, _| {
+                std::fs::remove_file(fx.personal.path().join("clusters").join("shop.toml"))
+                    .unwrap();
+            }),
+        ],
+        REFUSAL,
+    );
+}
+
+// --- What holds for every agent (ADR-039) -----------------------------------------------------
+
+/// What the agent reads and the audit keeps with every agent read-only.
+const READ_ONLY: &str = "the person made every agent read-only in SpelaionSSH: until they turn it \
+                         off, nothing that runs a command, writes a file or uses a shell is \
+                         allowed, on any server, container or pod. Nothing ran; reading files and \
+                         listing work where they are turned on";
+
+/// Read-only turned on while a card waits: approved, the call still runs nothing, and says why.
+#[test]
+fn a_call_approved_after_every_agent_was_made_read_only_runs_nothing() {
+    assert_eq!(AgentError::ReadOnly.to_string(), READ_ONLY);
+    refused_each(
+        Whose::Persons,
+        &Call::ALL,
+        &[("read-only", |fx, _| {
+            fx.grant_under("read_only = true\n", EVERYTHING);
+        })],
+        READ_ONLY,
+    );
+}
+
+/// With every agent read-only, everything that runs, writes or types is refused at once: nobody
+/// is asked, whatever else is on, and the server hears nothing. Named or not, visible or not,
+/// the answer is the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_every_agent_read_only_nothing_runs_and_nobody_is_asked() {
+    for lines in [
+        EVERYTHING.to_owned(),
+        EVERYTHING.replace("approve_in_app = true", ""),
+        String::new(),
+    ] {
+        for call in Call::ALL {
+            let mut fx = Fixture::new(Whose::Persons).await;
+            let shell = fx.shell(call).await;
+            fx.grant_under("read_only = true\n", &lines);
+            fx.reload();
+            fx.heard.clear();
+            let refused = fx.make(call, &shell).await.unwrap();
+            assert_eq!(refused, Err(AgentError::ReadOnly), "{call:?}");
+            assert_eq!(fx.heard().await, Vec::<String>::new(), "{call:?}");
+            assert!(!fx.asked_again().await, "{call:?}: asked");
+            let refusal = fx.store.audit(1).await.unwrap().remove(0);
+            assert_eq!(refusal.entry.action, call.action());
+            assert_eq!(refusal.entry.outcome, AuditOutcome::Refused);
+            assert_eq!(refusal.entry.message, READ_ONLY);
+        }
+    }
+    // One there is no such server, container host, cluster or shell for says no more.
+    let fx = Fixture::new(Whose::Persons).await;
+    fx.grant_under("read_only = true\n", EVERYTHING);
+    fx.reload();
+    let ghost = fx
+        .core
+        .agent_run_command(
+            &*fx.store,
+            CLIENT,
+            ConnectionKey::personal(ConnectionId::new("ghost")),
+            "id",
+            CommandLimits::default(),
+            Withdrawal::never(),
+        )
+        .await;
+    assert_eq!(ghost.unwrap_err(), AgentError::ReadOnly);
+    let no_shell = fx.make(Call::Type, "shell-99").await.unwrap();
+    assert_eq!(no_shell, Err(AgentError::ReadOnly));
+}
+
+/// Reading and listing stay as they were given; a shell open when read-only comes on is closed at
+/// its next call, reading its screen included, and close_shell still closes one.
+#[tokio::test(flavor = "multi_thread")]
+async fn read_only_leaves_reading_and_closes_an_open_shell_at_its_next_call() {
+    let mut fx = Fixture::new(Whose::Persons).await;
+    let read = fx.shell(Call::Type).await;
+    let closed = fx.shell(Call::Type).await;
+    fx.grant_under("read_only = true\n", EVERYTHING);
+    fx.reload();
+    fx.heard.clear();
+    let opened = fx.core.agent_open_shell(&*fx.store, CLIENT, fx.key()).await;
+    assert_eq!(opened.unwrap_err(), AgentError::ReadOnly);
+    // Closing one needs nothing.
+    fx.core
+        .agent_close_shell(&*fx.store, CLIENT, &closed)
+        .await
+        .unwrap();
+    let screen = |shell: String| {
+        let (core, store) = (fx.core.clone(), fx.store.clone());
+        async move {
+            core.agent_read_screen(
+                &*store,
+                CLIENT,
+                &shell,
+                WaitFor::Nothing,
+                Duration::from_secs(1),
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        screen(read.clone()).await.unwrap_err(),
+        AgentError::ReadOnly
+    );
+    assert_eq!(fx.heard().await, Vec::<String>::new());
+
+    // Reading files reaches the server, and what is listed is what is left.
+    let _ = fx
+        .core
+        .agent_read_file(
+            &*fx.store,
+            CLIENT,
+            fx.key(),
+            "/etc/hostname",
+            FileLimits::default(),
+        )
+        .await;
+    assert!(
+        fx.heard()
+            .await
+            .iter()
+            .any(|what| what.starts_with("subsystem")),
+    );
+    let visible = fx.core.agent_visible(&*fx.store, CLIENT).await.unwrap();
+    assert!(visible.rules.read_only);
+    let left = visible.servers[0].access;
+    assert!(left.read_files && !left.run_commands && !left.write_files && !left.interactive_shells);
+    assert!(!visible.servers[0].containers.run_commands);
+    assert!(!visible.clusters[0].1.write_files);
+
+    // Turned off, the shell is gone and the boxes count again.
+    fx.grant(EVERYTHING);
+    fx.reload();
+    let ended = screen(read).await;
+    match ended {
+        Err(AgentError::ShellEnded { why, .. }) => {
+            assert!(why.contains("read-only"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let made = fx
+        .call_while(Call::Run, "", ApprovalAnswer::Approve, |_| {})
+        .await;
+    assert!(made.is_ok(), "{made:?}");
+}
+
+/// "Every write" alone asks for each call that runs, writes or types, wherever it is, naming the
+/// place; and once, though the server asks by itself too. Reading and opening a shell do not ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_write_is_asked_once_wherever_it_is_and_names_the_place() {
+    let alone = EVERYTHING.replace("approve_in_app = true\n", "");
+    for lines in [alone.as_str(), EVERYTHING] {
+        for call in Call::ALL {
+            let mut fx = Fixture::new(Whose::Persons).await;
+            let every = if lines == EVERYTHING {
+                ""
+            } else {
+                "approve_every_write = true\n"
+            };
+            fx.grant_under(every, lines);
+            fx.reload();
+            let shell = fx.shell(call).await;
+            fx.heard.clear();
+            let made = fx.make(call, &shell);
+            let question = loop {
+                match fx.notices.recv().await.unwrap() {
+                    ApprovalNotice::Asked(request) => break *request,
+                    ApprovalNotice::Ended { .. } => {}
+                }
+            };
+            assert_eq!(fx.heard().await, Vec::<String>::new(), "{call:?}");
+            let expected = match call {
+                Call::Run | Call::Write | Call::Type => ApprovalTarget::Server {
+                    connection: fx.key(),
+                    name: "web".to_owned(),
+                },
+                Call::RunInContainer | Call::WriteInContainer => ApprovalTarget::Container {
+                    connection: fx.key(),
+                    name: "web".to_owned(),
+                    engine: None,
+                    container: "app".to_owned(),
+                },
+                Call::RunInPod | Call::WriteInPod => ApprovalTarget::Pod {
+                    cluster: fx.cluster(),
+                    name: "shop".to_owned(),
+                    pod: "app-1".to_owned(),
+                    container: (call == Call::RunInPod).then(|| "app".to_owned()),
+                },
+            };
+            assert_eq!(question.target, expected);
+            // Another call at the same place waits for this one's answer: it is not asked.
+            let beside = match call {
+                Call::Run | Call::Write | Call::Type => Call::RunInContainer,
+                Call::RunInContainer | Call::WriteInContainer => Call::Run,
+                Call::RunInPod | Call::WriteInPod => Call::WriteInPod,
+            };
+            match fx.make(beside, "").await.unwrap() {
+                Err(AgentError::NotApproved { why, .. }) => {
+                    assert!(why.contains("another call there is waiting"), "{why}");
+                }
+                other => panic!("{call:?}: {other:?}"),
+            }
+            fx.endpoint
+                .answer(&question.id, ApprovalAnswer::Approve)
+                .unwrap();
+            let _ = made.await.unwrap();
+            let heard = fx.heard().await;
+            assert!(
+                heard.iter().any(|what| what.starts_with(&call.heard())),
+                "{call:?}: {heard:?}"
+            );
+            assert!(!fx.asked_again().await, "{call:?}: asked twice");
+        }
     }
 }

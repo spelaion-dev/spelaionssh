@@ -83,6 +83,7 @@ export type Action =
   | "acceptProposal"
   | "refuseProposal"
   | "saveProposing"
+  | "makeReadOnly"
   | "clearMark"
   | "createFolder"
   | "renameFolder"
@@ -248,6 +249,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.refuseProposal");
     case "saveProposing":
       return t("shell:errors.actions.saveProposing");
+    case "makeReadOnly":
+      return t("shell:errors.actions.makeReadOnly");
     case "clearMark":
       return t("shell:errors.actions.clearMark");
     case "createFolder":

@@ -607,3 +607,85 @@ fn approval_in_the_app_is_a_servers_alone_and_turning_it_off_on_a_guarded_one_as
     }
     assert_eq!(fx.file(), before);
 }
+
+/// Turning off what holds for every agent (ADR-039) lets agents change something again, or do it
+/// unasked: where that reaches a guarded server, its containers or a guarded cluster it is
+/// confirmed twice, and turning one on never is.
+#[test]
+fn turning_read_only_or_every_approval_off_asks_twice_where_a_guarded_place_is_loosened() {
+    use spelaionssh_config::{AgentRule, AgentTarget, ClusterKey};
+    fn needs(fx: &Fixture, rule: AgentRule) -> bool {
+        let before = fx.file();
+        match fx.core.set_agent_rule(rule, GuardedConfirmation::NotGiven) {
+            Err(AgentAccessError::NeedsSecondConfirmation { .. }) => {
+                assert_eq!(fx.file(), before, "refused, nothing is written");
+                true
+            }
+            Ok(()) => {
+                fx.reload();
+                false
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let read_only = AgentRule::ReadOnly;
+    let every_write = AgentRule::ApproveEveryWrite;
+    let prod = AgentTarget::Server(personal("prod-db"));
+    let asked = AgentAccess {
+        approve_in_app: true,
+        ..RUN
+    };
+    // What is on, on what, and whether turning off read-only and asking before every write ask.
+    let cases = [
+        (AgentTarget::Server(personal("lab")), RUN, false, false),
+        (prod.clone(), READ, false, false),
+        (prod.clone(), RUN, true, true),
+        // Each command there is approved anyway.
+        (prod, asked, true, false),
+        (
+            AgentTarget::Containers(personal("prod-db")),
+            RUN,
+            true,
+            true,
+        ),
+        (
+            AgentTarget::Cluster(ClusterKey::personal("prod")),
+            RUN,
+            true,
+            true,
+        ),
+        (
+            AgentTarget::Cluster(ClusterKey::personal("prod")),
+            READ,
+            false,
+            false,
+        ),
+    ];
+    for (target, access, by_read_only, by_every_write) in cases {
+        let fx = Fixture::new();
+        write(
+            fx.personal.path(),
+            "clusters/prod.toml",
+            "schema_version = 1\ncontext = \"c\"\nnamespace = \"n\"\nenv = \"prod\"\n",
+        );
+        fx.reload();
+        fx.core
+            .set_agent_target_access(&target, access, GuardedConfirmation::GivenTwice)
+            .unwrap();
+        fx.reload();
+        assert!(!needs(&fx, read_only(true)), "{target:?}");
+        assert!(!needs(&fx, every_write(true)), "{target:?}");
+        assert!(!needs(&fx, AgentRule::ApprovalWaitSeconds(60)));
+        assert_eq!(needs(&fx, read_only(false)), by_read_only, "{target:?}");
+        assert_eq!(needs(&fx, every_write(false)), by_every_write, "{target:?}");
+        for rule in [read_only(false), every_write(false)] {
+            fx.core
+                .set_agent_rule(rule, GuardedConfirmation::GivenTwice)
+                .unwrap();
+        }
+        fx.reload();
+        let rules = fx.core.agent_servers().rules;
+        assert!(!rules.read_only && !rules.approve_every_write);
+        assert_eq!(rules.approval_wait_seconds, 60);
+    }
+}

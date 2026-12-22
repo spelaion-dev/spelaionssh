@@ -6,9 +6,10 @@
 //! means.
 //!
 //! Every call is checked and audited as a server's is ([`crate::Core::agent_audited`]), the
-//! entry naming the container or the pod it ran in. Nothing asks: the host is reached on an
-//! agent's channel, and a host that runs one of the person's tools before connecting is
-//! refused.
+//! entry naming the container or the pod it ran in. The host is reached on an agent's channel,
+//! which asks nothing, and a host that runs one of the person's tools before connecting is
+//! refused. Where the person approves every agent's write (ADR-039) a command and a file written
+//! wait for them, as a server's do ([`crate::Core::agent_approved`]).
 //!
 //! **How a call runs inside.** Everything runs the container's own `sh`:
 //! - a command is written to that `sh`'s input, never to a command line, so the line the host's
@@ -27,15 +28,17 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use spelaionssh_config::{
-    ClusterKey, ConnectionKey, KubernetesSettings, ResolvedCluster, ResolvedConnection,
+    ClusterKey, Config, ConnectionKey, KubernetesSettings, ResolvedCluster, ResolvedConnection,
 };
 use spelaionssh_store::ConnectionRef;
 
 use crate::Core;
 use crate::agents::{
-    AgentError, AuditAction, AuditLog, Audited, CommandExit, CommandLimits, CommandOutput, Failure,
-    FileContent, FileLimits, Record, Written, connection_ref,
+    Admitted, AgentError, AuditAction, AuditLog, Audited, Capability, CommandExit, CommandLimits,
+    CommandOutput, Failure, FileContent, FileLimits, Record, Written, connection_ref, every_agent,
+    same_server,
 };
+use crate::approval::{ApprovalCall, ApprovalTarget, Asking, NotApproved, Withdrawal};
 use crate::containers::{ContainerEngine, HostContainers, container_name, parse_list};
 use crate::files::{RemotePath, SHELL_PROBE, quote, reads_quotes_as_posix};
 use crate::kube::{Kubectl, Pod, PodTarget};
@@ -210,7 +213,7 @@ impl Audited for HostContainers {
 
 /// A container named by an agent, in the audit's words; the name as given, cut to the longest a
 /// container's can be.
-fn container_place(name: &str) -> String {
+pub(crate) fn container_place(name: &str) -> String {
     let name: String = name
         .chars()
         .take(crate::containers::MAX_CONTAINER_NAME)
@@ -219,7 +222,7 @@ fn container_place(name: &str) -> String {
 }
 
 /// A pod named by an agent, in the audit's words.
-fn pod_place(pod: &str, container: Option<&str>) -> String {
+pub(crate) fn pod_place(pod: &str, container: Option<&str>) -> String {
     let pod: String = pod.chars().take(253).collect();
     match container {
         Some(container) => {
@@ -230,7 +233,7 @@ fn pod_place(pod: &str, container: Option<&str>) -> String {
     }
 }
 
-fn cluster_ref(key: &ClusterKey) -> ConnectionRef {
+pub(crate) fn cluster_ref(key: &ClusterKey) -> ConnectionRef {
     ConnectionRef {
         folder: key.folder.as_ref().map(|root| root.as_path().to_path_buf()),
         id: key.id.clone(),
@@ -238,114 +241,211 @@ fn cluster_ref(key: &ClusterKey) -> ConnectionRef {
 }
 
 /// How a host's containers are named in a refusal.
-fn containers_of(key: &ConnectionKey) -> String {
+pub(crate) fn containers_of(key: &ConnectionKey) -> String {
     format!("the containers of {}", key.id)
 }
 
-/// A pod call that the gate let through: the entry resolved, and the `kubectl` that reaches it.
+/// How a cluster entry's pods are named in a refusal.
+pub(crate) fn pods_of(key: &ClusterKey) -> String {
+    format!("the pods of the cluster {}", key.id)
+}
+
+/// Where a pod call goes, once its gate let it through: the entry resolved, and what reaches it.
+/// Two of them equal but for their host's agent access are the same place ([`same_pods`]).
 struct PodGate {
     cluster: ResolvedCluster,
-    kubectl: Kubectl,
-    /// The host whose `kubectl` reaches it, resolved under its own trust; `None`: this
-    /// machine's.
-    host: Option<Box<ResolvedConnection>>,
+    way: PodWay,
+}
+
+/// The `kubectl` that reaches a cluster entry.
+enum PodWay {
+    /// The one of its host, resolved under its own trust.
+    Host(Box<ResolvedConnection>),
+    /// This machine's, as the person's settings name it.
+    Local(KubernetesSettings),
+}
+
+impl PodGate {
+    /// The `kubectl` to run; refused when this machine has none.
+    fn kubectl(&self, core: &Core) -> Result<Kubectl, AgentError> {
+        match &self.way {
+            PodWay::Host(host) => Ok(Kubectl::for_agent_on_host(core, (**host).clone())),
+            PodWay::Local(settings) => {
+                Kubectl::from_settings(settings).map_err(|error| AgentError::Failed {
+                    message: error.to_string(),
+                })
+            }
+        }
+    }
+}
+
+/// Whether `now` is the place the person was `asked` about.
+fn same_pods(asked: &PodGate, now: &PodGate) -> bool {
+    let same_way = match (&asked.way, &now.way) {
+        (PodWay::Host(asked), PodWay::Host(now)) => same_server(asked, now),
+        (PodWay::Local(asked), PodWay::Local(now)) => asked == now,
+        (PodWay::Host(_), PodWay::Local(_)) | (PodWay::Local(_), PodWay::Host(_)) => false,
+    };
+    same_way && asked.cluster == now.cluster
+}
+
+/// Whether agents may use `capability` in `host`'s containers (with `None`, whether they see
+/// them at all), and the host resolved.
+fn container_gate(
+    config: &Config,
+    host: &ConnectionKey,
+    action: AuditAction,
+    capability: Option<Capability>,
+) -> Result<Admitted<ResolvedConnection>, AgentError> {
+    let every = every_agent(config, action, capability)?;
+    let id = host.id.to_string();
+    let access = config.agent_container_access(host);
+    if !access.any() {
+        return Err(AgentError::ContainersNotVisible { id });
+    }
+    if let Some(capability) = capability
+        && !capability.granted(access)
+    {
+        return Err(AgentError::NotGranted {
+            id: containers_of(host),
+            capability: capability.name(),
+        });
+    }
+    let connection = config.resolve(host).map_err(AgentError::NotResolved)?;
+    // A tool of the person's runs only for a connection they asked for (ADR-018).
+    if let Some(before) = &connection.before_connect {
+        return Err(AgentError::RunsBeforeConnecting {
+            id,
+            tool: before.name.clone(),
+        });
+    }
+    // Containers have no approval of their own: only every agent's write is asked.
+    Ok(every.admit(connection, false))
+}
+
+/// Whether agents may use `capability` in `key`'s pods, and how they are reached: with
+/// `settings` when it is by this machine's `kubectl`.
+fn pod_gate(
+    config: &Config,
+    key: &ClusterKey,
+    action: AuditAction,
+    capability: Option<Capability>,
+    settings: &KubernetesSettings,
+) -> Result<Admitted<PodGate>, AgentError> {
+    let every = every_agent(config, action, capability)?;
+    let access = config.agent_cluster_access(key);
+    if !access.any() {
+        return Err(AgentError::ClusterNotVisible { id: key.id.clone() });
+    }
+    if let Some(capability) = capability
+        && !capability.granted(access)
+    {
+        return Err(AgentError::NotGranted {
+            id: pods_of(key),
+            capability: capability.name(),
+        });
+    }
+    let cluster = config
+        .resolve_cluster(key)
+        .map_err(AgentError::ClusterNotResolved)?;
+    let way = match &cluster.server {
+        Some(server) => {
+            let host = config.resolve(server).map_err(AgentError::NotResolved)?;
+            if let Some(before) = &host.before_connect {
+                return Err(AgentError::RunsBeforeConnecting {
+                    id: server.id.to_string(),
+                    tool: before.name.clone(),
+                });
+            }
+            PodWay::Host(Box::new(host))
+        }
+        None => PodWay::Local(settings.clone()),
+    };
+    // Pods have no approval of their own: only every agent's write is asked.
+    Ok(every.admit(PodGate { cluster, way }, false))
+}
+
+/// What a call inside is, whichever container or pod it is for.
+struct Inside {
+    client: String,
+    capability: Capability,
+    action: AuditAction,
+    /// What the audit says of it.
+    request: String,
+    /// What the person approves, when they must; `None` for reading.
+    asked: Option<ApprovalCall>,
+    withdrawal: Withdrawal,
+}
+
+impl Inside {
+    fn runs(client: &str, command: &str, withdrawal: Withdrawal) -> Self {
+        Self {
+            client: client.to_owned(),
+            capability: Capability::RunCommands,
+            action: AuditAction::RunCommand,
+            request: command.to_owned(),
+            asked: Some(ApprovalCall::RunCommand {
+                command: command.to_owned(),
+            }),
+            withdrawal,
+        }
+    }
+
+    fn reads(client: &str, path: &str) -> Self {
+        Self {
+            client: client.to_owned(),
+            capability: Capability::ReadFiles,
+            action: AuditAction::ReadFile,
+            request: path.to_owned(),
+            asked: None,
+            withdrawal: Withdrawal::never(),
+        }
+    }
+
+    fn writes(client: &str, path: &str, content: &[u8], withdrawal: Withdrawal) -> Self {
+        Self {
+            client: client.to_owned(),
+            capability: Capability::WriteFiles,
+            action: AuditAction::WriteFile,
+            request: format!("{path} ({} bytes)", content.len()),
+            asked: Some(ApprovalCall::WriteFile {
+                path: path.to_owned(),
+                bytes: content.len() as u64,
+            }),
+            withdrawal,
+        }
+    }
 }
 
 impl Core {
-    /// Whether agents may use `capability` in `host`'s containers (with `None`, whether they
-    /// see them at all), and the host resolved.
-    fn container_gate(
+    /// What a call inside runs on, once the person approved it if they must
+    /// ([`Core::agent_approved`]), on `target`.
+    async fn inside_approved<C>(
         &self,
-        host: &ConnectionKey,
-        capability: Option<crate::agents::Capability>,
-    ) -> Result<ResolvedConnection, AgentError> {
-        let id = host.id.to_string();
-        let (access, resolved) = self.with_config(|config| {
-            let access = config.agent_container_access(host);
-            let resolved = access.any().then(|| config.resolve(host));
-            (access, resolved)
-        });
-        let Some(resolved) = resolved else {
-            return Err(AgentError::ContainersNotVisible { id });
-        };
-        if let Some(capability) = capability
-            && !capability.granted(access)
-        {
-            return Err(AgentError::NotGranted {
-                id: containers_of(host),
-                capability: capability.name(),
-            });
-        }
-        let connection = resolved.map_err(AgentError::NotResolved)?;
-        // A tool of the person's runs only for a connection they asked for (ADR-018).
-        if let Some(before) = &connection.before_connect {
-            return Err(AgentError::RunsBeforeConnecting {
-                id,
-                tool: before.name.clone(),
-            });
-        }
-        Ok(connection)
-    }
-
-    /// Whether agents may use `capability` in `key`'s pods, and how they are reached.
-    fn pod_gate(
-        &self,
-        key: &ClusterKey,
-        capability: Option<crate::agents::Capability>,
-        settings: &KubernetesSettings,
-    ) -> Result<PodGate, AgentError> {
-        let id = key.id.clone();
-        let (access, resolved) = self.with_config(|config| {
-            let access = config.agent_cluster_access(key);
-            let resolved = access.any().then(|| {
-                config.resolve_cluster(key).map(|cluster| {
-                    let host = cluster
-                        .server
-                        .as_ref()
-                        .map(|server| (server.id.to_string(), config.resolve(server)));
-                    (cluster, host)
-                })
-            });
-            (access, resolved)
-        });
-        let Some(resolved) = resolved else {
-            return Err(AgentError::ClusterNotVisible { id });
-        };
-        if let Some(capability) = capability
-            && !capability.granted(access)
-        {
-            return Err(AgentError::NotGranted {
-                id: format!("the pods of the cluster {id}"),
-                capability: capability.name(),
-            });
-        }
-        let (cluster, host) = resolved.map_err(AgentError::ClusterNotResolved)?;
-        let (kubectl, host) = match host {
-            Some((server_id, host)) => {
-                let host = host.map_err(AgentError::NotResolved)?;
-                if let Some(before) = &host.before_connect {
-                    return Err(AgentError::RunsBeforeConnecting {
-                        id: server_id,
-                        tool: before.name.clone(),
-                    });
-                }
-                (
-                    Kubectl::for_agent_on_host(self, host.clone()),
-                    Some(Box::new(host)),
-                )
+        audit: &dyn AuditLog,
+        inside: &mut Inside,
+        admitted: Admitted<C>,
+        target: impl FnOnce(&C) -> ApprovalTarget,
+        gate: impl FnOnce(&Config) -> Result<Admitted<C>, AgentError>,
+        same: impl FnOnce(&C, &C) -> bool,
+    ) -> Result<C, AgentError> {
+        let call = match (inside.asked.take(), admitted.approval) {
+            (Some(call), _) => call,
+            // Reading: nothing to approve, wherever it is.
+            (None, None) => return Ok(admitted.on),
+            (None, Some(_)) => {
+                return Err(NotApproved::Untrusted.refusal(&target(&admitted.on)));
             }
-            None => (
-                Kubectl::from_settings(settings).map_err(|error| AgentError::Failed {
-                    message: error.to_string(),
-                })?,
-                None,
-            ),
         };
-        Ok(PodGate {
-            cluster,
-            kubectl,
-            host,
-        })
+        let asking = |on: &C| Asking {
+            client: inside.client.clone(),
+            target: target(on),
+            action: inside.action,
+            request: inside.request.clone(),
+            call,
+        };
+        self.agent_approved(audit, admitted, asking, &mut inside.withdrawal, gate, same)
+            .await
     }
 
     /// The containers of `host`'s Docker, else its Podman, for an agent (CONT-12): visible
@@ -358,7 +458,9 @@ impl Core {
     ) -> Result<HostContainers, AgentError> {
         // Listing needs no single capability, only that agents see the containers.
         let started = Instant::now();
-        let checked = self.container_gate(&host, None);
+        let checked = self
+            .with_config(|config| container_gate(config, &host, AuditAction::ListContainers, None))
+            .map(|admitted| admitted.on);
         let record = Record {
             started,
             client: client.to_owned(),
@@ -428,19 +530,15 @@ impl Core {
         ))
     }
 
-    /// One call in a container of `host`: gated by `capability`, audited naming the container,
-    /// `run` given where it runs.
-    #[allow(clippy::too_many_arguments)]
+    /// One call in a container of `host`: gated by its capability, approved where the person
+    /// must, audited naming the container, `run` given where it runs.
     async fn in_container<T, Fut>(
         &self,
         audit: &dyn AuditLog,
-        client: &str,
         host: ConnectionKey,
         engine: Option<ContainerEngine>,
         container: &str,
-        capability: crate::agents::Capability,
-        action: AuditAction,
-        request: String,
+        mut inside: Inside,
         run: impl FnOnce(Within) -> Fut,
     ) -> Result<T, AgentError>
     where
@@ -448,22 +546,44 @@ impl Core {
         Fut: std::future::Future<Output = Result<T, Failure>>,
     {
         let started = Instant::now();
-        let checked = self
-            .container_gate(&host, Some(capability))
-            .and_then(|connection| {
-                let name = container_name(container).map_err(|error| AgentError::Failed {
-                    message: error.to_string(),
-                })?;
-                Ok((connection, name.to_owned()))
-            });
         let record = Record {
             started,
-            client: client.to_owned(),
+            client: inside.client.clone(),
             connection: Some(connection_ref(&host)),
             cluster: None,
             inside: Some(container_place(container)),
-            action,
-            request,
+            action: inside.action,
+            request: inside.request.clone(),
+        };
+        let (action, capability) = (inside.action, Some(inside.capability));
+        let admitted = self
+            .with_config(|config| container_gate(config, &host, action, capability))
+            .and_then(|admitted| {
+                let name = container_name(container).map_err(|error| AgentError::Failed {
+                    message: error.to_string(),
+                })?;
+                Ok((admitted, name.to_owned()))
+            });
+        let checked = match admitted {
+            Ok((admitted, name)) => {
+                let target = |connection: &ResolvedConnection| ApprovalTarget::Container {
+                    connection: host.clone(),
+                    name: connection.name.clone(),
+                    engine,
+                    container: name.clone(),
+                };
+                self.inside_approved(
+                    audit,
+                    &mut inside,
+                    admitted,
+                    target,
+                    |now| container_gate(now, &host, action, capability),
+                    same_server,
+                )
+                .await
+                .map(|connection| (connection, name))
+            }
+            Err(refused) => Err(refused),
         };
         self.agent_audited(audit, record, checked, |(connection, name)| async move {
             let engine = self.engine_of(&connection, engine).await?;
@@ -481,7 +601,8 @@ impl Core {
     /// Runs `command` in the container `container` of `host` for an agent (running commands
     /// in the host's containers): the container's `sh` reads it, without a terminal, and it
     /// reads end of file after it. `engine`: the host's `docker`, else its `podman`, when
-    /// `None`.
+    /// `None`. Where the person approves every agent's write (ADR-039) it runs only once they
+    /// approved it in the app; `withdrawal` ends when the agent's client gives up on the call.
     #[allow(clippy::too_many_arguments)]
     pub async fn agent_run_in_container(
         &self,
@@ -492,17 +613,15 @@ impl Core {
         container: &str,
         command: &str,
         limits: CommandLimits,
+        withdrawal: Withdrawal,
     ) -> Result<CommandOutput, AgentError> {
         let input = command_input(command);
         self.in_container(
             audit,
-            client,
             host,
             engine,
             container,
-            crate::agents::Capability::RunCommands,
-            AuditAction::RunCommand,
-            command.to_owned(),
+            Inside::runs(client, command, withdrawal),
             |within| async move { within.run(self, &[Word::Fixed("sh")], input, limits).await },
         )
         .await
@@ -524,13 +643,10 @@ impl Core {
         let path = path.to_owned();
         self.in_container(
             audit,
-            client,
             host,
             engine,
             container,
-            crate::agents::Capability::ReadFiles,
-            AuditAction::ReadFile,
-            path.clone(),
+            Inside::reads(client, &path),
             |within| async move { read_inside(self, &within, &path, limits).await },
         )
         .await
@@ -538,6 +654,7 @@ impl Core {
 
     /// Writes `content` to a file in the container `container` of `host` for an agent (writing
     /// files in the host's containers): under a name beside it, renamed over it once whole.
+    /// Approved first where a command in it is.
     #[allow(clippy::too_many_arguments)]
     pub async fn agent_write_container_file(
         &self,
@@ -549,18 +666,15 @@ impl Core {
         path: &str,
         content: Vec<u8>,
         limits: FileLimits,
+        withdrawal: Withdrawal,
     ) -> Result<Written, AgentError> {
-        let request = format!("{path} ({} bytes)", content.len());
         let path = path.to_owned();
         self.in_container(
             audit,
-            client,
             host,
             engine,
             container,
-            crate::agents::Capability::WriteFiles,
-            AuditAction::WriteFile,
-            request,
+            Inside::writes(client, &path, &content, withdrawal),
             |within| async move { write_inside(self, &within, &path, content, limits).await },
         )
         .await
@@ -576,7 +690,12 @@ impl Core {
         settings: &KubernetesSettings,
     ) -> Result<PodListing, AgentError> {
         let started = Instant::now();
-        let checked = self.pod_gate(&cluster, None, settings);
+        let checked = self
+            .with_config(|config| pod_gate(config, &cluster, AuditAction::ListPods, None, settings))
+            .and_then(|admitted| {
+                let kubectl = admitted.on.kubectl(self)?;
+                Ok((admitted.on, kubectl))
+            });
         let record = Record {
             started,
             client: client.to_owned(),
@@ -586,9 +705,8 @@ impl Core {
             action: AuditAction::ListPods,
             request: String::new(),
         };
-        self.agent_audited(audit, record, checked, |gate| async move {
-            let pods = gate
-                .kubectl
+        self.agent_audited(audit, record, checked, |(gate, kubectl)| async move {
+            let pods = kubectl
                 .cluster_pods(&gate.cluster)
                 .await
                 .map_err(kube_failure)?;
@@ -597,20 +715,17 @@ impl Core {
         .await
     }
 
-    /// One call in a pod of `cluster`: gated by `capability`, the pod checked to be one of
-    /// those the entry means now, audited naming the pod.
+    /// One call in a pod of `cluster`: gated by its capability, approved where the person must,
+    /// the pod checked to be one of those the entry means now, audited naming the pod.
     #[allow(clippy::too_many_arguments)]
     async fn in_pod<T, Fut>(
         &self,
         audit: &dyn AuditLog,
-        client: &str,
         cluster: ClusterKey,
         settings: &KubernetesSettings,
         pod: &str,
         container: Option<&str>,
-        capability: crate::agents::Capability,
-        action: AuditAction,
-        request: String,
+        mut inside: Inside,
         run: impl FnOnce(Within) -> Fut,
     ) -> Result<T, AgentError>
     where
@@ -618,36 +733,66 @@ impl Core {
         Fut: std::future::Future<Output = Result<T, Failure>>,
     {
         let started = Instant::now();
-        let checked = self
-            .pod_gate(&cluster, Some(capability), settings)
-            .and_then(|gate| {
-                let target = PodTarget {
-                    context: gate.cluster.context.clone(),
-                    namespace: gate.cluster.namespace.clone(),
-                    pod: pod.to_owned(),
-                    container: container.map(str::to_owned),
-                    session: crate::containers::ContainerSession::Shell,
-                };
-                let args = target.args().map_err(|error| AgentError::Failed {
-                    message: error.to_string(),
-                })?;
-                Ok((gate, args))
-            });
         let record = Record {
             started,
-            client: client.to_owned(),
+            client: inside.client.clone(),
             connection: None,
             cluster: Some(cluster_ref(&cluster)),
             inside: Some(pod_place(pod, container)),
-            action,
-            request,
+            action: inside.action,
+            request: inside.request.clone(),
+        };
+        let (action, capability) = (inside.action, Some(inside.capability));
+        // What `kubectl` is given, every name checked; refused before the person is asked when
+        // one is not a name, or this machine has no `kubectl`.
+        let ready = |gate: PodGate| {
+            let target = PodTarget {
+                context: gate.cluster.context.clone(),
+                namespace: gate.cluster.namespace.clone(),
+                pod: pod.to_owned(),
+                container: container.map(str::to_owned),
+                session: crate::containers::ContainerSession::Shell,
+            };
+            let args = target.args().map_err(|error| AgentError::Failed {
+                message: error.to_string(),
+            })?;
+            let kubectl = gate.kubectl(self)?;
+            Ok((gate, kubectl, args))
+        };
+        let admitted = self
+            .with_config(|config| pod_gate(config, &cluster, action, capability, settings))
+            .and_then(|admitted| admitted.and_with(ready));
+        let checked = match admitted {
+            Ok(admitted) => {
+                let target = |ready: &(PodGate, Kubectl, Vec<String>)| ApprovalTarget::Pod {
+                    cluster: cluster.clone(),
+                    name: ready.0.cluster.name.clone(),
+                    pod: pod.to_owned(),
+                    container: container.map(str::to_owned),
+                };
+                self.inside_approved(
+                    audit,
+                    &mut inside,
+                    admitted,
+                    target,
+                    |now| {
+                        // The settings too, as their file is now.
+                        let settings = spelaionssh_config::load_settings(now.personal_folder())
+                            .map(|settings| settings.kubernetes)
+                            .unwrap_or_default();
+                        pod_gate(now, &cluster, action, capability, &settings)?.and_with(ready)
+                    },
+                    |asked, now| same_pods(&asked.0, &now.0),
+                )
+                .await
+            }
+            Err(refused) => Err(refused),
         };
         let id = cluster.id.clone();
         let pod = pod.to_owned();
-        self.agent_audited(audit, record, checked, |(gate, args)| async move {
+        self.agent_audited(audit, record, checked, |(gate, kubectl, args)| async move {
             // Only the pods the entry means: one of its namespace that it does not is refused.
-            let pods = gate
-                .kubectl
+            let pods = kubectl
                 .cluster_pods(&gate.cluster)
                 .await
                 .map_err(kube_failure)?;
@@ -657,18 +802,18 @@ impl Core {
             }
             let mut exec = vec!["exec".to_owned(), "-i".to_owned()];
             exec.extend(args);
-            let within = match (gate.host, gate.kubectl.local()) {
-                (Some(connection), _) => Within::Host {
+            let within = match (gate.way, kubectl.local()) {
+                (PodWay::Host(connection), _) => Within::Host {
                     connection,
                     // ADR-022: the fixed program and options, every name checked and bare.
                     prefix: format!("kubectl {} --", exec.join(" ")),
                 },
-                (None, Some((program, kubeconfig))) => Within::Local {
+                (PodWay::Local(_), Some((program, kubeconfig))) => Within::Local {
                     program: program.to_path_buf(),
                     kubeconfig: kubeconfig.map(std::path::Path::to_path_buf),
                     args: exec,
                 },
-                (None, None) => {
+                (PodWay::Local(_), None) => {
                     return Err(Failure::from("no kubectl reaches this cluster".to_owned()));
                 }
             };
@@ -679,7 +824,9 @@ impl Core {
 
     /// Runs `command` in a pod of the cluster entry `cluster` for an agent (running commands
     /// in its pods): the pod's `sh` reads it, without a terminal. `container`: which of the
-    /// pod's; its default one when `None`.
+    /// pod's; its default one when `None`. Where the person approves every agent's write
+    /// (ADR-039) it runs only once they approved it in the app; `withdrawal` ends when the
+    /// agent's client gives up on the call.
     #[allow(clippy::too_many_arguments)]
     pub async fn agent_run_in_pod(
         &self,
@@ -691,18 +838,16 @@ impl Core {
         container: Option<&str>,
         command: &str,
         limits: CommandLimits,
+        withdrawal: Withdrawal,
     ) -> Result<CommandOutput, AgentError> {
         let input = command_input(command);
         self.in_pod(
             audit,
-            client,
             cluster,
             settings,
             pod,
             container,
-            crate::agents::Capability::RunCommands,
-            AuditAction::RunCommand,
-            command.to_owned(),
+            Inside::runs(client, command, withdrawal),
             |within| async move { within.run(self, &[Word::Fixed("sh")], input, limits).await },
         )
         .await
@@ -725,21 +870,19 @@ impl Core {
         let path = path.to_owned();
         self.in_pod(
             audit,
-            client,
             cluster,
             settings,
             pod,
             container,
-            crate::agents::Capability::ReadFiles,
-            AuditAction::ReadFile,
-            path.clone(),
+            Inside::reads(client, &path),
             |within| async move { read_inside(self, &within, &path, limits).await },
         )
         .await
     }
 
     /// Writes `content` to a file in a pod of the cluster entry `cluster` for an agent (writing
-    /// files in its pods): under a name beside it, renamed over it once whole.
+    /// files in its pods): under a name beside it, renamed over it once whole. Approved first
+    /// where a command in it is.
     #[allow(clippy::too_many_arguments)]
     pub async fn agent_write_pod_file(
         &self,
@@ -752,19 +895,16 @@ impl Core {
         path: &str,
         content: Vec<u8>,
         limits: FileLimits,
+        withdrawal: Withdrawal,
     ) -> Result<Written, AgentError> {
-        let request = format!("{path} ({} bytes)", content.len());
         let path = path.to_owned();
         self.in_pod(
             audit,
-            client,
             cluster,
             settings,
             pod,
             container,
-            crate::agents::Capability::WriteFiles,
-            AuditAction::WriteFile,
-            request,
+            Inside::writes(client, &path, &content, withdrawal),
             |within| async move { write_inside(self, &within, &path, content, limits).await },
         )
         .await

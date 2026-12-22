@@ -3104,6 +3104,14 @@ button {
   gap: var(--space-xs);
   flex: none;
 }
+/* A waiting call's three answers go under it: the third says too much to stand beside it. */
+.mcp-pending-list > .mcp-pending-approval {
+  flex-direction: column;
+  align-items: stretch;
+}
+.mcp-pending-approval .mcp-pending-actions {
+  flex-wrap: wrap;
+}
 /* The recorded calls: the filters in one row, then the table. */
 .mcp-activity-bar {
   display: flex;
@@ -3211,6 +3219,12 @@ button {
 .mcp-access-filter {
   margin: 0;
   width: var(--settings-field-w);
+}
+/* What holds for every agent (SSH-318): its switches and the wait, one under the other. */
+.agents-every {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
 }
 .mcp-switch-label {
   font-weight: 600;
@@ -4574,6 +4588,7 @@ button {
 }
 .approval-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-md);
 }

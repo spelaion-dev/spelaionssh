@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::agents::{AgentTarget, AgentsState, changing_access, load_agents};
+use crate::agents::{AgentRules, AgentTarget, AgentsState, changing_access, load_agents};
 use crate::clusters::{
     CLUSTERS_DIR, ClusterEntry, ClusterFile, ClusterKey, ClusterState, cluster_label,
     find_clusters, snapshot_of_cluster,
@@ -1877,6 +1877,13 @@ impl Config {
     /// `agents.toml` is not read.
     pub fn agents_may_propose(&self) -> bool {
         self.agents.may_propose()
+    }
+
+    /// What the person's own `ssh/agents.toml` says of every agent, wherever it calls (ADR-039):
+    /// read-only, asking before every write and how long a call waits. Never
+    /// from a team folder.
+    pub fn agent_rules(&self) -> AgentRules {
+        self.agents.rules()
     }
 
     /// Why the person's `ssh/agents.toml` does not load, when it does not: then no agent gets

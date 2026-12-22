@@ -5,6 +5,9 @@
 //!   capability on for is invisible: it is not listed, and a call naming it is refused with the
 //!   same words as one naming a server that does not exist.
 //! - **Each capability is checked alone**: running commands, reading files, writing files.
+//! - **What holds for every agent is checked in one place** ([`every_agent`], ADR-039), which
+//!   every gate passes first, on a server, in a container and in a pod: with every agent
+//!   read-only, whatever runs, writes or types is refused before the person is asked anything.
 //! - **A team folder's server is used as a person's would be**: trusted and unchanged, every
 //!   variable given (the configuration's own gate).
 //! - **Every call is audited before its result is returned**, a refused one too. If the entry
@@ -19,7 +22,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use spelaionssh_config::{
-    AgentAccess, Config, ConnectionKey, EnvironmentName, ResolveError, ResolvedConnection,
+    AgentAccess, AgentRule, AgentRules, Config, ConnectionKey, EnvironmentName, ResolveError,
+    ResolvedConnection,
 };
 use spelaionssh_store::{AuditEntry, Store};
 
@@ -52,6 +56,98 @@ impl Capability {
             Capability::WriteFiles => "writing files",
             Capability::InteractiveShells => "interactive shells",
         }
+    }
+
+    /// Whether what it allows may change something: all of it but reading files. A shell counts,
+    /// its screen too: it is there to be typed into.
+    fn changes(self) -> bool {
+        match self {
+            Capability::ReadFiles => false,
+            Capability::RunCommands | Capability::WriteFiles | Capability::InteractiveShells => {
+                true
+            }
+        }
+    }
+}
+
+/// Whether the person approves calls of `action` where they ask to: those that run, write or
+/// type. Reading, listing, opening a shell and closing one are not asked, and clearing the audit is
+/// the person's, never a call.
+fn approved_first(action: AuditAction) -> bool {
+    match action {
+        AuditAction::RunCommand | AuditAction::WriteFile | AuditAction::SendInput => true,
+        AuditAction::ListConnections
+        | AuditAction::ListDirectory
+        | AuditAction::ReadFile
+        | AuditAction::ListContainers
+        | AuditAction::ListPods
+        | AuditAction::ProposeConnections
+        | AuditAction::AnswerProposal
+        | AuditAction::OpenShell
+        | AuditAction::ReadScreen
+        | AuditAction::CloseShell
+        | AuditAction::ApproveInApp
+        | AuditAction::UnknownTool
+        | AuditAction::ClearAudit => false,
+    }
+}
+
+/// What the person's file says of every agent, for one call that passed it: what each gate needs
+/// to let the call through ([`EveryAgent::admit`]), so no gate can skip it.
+pub(crate) struct EveryAgent {
+    rules: AgentRules,
+    action: AuditAction,
+}
+
+/// What holds for every agent, wherever it calls (ADR-039): the one place every call on a server,
+/// in a container and in a pod passes, before anything it names is looked at. With every agent
+/// read-only, a call that needs `capability` to run, write or type is refused here, so the
+/// person is asked nothing and the agent is told nothing of what it named. `None`: a listing.
+pub(crate) fn every_agent(
+    config: &Config,
+    action: AuditAction,
+    capability: Option<Capability>,
+) -> Result<EveryAgent, AgentError> {
+    let rules = config.agent_rules();
+    if rules.read_only && capability.is_some_and(Capability::changes) {
+        return Err(AgentError::ReadOnly);
+    }
+    Ok(EveryAgent { rules, action })
+}
+
+impl EveryAgent {
+    /// The call goes on, on `on`. `approve_in_app`: the person approves each one there, whether
+    /// or not they approve every agent's write.
+    pub(crate) fn admit<C>(self, on: C, approve_in_app: bool) -> Admitted<C> {
+        let asks =
+            approved_first(self.action) && (approve_in_app || self.rules.approve_every_write);
+        Admitted {
+            on,
+            approval: asks.then(|| Duration::from_secs(self.rules.approval_wait_seconds.into())),
+        }
+    }
+}
+
+/// A call its gate let through.
+#[derive(Debug)]
+pub(crate) struct Admitted<C> {
+    /// What it runs on.
+    pub(crate) on: C,
+    /// The person must approve it first, and this is how long it waits for them: both from the
+    /// files its gate read, so one call is asked about once.
+    pub(crate) approval: Option<Duration>,
+}
+
+impl<C> Admitted<C> {
+    /// The same, on what `with` makes of it, or refused.
+    pub(crate) fn and_with<D>(
+        self,
+        with: impl FnOnce(C) -> Result<D, AgentError>,
+    ) -> Result<Admitted<D>, AgentError> {
+        Ok(Admitted {
+            on: with(self.on)?,
+            approval: self.approval,
+        })
     }
 }
 
@@ -104,6 +200,14 @@ pub enum AgentError {
          may use"
     )]
     NotOneOfThePods { id: String, pod: String },
+    /// The person made every agent read-only (ADR-039). A fixed text, naming nothing the call
+    /// named.
+    #[error(
+        "the person made every agent read-only in SpelaionSSH: until they turn it off, nothing \
+         that runs a command, writes a file or uses a shell is allowed, on any server, container \
+         or pod. Nothing ran; reading files and listing work where they are turned on"
+    )]
+    ReadOnly,
     /// Agents see the server, and not this capability.
     #[error(
         "{capability} is not turned on for agents on {id}: the person turns it on in SpelaionSSH"
@@ -201,9 +305,23 @@ pub struct VisibleServer {
 /// Everything agents may see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentVisible {
+    /// What holds for every agent now (ADR-039). Each access below is what it leaves of the
+    /// person's own: with every agent read-only, reading files alone.
+    pub rules: AgentRules,
     pub servers: Vec<VisibleServer>,
     /// The cluster entries whose pods they may use, with what each allows.
     pub clusters: Vec<(spelaionssh_config::ClusterKey, AgentAccess)>,
+}
+
+/// What agents may do now where the person allows `access`, under what holds for every agent.
+fn under(rules: AgentRules, access: AgentAccess) -> AgentAccess {
+    AgentAccess {
+        run_commands: access.run_commands && !rules.read_only,
+        read_files: access.read_files,
+        write_files: access.write_files && !rules.read_only,
+        interactive_shells: access.interactive_shells && !rules.read_only,
+        approve_in_app: access.approve_in_app || rules.approve_every_write,
+    }
 }
 
 /// What a call's result says of itself in the audit: a size, an exit status. Never its
@@ -365,7 +483,8 @@ impl Core {
 
     /// Everything agents may see (CONT-12), audited as one listing of `client`: each server
     /// agents may use itself or in its containers, with what each allows, and each cluster
-    /// entry whose pods they may use. The rest are not listed.
+    /// entry whose pods they may use. The rest are not listed. With every agent read-only the same
+    /// ones are listed, with what is left of each.
     pub async fn agent_visible(
         &self,
         audit: &dyn AuditLog,
@@ -393,9 +512,19 @@ impl Core {
                 }
             }
             servers.sort_by(|a, b| a.key.cmp(&b.key));
+            let rules = config.agent_rules();
+            for server in &mut servers {
+                server.access = under(rules, server.access);
+                server.containers = under(rules, server.containers);
+            }
             AgentVisible {
+                rules,
                 servers,
-                clusters: config.agent_cluster_list(),
+                clusters: config
+                    .agent_cluster_list()
+                    .into_iter()
+                    .map(|(key, access)| (key, under(rules, access)))
+                    .collect(),
             }
         });
         let entry = AuditEntry {
@@ -452,7 +581,8 @@ impl Core {
     /// Runs one call of an agent: checks that agents see the server and that the call's
     /// capability is on, resolves the connection through the configuration's gate, runs `run`
     /// with it, and appends the audit entry, of a refusal too, before returning. `run`'s error
-    /// is the core's or the adapter's own words, never a secret.
+    /// is the core's or the adapter's own words, never a secret. It cannot ask the person: a call
+    /// they must approve first is refused here ([`Core::agent_call_approved`] asks).
     pub async fn agent_call<T, Fut>(
         &self,
         audit: &dyn AuditLog,
@@ -464,7 +594,15 @@ impl Core {
         Fut: Future<Output = Result<T, String>>,
     {
         let started = Instant::now();
-        let checked = self.agent_check(&call);
+        let checked = self
+            .agent_check(&call)
+            .and_then(|admitted| match admitted.approval {
+                None => Ok(admitted.on),
+                Some(_) => Err(AgentError::NotApproved {
+                    id: call.connection.id.to_string(),
+                    why: "this call has no way to ask them".to_owned(),
+                }),
+            });
         let record = Record {
             started,
             client: call.client,
@@ -480,10 +618,9 @@ impl Core {
         .await
     }
 
-    /// [`Core::agent_call`] for a call the person may have to approve first (ADR-034): on a
-    /// server with `approve_in_app`, once the call passes the gate, the person is asked in the
-    /// running app with `asked`, and the call runs only when they approved it and it passes the
-    /// gate again ([`Core::agent_check_again`]). The approval's answer is audited before the
+    /// [`Core::agent_call`] for a call the person may have to approve first (ADR-034, ADR-039):
+    /// where they turned that on, once the call passes the gate, they are asked in the running
+    /// app with `asked` ([`Core::agent_approved`]). The approval's answer is audited before the
     /// call's own entry, and both before the result.
     pub(crate) async fn agent_call_approved<T, Fut>(
         &self,
@@ -500,22 +637,28 @@ impl Core {
         // Before the person is asked: the call takes as long as they do.
         let started = Instant::now();
         let checked = match self.agent_check(&call) {
-            Ok(resolved) if resolved.agent_access.approve_in_app => {
-                let asking = crate::approval::Asking {
+            Ok(admitted) => {
+                let asking = |resolved: &ResolvedConnection| crate::approval::Asking {
                     client: call.client.clone(),
-                    connection: call.connection.clone(),
-                    server_name: resolved.name.clone(),
+                    target: crate::approval::ApprovalTarget::Server {
+                        connection: call.connection.clone(),
+                        name: resolved.name.clone(),
+                    },
                     action: call.action,
                     request: call.request.clone(),
                     call: asked,
                 };
-                self.agent_approval(audit, asking, &mut withdrawal)
-                    .await
-                    .and_then(|()| {
-                        self.agent_check_again(&resolved, |now| gate(now, &call), same_server)
-                    })
+                self.agent_approved(
+                    audit,
+                    admitted,
+                    asking,
+                    &mut withdrawal,
+                    |now| gate(now, &call),
+                    same_server,
+                )
+                .await
             }
-            other => other,
+            Err(refused) => Err(refused),
         };
         let record = Record {
             started,
@@ -578,8 +721,33 @@ impl Core {
         outcome.map_err(|(_, _, error)| error)
     }
 
-    /// Whether the call may run, and the connection it runs on, by the files as last loaded.
-    pub(crate) fn agent_check(&self, call: &AgentCall) -> Result<ResolvedConnection, AgentError> {
+    /// What an admitted call runs on, once the person approved it if they must: they are asked
+    /// with `asking`, and the call goes on only when they said yes to this very request and it
+    /// passes its gate again ([`Core::agent_check_again`]). A call they need not approve goes on
+    /// as it is. On a server, in a container and in a pod alike.
+    pub(crate) async fn agent_approved<C>(
+        &self,
+        audit: &dyn AuditLog,
+        admitted: Admitted<C>,
+        asking: impl FnOnce(&C) -> crate::approval::Asking,
+        withdrawal: &mut crate::approval::Withdrawal,
+        gate: impl FnOnce(&Config) -> Result<Admitted<C>, AgentError>,
+        same: impl FnOnce(&C, &C) -> bool,
+    ) -> Result<C, AgentError> {
+        let Some(wait) = admitted.approval else {
+            return Ok(admitted.on);
+        };
+        let asking = asking(&admitted.on);
+        self.agent_approval(audit, asking, wait, withdrawal).await?;
+        self.agent_check_again(&admitted.on, gate, same)
+    }
+
+    /// Whether the call may run, on which connection and whether the person approves it first,
+    /// by the files as last loaded.
+    pub(crate) fn agent_check(
+        &self,
+        call: &AgentCall,
+    ) -> Result<Admitted<ResolvedConnection>, AgentError> {
         self.with_config(|config| gate(config, call))
     }
 
@@ -587,19 +755,28 @@ impl Core {
     /// through before they were asked, over the files as they are at this moment, which another
     /// process may have changed. The call goes on, with what the gate gives now, only when that
     /// is the `same` as what they were `asked` about. Whatever else, it is
-    /// [`AgentError::ChangedSinceAsked`], and nothing runs. It never asks again.
+    /// [`AgentError::ChangedSinceAsked`], and nothing runs; every agent made read-only meanwhile
+    /// says so ([`AgentError::ReadOnly`]). It never asks again.
     ///
     /// Every approved call passes here right before it runs, whatever its gate is about.
     pub(crate) fn agent_check_again<C>(
         &self,
         asked: &C,
-        gate: impl FnOnce(&Config) -> Result<C, AgentError>,
+        gate: impl FnOnce(&Config) -> Result<Admitted<C>, AgentError>,
         same: impl FnOnce(&C, &C) -> bool,
     ) -> Result<C, AgentError> {
         let personal = self.with_config(|config| config.personal_folder().to_path_buf());
         // Why the gate refuses now is not said: the audit keeps a fixed text, and the agent's
-        // next call reads it from the same gate.
-        let now = gate(&Config::load_now(&personal)).map_err(|_| AgentError::ChangedSinceAsked)?;
+        // next call reads it from the same gate. Read-only is a fixed text of its own.
+        let now = gate(&Config::load_now(&personal))
+            .map_err(|refused| {
+                if matches!(refused, AgentError::ReadOnly) {
+                    refused
+                } else {
+                    AgentError::ChangedSinceAsked
+                }
+            })?
+            .on;
         if same(asked, &now) {
             Ok(now)
         } else {
@@ -608,8 +785,13 @@ impl Core {
     }
 }
 
-/// Whether `config` lets the call run, and the connection it runs on.
-pub(crate) fn gate(config: &Config, call: &AgentCall) -> Result<ResolvedConnection, AgentError> {
+/// Whether `config` lets the call run, the connection it runs on, and whether the person
+/// approves it first.
+pub(crate) fn gate(
+    config: &Config,
+    call: &AgentCall,
+) -> Result<Admitted<ResolvedConnection>, AgentError> {
+    let every = every_agent(config, call.action, Some(call.capability))?;
     let id = call.connection.id.to_string();
     let access = config.agent_access(&call.connection);
     if !access.any() {
@@ -631,7 +813,7 @@ pub(crate) fn gate(config: &Config, call: &AgentCall) -> Result<ResolvedConnecti
             tool: before.name.clone(),
         });
     }
-    Ok(connection)
+    Ok(every.admit(connection, access.approve_in_app))
 }
 
 /// Whether `now` is the server the person was `asked` about: everything it resolves to, so a
@@ -711,9 +893,9 @@ impl Audited for CommandOutput {
 impl Core {
     /// Runs `command` on `connection`'s server for an agent (MCP-3): its own channel, no PTY,
     /// no input, within `limits`; checked and audited by [`Core::agent_call`]. Nothing typed by
-    /// a person or another view reaches it, and nothing of it reaches an input group. On a
-    /// server with `approve_in_app` it runs only once the person approved it in the app
-    /// (ADR-034); `withdrawal` ends when the agent's client gives up on the call.
+    /// a person or another view reaches it, and nothing of it reaches an input group. Where the
+    /// person approves each command (ADR-034, ADR-039) it runs only once they approved it in the
+    /// app; `withdrawal` ends when the agent's client gives up on the call.
     pub async fn agent_run_command(
         &self,
         audit: &dyn AuditLog,
@@ -1123,9 +1305,9 @@ impl Core {
     }
 
     /// Writes `content` to a file of `connection`'s server for an agent (writing files): under a
-    /// temporary name beside it, renamed over it once complete. On a server with
-    /// `approve_in_app` it is written only once the person approved its path and size in the
-    /// app (ADR-034).
+    /// temporary name beside it, renamed over it once complete. Where the
+    /// person approves each write (ADR-034, ADR-039) it is written only once they approved its
+    /// path and size in the app.
     #[allow(clippy::too_many_arguments)]
     pub async fn agent_write_file(
         &self,
@@ -1232,6 +1414,8 @@ pub struct AgentServers {
     pub servers: Vec<AgentServer>,
     /// Every cluster entry (CONT-12).
     pub clusters: Vec<AgentCluster>,
+    /// What holds for every agent (ADR-039).
+    pub rules: AgentRules,
     /// `ssh/agents.toml` does not load: no agent gets anything, and it is not written.
     pub problem: Option<String>,
 }
@@ -1243,12 +1427,41 @@ fn shown(key: &ConnectionKey) -> String {
     }
 }
 
+/// The first guarded place where setting `rule` lets agents change something they could not, or
+/// not without the person's yes: its name, and its environment type's.
+fn first_loosened(config: &Config, rule: AgentRule) -> Option<(String, Option<EnvironmentName>)> {
+    let changes = |access: AgentAccess| {
+        access.run_commands || access.write_files || access.interactive_shells
+    };
+    let loosened = |access: AgentAccess| match rule {
+        AgentRule::ReadOnly(false) => changes(access),
+        // Where each call is approved anyway, nothing changes.
+        AgentRule::ApproveEveryWrite(false) => changes(access) && !access.approve_in_app,
+        AgentRule::ReadOnly(true)
+        | AgentRule::ApproveEveryWrite(true)
+        | AgentRule::ApprovalWaitSeconds(_) => false,
+    };
+    let server = config
+        .agent_servers()
+        .into_iter()
+        .find(|server| server.guarded && (loosened(server.access) || loosened(server.containers)))
+        .map(|server| (shown(&server.key), server.environment));
+    server.or_else(|| {
+        config
+            .agent_clusters()
+            .into_iter()
+            .find(|cluster| cluster.guarded && loosened(cluster.access))
+            .map(|cluster| (cluster.key.to_string(), cluster.environment))
+    })
+}
+
 impl Core {
     /// Every server, with what agents may do on it, as the configuration last loaded says.
     pub fn agent_servers(&self) -> AgentServers {
         self.with_config(|config| AgentServers {
             servers: config.agent_servers(),
             clusters: config.agent_clusters(),
+            rules: config.agent_rules(),
             problem: config.agents_problem().map(ToString::to_string),
         })
     }
@@ -1340,6 +1553,35 @@ impl Core {
             GuardedConfirmation::NotGiven => {}
         }
         spelaionssh_config::set_agent_target_access(&personal, target, access)?;
+        Ok(())
+    }
+
+    /// Sets what holds for every agent (ADR-039), in the person's `ssh/agents.toml`. Turning
+    /// read-only off, or asking before every write, is refused unless `confirmation` is
+    /// [`GuardedConfirmation::GivenTwice`] when a guarded server, its containers or a guarded
+    /// cluster is one where agents could then run, write or type again, or do it unasked
+    /// (MCP-8). Turning one on never asks. The caller reloads the configuration afterwards.
+    pub fn set_agent_rule(
+        &self,
+        rule: AgentRule,
+        confirmation: GuardedConfirmation,
+    ) -> Result<(), AgentAccessError> {
+        let (personal, loosened) = self.with_config(|config| {
+            (
+                config.personal_folder().to_path_buf(),
+                first_loosened(config, rule),
+            )
+        });
+        match (confirmation, loosened) {
+            (GuardedConfirmation::NotGiven, Some((server, environment))) => {
+                return Err(AgentAccessError::NeedsSecondConfirmation {
+                    server,
+                    environment,
+                });
+            }
+            (GuardedConfirmation::NotGiven, None) | (GuardedConfirmation::GivenTwice, _) => {}
+        }
+        spelaionssh_config::set_agent_rule(&personal, rule)?;
         Ok(())
     }
 
