@@ -3,6 +3,7 @@
 //! before or after answering, or answers with something that is not SFTP. SCP is tried only for a
 //! server that may have no SFTP: it refused it, or closed the channel without an answer, as some
 //! do. A lost connection is said as one, nothing connects again, and nothing is asked twice.
+//! And what an explorer says once its channel, the connection's only one, ended later on.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,7 +39,16 @@ enum Asked {
     AgreesThenLeaves,
     /// It agrees, and what it sends is a greeting from the account's startup files.
     AgreesThenGreets,
+    /// It has it, and closes the channel a moment after.
+    ServesThenCloses,
+    /// It has it, and ends the connection a moment after.
+    ServesThenLeaves,
+    /// It has it, and its connection is cut a moment after, with no goodbye.
+    ServesThenIsCut,
 }
+
+/// How long a server that serves SFTP and then ends it does so.
+const SERVED_FOR: Duration = Duration::from_millis(300);
 
 /// How often the server was asked for anything.
 #[derive(Default)]
@@ -46,6 +56,10 @@ struct Seen {
     connections: AtomicUsize,
     sftp: AtomicUsize,
     commands: AtomicUsize,
+    /// Connections that ended.
+    ended: AtomicUsize,
+    /// Cuts the connection.
+    cut: tokio::sync::Notify,
 }
 
 impl Seen {
@@ -110,6 +124,35 @@ impl russh::server::Handler for Ssh {
             Asked::Serves => {
                 session.channel_success(channel)?;
                 russh_sftp::server::run(opened.into_stream(), NoFiles).await;
+            }
+            Asked::ServesThenCloses => {
+                session.channel_success(channel)?;
+                russh_sftp::server::run(opened.into_stream(), NoFiles).await;
+                let handle = session.handle();
+                tokio::spawn(async move {
+                    tokio::time::sleep(SERVED_FOR).await;
+                    let _ = handle.close(channel).await;
+                });
+            }
+            Asked::ServesThenLeaves => {
+                session.channel_success(channel)?;
+                russh_sftp::server::run(opened.into_stream(), NoFiles).await;
+                let handle = session.handle();
+                tokio::spawn(async move {
+                    tokio::time::sleep(SERVED_FOR).await;
+                    let _ = handle
+                        .disconnect(russh::Disconnect::ByApplication, String::new(), "".into())
+                        .await;
+                });
+            }
+            Asked::ServesThenIsCut => {
+                session.channel_success(channel)?;
+                russh_sftp::server::run(opened.into_stream(), NoFiles).await;
+                let seen = self.seen.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(SERVED_FOR).await;
+                    seen.cut.notify_one();
+                });
             }
             Asked::Refuses => session.channel_failure(channel)?,
             Asked::ClosesUnanswered => session.close(channel)?,
@@ -186,10 +229,23 @@ async fn setup(first: Asked) -> Setup {
                 seen: counted.clone(),
                 channel: None,
             };
+            let ending = counted.clone();
             tokio::spawn(async move {
-                if let Ok(session) = russh::server::run_stream(config, socket, handler).await {
-                    let _ = session.await;
+                // The client's bytes go through here, so that they can be cut.
+                let (ours, theirs) = tokio::io::duplex(64 * 1024);
+                let served = tokio::spawn(async move {
+                    if let Ok(session) = russh::server::run_stream(config, ours, handler).await {
+                        let _ = session.await;
+                    }
+                });
+                let (mut socket, mut theirs) = (socket, theirs);
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut socket, &mut theirs) => {}
+                    () = ending.cut.notified() => {}
                 }
+                drop(socket);
+                served.abort();
+                ending.ended.fetch_add(1, Ordering::SeqCst);
             });
         }
     });
@@ -361,4 +417,123 @@ async fn a_transfer_whose_sftp_does_not_start_says_what_ended() {
         assert_eq!(&failure, expected, "{asked:?}");
         assert_eq!(setup.seen.counts(), (1, 2, 0), "{asked:?}");
     }
+}
+
+/// The app closes a connection once its last channel is gone: that is not a lost connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_explorer_whose_only_channel_the_server_closes_never_says_the_connection_was_lost() {
+    let setup = setup(Asked::ServesThenCloses).await;
+    let files = setup.open().await.unwrap_or_else(|error| panic!("{error}"));
+    let path = RemotePath::from("/srv/report.txt");
+    let closed = "/srv/report.txt: odd closed the file channel";
+    // Asked just after it closed...
+    tokio::time::sleep(SERVED_FOR * 2).await;
+    let error = files.stat(&path).await.unwrap_err();
+    assert_eq!(error.to_string(), closed);
+    // ...and once the app has let go of the connection, which an explorer with no channel does
+    // not hold.
+    tokio::time::timeout(LIMIT, async {
+        while setup.seen.ended.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the connection is let go");
+    let error = files.stat(&path).await.unwrap_err();
+    assert_eq!(error.to_string(), closed);
+    assert_eq!(setup.seen.counts(), (1, 1, 0));
+}
+
+/// Nobody asked anything while it closed: what is said later is still what happened.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_explorer_asked_long_after_its_channel_closed_says_so() {
+    let setup = setup(Asked::ServesThenCloses).await;
+    let files = setup.open().await.unwrap_or_else(|error| panic!("{error}"));
+    tokio::time::timeout(LIMIT, async {
+        while setup.seen.ended.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the connection is let go");
+    let error = files
+        .stat(&RemotePath::from("/srv/report.txt"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "/srv/report.txt: odd closed the file channel"
+    );
+}
+
+/// The channel ends with the connection, and either may be noticed first: many times over, it is
+/// always the connection that was lost.
+async fn lost_whichever_is_noticed_first() {
+    let mut explorers = tokio::task::JoinSet::new();
+    for asked in [Asked::ServesThenLeaves, Asked::ServesThenIsCut].repeat(20) {
+        explorers.spawn(async move {
+            let setup = setup(asked).await;
+            let files = setup.open().await.unwrap_or_else(|error| panic!("{error}"));
+            tokio::time::sleep(SERVED_FOR * 2).await;
+            let error = files
+                .stat(&RemotePath::from("/srv/report.txt"))
+                .await
+                .unwrap_err();
+            assert_eq!(setup.seen.counts(), (1, 1, 0));
+            (asked, error.to_string())
+        });
+    }
+    while let Some(ended) = explorers.join_next().await {
+        let (asked, said) = ended.unwrap();
+        assert_eq!(
+            said, "/srv/report.txt: the connection to odd was lost",
+            "{asked:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_explorer_whose_connection_ends_says_it_was_lost() {
+    lost_whichever_is_noticed_first().await;
+}
+
+#[tokio::test]
+async fn an_explorer_whose_connection_ends_says_it_was_lost_on_one_thread_too() {
+    lost_whichever_is_noticed_first().await;
+}
+
+/// Its channel closed while another explorer used the connection, which was lost later on: the
+/// first still says what ended it, and nobody had asked it before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_explorer_keeps_saying_what_ended_it_when_the_connection_is_lost_later() {
+    let setup = setup(Asked::ServesThenCloses).await;
+    let first = setup.open().await.unwrap_or_else(|error| panic!("{error}"));
+    *setup.asked.lock().unwrap() = Asked::Serves;
+    let second = setup.open().await.unwrap_or_else(|error| panic!("{error}"));
+    // Past the time a connection is given to go down with its channel.
+    tokio::time::sleep(SERVED_FOR + Duration::from_millis(2500)).await;
+    setup.seen.cut.notify_one();
+    let path = RemotePath::from("/srv/report.txt");
+    let lost = tokio::time::timeout(LIMIT, async {
+        loop {
+            match second.stat(&path).await {
+                Err(FilesError::NoSuchFile { .. }) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(error) => return error,
+                Ok(_) => panic!("the server has no files"),
+            }
+        }
+    })
+    .await
+    .expect("it is lost in time");
+    assert_eq!(
+        lost.to_string(),
+        "/srv/report.txt: the connection to odd was lost"
+    );
+    assert_eq!(
+        first.stat(&path).await.unwrap_err().to_string(),
+        "/srv/report.txt: odd closed the file channel"
+    );
+    assert_eq!(setup.seen.counts(), (1, 2, 0));
 }
