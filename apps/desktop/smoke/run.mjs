@@ -1213,10 +1213,20 @@ async function dropWhereTheShellIs(page) {
     over = await dragOntoTerminal(paths, { drop: false });
   }
   if (over !== `Drop to upload to ${remote}`) throw new Error(`over the terminal it said: ${JSON.stringify(over)}`);
-  // Whatever reached the shell's input now would be in this file.
-  await page.typeInTerminal(`timeout 12 cat > ${input}; echo "input-bytes:$(wc -c < ${input} | tr -d ' ')"`);
+  // Whatever reached the shell's input now would be in this file, byte by byte (`-icanon`: a
+  // line with no Enter counts too, SSH-291).
+  await page.typeInTerminal(
+    `stty -icanon min 1 time 0; echo reading-$((40 + 9)); timeout 12 cat > ${input}; stty icanon; ` +
+      `echo "input-bytes:$(wc -c < ${input} | tr -d ' ')"`,
+  );
+  await page.waitForTerminal("reading-49");
+  // Not anchored at the row's start: the terminal echoes what the cat reads, and a shell that
+  // does not say the cat was ended (ash says "Terminated") prints the count on that same row.
+  const inputBytes = `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].map((r) => /input-bytes:(\\d+)$/.exec(r.textContent.trim())?.[1]).find((n) => n !== undefined)`;
   await dragOntoTerminal(paths);
   await page.waitFor("the uploads queued", `(${dropNotice()}?.textContent ?? '').includes(${JSON.stringify(`Queued to upload to ${remote} (4).`)})`);
+  const early = await driver.evaluate(`${inputBytes} ?? null`);
+  if (early !== null) throw new Error(`the cat reading the terminal ended (${early} bytes) before the files were dropped: it saw only part of the drop`);
   await page.shot("05c-dropped-on-terminal");
   const show = await page.mark("the notice's Show transfers", `[...(${dropNotice()}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Show transfers')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(show)}).click()`);
@@ -1225,7 +1235,8 @@ async function dropWhereTheShellIs(page) {
   if (count !== 4) throw new Error(`the queue had ${count} transfers, not 4`);
   await driver.evaluate(`document.querySelector('button[aria-controls="transfers-panel"]').click()`);
   await page.waitFor("the transfers panel hidden", `!document.getElementById('transfers-panel')`);
-  await page.waitForTerminal("input-bytes:0");
+  const got = await page.waitFor("what reached the shell's input while the files were dropped", inputBytes);
+  if (got !== "0") throw new Error(`something was typed into the terminal while files were dropped on it: its shell's input got ${got} bytes`);
   await page.typeInTerminal(`echo "listing:$(ls -A | sort | tr '\\n' ',')inner:$(cat 'sub dir/inner.txt')"`);
   await page.waitForTerminal("listing:a.txt,b.txt,c.txt,sub dir,inner:inner");
   await page.typeInTerminal(`cd / && rm -rf ${remote} ${input}`);
