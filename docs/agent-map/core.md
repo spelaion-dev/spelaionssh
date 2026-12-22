@@ -730,8 +730,10 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 - A request whose requester went away (the session closed while connecting) is abandoned:
   the actor watches the reply's `closed()` while it connects or asks.
 - A connection is reused only for the same resolution of the connection (endpoint, route,
-  network options, knock): after the files change, a new session gets a connection of its
-  own.
+  network options, knock, the teams' `known_hosts`, `legacy_algorithms`): after the files
+  change, a new session gets a connection of its own. `same_route` lists them: a new field that
+  changes how the server is reached or trusted goes there (SSH-336: with `legacy_algorithms`
+  missing, a connection made with a legacy cipher served requests after it was turned off).
 - The limit learned is the connection's (`SessionRefused`'s `open`), kept in memory only.
   Connections that went down are dropped at the next request; their sessions find out from
   the connection (`Lost`).

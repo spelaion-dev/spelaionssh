@@ -3,6 +3,9 @@
 //!
 //! A server that leaves the opening of a channel unanswered (SSH-335): whoever asked gets an
 //! error that says so, the route's other requests are served, and nothing logs in again.
+//!
+//! A server whose legacy algorithms the person turned off (SSH-336): the connection made with
+//! them serves nothing new.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -101,7 +104,8 @@ struct Fixture {
     core: Core,
     store: Store,
     seen: Arc<Seen>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
+    port: u16,
 }
 
 fn write(root: &Path, relative: &str, text: &str) {
@@ -187,7 +191,8 @@ async fn fixture(preferred: russh::Preferred, extra: &str) -> Fixture {
         core,
         store,
         seen,
-        _dir: dir,
+        dir,
+        port,
     }
 }
 
@@ -281,4 +286,23 @@ async fn a_new_connection_whose_first_opening_is_unanswered_is_closed() {
     reaches(&fixture.seen.ended, 1).await;
     assert_eq!(fixture.logins(), 1);
     assert!(fixture.ran().is_empty());
+}
+
+/// ADR-019: a legacy algorithm is used only while the server's switch is on. The server here
+/// speaks no other cipher, so whatever runs once the switch is off ran on a legacy one.
+#[tokio::test]
+async fn a_connection_made_with_legacy_algorithms_serves_nothing_once_they_are_turned_off() {
+    let legacy_only = russh::Preferred {
+        cipher: std::borrow::Cow::Borrowed(&[russh::cipher::AES_256_CBC]),
+        ..Default::default()
+    };
+    let fixture = fixture(legacy_only, "legacy_algorithms = true").await;
+    fixture.run("on").await.expect("the switch is on");
+
+    write_server(fixture.dir.path(), fixture.port, "");
+    fixture.core.reload(Config::load(fixture.dir.path(), &[]));
+    let result = fixture.run("off").await;
+    assert_eq!(fixture.ran(), ["on"], "{result:?}");
+    let error = result.expect_err("nothing in common with the server");
+    assert!(error.contains("legacy_algorithms = true"), "{error}");
 }
