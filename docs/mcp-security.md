@@ -219,12 +219,14 @@ nothing is written until the person accepts them in the app.
   - `crates/spelaionssh-core/tests/proposals.rs: an_item_added_to_the_store_by_hand_is_checked_again_and_never_written`
 - Each call and each answer is audited, the call in the same transaction as its proposal (a
   `password` an agent wrote is kept as `***`); each limit (100 per call, 500 waiting) refuses
-  with a clear result. A proposal is answered once and no program changes it after.
+  with a clear result. A proposal is answered once, and no program changes, deletes
+  or replaces it or one of its items after, short of dropping the store's own rules.
   - `crates/spelaionssh-core/tests/proposals.rs: each_call_is_audited_with_its_items_and_what_was_refused_and_no_password_is_kept`
   - `crates/spelaionssh-core/tests/proposals.rs: the_101st_item_refuses_the_call_whole_and_the_501st_waiting_is_refused`
   - `crates/spelaionssh-core/tests/proposals.rs: a_refused_proposal_writes_nothing_and_its_answer_is_audited`
   - `crates/spelaionssh-store/tests/proposals.rs: a_proposal_is_recorded_with_its_call_and_the_501st_waiting_is_refused`
   - `crates/spelaionssh-store/tests/proposals.rs: a_proposal_is_answered_once_and_no_program_changes_it_after`
+  - `crates/spelaionssh-store/tests/proposals.rs: no_program_replaces_a_proposal_or_one_of_its_items`
 - A connection added from a proposal is marked in the store, not in any file: the mark follows
   a move made in the app and goes with the connection. It is information, not a barrier; the
   audit is the record.

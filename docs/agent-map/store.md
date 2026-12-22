@@ -43,7 +43,9 @@ free; `audit_clearable` counts first, and its `up_to` keeps what is appended mea
 `wipe_deleted` leaves nothing of it in the file: `secure_delete` blanks the pages freed, the log is
 truncated, and the file is rewritten (`VACUUM`), because SQLite does not blank what is unused in a
 page it still uses and a small table's text stayed there. `calls_only` leaves the clearings out.
-Its tests are `tests/clearing.rs`. Each adds its tables as a new migration. Retention (ADR-013: a
+Its tests are `tests/clearing.rs`. Migration 10 (SSH-331) refuses an insert over a `proposal` or a
+`proposal_item` too; a new table whose rows are never deleted needs the same rule beside its delete
+trigger. Each adds its tables as a new migration. Retention (ADR-013: a
 setting) fits the same rule: it writes its record first.
 
 ## How it is built
