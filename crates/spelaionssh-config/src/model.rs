@@ -819,6 +819,30 @@ x11 = false
         }
     }
 
+    /// A password in the wrong place: whatever the error says, in words or typed, it is not there.
+    #[test]
+    fn a_value_in_the_wrong_place_is_never_repeated() {
+        for rest in [
+            "port = \"hunter2\"\n",
+            "port = 4815162342\n",
+            "auth = \"hunter2\"\n",
+            "auth = [\"hunter2\"]\n",
+            "auth = [\"a`, expected hunter2\"]\n",
+            "session = \"hunter2\"\n",
+            "user = 4815162342\n",
+            "user = 4815162342.5\n",
+        ] {
+            let text = format!("schema_version = 1\nhost = \"h\"\n{rest}");
+            let problem = parse(&text).unwrap_err();
+            assert_eq!(problem.line, Some(3), "{text}");
+            let shown = format!("{problem} {problem:?}");
+            assert!(
+                !shown.contains("hunter2") && !shown.contains("4815162342"),
+                "{shown}"
+            );
+        }
+    }
+
     #[test]
     fn a_server_file_has_no_field_for_agent_access() {
         for text in [

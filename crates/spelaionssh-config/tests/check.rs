@@ -219,7 +219,7 @@ fn every_file_that_does_not_load_is_named_with_its_line() {
                 Error,
                 "connection-types.toml",
                 Some(3),
-                "unknown variant `purple`",
+                "unknown variant, expected one of `neutral`",
             ),
             (Error, "servers/_folder.toml", Some(2), ""),
             (Error, "tunnels/jump.toml", Some(5), "unknown field `color`"),
