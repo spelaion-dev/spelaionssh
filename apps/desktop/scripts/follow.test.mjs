@@ -4,7 +4,7 @@
 // core, which answers them on its own time: here, when the test says.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { followChanges, onceListening } from "../src/follow.ts";
+import { followChanges, inOrder, onceListening } from "../src/follow.ts";
 
 const settled = () => new Promise((done) => setImmediate(done));
 
@@ -136,4 +136,20 @@ test("a page that stops before its listener has registered reads nothing", async
   await settled();
   assert.deepEqual(read, []);
   assert.equal(core.stopped, 1);
+});
+
+test("of two reads that overlap, the older answer never replaces the newer one", () => {
+  const asked = inOrder();
+  const older = asked();
+  const newer = asked();
+  assert.equal(newer(), true);
+  assert.equal(older(), false);
+});
+
+test("an older answer that arrives first is applied, and then the newer one", () => {
+  const asked = inOrder();
+  const older = asked();
+  const newer = asked();
+  assert.equal(older(), true);
+  assert.equal(newer(), true);
 });

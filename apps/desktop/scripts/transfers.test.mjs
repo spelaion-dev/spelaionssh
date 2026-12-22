@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { actions, activeCount, baseName, followQueue, hasProblems, isFinished, problemText, progress, QueueKeeper, speedText, stateText, withChange } from "../src/transfers.ts";
+import { actions, activeCount, baseName, followQueue, hasProblems, isFinished, OwnTransfers, problemText, progress, QueueKeeper, speedText, stateText, withChange } from "../src/transfers.ts";
 
 const STATES = [
   { kind: "queued", waiting: { kind: "inLine" } },
@@ -194,4 +194,38 @@ test("once a window follows the queue, a change that crosses a listing still win
   core.stop();
   await settled();
   assert.equal(core.stopped, 2);
+});
+
+const RUNNING = STATES[2];
+const ended = (kind) => STATES.find((state) => state.kind === kind);
+
+test("a transfer that ended before the explorer got its number still lists the folder again", () => {
+  const own = new OwnTransfers();
+  assert.equal(own.changed(4, RUNNING), null);
+  assert.equal(own.changed(4, ended("done")), null, "whose it is is not known yet");
+  assert.equal(own.queued(4, "upload"), "upload");
+  assert.equal(own.changed(4, ended("done")), null, "once");
+});
+
+test("a synchronisation that failed before its number came lists both again, and may be tried again", () => {
+  const own = new OwnTransfers();
+  own.changed(4, ended("failed"));
+  assert.equal(own.queued(4, "sync"), "sync");
+  assert.equal(own.changed(4, RUNNING), null);
+  assert.equal(own.changed(4, ended("done")), "sync");
+});
+
+test("an upload that failed before its number came lists nothing until a retry is done", () => {
+  const own = new OwnTransfers();
+  own.changed(4, ended("failed"));
+  assert.equal(own.queued(4, "upload"), null);
+  assert.equal(own.changed(4, ended("done")), "upload");
+});
+
+test("a transfer still on its way, or of another explorer, lists nothing", () => {
+  const own = new OwnTransfers();
+  own.changed(4, RUNNING);
+  assert.equal(own.queued(4, "download"), null);
+  assert.equal(own.changed(9, ended("done")), null);
+  assert.equal(own.changed(4, ended("done")), "download");
 });

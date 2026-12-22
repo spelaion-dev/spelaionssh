@@ -30,7 +30,7 @@ import {
 } from "../connections";
 import { badgeClass, environmentName } from "../environment";
 import { errorText } from "../errorText";
-import { onceListening } from "../follow";
+import { inOrder, onceListening } from "../follow";
 import { openable, type OpenAs, serversUnder } from "../openMany";
 import { type Chosen, type Choosing, chose, chosenServers, menuOfChosen, NOTHING_CHOSEN, showsSelected } from "../chosen";
 import { platformOf } from "../paste";
@@ -275,24 +275,31 @@ export function Sidebar({
   // The connections added from an agent's proposal (ADR-035 §8), `keyText` of each: a small
   // mark on their rows until the person clears it in the editor.
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  // The marks and the tree are read from many places, and reads can overlap: an older answer that
+  // arrives last changes nothing.
+  const [marksAsked] = useState(inOrder);
+  const [treeAsked] = useState(inOrder);
   const readMarks = useCallback(async () => {
+    const newest = marksAsked();
     const result = await commands.proposalMarks();
-    if (result.status === "ok") setMarked(new Set(result.data.map((mark) => keyText(mark.key))));
-  }, []);
+    if (result.status === "ok" && newest()) setMarked(new Set(result.data.map((mark) => keyText(mark.key))));
+  }, [marksAsked]);
   useEffect(() => onceListening((changed) => events.proposalsChanged.listen(changed), () => void readMarks()), [readMarks]);
 
   const reload = useCallback(
     async (select?: ConnectionKey) => {
       void readMarks();
+      const newest = treeAsked();
       const result = await commands.listConnections();
+      const applies = newest();
       if (result.status === "ok") {
-        setState({ kind: "loaded", tree: buildTree(result.data, i18n.language, (name) => environmentName(t, name)), count: result.data.connections.length });
+        if (applies) setState({ kind: "loaded", tree: buildTree(result.data, i18n.language, (name) => environmentName(t, name)), count: result.data.connections.length });
         if (select) reveal(select);
-      } else {
+      } else if (applies) {
         setState({ kind: "failed", message: errorText(t, "list", result.error) });
       }
     },
-    [i18n.language, t, reveal, readMarks],
+    [i18n.language, t, reveal, readMarks, treeAsked],
   );
   // Read once this panel listens, and when a file changed on disk (a pull, a share, another
   // window): the tree and its team folders' state are read again, without a restart.
