@@ -81,8 +81,9 @@
 //                         (default `echo smoke-$((40 + 2))`, smoke-42)
 //   SMOKE_SHELL           the server's shell, sh or cmd (default: cmd when SMOKE_COMMAND is
 //                         written for it, with `^`; else sh)
-//   SMOKE_HYBRID          testing/docker's hybrid server, whose post-quantum host key the padlock
-//                         names (default 127.0.0.1:24270; skipped where none answers)
+//   SMOKE_HYBRID          testing/docker's hybrid server, whose post-quantum host key the
+//                         first-use question and the padlock name (default 127.0.0.1:24270;
+//                         skipped where none answers)
 //   SMOKE_LOCAL_CONTAINER this machine's container whose shell opens from the side panel
 //                         (default: testing/docker's target, of compose project
 //                         SMOKE_COMPOSE_PROJECT, spelaionssh-testing by default, when it runs)
@@ -2121,13 +2122,13 @@ function listening(host, port) {
   });
 }
 
-/** SSH-221: the padlock of a session to testing/docker's hybrid server (SMOKE_HYBRID,
- *  127.0.0.1:24270 by default), whose post-quantum hybrid host key the app's own `known_hosts`
- *  pins: green (OpenSSH 10.6 agrees a post-quantum exchange), and pointed at, it names the host
- *  key as post-quantum and testing/docker's classical key as not, so the session is not
- *  post-quantum throughout. Where no such server answers (the Windows runner) it says it was
- *  skipped. */
-async function hybridHostKeyPadlock(page) {
+/** SSH-221, SSH-283: a session to testing/docker's hybrid server (SMOKE_HYBRID, 127.0.0.1:24270
+ *  by default), a new host. Its first-use question says its key is a post-quantum hybrid one, and
+ *  once trusted the app's own `known_hosts` pins that key. Its padlock is green (OpenSSH 10.6
+ *  agrees a post-quantum exchange), and pointed at, it names the host key as post-quantum and
+ *  testing/docker's classical key as not, so the session is not post-quantum throughout. Where
+ *  no such server answers (the Windows runner) it says it was skipped. */
+async function hybridHostKey(page) {
   const [host, port] = (process.env.SMOKE_HYBRID ?? "127.0.0.1:24270").split(":");
   const pub = join(keys, "hostkeys", "hybrid", "ssh_host_mldsa44_ed25519_key.pub");
   if (!(await listening(host, port)) || !existsSync(pub)) {
@@ -2136,16 +2137,25 @@ async function hybridHostKeyPadlock(page) {
   }
   const hybridKey = readFileSync(pub, "utf8").split(/\s+/).slice(0, 2).join(" ");
   const knownHosts = join(dirs.personal, "known_hosts");
-  writeFileSync(knownHosts, `${readFileSync(knownHosts, "utf8")}${hostName(host, port)} ${hybridKey}\n`);
+  const line = `${hostName(host, port)} ${hybridKey}`;
   const key = join(keys, "id_ed25519");
   writeFileSync(
     join(dirs.personal, "servers", "hybrid.toml"),
     `schema_version = 1\nname = "Smoke hybrid"\nhost = "${host}"\nport = ${port}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${key}'\n`,
   );
   await page.waitFor("the hybrid server in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke hybrid'))`);
-  // Its key is pinned: no question, connected at once.
   await page.open("Smoke hybrid");
+  const prompt = await page.waitForDialog("Trust this server's key?");
+  if (!/ssh-mldsa44-ed25519 \(post-quantum hybrid\) SHA256:/.test(prompt)) {
+    throw new Error(`the question does not say the key is a post-quantum hybrid one: ${prompt}`);
+  }
+  await page.shot("17a-hybrid-unknown-host");
+  await page.clickButton("Trust and connect");
   await page.waitForStatus("Connected");
+  const pinned = readFileSync(knownHosts, "utf8").split("\n").filter((l) => l.startsWith(`${hostName(host, port)} `));
+  if (pinned.length !== 1 || pinned[0] !== line) {
+    throw new Error(`the app's known_hosts does not pin the hybrid key alone: ${JSON.stringify(pinned)}`);
+  }
   const indicator = `document.querySelector('.tab-panel:not([hidden]) .session-status .session-exchange')`;
   await page.waitFor("the hybrid session's padlock", `!!${indicator}`);
   const exchange = await driver.evaluate(`(() => {
@@ -2164,7 +2174,7 @@ async function hybridHostKeyPadlock(page) {
     throw new Error(`the hybrid host key's padlock says something else: ${JSON.stringify(exchange)}`);
   }
   log(`hybrid host key: ${hop}`);
-  await page.shot("17a-hybrid-host-key");
+  await page.shot("17b-hybrid-host-key");
   await page.closeTab("Smoke hybrid");
 }
 
@@ -4596,9 +4606,9 @@ function steps() {
       },
     },
     {
-      name: "the padlock names a post-quantum hybrid host key as post-quantum (SSH-221)",
+      name: "a new host is confirmed and pinned by its post-quantum hybrid key, which the padlock names (SSH-221, SSH-283)",
       run: async (page) => {
-        await hybridHostKeyPadlock(page);
+        await hybridHostKey(page);
       },
     },
     {

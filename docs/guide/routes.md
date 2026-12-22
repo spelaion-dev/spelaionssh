@@ -164,6 +164,13 @@ server's key?**, naming the connection, the host, the port and the hop. Compare 
 its administrator gives you, then **Trust and connect**. The key goes to the app's own
 `known_hosts`, in your personal folder.
 
+A new server that has a post-quantum hybrid key (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 and
+later make) is confirmed with that key, shown as **post-quantum hybrid**. From then on it is the
+only key that proves that server: one that shows only a classical key is blocked, as a changed
+key is. A server you already trust by its classical key keeps it, and nothing is asked.
+SpelaionDB reads the same file, and hybrid keys in it since its version 0.21.0: an older one
+refuses a server pinned this way until you update it.
+
 **A server's key that changed is a blocking error.** The session does not connect, nothing is
 sent to the server, and its tab says **The key of … has changed**, with the file and line that
 hold the stored key. There is no button that accepts the new key. Check the new key with the

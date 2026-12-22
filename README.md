@@ -31,7 +31,7 @@
 
 > **Status:** v0.10, a release candidate for 1.0, for using every day. Installers for Windows,
 > macOS and Linux, not signed by the operating systems yet. Not in v0.10: pinning a new host
-> by its post-quantum hybrid key, which waits for SpelaionDB to read hybrid `known_hosts` lines
+> by its post-quantum hybrid key, which comes in the next version
 > ([ADR-029](docs/adr/0029-post-quantum-host-and-user-keys.md)), and Windows 11's snap layouts on the title bar's maximise
 > button, which wait for Tauri ([ADR-037](docs/adr/0037-snap-layouts-on-the-maximise-button.md)). Measured on one Windows desktop
 > only; macOS is built and tested on CI, but nobody has used it at a screen.
@@ -49,8 +49,8 @@
   changed host key is always a blocking error.
 - **Post-quantum:** every post-quantum key exchange OpenSSH offers, a padlock that names each
   hop's key exchange, host key and login as post-quantum or not, a hybrid key in the key
-  generator, and a host whose `known_hosts` pins its post-quantum hybrid host key asked for
-  that key alone.
+  generator, a new host pinned by its post-quantum hybrid host key when it has one, and a host
+  pinned by one asked for that key alone.
 - **Many servers at once:** tabs, panes and several windows; input groups, where what is typed
   in one session is repeated to every member, never a terminal's answers; a folder opened as
   tabs or as a grid; a command bar that sends a line to the sessions you tick; snippets, login
