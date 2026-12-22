@@ -1,9 +1,12 @@
-//! Changing the connection tree's folders (CONN-6, SSH-304): the configuration changes the files
-//! and what agents may do; here, what else names a server by its path follows it. A server's own
-//! saved password moves to its new keychain entry, and one left at a path a server takes is
-//! removed: it was another server's, and is never sent to this one.
+//! Changing the connection tree's folders (CONN-6, SSH-304), and moving and deleting one server
+//! (SSH-314): the configuration changes the files and what agents may do; here, what else names a
+//! server by its path follows it. A server's own saved password moves to its new keychain entry,
+//! and one left at a path a server takes is removed: it was another server's, and is never sent
+//! to this one. Nor is one left at the path a server leaves, for whatever is put there later: when
+//! the keychain does not let go of it, the person is told where it is.
 //!
-//! A folder is not moved or renamed while something of a server inside is open: a session, a
+//! A server, or a folder, is not moved or renamed while something of it, or of a server inside, is
+//! open: a session, a
 //! transfer or an edit names its server by the path it was opened with, and connecting again
 //! would reach whatever is at that path then. The pinned and recent servers are
 //! [`AtHand`](crate::at_hand::AtHand)'s, and the open tabs the page's, from the servers a change
@@ -12,15 +15,16 @@
 use std::collections::BTreeSet;
 
 use spelaionssh_config::{
-    ConnectionKey, FolderContents, FolderError, FolderMoved, TreeFolder, server_password_entry,
+    ConnectionKey, FolderContents, FolderError, FolderMoved, ServersMoved, TreeFolder,
+    server_password_entry,
 };
 
 use crate::Core;
 use crate::forwards::ForwardOwner;
-use crate::secrets::{Keychain, KeychainError, remember};
+use crate::secrets::{Keychain, remember};
 use crate::transfers::TransferState;
 
-/// Why a folder was not changed. Its files are as they were.
+/// Why a folder was not changed, or a server not moved or deleted. Its files are as they were.
 #[derive(Debug, thiserror::Error)]
 pub enum FolderChangeError {
     #[error(transparent)]
@@ -45,6 +49,26 @@ pub struct FolderChanged {
     /// The servers (by their new keys) whose saved password the keychain did not move: it is
     /// asked again. Never the reason: no password, and nothing of one, is in it.
     pub passwords_lost: Vec<ConnectionKey>,
+    /// Where the keychain did not remove a password that is not of the server there, or of none:
+    /// it may still hold one, and give it to the server at that path.
+    pub passwords_left: Vec<ConnectionKey>,
+}
+
+/// A server that moved, and what did not follow it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerChanged {
+    pub moved: ServersMoved,
+    /// As [`FolderChanged::passwords_lost`].
+    pub passwords_lost: Vec<ConnectionKey>,
+    /// As [`FolderChanged::passwords_left`].
+    pub passwords_left: Vec<ConnectionKey>,
+}
+
+/// What the keychain did not do of a move.
+#[derive(Default)]
+struct Passwords {
+    lost: Vec<ConnectionKey>,
+    left: Vec<ConnectionKey>,
 }
 
 /// Changes of the tree's folders, on the configuration last loaded; the caller loads it again
@@ -56,9 +80,9 @@ impl Core {
         folder: &TreeFolder,
         name: &str,
     ) -> Result<FolderChanged, FolderChangeError> {
-        self.nothing_open(folder)?;
+        self.nothing_open(&|key| inside(folder, key))?;
         let moved = self.with_config(|config| config.rename_folder(folder, name))?;
-        Ok(self.passwords_follow(moved))
+        Ok(self.folder_changed(moved))
     }
 
     /// Moves `folder` into `parent`, of the same layer or another.
@@ -67,9 +91,34 @@ impl Core {
         folder: &TreeFolder,
         parent: &TreeFolder,
     ) -> Result<FolderChanged, FolderChangeError> {
-        self.nothing_open(folder)?;
+        self.nothing_open(&|key| inside(folder, key))?;
         let moved = self.with_config(|config| config.move_folder(folder, parent))?;
-        Ok(self.passwords_follow(moved))
+        Ok(self.folder_changed(moved))
+    }
+
+    /// Moves the server `from` to `to`, in the same layer or another.
+    pub fn move_server(
+        &self,
+        from: &ConnectionKey,
+        to: &ConnectionKey,
+    ) -> Result<ServerChanged, FolderChangeError> {
+        self.nothing_open(&|key| key == from)?;
+        let moved = self.with_config(|config| config.move_server(from, to))?;
+        let passwords = self.passwords_follow(&moved.servers);
+        Ok(ServerChanged {
+            moved,
+            passwords_lost: passwords.lost,
+            passwords_left: passwords.left,
+        })
+    }
+
+    /// Deletes the server `key`. Answers it when the keychain did not remove its saved password.
+    pub fn delete_server(
+        &self,
+        key: &ConnectionKey,
+    ) -> Result<Vec<ConnectionKey>, FolderChangeError> {
+        self.with_config(|config| config.delete_server(key))?;
+        Ok(self.forget_passwords(std::slice::from_ref(key)))
     }
 
     /// Copies `folder` beside it. The copies have no saved password, as they have no agents.
@@ -94,15 +143,11 @@ impl Core {
         Ok(gone)
     }
 
-    fn nothing_open(&self, folder: &TreeFolder) -> Result<(), FolderChangeError> {
-        let inside = |key: &ConnectionKey| {
-            key.folder == folder.layer
-                && key
-                    .id
-                    .as_str()
-                    .strip_prefix(folder.path.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-        };
+    /// Nothing is open of the servers `theirs` says are about to move.
+    fn nothing_open(
+        &self,
+        theirs: &dyn Fn(&ConnectionKey) -> bool,
+    ) -> Result<(), FolderChangeError> {
         let sessions = self
             .sessions()
             .into_iter()
@@ -134,7 +179,7 @@ impl Core {
             .chain(transfers)
             .chain(forwards)
             .chain(edits)
-            .filter(inside)
+            .filter(|key| theirs(key))
             .collect();
         if servers.is_empty() {
             Ok(())
@@ -145,56 +190,71 @@ impl Core {
         }
     }
 
-    fn passwords_follow(&self, moved: FolderMoved) -> FolderChanged {
-        let keychain = self.keychain();
-        let passwords_lost = if keychain.available() {
-            moved
-                .servers
-                .iter()
-                .filter(|(from, to)| {
-                    from != to
-                        && move_password(
-                            keychain,
-                            &server_password_entry(from),
-                            &server_password_entry(to),
-                        )
-                        .is_err()
-                })
-                .map(|(_, to)| to.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
+    fn folder_changed(&self, moved: FolderMoved) -> FolderChanged {
+        let passwords = self.passwords_follow(&moved.servers);
         FolderChanged {
             moved,
-            passwords_lost,
+            passwords_lost: passwords.lost,
+            passwords_left: passwords.left,
         }
     }
 
-    fn forget_passwords(&self, servers: &[ConnectionKey]) {
+    /// Takes the saved password of each server that moved to its new path.
+    fn passwords_follow(&self, moves: &[(ConnectionKey, ConnectionKey)]) -> Passwords {
         let keychain = self.keychain();
+        let mut passwords = Passwords::default();
         if keychain.available() {
-            for key in servers {
-                // An entry that stays is one no server names now.
-                let _ = keychain.delete(&server_password_entry(key));
+            for (from, to) in moves.iter().filter(|(from, to)| from != to) {
+                move_password(keychain, from, to, &mut passwords);
             }
         }
+        passwords
+    }
+
+    /// Removes the saved passwords of `servers`; those the keychain did not remove.
+    fn forget_passwords(&self, servers: &[ConnectionKey]) -> Vec<ConnectionKey> {
+        let keychain = self.keychain();
+        if !keychain.available() {
+            return Vec::new();
+        }
+        servers
+            .iter()
+            .filter(|key| keychain.delete(&server_password_entry(key)).is_err())
+            .cloned()
+            .collect()
     }
 }
 
-/// Moves what `from` holds to `to`. Whatever happens, `to` never keeps what it held before: with
-/// nothing to move, or when moving fails, it is removed.
-fn move_password(keychain: &dyn Keychain, from: &str, to: &str) -> Result<(), KeychainError> {
-    let moved = match keychain.get(from) {
-        Ok(Some(secret)) => remember(keychain, to, &secret),
-        Ok(None) => return keychain.delete(to),
-        Err(error) => Err(error),
+fn inside(folder: &TreeFolder, key: &ConnectionKey) -> bool {
+    key.folder == folder.layer
+        && key
+            .id
+            .as_str()
+            .strip_prefix(folder.path.as_str())
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Moves the password saved for `from` to `to`. Whatever happens, neither path keeps one that is
+/// not of the server there now, if the keychain can help it: the password that did not move is
+/// removed too, and asked again, for another server may be put at `from`.
+fn move_password(
+    keychain: &dyn Keychain,
+    from: &ConnectionKey,
+    to: &ConnectionKey,
+    passwords: &mut Passwords,
+) {
+    let entry = server_password_entry;
+    let to_remove: &[&ConnectionKey] = match keychain.get(&entry(from)) {
+        Ok(Some(secret)) if remember(keychain, &entry(to), &secret).is_ok() => &[from],
+        Ok(None) => &[to],
+        Ok(Some(_)) | Err(_) => {
+            passwords.lost.push(to.clone());
+            &[from, to]
+        }
     };
-    match moved {
-        Ok(()) => keychain.delete(from),
-        Err(error) => {
-            let _ = keychain.delete(to);
-            Err(error)
+    for key in to_remove {
+        if keychain.delete(&entry(key)).is_err() {
+            passwords.left.push((*key).clone());
         }
     }
 }

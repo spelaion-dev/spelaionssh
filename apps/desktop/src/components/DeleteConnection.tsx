@@ -15,7 +15,8 @@ export function DeleteConnection({
 }: {
   connection: Connection;
   onCancel: () => void;
-  onDeleted: () => void;
+  /** The ids where the keychain may still hold its password: none, unless it failed. */
+  onDeleted: (passwordsLeft: readonly string[]) => void;
 }) {
   const { t } = useTranslation("shell");
   const [failure, setFailure] = useState<string | null>(null);
@@ -25,7 +26,7 @@ export function DeleteConnection({
     setFailure(null);
     const result = await commands.deleteConnection(connection.key);
     setDeleting(false);
-    if (result.status === "ok") onDeleted();
+    if (result.status === "ok") onDeleted(result.data);
     else setFailure(errorText(t, "delete", result.error));
   };
   return (

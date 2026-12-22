@@ -1,4 +1,4 @@
-//! Changing the tree's folders (CONN-6): what the core adds to the configuration's change. A
+//! Changing the tree's folders (CONN-6), and moving and deleting one server (SSH-314): what the core adds to the configuration's change. A
 //! saved password follows its own server and never another's, and a folder something is open in
 //! is not moved. The files, the trust and the agents are `spelaionssh-config`'s tests.
 
@@ -14,8 +14,10 @@ use spelaionssh_core::{Config, Core, KnownHosts, NonInteractive, Secret, Termina
 #[derive(Default)]
 struct MemoryKeychain {
     entries: Mutex<HashMap<String, String>>,
-    /// Refuses to write, as one that is locked.
+    /// Refuses to write.
     refuses: bool,
+    /// Refuses to delete too, as one that is locked.
+    keeps: std::sync::atomic::AtomicBool,
 }
 
 impl Keychain for MemoryKeychain {
@@ -45,6 +47,12 @@ impl Keychain for MemoryKeychain {
         Ok(())
     }
     fn delete(&self, entry: &str) -> Result<(), KeychainError> {
+        if self.keeps.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(KeychainError::Failed {
+                entry: entry.into(),
+                message: "locked".into(),
+            });
+        }
         self.entries.lock().unwrap().remove(entry);
         Ok(())
     }
@@ -81,6 +89,7 @@ impl Fixture {
                     .collect(),
             ),
             refuses,
+            keeps: false.into(),
         });
         let core = Core::with_keychain(
             Config::load(personal.path(), &[]),
@@ -155,8 +164,10 @@ fn a_password_the_keychain_does_not_move_is_said_and_never_another_servers() {
         .rename_folder(&TreeFolder::personal("lab"), "prod")
         .unwrap();
     assert_eq!(changed.passwords_lost, [key("prod/web")]);
+    assert!(changed.passwords_left.is_empty());
     assert!(!format!("{changed:?}").contains("of-web"));
-    assert_eq!(fx.entries(), [entry("ssh~/lab/web/password", "of-web")]);
+    // Nor is it left for another server put at `lab/web`.
+    assert_eq!(fx.entries(), []);
 }
 
 #[test]
@@ -234,4 +245,131 @@ async fn a_folder_with_something_open_is_not_moved_until_it_is_closed() {
     }
     fx.core.reload(Config::load(fx.personal.path(), &[]));
     fx.core.rename_folder(&lab, "prod").unwrap();
+}
+
+// One server (SSH-314): the same rules as its folder's.
+
+#[test]
+fn a_servers_password_goes_with_it_and_none_is_left_for_another() {
+    let fx = Fixture::new(
+        &[
+            ("ssh~/lab/web/password", "of-web"),
+            ("ssh~/laboratory/other/password", "of-other"),
+            // Left by servers that were there once.
+            ("ssh~/lab/deep/web/password", "of-another"),
+            ("ssh~/db/password", "of-another-too"),
+        ],
+        false,
+    );
+    let changed = fx
+        .core
+        .move_server(&key("lab/web"), &key("lab/deep/web"))
+        .unwrap();
+    assert!(changed.passwords_lost.is_empty() && changed.passwords_left.is_empty());
+    // One with no password is not given the one that was there.
+    fx.core.reload(Config::load(fx.personal.path(), &[]));
+    fx.core
+        .move_server(&key("lab/deep/db"), &key("db"))
+        .unwrap();
+    assert_eq!(
+        fx.entries(),
+        [
+            entry("ssh~/lab/deep/web/password", "of-web"),
+            entry("ssh~/laboratory/other/password", "of-other"),
+        ]
+    );
+    // To where it is, it keeps it.
+    fx.core.reload(Config::load(fx.personal.path(), &[]));
+    let web = key("lab/deep/web");
+    fx.core.move_server(&web, &web).unwrap();
+    assert_eq!(fx.entries().len(), 2);
+    // Deleted, nothing of it is left.
+    assert!(fx.core.delete_server(&web).unwrap().is_empty());
+    assert_eq!(
+        fx.entries(),
+        [entry("ssh~/laboratory/other/password", "of-other")]
+    );
+}
+
+#[test]
+fn a_refused_change_of_a_server_touches_no_password() {
+    let entries = [
+        ("ssh~/lab/web/password", "of-web"),
+        ("ssh~/laboratory/other/password", "of-other"),
+    ];
+    let fx = Fixture::new(&entries, false);
+    write(
+        fx.personal.path(),
+        "clusters/shop.toml",
+        "schema_version = 1\ncontext = \"c\"\nnamespace = \"shop\"\nserver = \"lab/web\"\n",
+    );
+    fx.core.reload(Config::load(fx.personal.path(), &[]));
+    fx.core.delete_server(&key("lab/web")).unwrap_err();
+    fx.core
+        .move_server(&key("lab/web"), &key("laboratory/other"))
+        .unwrap_err();
+    assert_eq!(
+        fx.entries(),
+        entries.map(|(name, value)| entry(name, value))
+    );
+}
+
+#[test]
+fn a_password_the_keychain_keeps_is_said_with_its_place_and_never_its_value() {
+    let left = |fx: &Fixture| {
+        fx.keychain
+            .keeps
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    };
+    // Written at the new path and not removed at the old one.
+    let fx = Fixture::new(&[("ssh~/lab/web/password", "of-web")], false);
+    left(&fx);
+    let changed = fx.core.move_server(&key("lab/web"), &key("web")).unwrap();
+    assert!(changed.passwords_lost.is_empty());
+    assert_eq!(changed.passwords_left, [key("lab/web")]);
+    assert!(!format!("{changed:?}").contains("of-web"));
+    // Neither written nor removed.
+    let fx = Fixture::new(
+        &[
+            ("ssh~/lab/web/password", "of-web"),
+            ("ssh~/web/password", "of-another"),
+        ],
+        true,
+    );
+    left(&fx);
+    let changed = fx.core.move_server(&key("lab/web"), &key("web")).unwrap();
+    assert_eq!(changed.passwords_lost, [key("web")]);
+    assert_eq!(changed.passwords_left, [key("lab/web"), key("web")]);
+    // A deleted server's.
+    let fx = Fixture::new(&[("ssh~/lab/web/password", "of-web")], false);
+    left(&fx);
+    let kept = fx.core.delete_server(&key("lab/web")).unwrap();
+    assert_eq!(kept, [key("lab/web")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_something_open_is_not_moved_until_it_is_closed() {
+    let fx = Fixture::new(&[("ssh~/lab/web/password", "of-web")], false);
+    let size = TerminalSize { cols: 80, rows: 24 };
+    let session = fx
+        .core
+        .open(&key("lab/web"), size, Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    match fx.core.move_server(&key("lab/web"), &key("web")) {
+        Err(FolderChangeError::InUse { servers }) => assert_eq!(servers, [key("lab/web")]),
+        other => panic!("not refused: {other:?}"),
+    }
+    assert_eq!(fx.entries(), [entry("ssh~/lab/web/password", "of-web")]);
+    // Another server of the folder moves all the same.
+    fx.core
+        .move_server(&key("lab/deep/db"), &key("db"))
+        .unwrap();
+    fx.core.close(session);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !fx.core.sessions().is_empty() && std::time::Instant::now() < until {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    fx.core.reload(Config::load(fx.personal.path(), &[]));
+    fx.core.move_server(&key("lab/web"), &key("web")).unwrap();
 }

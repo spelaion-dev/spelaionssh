@@ -42,7 +42,8 @@
 // MCP agents page, a command an agent sends through `spelaionssh mcp` waits for the card, which takes no
 // focus and has no default button; one approved runs and returns its output, one refused runs
 // nothing. And the tree's folders (SSH-304): made, given defaults, renamed, copied, moved and
-// deleted, with agent access following a server and never given to a copy.
+// deleted, with agent access following a server and never given to a copy; and one server moved
+// and deleted by the same rules (SSH-314).
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
 //
@@ -99,7 +100,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { proposeAsAnAgent, startAgent } from "./agent.mjs";
 import { cdp, webdriver } from "./drivers.mjs";
 import { Page } from "./page.mjs";
@@ -2668,7 +2669,8 @@ function folderRow(name) {
 /** SSH-304 (CONN-6): a folder made from New connection's arrow and one inside it from its menu, a
  *  name that would leave the connections refused, its defaults saved in `_folder.toml`; renamed
  *  with F2 and what agents may do following its server; copied with no agent access, moved, and
- *  deleted after saying how many servers and folders go with it. */
+ *  deleted after saying how many servers and folders go with it. In between, one server alone
+ *  (SSH-314): see `oneServer`. */
 async function treeFolders(page) {
   const servers = join(dirs.personal, "servers");
   const closed = () => page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
@@ -2743,6 +2745,8 @@ async function treeFolders(page) {
   const renamedAgents = readFileSync(agentsFile, "utf8");
   if (renamedAgents.includes("smoke-lab/") || !renamedAgents.includes('server = "smoke-live/deep/inside"')) throw new Error(`agent access did not follow the folder: ${renamedAgents}`);
 
+  await oneServer(page, agentsFile);
+
   // A copy, with no agent access; moved into the first, then the whole deleted.
   await inMenu("smoke-live", "Duplicate");
   await shown("smoke-live (copy)");
@@ -2765,6 +2769,66 @@ async function treeFolders(page) {
   await page.waitFor("the folder gone from the tree", `!(${folderRow("smoke-live")})`);
   if (existsSync(join(servers, "smoke-live"))) throw new Error("the folder's files are still there");
   if (readFileSync(agentsFile, "utf8").includes("smoke-live/")) throw new Error("agent access was left at a deleted server's path");
+}
+
+/** SSH-314: a server moved from `smoke-live/deep` to `smoke-live` keeps what agents may do, and the
+ *  cluster reached through it follows; that cluster stops its deletion, named; at the top, without
+ *  the folder's user, it is another server for agents and the window says so; deleted, nothing is
+ *  left for one put at its path. */
+async function oneServer(page, agentsFile) {
+  const servers = join(dirs.personal, "servers");
+  const agents = () => readFileSync(agentsFile, "utf8");
+  const access = (id) => writeFileSync(agentsFile, `${agents().trimEnd()}\n\n[[access]]\nserver = "${id}"\nrun_commands = true\n`);
+  const closed = () => page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
+  const row = `[...document.querySelectorAll('.connection-tree [role=treeitem]')].find((e) => e.querySelector('.connection-name')?.textContent.startsWith('smoke-alone'))`;
+  const moveTo = async (folder) => {
+    await menuOn(page, "smoke-alone");
+    await chooseInMenu(page, "Move to…");
+    await page.waitForDialog("Move smoke-alone");
+    await page.select("Folder", `\u0000${folder}`);
+    await page.clickButton("Move connection");
+    await closed();
+  };
+  const text = 'schema_version = 1\nhost = "alone.example.test"\n';
+  writeFileSync(join(servers, "smoke-live", "deep", "smoke-alone.toml"), text);
+  const cluster = join(dirs.personal, "clusters", "smoke-alone-cluster.toml");
+  mkdirSync(dirname(cluster), { recursive: true });
+  writeFileSync(cluster, 'schema_version = 1\ncontext = "c"\nnamespace = "shop"\nserver = "smoke-live/deep/smoke-alone"\n');
+  access("smoke-live/deep/smoke-alone");
+  await page.waitFor("the server in the tree", `!!(${row})`, 10_000);
+
+  await moveTo("smoke-live");
+  if (!existsSync(join(servers, "smoke-live", "smoke-alone.toml"))) throw new Error("the server was not moved");
+  if (agents().includes("deep/smoke-alone") || !agents().includes('server = "smoke-live/smoke-alone"')) throw new Error(`agent access did not follow the server: ${agents()}`);
+  if (!readFileSync(cluster, "utf8").includes('server = "smoke-live/smoke-alone"')) throw new Error("the cluster did not follow the server it is reached through");
+
+  await menuOn(page, "smoke-alone");
+  await chooseInMenu(page, "Delete…");
+  await page.waitForDialog("Delete connection?");
+  await page.clickButton("Delete connection");
+  await page.waitForDialog("these clusters are reached through it: smoke-alone-cluster");
+  await page.clickButton("Cancel");
+  await closed();
+  if (!existsSync(join(servers, "smoke-live", "smoke-alone.toml"))) throw new Error("a server a cluster is reached through was deleted");
+  rmSync(cluster);
+
+  await moveTo("");
+  await page.waitFor(
+    "the window says agents have no access to it any more",
+    `[...document.querySelectorAll('aside.sidebar *')].some((e) => e.children.length === 0 && e.textContent.includes('Agents no longer have access') && e.textContent.includes('smoke-alone'))`,
+  );
+  await page.shot("58-server-moved");
+  if (agents().includes("smoke-alone")) throw new Error(`agents still have access to a server that is another now: ${agents()}`);
+
+  access("smoke-alone");
+  await menuOn(page, "smoke-alone");
+  await chooseInMenu(page, "Delete…");
+  await page.waitForDialog("Delete connection?");
+  await page.clickButton("Delete connection");
+  await closed();
+  await page.waitFor("the server gone from the tree", `!(${row})`);
+  if (existsSync(join(servers, "smoke-alone.toml"))) throw new Error("the server's file is still there");
+  if (agents().includes("smoke-alone")) throw new Error("agent access was left at a deleted server's path");
 }
 
 /** SSH-262: the Kubernetes tree's row in `panel` at `level` (1 a context, 2 a namespace, 3 a pod,

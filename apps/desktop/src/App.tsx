@@ -349,8 +349,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void listening.then((unlisten) => unlisten());
     };
   }, []);
-  // A folder of the tree was renamed or moved, from any window: this one's tabs of its servers
-  // follow, and with them the layout it is restored with.
+  // A server was moved, or a folder of the tree renamed or moved, from any window: this one's tabs
+  // of its servers follow, and with them the layout it is restored with.
   useEffect(() => {
     const listening = events.connectionsMoved.listen(({ payload }) =>
       setTabs((now) => withMovedServers(now, payload.moves as ConnectionsMoved_Serialize["moves"])),

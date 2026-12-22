@@ -451,15 +451,19 @@ export function Sidebar({
     if (result.status === "ok") await showFolder(result.data);
     else setNotice(errorText(t, "duplicateFolder", result.error));
   };
-  /** A folder is somewhere else now: what did not follow its servers is said. */
+  /** Says what did not follow a server, or a folder's, that is somewhere else now. */
+  const sayNotFollowed = (moved: Pick<FolderMovedItem_Serialize, "agentsOff" | "passwordsLost" | "passwordsLeft">) => {
+    const said = [
+      ...(moved.agentsOff.length > 0 ? [t("folders.agentsOff", { servers: moved.agentsOff.join(", ") })] : []),
+      ...(moved.passwordsLost.length > 0 ? [t("folders.passwordsLost", { servers: moved.passwordsLost.join(", ") })] : []),
+      ...(moved.passwordsLeft.length > 0 ? [t("folders.passwordsLeft", { servers: moved.passwordsLeft.join(", ") })] : []),
+    ];
+    setNotice(said.length > 0 ? said.join(" ") : null);
+  };
   const folderMoved = (from: Folder, moved: FolderMovedItem_Serialize) => {
     closeDialog();
     void showFolder(moved.folder, from);
-    const lost = [
-      ...(moved.agentsOff.length > 0 ? [t("folders.agentsOff", { servers: moved.agentsOff.join(", ") })] : []),
-      ...(moved.passwordsLost.length > 0 ? [t("folders.passwordsLost", { servers: moved.passwordsLost.join(", ") })] : []),
-    ];
-    setNotice(lost.length > 0 ? lost.join(" ") : null);
+    sayNotFollowed(moved);
   };
 
   const closeFolder = async (team: Team) => {
@@ -538,8 +542,10 @@ export function Sidebar({
     if (folder === folderOf(connection.key.id)) return;
     setNotice(null);
     const result = await commands.moveConnection(connection.key, folder, null);
-    if (result.status === "ok") await reload(result.data);
-    else setNotice(errorText(t, "move", result.error));
+    if (result.status === "ok") {
+      sayNotFollowed(result.data);
+      await reload(result.data.key);
+    } else setNotice(errorText(t, "move", result.error));
   };
   const focusTree = () => treeRef.current?.focus();
   const closeDialog = () => {
@@ -1140,7 +1146,10 @@ export function Sidebar({
           connection={dialog.connection}
           targets={moveTargetsAcross(tree, canWrite)}
           onCancel={closeDialog}
-          onMoved={afterSaved}
+          onMoved={(moved) => {
+            sayNotFollowed(moved);
+            afterSaved(moved.key);
+          }}
         />
       )}
       {dialog.kind === "newFolder" && (
@@ -1230,7 +1239,8 @@ export function Sidebar({
         <DeleteConnection
           connection={dialog.connection}
           onCancel={closeDialog}
-          onDeleted={() => {
+          onDeleted={(passwordsLeft) => {
+            sayNotFollowed({ agentsOff: [], passwordsLost: [], passwordsLeft: [...passwordsLeft] });
             closeDialog();
             setSelection(null);
             void reload();

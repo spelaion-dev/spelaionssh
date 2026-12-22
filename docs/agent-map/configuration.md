@@ -230,13 +230,14 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   reference comes from a folder file kept here. Any new inherited field that can carry a
   secret, a program or the machine's environment must be looked at there and in the core's
   `plan`.
-- Writing in any layer (SSH-88): `Config::save_server`, `delete_server` and `move_server`
-  take a `ConnectionKey`. In a team folder they need it open, not read-only
+- Writing in any layer (SSH-88): `Config::save_server`, and `delete_server` and `move_server`
+  (in `folders.rs`), take a `ConnectionKey`. In a team folder they need it open, not read-only
   (`open_folders::is_read_only`, read from disk), reachable and trusted (the trust file on
   disk), and the server as trusted (`unchanged`: a changed or never-reviewed server is
   `LayerError::NeedsReview`); then they record that server's snapshot only (or remove it). A
-  move copies the file's bytes and deletes the source, never over another server; into a team
-  folder only a file that loads. `new_id_in` picks a free id per layer.
+  move is never over another server: in a layer the file is renamed and keeps the snapshot that was
+  trusted; across layers its bytes are copied and the source deleted, into a team folder only a
+  file that loads. `new_id_in` picks a free id per layer.
 - `folders.rs` (SSH-304, CONN-6): a folder of the tree (`TreeFolder`) made, given defaults,
   renamed, moved, duplicated and deleted in any layer, with the layer rules of the point above:
   a team folder open, writable and trusted, and everything the app reads in the folder as it was
@@ -249,8 +250,14 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   (rewritten in the same layer; else the change is refused, naming them) and `agents.toml`.
   Agent access is kept only when `inherit` gives the server the same settings in its new place,
   never across layers and never for a copy. A new file that names a server by its id must be
-  added there, and to `tests/folders.rs`, which tries to get around each rule. Known gap:
-  `move_server` and `delete_server` do not touch `agents.toml` or the clusters.
+  added there, and to `tests/folders.rs`, which tries to get around each rule.
+- One server moved or deleted (SSH-314) is in `folders.rs` too, by the same rules and the same
+  code: `Servers` is what a change is about (`In` a folder, or `One`), and `carry` does every move
+  inside a layer. Access goes out of `agents.toml` first; what fails afterwards is undone (`Undo`),
+  and access is given back only when the server's file is where it was (`put_back`). There is no
+  other way to move or delete a server: do not add one that skips this. Whoever writes
+  `agents.toml` holds `changing_access` from its first read to its last write: a move writes back
+  the text it read, and without the lock it brings back what another change took out.
 - Unreachable team folders (SSH-88): an open folder whose `.spelaion/` is not a directory is
   `FolderTrust::Unreachable`; its servers are `Listing::Unreachable` from the trust file's
   snapshots (host as last trusted), and resolving one is `ResolveError::Unreachable`, before

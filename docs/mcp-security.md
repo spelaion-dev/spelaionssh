@@ -54,6 +54,24 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-config/tests/folders.rs: a_copy_never_has_agent_access`
   - `crates/spelaionssh-config/tests/folders.rs: a_deleted_folder_leaves_no_access_for_a_server_put_there_later`
   - `crates/spelaionssh-config/tests/folders.rs: an_agents_file_that_does_not_load_stops_the_change`
+- One server moved or deleted in the app follows the same rules: another server put at the path it
+  left is one agents may not use, nor its containers, and one that arrives gets nothing the file
+  said of that path before.
+  - `crates/spelaionssh-config/tests/folders.rs: a_server_put_where_another_was_has_no_agent_access`
+  - `crates/spelaionssh-config/tests/folders.rs: agents_lose_a_server_its_new_place_makes_another`
+  - `crates/spelaionssh-config/tests/folders.rs: a_server_goes_to_a_team_folder_and_back_without_its_agents`
+  - `crates/spelaionssh-config/tests/folders.rs: servers_that_trade_places_do_not_trade_their_agents`
+  - `crates/spelaionssh-config/tests/folders.rs: an_agents_file_that_does_not_load_stops_a_servers_change`
+- Such a change that fails halfway is undone, access with it, and leaves none at the path the server
+  was going to. Several at once, or access turned off meanwhile, never bring back an entry.
+  - `crates/spelaionssh-config/tests/folders.rs: a_servers_change_that_fails_halfway_is_undone`
+  - `crates/spelaionssh-config/tests/folders.rs: a_move_whose_cluster_cannot_follow_is_undone`
+  - `crates/spelaionssh-config/tests/folders.rs: a_pull_while_a_server_moves_is_still_reviewed`
+  - `crates/spelaionssh-config/tests/folders.rs: servers_that_move_at_once_leave_no_access_behind`
+- The password saved for a server that is moved or deleted is not left for another put at its path;
+  when the keychain does not remove it, the person is told the path, never the value.
+  - `crates/spelaionssh-core/tests/folders.rs: a_servers_password_goes_with_it_and_none_is_left_for_another`
+  - `crates/spelaionssh-core/tests/folders.rs: a_password_the_keychain_keeps_is_said_with_its_place_and_never_its_value`
 - A file of agent access that does not load gives nothing to anyone, and the app never
   overwrites it.
   - `crates/spelaionssh-config/tests/agents.rs: a_file_that_does_not_load_gives_nothing_to_anyone`

@@ -1,5 +1,6 @@
 //! Creating, renaming, moving, duplicating and deleting the folders of the connection tree, and
-//! editing their defaults (CONN-6, CONN-2, SSH-304), in any layer.
+//! editing their defaults (CONN-6, CONN-2, SSH-304), in any layer; and moving and deleting one
+//! server (SSH-314), by the same rules and the same code ([`Servers`]).
 //!
 //! A folder is a directory of `servers/`. Everything that names a server inside it by its path
 //! follows a move or a rename, or the change is refused before anything is written: the cluster
@@ -29,10 +30,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::agents::{give_folder_access, take_folder_access};
+use crate::agents::{TakenAccess, changing_access, give_access, take_access};
 use crate::clusters::{ClusterState, snapshot_of_cluster};
-use crate::config::{snapshot_of_folder, snapshot_of_server, trusted_in_mut};
-use crate::folder::{SERVERS_DIR, invalid_folder_path, is_under};
+use crate::config::{snapshot_of_folder, snapshot_of_server, trusted_in, trusted_in_mut};
+use crate::folder::{SERVERS_DIR, invalid_folder_path, invalid_id, is_under, server_path};
 use crate::model::{FOLDER_FILE, FolderFile, parse_folder, parse_server};
 use crate::naming::id_from_name;
 use crate::save::{self, SaveError};
@@ -73,7 +74,7 @@ impl TreeFolder {
 
     /// The path of the folder it is in: `""` for one at the top.
     fn parent(&self) -> &str {
-        self.path.rsplit_once('/').map_or("", |(parent, _)| parent)
+        parent_of(&self.path)
     }
 
     fn child(&self, name: &str) -> TreeFolder {
@@ -89,6 +90,42 @@ impl TreeFolder {
 
     fn holds(&self, key: &ConnectionKey) -> bool {
         key.folder == self.layer && is_under(key.id.as_str(), &self.path)
+    }
+}
+
+/// The servers one change is about: all those in a folder, or one alone.
+#[derive(Clone, Copy)]
+enum Servers<'a> {
+    In(&'a TreeFolder),
+    One(&'a ConnectionKey),
+}
+
+impl Servers<'_> {
+    fn layer(&self) -> Option<&FolderRoot> {
+        match self {
+            Self::In(folder) => folder.layer.as_ref(),
+            Self::One(server) => server.folder.as_ref(),
+        }
+    }
+
+    /// The folder's path, or the server's id.
+    fn path(&self) -> &str {
+        match self {
+            Self::In(folder) => &folder.path,
+            Self::One(server) => server.id.as_str(),
+        }
+    }
+
+    fn holds(&self, key: &ConnectionKey) -> bool {
+        match self {
+            Self::In(folder) => folder.holds(key),
+            Self::One(server) => key == *server,
+        }
+    }
+
+    /// Whether `other` is in the same folder: what is there takes the same defaults.
+    fn beside(&self, other: &Servers<'_>) -> bool {
+        self.layer() == other.layer() && parent_of(self.path()) == parent_of(other.path())
     }
 }
 
@@ -112,8 +149,17 @@ pub struct FolderMoved {
     pub agents_off: Vec<ConnectionKey>,
 }
 
-/// Why a folder was not created, changed, moved or deleted. Its files are as they were, except
-/// where a variant says otherwise.
+/// Where one server that moved is, or a folder's, and what followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServersMoved {
+    /// Every server that moved, and what it is now.
+    pub servers: Vec<(ConnectionKey, ConnectionKey)>,
+    /// As [`FolderMoved::agents_off`].
+    pub agents_off: Vec<ConnectionKey>,
+}
+
+/// Why a folder was not created, changed, moved or deleted, or a server moved or deleted. Its
+/// files are as they were, except where a variant says otherwise.
 #[derive(Debug, thiserror::Error)]
 pub enum FolderError {
     #[error(transparent)]
@@ -129,11 +175,8 @@ pub enum FolderError {
     /// A link on the way to the folder, or inside one to move or copy.
     #[error("{}: it is a link, and a folder with one is not changed from here", file.display())]
     Link { file: PathBuf },
-    /// Cluster entries reach their cluster through a server inside, by its path.
-    #[error(
-        "these clusters are reached through a server inside: {}",
-        names(clusters)
-    )]
+    /// Cluster entries reach their cluster through the server, or one in the folder, by its path.
+    #[error("these clusters are reached through it: {}", names(clusters))]
     UsedByClusters { clusters: Vec<ClusterKey> },
     /// What agents may do there cannot be told or changed.
     #[error(transparent)]
@@ -375,6 +418,7 @@ impl Config {
         folder: &TreeFolder,
         name: &str,
     ) -> Result<FolderMoved, FolderError> {
+        let _changing = changing_access();
         self.listed(folder)?;
         let parent = TreeFolder {
             layer: folder.layer.clone(),
@@ -389,6 +433,7 @@ impl Config {
         folder: &TreeFolder,
         parent: &TreeFolder,
     ) -> Result<FolderMoved, FolderError> {
+        let _changing = changing_access();
         self.listed(folder)?;
         self.is_place(parent)?;
         let to = named(parent, folder.name())?;
@@ -408,11 +453,15 @@ impl Config {
         folder: &TreeFolder,
         name: &str,
     ) -> Result<(TreeFolder, Vec<ConnectionKey>), FolderError> {
+        let _changing = changing_access();
         self.listed(folder)?;
         let mut trust = self.trust_to_write(folder.layer.as_ref())?;
         let source = self.directory(folder)?;
         let files = Files::of(&source)?;
         files.no_links()?;
+        if let (Some(trust), Some(root)) = (&trust, &folder.layer) {
+            self.everything_unchanged(trust, root, &folder.path)?;
+        }
         let mut copy = self.copy_of(folder, &source, &files, trust.as_ref(), trust.is_some())?;
         copy.rename(name.trim());
         let into = source.parent().unwrap_or(&source).to_path_buf();
@@ -429,7 +478,7 @@ impl Config {
         }
         .child(&last);
         // Nothing the person's file still said of those paths reaches the copies.
-        take_folder_access(self.personal_folder(), &[(to.layer.as_ref(), &to.path)])?;
+        take_access(self.personal_folder(), &|key| to.holds(key))?;
         write_new(&into.join(&last), &copy.files)?;
         if let Some(trust) = &mut trust {
             copy.record(trust, &to);
@@ -456,6 +505,7 @@ impl Config {
         folder: &TreeFolder,
         shown: FolderContents,
     ) -> Result<Vec<ConnectionKey>, FolderError> {
+        let _changing = changing_access();
         let now = self.folder_contents(folder)?;
         if now != shown {
             return Err(FolderError::Changed { now });
@@ -464,7 +514,7 @@ impl Config {
         if let (Some(trust), Some(root)) = (&trust, &folder.layer) {
             self.everything_unchanged(trust, root, &folder.path)?;
         }
-        self.not_used_by_clusters(folder)?;
+        self.not_used_by_clusters(Servers::In(folder))?;
         let directory = self.directory(folder)?;
         let files = Files::of(&directory)?;
         // What appeared since the configuration was loaded was not shown either.
@@ -476,10 +526,7 @@ impl Config {
                 },
             });
         }
-        take_folder_access(
-            self.personal_folder(),
-            &[(folder.layer.as_ref(), &folder.path)],
-        )?;
+        take_access(self.personal_folder(), &|key| folder.holds(key))?;
         let removed = remove(&directory, &files);
         let gone: Vec<ConnectionKey> = files
             .servers
@@ -614,15 +661,14 @@ impl Config {
         Ok(into.join(to.name()))
     }
 
-    /// The cluster entries of `folder`'s layer reached through a server inside it, with the
-    /// server each names. One whose file does not load counts by what its `server` says.
+    /// The cluster entries reached through one of `servers`, of the same layer, with the server
+    /// each names. One whose file does not load counts by what its `server` says.
     fn clusters_through(
         &self,
-        folder: &TreeFolder,
-    ) -> Vec<(ClusterKey, String, Option<FileProblem>)> {
+        servers: Servers<'_>,
+    ) -> Vec<(ClusterKey, ConnectionKey, Option<FileProblem>)> {
         self.cluster_entries()
             .iter()
-            .filter(|entry| entry.key.folder == folder.layer)
             .filter_map(|entry| {
                 let (server, problem) = match &entry.state {
                     ClusterState::Loaded(cluster) => (cluster.server.clone()?, None),
@@ -634,15 +680,20 @@ impl Config {
                     }
                     ClusterState::Unreachable => return None,
                 };
-                let server = server.trim().to_owned();
-                is_under(&server, &folder.path).then(|| (entry.key.clone(), server, problem))
+                let server = ConnectionKey {
+                    folder: entry.key.folder.clone(),
+                    id: ConnectionId::new(server.trim()),
+                };
+                servers
+                    .holds(&server)
+                    .then(|| (entry.key.clone(), server, problem))
             })
             .collect()
     }
 
-    fn not_used_by_clusters(&self, folder: &TreeFolder) -> Result<(), FolderError> {
+    fn not_used_by_clusters(&self, servers: Servers<'_>) -> Result<(), FolderError> {
         let clusters: Vec<ClusterKey> = self
-            .clusters_through(folder)
+            .clusters_through(servers)
             .into_iter()
             .map(|(key, ..)| key)
             .collect();
@@ -670,9 +721,30 @@ impl Config {
         on(AgentTarget::Server(key.clone())) || on(AgentTarget::Containers(key.clone()))
     }
 
+    /// The clusters that follow `servers` in their layer: refused when one could not be changed
+    /// or, in a team folder, is not as it was trusted.
+    fn clusters_to_follow(
+        &self,
+        servers: Servers<'_>,
+        trust: Option<&TrustFile>,
+    ) -> Result<Vec<(ClusterKey, ConnectionKey)>, FolderError> {
+        self.clusters_through(servers)
+            .into_iter()
+            .map(|(cluster, server, problem)| {
+                if let Some(problem) = problem {
+                    return Err(SaveError::Refused(problem).into());
+                }
+                if let Some(trust) = trust {
+                    self.cluster_unchanged(trust, &cluster)?;
+                }
+                Ok((cluster, server))
+            })
+            .collect()
+    }
+
     /// Moves `from` to `to` in the same layer: the directory renamed, whole.
     fn move_inside(&self, from: &TreeFolder, to: &TreeFolder) -> Result<FolderMoved, FolderError> {
-        let mut trust = self.trust_to_write(from.layer.as_ref())?;
+        let trust = self.trust_to_write(from.layer.as_ref())?;
         if let (Some(trust), Some(root)) = (&trust, &from.layer) {
             self.everything_unchanged(trust, root, &from.path)?;
         }
@@ -682,54 +754,70 @@ impl Config {
             layer: to.layer.clone(),
             path: to.parent().to_owned(),
         })?;
-        let same_place = from.parent() == to.parent();
-        let clusters = self.clusters_through(from);
-        for (key, _, problem) in &clusters {
-            if let Some(problem) = problem {
-                return Err(SaveError::Refused(problem.clone()).into());
-            }
-            if let Some(trust) = &trust {
-                self.cluster_unchanged(trust, key)?;
-            }
-        }
-        let own = same_place.then(|| from.name());
+        let clusters = self.clusters_to_follow(Servers::In(from), trust.as_ref())?;
+        let own = (from.parent() == to.parent()).then(|| from.name());
         let target = if from.path == to.path {
             source.clone()
         } else {
             self.make_free(&into, to, own)?
         };
 
-        let servers: Vec<(ConnectionKey, ConnectionKey)> = self
-            .servers_under(from.layer.as_ref(), &from.path)
-            .into_iter()
-            .map(|key| {
-                let id = moved_path(key.id.as_str(), &from.path, &to.path);
-                let now = ConnectionKey {
-                    folder: key.folder.clone(),
-                    id: ConnectionId::new(id),
-                };
-                (key, now)
-            })
-            .collect();
+        let moved = self.carry(
+            (Servers::In(from), &source),
+            (Servers::In(to), &target),
+            &clusters,
+            trust,
+        )?;
+        Ok(FolderMoved {
+            folder: to.clone(),
+            servers: moved.servers,
+            agents_off: moved.agents_off,
+        })
+    }
+
+    /// Moves the servers `from`, whose file or directory is `source`, to `to`, at `target`, in the
+    /// same layer and once every check is done: the rename, the `clusters` reached through them,
+    /// the snapshots of a team folder's (`trust`) and what agents may do. Whatever fails is undone.
+    fn carry(
+        &self,
+        (from, source): (Servers<'_>, &Path),
+        (to, target): (Servers<'_>, &Path),
+        clusters: &[(ClusterKey, ConnectionKey)],
+        mut trust: Option<TrustFile>,
+    ) -> Result<ServersMoved, FolderError> {
+        let same_place = from.beside(&to);
+        let now_at = |key: &ConnectionKey| ConnectionKey {
+            folder: key.folder.clone(),
+            id: ConnectionId::new(moved_path(key.id.as_str(), from.path(), to.path())),
+        };
+        let servers: Vec<(ConnectionKey, ConnectionKey)> = match from {
+            Servers::In(folder) => self.servers_under(folder.layer.as_ref(), &folder.path),
+            Servers::One(server) => vec![server.clone()],
+        }
+        .into_iter()
+        .map(|key| {
+            let now = now_at(&key);
+            (key, now)
+        })
+        .collect();
 
         // From here on, whatever fails is undone. Access goes first and comes back last.
-        let access = take_folder_access(
-            self.personal_folder(),
-            &[
-                (from.layer.as_ref(), &from.path),
-                (to.layer.as_ref(), &to.path),
-            ],
-        )?;
+        let access = take_access(self.personal_folder(), &|key| {
+            from.holds(key) || to.holds(key)
+        })?;
         let mut undo = Undo::default();
         let done = (|| -> Result<(), FolderError> {
             if source != target {
-                fs::rename(&source, &target).map_err(io_error(&source))?;
-                undo.renamed = Some((target.clone(), source.clone()));
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(io_error(target))?;
+                }
+                fs::rename(source, target).map_err(io_error(source))?;
+                undo.renamed = Some((target.to_path_buf(), source.to_path_buf()));
             }
-            if same_place {
-                clear_shown_name(&target, &mut undo)?;
+            if same_place && matches!(from, Servers::In(_)) {
+                clear_shown_name(target, &mut undo)?;
             }
-            for (key, server, _) in &clusters {
+            for (key, server) in clusters {
                 let Some(entry) = self.cluster_entry(key) else {
                     continue;
                 };
@@ -737,7 +825,7 @@ impl Config {
                     continue;
                 };
                 let mut cluster = (**cluster).clone();
-                cluster.server = Some(moved_path(server, &from.path, &to.path));
+                cluster.server = Some(now_at(server).id.to_string());
                 undo.remember(&entry.file)?;
                 save::save_cluster(&self.clusters_dir(key.folder.as_ref()), &key.id, &cluster)?;
                 if let (Some(trust), Some(root)) = (&mut trust, &key.folder)
@@ -748,23 +836,27 @@ impl Config {
                         .insert(key.id.clone(), snapshot_of_cluster(&cluster));
                 }
             }
-            if let (Some(trust), Some(root)) = (&mut trust, &from.layer) {
+            if let (Some(trust), Some(root)) = (&mut trust, from.layer()) {
                 if let Some(trusted) = trusted_in_mut(trust, root) {
-                    rename_keys(&mut trusted.servers, &from.path, &to.path);
-                    rename_keys(&mut trusted.folder_files, &from.path, &to.path);
+                    match from {
+                        Servers::In(_) => {
+                            rename_keys(&mut trusted.servers, from.path(), to.path());
+                            rename_keys(&mut trusted.folder_files, from.path(), to.path());
+                        }
+                        // Only its own: a folder beside it may have the same name.
+                        Servers::One(_) => {
+                            if let Some(snapshot) = trusted.servers.remove(from.path()) {
+                                trusted.servers.insert(to.path().to_owned(), snapshot);
+                            }
+                        }
+                    }
                 }
                 save_trust(self.personal_folder(), trust)?;
             }
             Ok(())
         })();
         if let Err(error) = done {
-            let back = undo.run();
-            if let Some(access) = access.filter(|_| back) {
-                // Every server is where it was, and so is what agents may do on it.
-                let _ = give_folder_access(self.personal_folder(), &access, &|key| {
-                    (from.holds(key) || !to.holds(key)).then(|| key.id.clone())
-                });
-            }
+            self.put_back(undo, access, (from, source), Some(to));
             return Err(error);
         }
 
@@ -780,30 +872,202 @@ impl Config {
                     settings.is_some() && settings == now.settings_of(after)
                 }
             };
-            let kept: Vec<&(ConnectionKey, ConnectionKey)> = servers
+            let (kept, changed): (Vec<_>, Vec<_>) = servers
                 .iter()
-                .filter(|(before, after)| {
-                    let same = same(before, after);
-                    if !same && self.open_to_agents(before) {
-                        agents_off.push(after.clone());
-                    }
-                    same
-                })
-                .collect();
-            give_folder_access(self.personal_folder(), &access, &|key| {
+                .partition(|(before, after)| same(before, after));
+            let given = give_access(self.personal_folder(), &access, &|key| {
                 if !from.holds(key) && !to.holds(key) {
                     return Some(key.id.clone());
                 }
                 kept.iter()
                     .find(|(before, _)| before == key)
                     .map(|(_, after)| after.id.clone())
-            })?;
+            });
+            // The servers have moved, and what else follows them must: access that could not be
+            // written back is off, and said to be.
+            let off = if given.is_ok() {
+                changed
+            } else {
+                servers.iter().collect()
+            };
+            agents_off = off
+                .into_iter()
+                .filter(|(before, _)| self.open_to_agents(before))
+                .map(|(_, after)| after.clone())
+                .collect();
         }
-        Ok(FolderMoved {
-            folder: to.clone(),
+        Ok(ServersMoved {
             servers,
             agents_off,
         })
+    }
+
+    /// Undoes a change of `from` that failed. Once every server is where it was, so is what agents
+    /// may do on it, but for what was said of `to`, where there was none.
+    fn put_back(
+        &self,
+        undo: Undo,
+        access: Option<TakenAccess>,
+        (from, source): (Servers<'_>, &Path),
+        to: Option<Servers<'_>>,
+    ) {
+        let back = undo.run() && fs::symlink_metadata(source).is_ok();
+        if let Some(access) = access.filter(|_| back) {
+            // Not written back, agents have no access: never more than they had.
+            let _ = give_access(self.personal_folder(), &access, &|key| {
+                (from.holds(key) || !to.is_some_and(|to| to.holds(key))).then(|| key.id.clone())
+            });
+        }
+    }
+
+    /// Moves server `from` to `to`, in the same layer or another (SSH-88, SSH-314): its file as it
+    /// is, comments and all, never over another server. In the same layer the clusters reached
+    /// through it follow, and so does agent access while it is still the same server; to another
+    /// layer agents lose it, and it is refused, naming them, while a cluster is reached through
+    /// it. Into a team folder only a file that loads, its snapshot recorded.
+    pub fn move_server(
+        &self,
+        from: &ConnectionKey,
+        to: &ConnectionKey,
+    ) -> Result<ServersMoved, FolderError> {
+        let _changing = changing_access();
+        if let Some(reason) = invalid_id(to.id.as_str()) {
+            return Err(SaveError::InvalidId {
+                id: to.id.to_string(),
+                reason,
+            }
+            .into());
+        }
+        let trust = self.trust_to_write(from.folder.as_ref())?;
+        let source = self.file_to_change(from, trust.as_ref())?;
+        if from == to {
+            return Ok(ServersMoved {
+                servers: Vec::new(),
+                agents_off: Vec::new(),
+            });
+        }
+        let same_layer = from.folder == to.folder;
+        let target_trust = if same_layer {
+            None
+        } else {
+            self.trust_to_write(to.folder.as_ref())?
+        };
+        let target = server_path(&self.servers_dir(to.folder.as_ref()), &to.id);
+        // Where letter case does not tell names apart, `Web.toml` is there when `web.toml` is: a
+        // change of case only is of the same file.
+        let new_case =
+            same_layer && from.id.as_str().to_lowercase() == to.id.as_str().to_lowercase();
+        if self.has_server(to) || (fs::symlink_metadata(&target).is_ok() && !new_case) {
+            return Err(LayerError::Taken { file: target }.into());
+        }
+        if same_layer {
+            let clusters = self.clusters_to_follow(Servers::One(from), trust.as_ref())?;
+            return self.carry(
+                (Servers::One(from), &source),
+                (Servers::One(to), &target),
+                &clusters,
+                trust,
+            );
+        }
+
+        self.not_used_by_clusters(Servers::One(from))?;
+        let trusted = trust
+            .as_ref()
+            .zip(from.folder.as_ref())
+            .map(|(file, root)| {
+                trusted_in(file, root).and_then(|folder| folder.servers.get(from.id.as_str()))
+            });
+        let (bytes, snapshot) = to_copy(
+            &source,
+            |file, text| parse_server(file, text).map(|server| snapshot_of_server(&server)),
+            trusted,
+            to.folder.is_some(),
+            || format!("{SERVERS_DIR}/{}.toml", from.id),
+        )?;
+        let access = take_access(self.personal_folder(), &|key| key == from || key == to)?;
+        let mut undo = Undo::default();
+        let done = (|| -> Result<(), FolderError> {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(io_error(&target))?;
+            }
+            crate::atomic::replace(&target, &bytes).map_err(io_error(&target))?;
+            undo.written = Some(target.clone());
+            fs::remove_file(&source).map_err(io_error(&source))?;
+            undo.files.push((source.clone(), bytes.clone()));
+            // One trust file for both layers.
+            if let Some(mut trust) = target_trust.or(trust) {
+                record_server(&mut trust, from, None);
+                record_server(&mut trust, to, snapshot);
+                save_trust(self.personal_folder(), &trust)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = done {
+            self.put_back(
+                undo,
+                access,
+                (Servers::One(from), &source),
+                Some(Servers::One(to)),
+            );
+            return Err(error);
+        }
+        Ok(ServersMoved {
+            servers: vec![(from.clone(), to.clone())],
+            agents_off: self
+                .open_to_agents(from)
+                .then(|| to.clone())
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    /// Deletes server `key`'s file, in its layer, whether it loads or not, with what agents could
+    /// do on it; in a team folder, its snapshot too. The folder it was in stays. Refused, naming
+    /// them, when a cluster is reached through it (CONN-6).
+    pub fn delete_server(&self, key: &ConnectionKey) -> Result<(), FolderError> {
+        let _changing = changing_access();
+        let mut trust = self.trust_to_write(key.folder.as_ref())?;
+        let file = self.file_to_change(key, trust.as_ref())?;
+        self.not_used_by_clusters(Servers::One(key))?;
+        // What is written after it is deleted may fail, and then it is put back.
+        let before = match &trust {
+            Some(_) => Some(fs::read(&file).map_err(io_error(&file))?),
+            None => None,
+        };
+        let access = take_access(self.personal_folder(), &|named| named == key)?;
+        let mut undo = Undo::default();
+        let done = (|| -> Result<(), FolderError> {
+            fs::remove_file(&file).map_err(io_error(&file))?;
+            undo.files.extend(before.map(|bytes| (file.clone(), bytes)));
+            if let Some(trust) = &mut trust {
+                record_server(trust, key, None);
+                save_trust(self.personal_folder(), trust)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = done {
+            self.put_back(undo, access, (Servers::One(key), &file), None);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// The file of server `key`, to move or delete it: one the tree shows, that is still there
+    /// and, in a team folder (`trust`), as it was trusted.
+    fn file_to_change(
+        &self,
+        key: &ConnectionKey,
+        trust: Option<&TrustFile>,
+    ) -> Result<PathBuf, FolderError> {
+        if let Some(trust) = trust {
+            self.unchanged(trust, key)?;
+        }
+        let file = server_path(&self.servers_dir(key.folder.as_ref()), &key.id);
+        if self.has_server(key) && fs::symlink_metadata(&file).is_ok() {
+            Ok(file)
+        } else {
+            Err(LayerError::NotFound(key.clone()).into())
+        }
     }
 
     /// Moves `from` to `to` in another layer: its servers and folder files copied there, then
@@ -816,7 +1080,7 @@ impl Config {
         if let (Some(trust), Some(root)) = (&source_trust, &from.layer) {
             self.everything_unchanged(trust, root, &from.path)?;
         }
-        self.not_used_by_clusters(from)?;
+        self.not_used_by_clusters(Servers::In(from))?;
         let source = self.directory(from)?;
         let files = Files::of(&source)?;
         files.no_links()?;
@@ -852,13 +1116,9 @@ impl Config {
             .filter(|(before, _)| self.open_to_agents(before))
             .map(|(_, after)| after.clone())
             .collect();
-        take_folder_access(
-            self.personal_folder(),
-            &[
-                (from.layer.as_ref(), &from.path),
-                (to.layer.as_ref(), &to.path),
-            ],
-        )?;
+        take_access(self.personal_folder(), &|key| {
+            from.holds(key) || to.holds(key)
+        })?;
         write_new(&target, &copy.files)?;
         if let Err(error) = remove(&source, &files) {
             // Both hold servers now, each its own file: the copy goes, unless something of the
@@ -884,9 +1144,7 @@ impl Config {
         })
     }
 
-    /// Reads `folder`'s files to copy them. Into a team folder (`must_load`) only files that
-    /// load: their snapshots are what is recorded. Out of one, only what was trusted: `trust`
-    /// says what each was, and one that changed since is reviewed first.
+    /// Reads `folder`'s files to copy them, as [`to_copy`] says of each.
     fn copy_of(
         &self,
         folder: &TreeFolder,
@@ -895,12 +1153,8 @@ impl Config {
         trust: Option<&TrustFile>,
         must_load: bool,
     ) -> Result<Copy, FolderError> {
-        if let (Some(trust), Some(root)) = (trust, &folder.layer) {
-            self.everything_unchanged(trust, root, &folder.path)?;
-        }
-        let mut trust = trust.cloned();
-        let trusted = match (&mut trust, &folder.layer) {
-            (Some(trust), Some(root)) => trusted_in_mut(trust, root).map(|folder| &*folder),
+        let trusted = match (trust, &folder.layer) {
+            (Some(trust), Some(root)) => trusted_in(trust, root),
             _ => None,
         };
         let full = |path: &str| {
@@ -910,32 +1164,18 @@ impl Config {
                 format!("{}/{path}", folder.path)
             }
         };
-        let changed = |path: String| {
-            FolderError::Layer(LayerError::NeedsReview {
-                item: format!("{SERVERS_DIR}/{path}"),
-            })
-        };
-        let read = |path: &str| {
-            let file = joined(directory, path);
-            fs::read(&file)
-                .map_err(io_error(&file))
-                .map(|bytes| (file, bytes))
-        };
         let mut copy = Copy::default();
         for id in &files.servers {
             let path = format!("{id}.toml");
-            let (file, bytes) = read(&path)?;
-            let snapshot = loaded(&file, &bytes, parse_server).map(|s| snapshot_of_server(&s));
-            if let Some(trusted) = trusted
-                && trusted.servers.get(&full(id)) != snapshot.as_ref().ok()
-            {
-                return Err(changed(full(&path)));
-            }
-            match snapshot {
-                Ok(snapshot) => copy.servers.push((id.clone(), snapshot)),
-                Err(problem) if must_load => return Err(SaveError::Refused(problem).into()),
-                Err(_) => {}
-            }
+            let (bytes, snapshot) = to_copy(
+                &joined(directory, &path),
+                |file, text| parse_server(file, text).map(|server| snapshot_of_server(&server)),
+                trusted.map(|trusted| trusted.servers.get(&full(id))),
+                must_load,
+                || format!("{SERVERS_DIR}/{}", full(&path)),
+            )?;
+            copy.servers
+                .extend(snapshot.map(|snapshot| (id.clone(), snapshot)));
             copy.files.push(Copied { path, bytes });
         }
         for below in &files.folder_files {
@@ -944,21 +1184,42 @@ impl Config {
             } else {
                 format!("{below}/{FOLDER_FILE}")
             };
-            let (file, bytes) = read(&path)?;
-            let snapshot = loaded(&file, &bytes, parse_folder).map(|f| snapshot_of_folder(&f));
-            if let Some(trusted) = trusted
-                && trusted.folder_files.get(&full(below)) != snapshot.as_ref().ok()
-            {
-                return Err(changed(full(&path)));
-            }
-            match snapshot {
-                Ok(snapshot) => copy.folder_files.push((below.clone(), snapshot)),
-                Err(problem) if must_load => return Err(SaveError::Refused(problem).into()),
-                Err(_) => {}
-            }
+            let (bytes, snapshot) = to_copy(
+                &joined(directory, &path),
+                |file, text| parse_folder(file, text).map(|folder| snapshot_of_folder(&folder)),
+                trusted.map(|trusted| trusted.folder_files.get(&full(below))),
+                must_load,
+                || format!("{SERVERS_DIR}/{}", full(&path)),
+            )?;
+            copy.folder_files
+                .extend(snapshot.map(|snapshot| (below.clone(), snapshot)));
             copy.files.push(Copied { path, bytes });
         }
         Ok(copy)
+    }
+}
+
+/// Reads `file` to copy it, and its snapshot when it loads. Into a team folder (`must_load`) only
+/// one that loads: its snapshot is what is recorded. Out of one, only what was `trusted` (`Some`,
+/// with what it was, if anything): one that changed since is reviewed first, as `item`.
+fn to_copy(
+    file: &Path,
+    parse: impl Fn(&Path, &str) -> Result<Snapshot, FileProblem>,
+    trusted: Option<Option<&Snapshot>>,
+    must_load: bool,
+    item: impl Fn() -> String,
+) -> Result<(Vec<u8>, Option<Snapshot>), FolderError> {
+    let bytes = fs::read(file).map_err(io_error(file))?;
+    let snapshot = loaded(file, &bytes, parse);
+    if let Some(trusted) = trusted
+        && trusted != snapshot.as_ref().ok()
+    {
+        return Err(LayerError::NeedsReview { item: item() }.into());
+    }
+    match snapshot {
+        Ok(snapshot) => Ok((bytes, Some(snapshot))),
+        Err(problem) if must_load => Err(SaveError::Refused(problem).into()),
+        Err(_) => Ok((bytes, None)),
     }
 }
 
@@ -1007,8 +1268,10 @@ impl Copy {
 struct Undo {
     /// The directory as it is now, and as it was.
     renamed: Option<(PathBuf, PathBuf)>,
-    /// Files changed, with what they held.
+    /// Files changed or deleted, with what they held.
     files: Vec<(PathBuf, Vec<u8>)>,
+    /// A copy written, of a file among `files` once that one was deleted.
+    written: Option<PathBuf>,
 }
 
 impl Undo {
@@ -1022,10 +1285,16 @@ impl Undo {
     fn run(self) -> bool {
         let mut back = true;
         for (file, bytes) in self.files.into_iter().rev() {
-            back &= crate::atomic::replace(&file, &bytes).is_ok();
+            // One whose change is what failed is as it was already.
+            back &= fs::read(&file).is_ok_and(|now| now == bytes)
+                || crate::atomic::replace(&file, &bytes).is_ok();
         }
         if let Some((now, before)) = self.renamed {
             back &= fs::rename(now, before).is_ok();
+        }
+        // The copy goes only when the file it was made from is there: never the last one.
+        if let Some(written) = self.written.filter(|_| back) {
+            back &= fs::remove_file(written).is_ok();
         }
         back
     }
@@ -1048,7 +1317,28 @@ fn named(parent: &TreeFolder, name: &str) -> Result<TreeFolder, FolderError> {
     }
 }
 
-/// `path`, inside `from`, where it is once `from` is `to`.
+/// The path of the folder a folder's path, or a server's id, is in: `""` at the top.
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// Records what one team folder's server is now, or (`None`) that it is not there or does not
+/// load; nothing for a personal one.
+fn record_server(trust: &mut TrustFile, key: &ConnectionKey, snapshot: Option<Snapshot>) {
+    let Some(trusted) = key
+        .folder
+        .as_ref()
+        .and_then(|root| trusted_in_mut(trust, root))
+    else {
+        return;
+    };
+    match snapshot {
+        Some(snapshot) => trusted.servers.insert(key.id.to_string(), snapshot),
+        None => trusted.servers.remove(key.id.as_str()),
+    };
+}
+
+/// `path`, inside `from` or `from` itself, where it is once `from` is `to`.
 fn moved_path(path: &str, from: &str, to: &str) -> String {
     match path.strip_prefix(from) {
         Some(rest) => format!("{to}{rest}"),
@@ -1070,7 +1360,7 @@ fn directory_has(directory: &Path, path: &str) -> bool {
 fn loaded<T>(
     file: &Path,
     bytes: &[u8],
-    parse: fn(&Path, &str) -> Result<T, FileProblem>,
+    parse: impl Fn(&Path, &str) -> Result<T, FileProblem>,
 ) -> Result<T, FileProblem> {
     let text = std::str::from_utf8(bytes).map_err(|error| {
         FileProblem::unreadable(file, &io::Error::new(io::ErrorKind::InvalidData, error))

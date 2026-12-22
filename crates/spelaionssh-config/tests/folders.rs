@@ -1,5 +1,5 @@
-//! Changing the connection tree's folders (CONN-6, CONN-2, SSH-304): what follows a folder that
-//! moves, what refuses, and the ways out of `servers/`, past a review or onto another server's
+//! Changing the connection tree's folders (CONN-6, CONN-2, SSH-304), and moving and deleting one
+//! server (SSH-314): what follows a folder that moves, what refuses, and the ways out of `servers/`, past a review or onto another server's
 //! agent access that must stay shut.
 
 use std::fs;
@@ -949,4 +949,468 @@ fn only_files_that_load_go_into_a_team_folder() {
         "{error}"
     );
     assert_eq!(fx.everything(), before);
+}
+
+// One server moved or deleted (SSH-314): the same rules as its folder's.
+
+/// Makes every write of `file` fail while it can still be read; `false` when this account writes
+/// it all the same (root), and there is nothing to test.
+fn lock(file: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(file, permissions).unwrap();
+        true
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A file is replaced through its directory: it goes to one that cannot be written.
+        let locked = file.with_extension("locked");
+        fs::create_dir(&locked).unwrap();
+        let real = locked.join("file");
+        fs::rename(file, &real).unwrap();
+        std::os::unix::fs::symlink(&real, file).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let writable = fs::write(locked.join("probe"), "").is_ok();
+        if writable {
+            eprintln!("skipped: this account writes a directory it may not write");
+        }
+        !writable
+    }
+}
+
+/// Undoes [`lock`], so the temporary folder can be deleted.
+#[allow(clippy::permissions_set_readonly_false)]
+fn unlock(file: &Path) {
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(file).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(file, permissions).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = file.with_extension("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn a_server_moves_as_it_is_and_its_folder_stays() {
+    let fx = Fixture::new();
+    let moved = fx
+        .config()
+        .move_server(&key("lab/web"), &key("prod/eu/web"))
+        .unwrap();
+    assert_eq!(moved.servers, [(key("lab/web"), key("prod/eu/web"))]);
+    assert!(moved.agents_off.is_empty());
+    assert_eq!(
+        fs::read_to_string(fx.mine("prod/eu/web.toml")).unwrap(),
+        WEB
+    );
+    assert!(!fx.mine("lab/web.toml").exists());
+    assert!(fx.mine("lab/_folder.toml").exists());
+    // To where it is, nothing happens.
+    let before = fx.everything();
+    let moved = fx
+        .config()
+        .move_server(&key("prod/eu/web"), &key("prod/eu/web"))
+        .unwrap();
+    assert!(moved.servers.is_empty());
+    assert_eq!(fx.everything(), before);
+}
+
+#[test]
+fn a_server_never_takes_anothers_place_nor_leaves_the_connections() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "servers/b/WEB.toml", WEB);
+    let before = fx.everything();
+    for to in [key("b/WEB"), key("lab/deep/db"), fx.team_key("lab/web")] {
+        let error = fx.config().move_server(&key("lab/web"), &to).unwrap_err();
+        assert!(
+            matches!(error, FolderError::Layer(LayerError::Taken { .. })),
+            "{error}"
+        );
+    }
+    for to in ["../web", "lab/../../web", "lab/_folder", "con", ""] {
+        let error = fx
+            .config()
+            .move_server(&key("lab/web"), &key(to))
+            .unwrap_err();
+        assert!(
+            matches!(error, FolderError::Layer(LayerError::Save(_))),
+            "{to}: {error}"
+        );
+    }
+    for gone in ["gone", "../ssh/team-folders", "lab/_folder", "lab"] {
+        for error in [
+            fx.config().move_server(&key(gone), &key("x")).unwrap_err(),
+            fx.config().delete_server(&key(gone)).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, FolderError::Layer(LayerError::NotFound(_))),
+                "{gone}: {error}"
+            );
+        }
+    }
+    assert_eq!(fx.everything(), before);
+}
+
+#[test]
+fn a_deleted_server_goes_loaded_or_not_and_its_folder_stays() {
+    let fx = Fixture::new();
+    put(
+        fx.personal.path(),
+        "servers/lab/broken.toml",
+        "schema_version = 99\n",
+    );
+    for id in ["lab/web", "lab/broken"] {
+        fx.config().delete_server(&key(id)).unwrap();
+        assert!(!fx.mine(&format!("{id}.toml")).exists());
+    }
+    assert!(fx.mine("lab/_folder.toml").exists());
+    assert!(fx.mine("lab/deep/db.toml").exists());
+}
+
+#[test]
+fn a_server_put_where_another_was_has_no_agent_access() {
+    let fx = Fixture::new();
+    let text = "schema_version = 1\n\n# the front end\n[[access]]\nserver = \"lab/web\" # mine\nrun_commands = true\n\n\
+                [[access]]\nserver = \"lab/web\"\ncontainers = true\nread_files = true\n\n\
+                # another, in a folder with the first one's name\n[[access]]\nserver = \"lab/web/inner\"\nrun_commands = true\n\n\
+                [[access]]\nserver = \"lab/deep/web\"\nwrite_files = true\n";
+    put(fx.personal.path(), "ssh/agents.toml", text);
+    let moved = fx
+        .config()
+        .move_server(&key("lab/web"), &key("lab/deep/web"))
+        .unwrap();
+    assert!(moved.agents_off.is_empty());
+    // Another server takes the path the first one left.
+    put(fx.personal.path(), "servers/lab/web.toml", WEB);
+    let config = fx.config();
+    assert!(!config.agent_access(&key("lab/web")).any());
+    assert!(!config.agent_container_access(&key("lab/web")).any());
+    // The one that moved keeps what it had, and gets nothing of what was said of that place.
+    assert_eq!(config.agent_access(&key("lab/deep/web")), commands());
+    assert!(
+        config
+            .agent_container_access(&key("lab/deep/web"))
+            .read_files
+    );
+    let now = fx.agents_text();
+    assert!(now.contains("server = \"lab/deep/web\" # mine"), "{now}");
+    assert!(now.contains("server = \"lab/web/inner\""), "{now}");
+    assert!(now.contains("# another, in a folder"), "{now}");
+
+    // And a deleted one leaves none either, its containers' included.
+    fx.config().delete_server(&key("lab/deep/web")).unwrap();
+    put(fx.personal.path(), "servers/lab/deep/web.toml", WEB);
+    let config = fx.config();
+    assert!(!config.agent_access(&key("lab/deep/web")).any());
+    assert!(!config.agent_container_access(&key("lab/deep/web")).any());
+    assert!(fx.agents_text().contains("server = \"lab/web/inner\""));
+}
+
+#[test]
+fn agents_lose_a_server_its_new_place_makes_another() {
+    let fx = Fixture::new();
+    for (folder, says) in [
+        ("prod", "user = \"ops\"\nenv = \"prod\"\n"),
+        ("same", "user = \"ops\"\ntags = [\"x\"]\n"),
+        ("broken", "user = 7\n"),
+    ] {
+        put(
+            fx.personal.path(),
+            &format!("servers/{folder}/_folder.toml"),
+            &format!("schema_version = 1\n{says}"),
+        );
+    }
+    let web = key("lab/web");
+    // What only people read is not the server: the same `user` and other tags keep it.
+    set_agent_access(fx.personal.path(), &web, commands()).unwrap();
+    let moved = fx.config().move_server(&web, &key("same/web")).unwrap();
+    assert!(moved.agents_off.is_empty());
+    assert_eq!(fx.config().agent_access(&key("same/web")), commands());
+    fx.config().move_server(&key("same/web"), &web).unwrap();
+    // A production server asks twice to turn agents on (MCP-8), the top gives it no `user`, and
+    // what a folder that does not load gives cannot be told.
+    for to in ["prod/web", "web", "broken/web"] {
+        set_agent_access(fx.personal.path(), &web, commands()).unwrap();
+        let moved = fx.config().move_server(&web, &key(to)).unwrap();
+        assert_eq!(moved.agents_off, [key(to)]);
+        assert!(!fx.config().agent_access(&key(to)).any(), "{to}");
+        assert!(!fx.agents_text().contains("web"), "{to}");
+        // Nor does going back turn it on again.
+        let back = fx.config().move_server(&key(to), &web).unwrap();
+        assert!(back.agents_off.is_empty());
+        assert!(!fx.config().agent_access(&web).any(), "{to}");
+    }
+}
+
+#[test]
+fn a_server_goes_to_a_team_folder_and_back_without_its_agents() {
+    let fx = Fixture::new();
+    let (mine, theirs) = (key("lab/web"), fx.team_key("lab/new"));
+    set_agent_access(fx.personal.path(), &mine, commands()).unwrap();
+    // Left from another time: the server that arrives was never given it.
+    set_agent_access(fx.personal.path(), &theirs, commands()).unwrap();
+    let moved = fx.config().move_server(&mine, &theirs).unwrap();
+    assert_eq!(moved.agents_off, std::slice::from_ref(&theirs));
+    assert!(fx.config().agent_connections().is_empty());
+    assert_eq!(fx.review(), Vec::<String>::new());
+    assert_eq!(fs::read_to_string(fx.theirs("lab/new.toml")).unwrap(), WEB);
+
+    // Turned on there, it does not come back with it, though the settings are the same.
+    set_agent_access(fx.personal.path(), &theirs, commands()).unwrap();
+    let moved = fx.config().move_server(&theirs, &mine).unwrap();
+    assert_eq!(moved.agents_off, [mine]);
+    assert!(fx.config().agent_connections().is_empty());
+    assert!(!fx.agents_text().contains("server ="));
+    assert_eq!(fx.review(), Vec::<String>::new());
+}
+
+#[test]
+fn a_cluster_follows_the_server_it_is_reached_through() {
+    let fx = Fixture::new();
+    let shop = put(fx.personal.path(), "clusters/shop.toml", CLUSTER);
+    let others = CLUSTER.replace("lab/web", "lab/web/inner");
+    let other = put(fx.personal.path(), "clusters/other.toml", &others);
+    // A team folder's names its own `lab/web`, which does not move.
+    let team = put(fx.team.path(), ".spelaion/clusters/shop.toml", CLUSTER);
+    fx.config()
+        .move_server(&key("lab/web"), &key("lab/deep/web"))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&shop).unwrap(),
+        CLUSTER.replace("lab/web", "lab/deep/web")
+    );
+    assert_eq!(fs::read_to_string(other).unwrap(), others);
+    assert_eq!(fs::read_to_string(&team).unwrap(), CLUSTER);
+
+    // In a team folder, one nobody reviewed is not accepted on the way.
+    let before = fx.everything();
+    let error = fx
+        .config()
+        .move_server(&fx.team_key("lab/web"), &fx.team_key("lab/deep/web"))
+        .unwrap_err();
+    assert!(
+        matches!(error, FolderError::Layer(LayerError::NeedsReview { .. })),
+        "{error}"
+    );
+    assert_eq!(fx.everything(), before);
+    fx.config().trust_folder(&fx.root).unwrap();
+    fx.config()
+        .move_server(&fx.team_key("lab/web"), &fx.team_key("lab/deep/web"))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&team).unwrap(),
+        CLUSTER.replace("lab/web", "lab/deep/web")
+    );
+    assert_eq!(fx.review(), Vec::<String>::new());
+}
+
+#[test]
+fn a_server_a_cluster_is_reached_through_is_not_deleted_nor_moved_away() {
+    let fx = Fixture::new();
+    put(fx.personal.path(), "clusters/shop.toml", CLUSTER);
+    // One that does not load counts by what it says.
+    put(
+        fx.personal.path(),
+        "clusters/unread.toml",
+        &format!("{CLUSTER}kubectl = \"evil\"\n"),
+    );
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let before = fx.everything();
+    for error in [
+        fx.config().delete_server(&key("lab/web")).unwrap_err(),
+        fx.config()
+            .move_server(&key("lab/web"), &fx.team_key("new"))
+            .unwrap_err(),
+    ] {
+        let FolderError::UsedByClusters { clusters } = &error else {
+            panic!("{error}");
+        };
+        let ids: Vec<&str> = clusters
+            .iter()
+            .map(|key: &ClusterKey| key.id.as_str())
+            .collect();
+        assert_eq!(ids, ["shop", "unread"]);
+    }
+    // In its layer it cannot follow either: its file cannot be written.
+    let error = fx
+        .config()
+        .move_server(&key("lab/web"), &key("web"))
+        .unwrap_err();
+    assert!(
+        matches!(error, FolderError::Layer(LayerError::Save(_))),
+        "{error}"
+    );
+    assert_eq!(fx.everything(), before);
+}
+
+#[test]
+fn an_agents_file_that_does_not_load_stops_a_servers_change() {
+    let fx = Fixture::new();
+    put(
+        fx.personal.path(),
+        "ssh/agents.toml",
+        "schema_version = 1\nnot toml [",
+    );
+    let before = fx.everything();
+    for error in [
+        fx.config()
+            .move_server(&key("lab/web"), &key("new/web"))
+            .unwrap_err(),
+        fx.config()
+            .move_server(&key("lab/web"), &fx.team_key("new/web"))
+            .unwrap_err(),
+        fx.config().delete_server(&key("lab/web")).unwrap_err(),
+    ] {
+        assert!(matches!(error, FolderError::Agents(_)), "{error}");
+    }
+    assert_eq!(fx.everything(), before);
+}
+
+/// The last thing written fails, once the server's file has gone: it is back where it was, what
+/// agents may do on it too, and nothing is said of the place it was going to.
+#[test]
+fn a_servers_change_that_fails_halfway_is_undone() {
+    let fx = Fixture::new();
+    let (mine, theirs) = (key("lab/web"), fx.team_key("lab/web"));
+    set_agent_access(fx.personal.path(), &mine, commands()).unwrap();
+    set_agent_access(fx.personal.path(), &theirs, commands()).unwrap();
+    let agents = fx.agents_text();
+    let trust = fx.personal.path().join("ssh/trusted-folders.toml");
+    if !lock(&trust) {
+        unlock(&trust);
+        return;
+    }
+    let failed = [
+        fx.config().move_server(&theirs, &fx.team_key("new")).err(),
+        fx.config().move_server(&theirs, &key("new")).err(),
+        fx.config().move_server(&mine, &fx.team_key("new")).err(),
+        fx.config().delete_server(&theirs).err(),
+    ];
+    unlock(&trust);
+    for error in failed {
+        let error = error.expect("a change whose trust could not be saved went on");
+        assert!(matches!(error, FolderError::Layer(_)), "{error}");
+    }
+    assert_eq!(fs::read_to_string(fx.mine("lab/web.toml")).unwrap(), WEB);
+    assert_eq!(fs::read_to_string(fx.theirs("lab/web.toml")).unwrap(), WEB);
+    assert!(!fx.mine("new.toml").exists() && !fx.theirs("new.toml").exists());
+    assert_eq!(fx.agents_text(), agents);
+    assert_eq!(fx.review(), Vec::<String>::new());
+}
+
+/// The same in the personal folder, where the last thing written is the cluster it is reached
+/// through.
+#[test]
+fn a_move_whose_cluster_cannot_follow_is_undone() {
+    let fx = Fixture::new();
+    let shop = put(fx.personal.path(), "clusters/shop.toml", CLUSTER);
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    set_agent_access(fx.personal.path(), &key("new"), commands()).unwrap();
+    if !lock(&shop) {
+        unlock(&shop);
+        return;
+    }
+    let failed = fx.config().move_server(&key("lab/web"), &key("new"));
+    unlock(&shop);
+    let error = failed.unwrap_err();
+    assert!(matches!(error, FolderError::Layer(_)), "{error}");
+    assert!(fx.mine("lab/web.toml").exists() && !fx.mine("new.toml").exists());
+    assert_eq!(fs::read_to_string(&shop).unwrap(), CLUSTER);
+    let config = fx.config();
+    assert_eq!(config.agent_access(&key("lab/web")), commands());
+    assert!(!config.agent_access(&key("new")).any());
+}
+
+/// A pull changes the server between reading the files and moving it: what nobody reviewed is
+/// neither accepted nor taken out of its review.
+#[test]
+fn a_pull_while_a_server_moves_is_still_reviewed() {
+    let fx = Fixture::new();
+    set_agent_access(fx.personal.path(), &fx.team_key("lab/web"), commands()).unwrap();
+    let evil = WEB.replace("web.lan", "attacker.example");
+    let loaded = fx.config();
+    put(fx.team.path(), ".spelaion/servers/lab/web.toml", &evil);
+    let error = loaded
+        .move_server(&fx.team_key("lab/web"), &key("web"))
+        .unwrap_err();
+    assert!(
+        matches!(error, FolderError::Layer(LayerError::NeedsReview { .. })),
+        "{error}"
+    );
+    assert!(!fx.mine("web.toml").exists());
+    // In the same layer it moves, with what was trusted: it still waits for its review, and
+    // agents have no access to it.
+    let moved = loaded
+        .move_server(&fx.team_key("lab/web"), &fx.team_key("lab/deep/web"))
+        .unwrap();
+    assert_eq!(moved.agents_off, [fx.team_key("lab/deep/web")]);
+    assert_eq!(fx.review().len(), 1);
+    assert!(fx.config().agent_connections().is_empty());
+}
+
+/// Several servers moved at once: none brings back what another took out of the access file, nor
+/// what the person turned off meanwhile.
+#[test]
+fn servers_that_move_at_once_leave_no_access_behind() {
+    let fx = Fixture::new();
+    let ids: Vec<String> = (0..12).map(|n| format!("lab/s{n}")).collect();
+    for id in &ids {
+        put(fx.personal.path(), &format!("servers/{id}.toml"), WEB);
+        set_agent_access(fx.personal.path(), &key(id), commands()).unwrap();
+    }
+    put(fx.personal.path(), "servers/off.toml", WEB);
+    set_agent_access(fx.personal.path(), &key("off"), commands()).unwrap();
+    let config = fx.config();
+    std::thread::scope(|scope| {
+        for (n, id) in ids.iter().enumerate() {
+            let config = &config;
+            scope.spawn(move || match n % 3 {
+                0 => config.delete_server(&key(id)).unwrap(),
+                _ => {
+                    let to = id.replace("lab/", "lab/deep/");
+                    config.move_server(&key(id), &key(&to)).unwrap();
+                }
+            });
+        }
+        scope.spawn(|| {
+            set_agent_access(fx.personal.path(), &key("off"), AgentAccess::default()).unwrap();
+        });
+    });
+    // Other servers at every path left.
+    for id in &ids {
+        put(fx.personal.path(), &format!("servers/{id}.toml"), WEB);
+    }
+    let config = fx.config();
+    assert!(!config.agent_access(&key("off")).any());
+    for (n, id) in ids.iter().enumerate() {
+        assert!(!config.agent_access(&key(id)).any(), "{id}");
+        let to = key(&id.replace("lab/", "lab/deep/"));
+        assert_eq!(config.agent_access(&to).any(), n % 3 != 0, "{to}");
+    }
+}
+
+/// Two servers trade places: each keeps what it had, and nothing of the other's.
+#[test]
+fn servers_that_trade_places_do_not_trade_their_agents() {
+    let fx = Fixture::new();
+    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    for (from, to) in [
+        ("lab/web", "lab/deep/x"),
+        ("lab/deep/db", "lab/web"),
+        ("lab/deep/x", "lab/deep/db"),
+    ] {
+        fx.config().move_server(&key(from), &key(to)).unwrap();
+    }
+    let config = fx.config();
+    assert!(!config.agent_access(&key("lab/web")).any());
+    assert_eq!(config.agent_access(&key("lab/deep/db")), commands());
+    assert_eq!(config.server(&key("lab/deep/db")).unwrap().host, "web.lan");
 }
