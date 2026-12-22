@@ -752,7 +752,7 @@ impl Core {
         limits: CommandLimits,
     ) -> Result<CommandOutput, String> {
         let (channel, lease) = self.agent_channel(connection).await?;
-        let ran = run_on_channel(channel, command, &input, limits, None).await;
+        let ran = run_on_channel(channel, command, false, &input, limits, None).await;
         drop(lease);
         match ran.map_err(|failed| failed.to_string())? {
             Ran::Ended(output) => Ok(output),
@@ -766,6 +766,8 @@ impl Core {
 /// session's failure says it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ChannelFailed {
+    #[error("the server gave no terminal: {0}")]
+    Terminal(crate::Unreached),
     #[error("the command could not start: {0}")]
     Start(crate::Unreached),
     #[error("the command's input could not be sent: {0}")]
@@ -781,29 +783,23 @@ pub(crate) enum Ran {
 }
 
 /// Runs `command` on `channel` to its end (MCP-3, WORK-11): what an agent's command and the
-/// person's command runner both use. `input` is written, then the end of its input, so a
-/// command that reads finds end of file; it is ended at `limits.timeout`, and keeps
-/// `limits.output_bytes` of each output. When `stop` turns true the channel is closed and the
-/// command counts as stopped. The channel is closed at the end.
+/// person's command runner both use. With `terminal` it gets one first. `input` is written, then
+/// the end of its input, so a command that reads finds end of file; it is ended at
+/// `limits.timeout`, and keeps `limits.output_bytes` of each output. When `stop` turns true the
+/// channel is closed and the command counts as stopped. The channel is closed at the end.
+///
+/// The limit and `stop` cover the server's answers to those requests too: one that keeps the
+/// connection up and never answers would hold the command for good (SSH-333). What ends then is
+/// a command that timed out or was stopped, not one that did not start: the request was sent, so
+/// it may have run.
 pub(crate) async fn run_on_channel(
     mut channel: spelaion_transport::SessionChannel,
     command: &str,
+    terminal: bool,
     input: &[u8],
     limits: CommandLimits,
     mut stop: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Result<Ran, ChannelFailed> {
-    channel
-        .exec(command)
-        .await
-        .map_err(|error| ChannelFailed::Start(crate::Unreached::transport(&error)))?;
-    if !input.is_empty() {
-        channel
-            .write(input)
-            .await
-            .map_err(|error| ChannelFailed::Input(crate::Unreached::transport(&error)))?;
-    }
-    // Then the end of its input: it reads end of file.
-    let _ = channel.eof().await;
     let mut output = CommandOutput {
         stdout: Vec::new(),
         stderr: Vec::new(),
@@ -812,27 +808,33 @@ pub(crate) async fn run_on_channel(
         timed_out: false,
     };
     let deadline = tokio::time::Instant::now() + limits.timeout;
-    let stopped = |stop: &Option<tokio::sync::watch::Receiver<bool>>| {
-        stop.as_ref().is_some_and(|stop| *stop.borrow())
-    };
-    loop {
-        if stopped(&stop) {
+    let started = tokio::select! {
+        biased;
+        () = stop_asked(&mut stop) => {
             channel.close().await;
             return Ok(Ran::Stopped);
         }
-        let changed = async {
-            match stop.as_mut() {
-                Some(stop) => {
-                    if stop.changed().await.is_err() {
-                        std::future::pending::<()>().await;
-                    }
-                }
-                None => std::future::pending::<()>().await,
-            }
-        };
+        started = tokio::time::timeout_at(
+            deadline,
+            start_on_channel(&mut channel, command, terminal, input),
+        ) => started,
+    };
+    match started {
+        Ok(started) => started?,
+        Err(_) => {
+            output.timed_out = true;
+            channel.close().await;
+            return Ok(Ran::Ended(output));
+        }
+    }
+    loop {
         let event = tokio::select! {
+            biased;
+            () = stop_asked(&mut stop) => {
+                channel.close().await;
+                return Ok(Ran::Stopped);
+            }
             event = tokio::time::timeout_at(deadline, channel.next()) => event,
-            () = changed => continue,
         };
         match event {
             Err(_) => {
@@ -865,6 +867,44 @@ pub(crate) async fn run_on_channel(
     }
     channel.close().await;
     Ok(Ran::Ended(output))
+}
+
+/// Asks for the terminal, starts `command` and writes its whole input: each waits for the server.
+async fn start_on_channel(
+    channel: &mut spelaion_transport::SessionChannel,
+    command: &str,
+    terminal: bool,
+    input: &[u8],
+) -> Result<(), ChannelFailed> {
+    if terminal {
+        channel
+            .request_pty("xterm-256color", 120, 40)
+            .await
+            .map_err(|error| ChannelFailed::Terminal(crate::Unreached::transport(&error)))?;
+    }
+    channel
+        .exec(command)
+        .await
+        .map_err(|error| ChannelFailed::Start(crate::Unreached::transport(&error)))?;
+    if !input.is_empty() {
+        channel
+            .write(input)
+            .await
+            .map_err(|error| ChannelFailed::Input(crate::Unreached::transport(&error)))?;
+    }
+    // Then the end of its input: it reads end of file.
+    let _ = channel.eof().await;
+    Ok(())
+}
+
+/// Ends once `stop` is true: at once if it is already, never if nothing can stop the command.
+async fn stop_asked(stop: &mut Option<tokio::sync::watch::Receiver<bool>>) {
+    if let Some(stop) = stop
+        && stop.wait_for(|stop| *stop).await.is_ok()
+    {
+        return;
+    }
+    std::future::pending::<()>().await;
 }
 
 /// Appends `bytes` to `into`, keeping at most `limit` bytes in all; `truncated` is set when

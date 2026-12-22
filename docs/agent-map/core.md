@@ -267,7 +267,9 @@ before joining.
   server's own words for no free session, or a channel step (`NoTerminal`, `NotStarted`, from
   `agents::ChannelFailed`); `person_channel` gives `NotOpened`, never English. A
   stop aborts what is connecting and drops opened channels unrun (`NotRun`); a running
-  command ends as `Stopped`. `tests/runner.rs` plans and refuses everywhere; with the target
+  command ends as `Stopped`. The time limit and a stop cover the terminal, the start and the
+  input as well (SSH-333): `tests/command_unanswered.rs` has a server that never answers one,
+  for a run and for an agent's command. `tests/runner.rs` plans and refuses everywhere; with the target
   it runs on twelve names of it (`s01`…`s10`, `fails`, a port nothing listens on), stops a run
   with two of six running (2 `Stopped`, 4 `NotRun`), checks that a production server's mark
   is written only after `ServersAndGuarded`, and the time limit (a terminal's `read`) and the
