@@ -9,10 +9,10 @@
 //! directory that cannot be entered is known before the shell starts: the session then opens
 //! in the home directory, as without the field, and says why. Nothing is typed into the shell.
 
-use spelaion_transport::Connection;
 
 use crate::event::StartDirectoryProblem;
 use crate::files::{RemotePath, SHELL_PROBE, quote, reads_quotes_as_posix};
+use crate::routes::OwnConnection;
 
 /// How long each question to the server (the probe, then `cd`) may take.
 const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -52,7 +52,7 @@ fn shell_command(path: &RemotePath) -> Option<String> {
 /// channel of `connection` of its own. Otherwise why not: the session then starts the shell as
 /// usual, in the home directory.
 pub(crate) async fn shell_in(
-    connection: &Connection,
+    connection: &OwnConnection,
     written: &str,
 ) -> Result<String, StartDirectoryProblem> {
     let path = path_of(written);

@@ -31,6 +31,8 @@ use spelaion_transport::{
 use spelaionssh_config::{ConnectionKey, ResolvedConnection};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::server_figures::NoFigures;
+use crate::server_figures::loan::{Borrowed, Loan};
 use crate::typed::TypedPasswords;
 
 /// Who wants a session channel. Only a person is asked before a second connection.
@@ -105,7 +107,27 @@ pub(crate) struct Lease {
     connection: u64,
     /// A hold of the connection with no session channel (a forward's, SSH-67).
     hold: bool,
+    /// The session the connection lends its figures.
+    loan: Loan,
     route: mpsc::UnboundedSender<Request>,
+}
+
+impl Lease {
+    /// `connection`, this lease's, for more session channels of its holder's own.
+    pub(crate) fn own(&self, connection: &Connection) -> OwnConnection {
+        OwnConnection {
+            connection: connection.clone(),
+            loan: self.loan.clone(),
+        }
+    }
+
+    /// Where this channel's connection gives its figures a session channel.
+    pub(crate) fn figures(&self) -> FiguresDoor {
+        FiguresDoor {
+            connection: self.connection,
+            route: self.route.downgrade(),
+        }
+    }
 }
 
 impl Drop for Lease {
@@ -123,6 +145,60 @@ impl Drop for Lease {
 pub(crate) struct Held {
     pub(crate) connection: Connection,
     pub(crate) lease: Lease,
+}
+
+/// A session's own connection, for what it needs beside its channel: its start directory checked,
+/// its container found. The session's lease holds the connection meanwhile.
+pub(crate) struct OwnConnection {
+    connection: Connection,
+    loan: Loan,
+}
+
+impl OwnConnection {
+    /// One more session channel, the figures' if the server has no other.
+    pub(crate) async fn session(&self) -> Result<SessionChannel, TransportError> {
+        match self.connection.open_session().await {
+            Err(refused @ TransportError::SessionRefused { .. }) => {
+                self.loan.instead(&self.connection).await.ok_or(refused)
+            }
+            opened => opened,
+        }
+    }
+}
+
+/// Where a session's connection gives its figures a session channel (ADR-041). Holding it keeps
+/// nothing open.
+#[derive(Clone)]
+pub(crate) struct FiguresDoor {
+    connection: u64,
+    route: mpsc::WeakUnboundedSender<Request>,
+}
+
+/// A session channel lent to a connection's figures.
+pub(crate) struct Lent {
+    pub(crate) channel: SessionChannel,
+    pub(crate) borrowed: Borrowed,
+}
+
+impl FiguresDoor {
+    /// A session channel for the figures, on the connection they are of and no other: nothing
+    /// is opened for them, nobody is asked, and the connection still closes with the last
+    /// channel that is not theirs.
+    pub(crate) async fn channel(&self) -> Result<Lent, NoFigures> {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.route.upgrade().is_some_and(|route| {
+            route
+                .send(Request::Figures {
+                    connection: self.connection,
+                    reply,
+                })
+                .is_ok()
+        });
+        if !sent {
+            return Err(NoFigures::NoAnswer);
+        }
+        answer.await.unwrap_or(Err(NoFigures::NoAnswer))
+    }
 }
 
 /// The route actors of every saved connection used in this run. Cloning it gives another
@@ -276,6 +352,11 @@ enum Request {
         connection: Box<ResolvedConnection>,
         reply: oneshot::Sender<bool>,
     },
+    /// A session channel for the figures of a connection's server (ADR-041).
+    Figures {
+        connection: u64,
+        reply: oneshot::Sender<Result<Lent, NoFigures>>,
+    },
     /// A connection kept for agents has been idle for its time: closed unless a channel was
     /// opened on it since (`generation` moved on).
     Idle {
@@ -330,6 +411,8 @@ struct Pooled {
     /// How many leases of session channels are out: the connection stays while one is, whether
     /// or not the server has closed its channel.
     channels: usize,
+    /// The session its figures have, had back when something else needs it.
+    loan: Loan,
 }
 
 impl Pooled {
@@ -431,6 +514,12 @@ impl RouteActor {
                         .any(|pooled| pooled.serves(&connection));
                     let _ = reply.send(up);
                 }
+                Request::Figures { connection, reply } => {
+                    if !reply.is_closed() {
+                        // Not had by a reader that has gone meanwhile, it closes here.
+                        let _ = reply.send(self.lend(connection).await);
+                    }
+                }
                 Request::Idle {
                     connection,
                     generation,
@@ -485,6 +574,13 @@ impl RouteActor {
                 Err(error) => return Err(Unavailable::Failed(error)),
             }
         }
+        // Refused everywhere: the session a connection lends its figures goes first to what the
+        // person started, or to a transfer that waits, before anybody is asked (ADR-041).
+        if refusal.is_some()
+            && let Some((index, channel)) = self.instead_of_figures(wanted).await
+        {
+            return Ok(self.opened(index, channel, wanted.asker));
+        }
         // Every connection of the route is full: a second one only if the person says so.
         // With none (or none still up), the first one opens without asking.
         if let Some((refused, index)) = refusal {
@@ -518,6 +614,7 @@ impl RouteActor {
             generation: 0,
             holds: 0,
             channels: 0,
+            loan: Loan::default(),
         });
         let index = self.connections.len() - 1;
         match channel {
@@ -528,6 +625,53 @@ impl RouteActor {
                 pooled.connection.close().await;
                 Err(error)
             }
+        }
+    }
+
+    /// The session channel the figures of one of the route's connections have, for `wanted`; and
+    /// which connection it is on. Never for an agent, which gets only what is free.
+    async fn instead_of_figures(&mut self, wanted: &Wanted) -> Option<(usize, SessionChannel)> {
+        match wanted.asker {
+            Asker::Person | Asker::App => {}
+            Asker::Agent { .. } => return None,
+        }
+        for (index, pooled) in self.connections.iter_mut().enumerate() {
+            if !pooled.serves(&wanted.connection) {
+                continue;
+            }
+            if let Some(channel) = pooled.loan.instead(&pooled.connection).await {
+                // The refusal may have come with the figures' channel gone here and not yet
+                // there: the server allows as many as there are now, at least.
+                if let Some(limit) = &mut pooled.limit {
+                    limit.open = limit.open.max(pooled.connection.sessions_open());
+                }
+                return Some((index, channel));
+            }
+        }
+        None
+    }
+
+    /// A session channel for connection `id`'s figures, if its server has one free. A refusal
+    /// is not kept as the connection's limit: what the person starts asks the server itself.
+    async fn lend(&self, id: u64) -> Result<Lent, NoFigures> {
+        let pooled = self
+            .connections
+            .iter()
+            .find(|pooled| pooled.id == id)
+            .ok_or(NoFigures::NoAnswer)?;
+        if pooled.full() {
+            return Err(NoFigures::NoFreeSession);
+        }
+        let Some(mut borrowed) = pooled.loan.lend() else {
+            return Err(NoFigures::NoFreeSession);
+        };
+        match pooled.connection.open_session().await {
+            Ok(channel) => {
+                borrowed.held.opened();
+                Ok(Lent { channel, borrowed })
+            }
+            Err(TransportError::SessionRefused { .. }) => Err(NoFigures::NoFreeSession),
+            Err(_) => Err(NoFigures::NoAnswer),
         }
     }
 
@@ -599,6 +743,7 @@ impl RouteActor {
             lease: Lease {
                 connection: pooled.id,
                 hold: false,
+                loan: pooled.loan.clone(),
                 route: self
                     .myself
                     .upgrade()
@@ -648,6 +793,7 @@ impl RouteActor {
                     generation: 0,
                     holds: 0,
                     channels: 0,
+                    loan: Loan::default(),
                 });
                 self.connections.len() - 1
             }
@@ -659,6 +805,7 @@ impl RouteActor {
             lease: Lease {
                 connection: pooled.id,
                 hold: true,
+                loan: pooled.loan.clone(),
                 route: self
                     .myself
                     .upgrade()
@@ -1103,6 +1250,197 @@ mod tests {
         release(third).await;
         release(first).await;
     }
+    // ------------------------------------------------- the server's figures (ADR-041)
+
+    impl Server {
+        /// A connection up with no session on it, as a forward leaves it.
+        async fn held(&self) -> Held {
+            let interaction: Arc<dyn Interaction> = Person::answering(false);
+            let Plan::Connection { route } = route::plan(&self.connection, RouteSecrets::default())
+            else {
+                panic!("an SSH server");
+            };
+            let hold = self.routes.hold(
+                &self.connection,
+                route,
+                Asker::Person,
+                BeforeRun::Ran,
+                interaction,
+            );
+            match tokio::time::timeout(LIMIT, hold).await.expect("in time") {
+                Ok(held) => held,
+                Err(unavailable) => panic!("not held: {unavailable:?}"),
+            }
+        }
+    }
+
+    /// The figures' channel, with SFTP running on it, let go of when it is wanted back.
+    async fn figures(door: &FiguresDoor) -> tokio::task::JoinHandle<()> {
+        let Lent {
+            mut channel,
+            borrowed: Borrowed { wanted_back, held },
+        } = door.channel().await.ok().expect("a session for the figures");
+        channel.subsystem("sftp").await.expect("SFTP");
+        tokio::spawn(async move {
+            let _ = wanted_back.await;
+            drop(channel);
+            drop(held);
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn figures_take_no_session_a_full_server_has_not() {
+        let Some(server) = server(env::SSH_ONE_SESSION) else {
+            return;
+        };
+        let person = Person::answering(true);
+        let only = server.channel(&person).await;
+        let door = only.lease.figures();
+        assert_eq!(door.channel().await.err(), Some(NoFigures::NoFreeSession));
+        assert!(person.asked().is_empty());
+        assert_eq!(only.connection.sessions_open(), 1);
+        // Nor do they keep the connection, or open it again.
+        let connection = only.connection.clone();
+        release(only).await;
+        closes(&connection).await;
+        assert_eq!(door.channel().await.err(), Some(NoFigures::NoAnswer));
+    }
+
+    /// With the server full because of the figures, what the person starts and a waiting
+    /// transfer get the figures' session: nobody is asked, and no second connection opens.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_session_is_the_figures_before_anybody_is_asked() {
+        let Some(server) = server(env::SSH_ONE_SESSION) else {
+            return;
+        };
+        let held = server.held().await;
+        for asker in [Asker::Person, Asker::App, Asker::Person] {
+            let reader = figures(&held.lease.figures()).await;
+            let person = Person::answering(true);
+            let mut opened = match server.session(asker, &person).await {
+                Ok(opened) => opened,
+                Err(unavailable) => panic!("{asker:?}: {unavailable:?}"),
+            };
+            assert!(person.asked().is_empty(), "{asker:?} was asked");
+            assert_eq!(opened.number, 1, "on the same connection");
+            opened.channel.exec("cat").await.expect("it runs");
+            reader.await.expect("the figures let go");
+            // Full again, now for real: the question comes back.
+            let next = Person::answering(false);
+            assert!(server.session(Asker::Person, &next).await.is_err());
+            assert_eq!(next.asked().len(), 1);
+            assert_eq!(next.asked()[0].limit, 1);
+            release(opened).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    /// The figures that let go by themselves just now are still counted by the server.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_the_figures_just_left_is_waited_for() {
+        let Some(server) = server(env::SSH_ONE_SESSION) else {
+            return;
+        };
+        let held = server.held().await;
+        for _ in 0..5 {
+            let reader = figures(&held.lease.figures()).await;
+            reader.abort();
+            let _ = reader.await;
+            let person = Person::answering(true);
+            let opened = server.channel(&person).await;
+            assert!(person.asked().is_empty());
+            release(opened).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    /// An agent's call gets what is free, and takes nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_does_not_take_the_figures_session() {
+        let Some(server) = server(env::SSH_ONE_SESSION) else {
+            return;
+        };
+        let held = server.held().await;
+        let reader = figures(&held.lease.figures()).await;
+        let agent = Asker::Agent {
+            keep: Duration::from_secs(1),
+        };
+        let refused = server.session(agent, &Person::answering(true)).await;
+        assert!(matches!(refused, Err(Unavailable::Refused(_))));
+        assert!(!reader.is_finished());
+        reader.abort();
+    }
+
+    /// What a session needs beside its channel, as its start directory checked, has the
+    /// figures' session too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sessions_own_checks_have_the_figures_session() {
+        let Some(server) = server(env::SSH_ONE_SESSION) else {
+            return;
+        };
+        let held = server.held().await;
+        let reader = figures(&held.lease.figures()).await;
+        let own = held.lease.own(&held.connection);
+        let mut channel = own.session().await.expect("a session");
+        channel.exec("cat").await.expect("it runs");
+        reader.await.expect("the figures let go");
+        own.session().await.expect_err("the server is full");
+        channel.close().await;
+    }
+
+    /// Other panes of the connection come into view meanwhile, and its figures ask again: the
+    /// session they gave back is of who waits for it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_given_back_is_not_lent_again_under_who_waits_for_it() {
+        let Some(server) = server(env::SSH_ONE_SESSION) else {
+            return;
+        };
+        let held = server.held().await;
+        let door = held.lease.figures();
+        let figures = tokio::spawn(async move {
+            loop {
+                match door.channel().await {
+                    Ok(Lent {
+                        mut channel,
+                        borrowed,
+                    }) => {
+                        // The server counts it until this program ends.
+                        channel.subsystem("sftp").await.expect("SFTP");
+                        let _ = borrowed.wanted_back.await;
+                        drop(channel);
+                        drop(borrowed.held);
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_millis(1)).await,
+                }
+            }
+        });
+        let own = held.lease.own(&held.connection);
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let channel = own.session().await.expect("the figures' session");
+            channel.close().await;
+        }
+        figures.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_connection_closes_with_its_last_session_though_its_figures_are_read() {
+        let Some(server) = server(env::SSH_TARGET) else {
+            return;
+        };
+        let person = Person::answering(true);
+        let last = server.channel(&person).await;
+        let reader = figures(&last.lease.figures()).await;
+        let connection = last.connection.clone();
+        assert_eq!(connection.sessions_open(), 2);
+        release(last).await;
+        closes(&connection).await;
+        tokio::time::timeout(LIMIT, reader)
+            .await
+            .expect("the figures are told")
+            .expect("they let go");
+    }
+
     // ------------------------------------------------- a typed password (ADR-025, SSH-186)
 
     /// Types `password` at every password prompt, counts the prompts, and says yes to a second

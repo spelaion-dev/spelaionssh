@@ -14,8 +14,10 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod loan;
 mod parse;
 mod reader;
+mod sftp;
 
 /// What a session shows of its server's load. One reader's lifecycle: only
 /// [`reader::run`] moves it.
