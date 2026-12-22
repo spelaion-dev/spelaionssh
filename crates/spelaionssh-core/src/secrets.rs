@@ -485,6 +485,10 @@ impl Interaction for KeychainInteraction {
     async fn forget_typed_password(&self, hop: &spelaion_transport::PasswordHop) {
         self.inner.forget_typed_password(hop).await;
     }
+
+    fn gains_host_keys(&self) -> bool {
+        self.inner.gains_host_keys()
+    }
 }
 
 /// The programs a password may come from (`op://`, `cmd:`): the system's, or a test's. The

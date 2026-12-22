@@ -699,6 +699,11 @@ impl Interaction for Asking {
             Answer::Accept
         )
     }
+
+    /// The window's sessions offer the person a host key their server proves (ADR-029).
+    fn gains_host_keys(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

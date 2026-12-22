@@ -1007,6 +1007,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `tests/sessions.rs` checks an old server (not post-quantum) and a current one;
   `tests/padlock.rs` the hybrid server's key and certificate, a password, three hops and the
   throughout rule.
+- A proven host key (ADR-029, SSH-219): right after the key exchanges the actor follows
+  `Connection::proven_host_keys()` (`OfferingHostKeys`, a task that ends with this life of the
+  session and takes its offers with it). The directory's entry keeps the `ProvenHostKey`s and
+  announces their `HostKeyOffer`s; `Core::add_host_key` finds one by session and hop, adds it
+  and withdraws it from every session that has it. Sessions that share a connection share its
+  offers. One that joins a connection an agent opened is offered nothing until the server is
+  connected to again: that connection asked for no proof. `tests/host_key_offers.rs`.
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.

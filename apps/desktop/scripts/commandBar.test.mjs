@@ -13,6 +13,7 @@ const session = (id, name, state = "connected", kind = "ssh") => ({
   legacyAlgorithms: [],
   notices: [],
   keyExchanges: [],
+  hostKeyOffers: [],
 });
 
 test("every session that takes input is offered, in the order it opened, same names numbered", () => {

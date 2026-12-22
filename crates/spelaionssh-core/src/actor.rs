@@ -343,6 +343,31 @@ struct Actor {
     login: LoginCommands,
 }
 
+/// A session's host key offers, followed from its connection. Dropped with the session's life:
+/// what it offers goes with the connection.
+struct OfferingHostKeys {
+    session: SessionId,
+    core: CoreRef,
+    task: tokio::task::JoinHandle<()>,
+    /// Whether it ended; held while offering, so the task offers nothing after the end took
+    /// the offers away.
+    ended: Arc<std::sync::Mutex<bool>>,
+}
+
+impl Drop for OfferingHostKeys {
+    fn drop(&mut self) {
+        self.task.abort();
+        let mut ended = self
+            .ended
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *ended = true;
+        if let Some(core) = self.core.upgrade() {
+            core.offer_host_keys(self.session, Vec::new());
+        }
+    }
+}
+
 impl Actor {
     /// Connects, opens the shell (or the Telnet stream) and runs it until it ends. Returns the
     /// state it stopped in (failed or disconnected), or `None` if the person closed the
@@ -539,6 +564,8 @@ impl Actor {
         ));
         self.announce_legacy_algorithms(&shared);
         self.announce_key_exchanges(&shared);
+        // Offered while this life of the session lasts.
+        let _offering = self.offer_host_keys(&shared);
 
         self.set_state(SessionState::Connecting {
             stage: ConnectStage::Opening,
@@ -680,6 +707,38 @@ impl Actor {
                 session: self.session,
                 exchanges,
             });
+        }
+    }
+
+    /// Offers the person each post-quantum host key the connection's servers prove (ADR-029), as
+    /// they do, until what this returns is dropped. One a file pins already is not offered: the
+    /// person may have added it from another session of this connection.
+    fn offer_host_keys(&self, connection: &Connection) -> OfferingHostKeys {
+        let mut proven = connection.proven_host_keys();
+        let (session, core) = (self.session, self.core.clone());
+        let ended = Arc::new(std::sync::Mutex::new(false));
+        let over = ended.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let mut keys = proven.borrow_and_update().clone();
+                keys.retain(spelaion_transport::ProvenHostKey::still_offered);
+                {
+                    let over = over.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    match core.upgrade() {
+                        Some(core) if !*over => core.offer_host_keys(session, keys),
+                        Some(_) | None => return,
+                    }
+                }
+                if proven.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+        OfferingHostKeys {
+            session: self.session,
+            core: self.core.clone(),
+            task,
+            ended,
         }
     }
 

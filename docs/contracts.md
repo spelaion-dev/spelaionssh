@@ -350,6 +350,10 @@ impl Core {
     /// One `@cert-authority` line in the app's own file: the host certificates `key` signs are
     /// trusted for `hosts`.
     pub fn trust_host_authority(&self, hosts: &str, key: &str) -> Result<(), KnownHostsError>;
+    /// Adds the post-quantum host key that hop `hop` (from 1) of the session's route proved and
+    /// the session offers (ADR-029), beside the old line in the app's own file. The person's
+    /// alone: no agent's call reaches it. The offer goes from every session that has it.
+    pub fn add_host_key(&self, session: SessionId, hop: u32) -> Result<(), KnownHostsError>;
 
     pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId>;
     pub fn detach(&self, view: ViewId);
@@ -461,6 +465,15 @@ Rules:
   `HopKeyExchange::post_quantum_throughout` says whether every part of every hop is. An
   adapter shows it; it never refuses, and never calls a connection safe against quantum
   computers.
+- **A known host's session offers the hybrid key its server proves** (ADR-029, SSH-219):
+  `CoreEvent::HostKeyOffers` gives every `HostKeyOffer` that stands now (its hop from 1, host,
+  port, fingerprint and `HostKeyOfferPlace`), none once each is added or the connection ends,
+  and `SessionSummary::host_key_offers` keeps them. The place says what may be done: `AppFile`
+  is added with `Core::add_host_key`; `TeamFile { file, line }` is for the team to pin, and
+  adding it is `KnownHostsError::NotOffered`. An adapter names an offer by its session and hop,
+  never by a key. The transport asks for a proof, and so offers anything, only when
+  `Interaction::gains_host_keys` says a person is there; it answers no by default, every
+  wrapper of an `Interaction` must forward it, and only a window's prompts answer yes.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
   name, program, args, env }, size)` (`env`: variables set for it over this process's) gives a `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting

@@ -274,6 +274,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "secretsStopped":
     case "keychainUnavailable":
     case "keyPathEmpty":
+    case "hostKeyNotOffered":
     case "stateStopped":
     case "routeNoHops":
     case "kubernetesForward":

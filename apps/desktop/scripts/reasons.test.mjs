@@ -222,6 +222,7 @@ const reasons = [
   ...["empty", "space", "notPatterns"].map((why) => [{ kind: "invalidHosts", problem: why }, []]),
   ...["notAKeyLine", "certificate", "typeMismatch", "unreadable"].map((why) => [{ kind: "invalidAuthorityKey", problem: why }, []]),
   [{ kind: "notTheAppsFile", file: "/h/.ssh/known_hosts" }, ["/h/.ssh/known_hosts"]],
+  [{ kind: "hostKeyNotOffered" }, []],
   [{ kind: "stateFolder", path: "/p/state", detail: SYSTEM }, ["/p/state", SYSTEM]],
   [{ kind: "stateOpen", path: "/p/state.db", detail: "database is locked" }, ["/p/state.db", "database is locked"]],
   [{ kind: "stateNewer", path: "/p/state.db", found: 9, supported: 3 }, ["/p/state.db", "9", "3"]],

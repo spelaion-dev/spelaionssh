@@ -182,6 +182,12 @@ export const commands = {
 	forgetKnownHost: (line: number, text: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forget_known_host", { line, text })),
 	/**  Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`. */
 	trustHostAuthority: (hosts: string, key: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("trust_host_authority", { hosts, key })),
+	/**
+	 *  Adds the post-quantum host key that hop `hop` of `session` proved and the session offers
+	 *  (ADR-029), in the app's own `known_hosts`. The page names the offer, never a key: the core
+	 *  has the key it saw proved.
+	 */
+	addHostKey: (session: SessionIdItem, hop: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("add_host_key", { session, hop })),
 	/**  Every session that exists, in the order they were opened. */
 	listSessions: () => typedError<SessionItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("list_sessions")),
 	/**
@@ -2673,6 +2679,24 @@ export type HostKeyItem =
 /**  What would be post-quantum, but a classical authority is trusted for the host. */
 { kind: "classicalAuthorityTrusted"; algorithm: string };
 
+/**  A post-quantum host key a known host's server proved (ADR-029), for the window to offer. */
+export type HostKeyOfferItem = {
+	/**  The hop, counted from 1; the last one is the server. It names the offer. */
+	hop: number,
+	host: string,
+	port: number,
+	/**  `SHA256:…`. */
+	fingerprint: string,
+	place: HostKeyPlaceItem,
+};
+
+/**  What can be done with a proven host key, as the core decided it. */
+export type HostKeyPlaceItem = 
+/**  The person may add it to the app's own `known_hosts`. */
+{ kind: "appFile" } | 
+/**  A team's `file` decides for the host: `line` is for the team to pin there. */
+{ kind: "teamFile"; file: string; line: string };
+
 /**  Why a `known_hosts` line that names the host cannot be used. */
 export type HostLineFailureItem = { kind: "invalidEntry" } | { kind: "invalidKey" } | { kind: "invalidHashedHost" } | { kind: "unknownMarker" } | { kind: "certificate"; problem: CertificateFailureItem };
 
@@ -4220,7 +4244,9 @@ export type ReasonItem_Deserialize =
 /**  The key given for an authority is not its public key. */
 { kind: "invalidAuthorityKey"; problem: AuthorityKeyProblemItem } | 
 /**  The file is the person's own `known_hosts`, which the app never writes. */
-{ kind: "notTheAppsFile"; file: string } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
+{ kind: "notTheAppsFile"; file: string } | 
+/**  A host key the server proved (ADR-029) is not offered any more. */
+{ kind: "hostKeyNotOffered" } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
 /**  The name cannot be a profile's: which, and why. */
 { kind: "invalidProfileName"; name: string; problem: IdProblemItem } | 
 /**  The profile does not make a usable route: why, with its values. */
@@ -4440,7 +4466,9 @@ export type ReasonItem_Serialize =
 /**  The key given for an authority is not its public key. */
 { kind: "invalidAuthorityKey"; problem: AuthorityKeyProblemItem } | 
 /**  The file is the person's own `known_hosts`, which the app never writes. */
-{ kind: "notTheAppsFile"; file: string } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
+{ kind: "notTheAppsFile"; file: string } | 
+/**  A host key the server proved (ADR-029) is not offered any more. */
+{ kind: "hostKeyNotOffered" } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
 /**  The name cannot be a profile's: which, and why. */
 { kind: "invalidProfileName"; name: string; problem: IdProblemItem } | 
 /**  The profile does not make a usable route: why, with its values. */
@@ -5199,6 +5227,11 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
  *  login (AUTH-10), and whether every part of every hop is post-quantum.
  */
 { event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
+/**
+ *  The post-quantum host keys the session offers now (ADR-029), none once each is added or
+ *  its connection ends.
+ */
+{ event: "hostKeyOffers"; session: SessionIdItem; offers: HostKeyOfferItem[] } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Deserialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -5227,6 +5260,11 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
  *  login (AUTH-10), and whether every part of every hop is post-quantum.
  */
 { event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
+/**
+ *  The post-quantum host keys the session offers now (ADR-029), none once each is added or
+ *  its connection ends.
+ */
+{ event: "hostKeyOffers"; session: SessionIdItem; offers: HostKeyOfferItem[] } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Serialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -5273,6 +5311,8 @@ export type SessionItem_Deserialize = {
 	keyExchanges: KeyExchangeItem[],
 	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
 	postQuantumThroughout: boolean,
+	/**  The post-quantum host keys its servers proved and nothing pins yet (ADR-029). */
+	hostKeyOffers: HostKeyOfferItem[],
 };
 
 /**  A session as the core lists it. */
@@ -5298,6 +5338,8 @@ export type SessionItem_Serialize = {
 	keyExchanges: KeyExchangeItem[],
 	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
 	postQuantumThroughout: boolean,
+	/**  The post-quantum host keys its servers proved and nothing pins yet (ADR-029). */
+	hostKeyOffers: HostKeyOfferItem[],
 };
 
 export type SessionKindItem = "ssh" | "telnet" | 

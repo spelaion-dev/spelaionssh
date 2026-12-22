@@ -21,6 +21,7 @@ export type Action =
   | "readKnownHosts"
   | "removeKnownHost"
   | "trustAuthority"
+  | "addHostKey"
   | "saveLog"
   | "saveScheme"
   | "deleteScheme"
@@ -121,6 +122,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.removeKnownHost");
     case "trustAuthority":
       return t("shell:errors.actions.trustAuthority");
+    case "addHostKey":
+      return t("shell:errors.actions.addHostKey");
     case "saveLog":
       return t("shell:errors.actions.saveLog");
     case "saveScheme":

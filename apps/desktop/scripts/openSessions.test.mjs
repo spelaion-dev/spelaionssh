@@ -17,6 +17,7 @@ const item = (session, state, more = {}) => ({
   legacyAlgorithms: [],
   notices: [],
   keyExchanges: [],
+  hostKeyOffers: [],
   postQuantumThroughout: false,
   ...more,
 });
@@ -146,9 +147,10 @@ test("a read the core refuses changes nothing, and a window that stopped followi
 test("a removed session is every part of it changed; events the list does not give change none", () => {
   assert.deepEqual(partsTold({ event: "removed", session: 3 }), {
     session: 3,
-    parts: ["state", "connection", "legacy", "notices", "exchanges"],
+    parts: ["state", "connection", "legacy", "notices", "exchanges", "offers"],
   });
   assert.deepEqual(partsTold({ event: "opened", session: item(3, connecting) }), { session: 3, parts: ["state", "connection"] });
+  assert.deepEqual(partsTold({ event: "hostKeyOffers", session: 3, offers: [] }), { session: 3, parts: ["offers"] });
   assert.equal(partsTold({ event: "logLine", session: 3, line: "…" }), null);
   assert.equal(partsTold({ event: "groupChanged", group: 1, members: [3] }), null);
 });

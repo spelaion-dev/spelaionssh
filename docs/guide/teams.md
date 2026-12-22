@@ -87,7 +87,9 @@ first connection to a bastion is already verified. **A key that differs from it 
 error**, even when your own file has the right one ([Routes and
 authentication](routes.md#host-keys)). It may pin a server's post-quantum hybrid key
 (`ssh-mldsa44-ed25519`), and then only that key proves the server; teammates who open the folder
-in SpelaionDB need its version 0.21.0 or later. The app never writes that file, and an entry
+in SpelaionDB need its version 0.21.0 or later. When a server the file pins by a classical key
+proves it also has a hybrid one, its session says so and **Copy the line** gives what to add to
+the file. The app never writes that file, and an entry
 added or changed by a pull is not used until you review it. **Settings → Known hosts** shows
 it, read only.
 

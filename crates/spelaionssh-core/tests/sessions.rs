@@ -648,6 +648,7 @@ fn announced(events: &[CoreEvent], session: SessionId) -> Vec<SessionState> {
             | CoreEvent::SessionRemoved { .. }
             | CoreEvent::GroupChanged { .. }
             | CoreEvent::SecretNotSaved { .. }
+            | CoreEvent::HostKeyOffers { .. }
             | CoreEvent::SessionLogFailed { .. }
             | CoreEvent::SessionLog { .. } => None,
         })
@@ -2047,6 +2048,7 @@ async fn events_of(
             | CoreEvent::SessionNotices { session: id, .. }
             | CoreEvent::SessionOnConnection { session: id, .. }
             | CoreEvent::SecretNotSaved { session: id, .. }
+            | CoreEvent::HostKeyOffers { session: id, .. }
             | CoreEvent::SessionLogFailed { session: id, .. }
             | CoreEvent::SessionLog { session: id, .. }
             | CoreEvent::SessionRemoved { session: id } => *id == session,

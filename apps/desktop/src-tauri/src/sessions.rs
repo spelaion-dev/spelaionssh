@@ -656,6 +656,50 @@ pub struct SessionItem {
     pub key_exchanges: Vec<KeyExchangeItem>,
     /// Every part of every hop is post-quantum, as the core decides it (AUTH-10).
     pub post_quantum_throughout: bool,
+    /// The post-quantum host keys its servers proved and nothing pins yet (ADR-029).
+    pub host_key_offers: Vec<HostKeyOfferItem>,
+}
+
+/// A post-quantum host key a known host's server proved (ADR-029), for the window to offer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyOfferItem {
+    /// The hop, counted from 1; the last one is the server. It names the offer.
+    pub hop: u32,
+    pub host: String,
+    pub port: u16,
+    /// `SHA256:…`.
+    pub fingerprint: String,
+    pub place: HostKeyPlaceItem,
+}
+
+/// What can be done with a proven host key, as the core decided it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum HostKeyPlaceItem {
+    /// The person may add it to the app's own `known_hosts`.
+    AppFile,
+    /// A team's `file` decides for the host: `line` is for the team to pin there.
+    TeamFile { file: String, line: String },
+}
+
+impl From<spelaionssh_core::HostKeyOffer> for HostKeyOfferItem {
+    fn from(offer: spelaionssh_core::HostKeyOffer) -> Self {
+        use spelaionssh_core::HostKeyOfferPlace;
+        Self {
+            hop: offer.hop,
+            host: offer.host,
+            port: offer.port,
+            fingerprint: offer.fingerprint,
+            place: match offer.place {
+                HostKeyOfferPlace::AppFile => HostKeyPlaceItem::AppFile,
+                HostKeyOfferPlace::TeamFile { file, line } => HostKeyPlaceItem::TeamFile {
+                    file: file.display().to_string(),
+                    line,
+                },
+            },
+        }
+    }
 }
 
 /// What one hop agreed for its key exchange, which host key its server proved itself with and
@@ -871,6 +915,11 @@ impl From<SessionSummary> for SessionItem {
                 &summary.key_exchanges,
             ),
             key_exchanges: summary.key_exchanges.into_iter().map(Into::into).collect(),
+            host_key_offers: summary
+                .host_key_offers
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         }
     }
 }
@@ -903,6 +952,12 @@ pub enum SessionEvent {
         exchanges: Vec<KeyExchangeItem>,
         #[serde(rename = "postQuantumThroughout")]
         post_quantum_throughout: bool,
+    },
+    /// The post-quantum host keys the session offers now (ADR-029), none once each is added or
+    /// its connection ends.
+    HostKeyOffers {
+        session: SessionIdItem,
+        offers: Vec<HostKeyOfferItem>,
     },
     /// What the session's options did (SSH-71): agent forwarding on, or what the server refused.
     Notices {
@@ -957,6 +1012,7 @@ impl From<CoreEvent> for SessionEvent {
                     notices: Vec::new(),
                     key_exchanges: Vec::new(),
                     post_quantum_throughout: false,
+                    host_key_offers: Vec::new(),
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -980,6 +1036,10 @@ impl From<CoreEvent> for SessionEvent {
                     &exchanges,
                 ),
                 exchanges: exchanges.into_iter().map(Into::into).collect(),
+            },
+            CoreEvent::HostKeyOffers { session, offers } => Self::HostKeyOffers {
+                session: SessionIdItem(session.0),
+                offers: offers.into_iter().map(Into::into).collect(),
             },
             CoreEvent::SessionNotices { session, notices } => Self::Notices {
                 session: SessionIdItem(session.0),
