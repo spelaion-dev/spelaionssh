@@ -170,8 +170,8 @@ Kate, gedit, Mousepad or Xed. If none is installed, select a program in Settings
 A server's **Files** tab, or a folder's `[files]` in its file, changes how:
 
 - **Protocol for files:** **Default (SFTP, else SCP)**; **SFTP**, which never falls back; or
-  **SCP, always**. A server with no SFTP subsystem is browsed by commands and copied by SCP, and
-  the line under the list says so ("without SFTP: by commands and SCP"). That mode needs the
+  **SCP, always**. A server with no SFTP is browsed by commands and copied by SCP, and the
+  line under the list says so ("without SFTP: by commands and SCP"). That mode needs the
   account's login shell to be a POSIX one.
 - **Port for files:** for a server whose SFTP listens on another port than the shell's. The
   files then go on a connection of their own, through the same route and with the same

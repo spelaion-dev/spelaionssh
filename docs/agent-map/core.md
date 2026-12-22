@@ -707,9 +707,14 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `Ended::while_starting` for a request that got no answer: `StartLost` when the connection went
   down, else `StartClosed`. `Files::begin` takes that `StartClosed` as a refusal too, since some
   servers without SFTP close the channel instead of answering (Cisco's IOS XE); a channel that
-  dies just then cannot be told from it. Once the server agreed, SCP is not tried:
-  `Starting::failed` says `StartLost` or `StartClosed`, or that what arrived is not SFTP when the
-  stream never ended (`KeepLease::closed`). A transfer says the two as `ConnectionLost` and
+  dies just then cannot be told from it. Once the server agreed, SCP is tried in one case, a
+  server with no program for it (SSH-344): Dropbear, and an OpenSSH whose `Subsystem` names a
+  file that is not there, start it through the account's shell, which ends with status 127 (seen
+  with ash, bash, zsh and fish; tcsh says 1, as an account with no shell does, and nothing tells
+  those from a program that failed). `Starting::explorer_failed` asks for that status
+  (`ProgramEnd`), and only for an explorer's first session: a later one, or a transfer's, is of a
+  server that had SFTP. Otherwise `Starting::failed` says `StartLost` or `StartClosed`, or that
+  what arrived is not SFTP when the stream never ended (`KeepLease::closed`). A transfer says the two as `ConnectionLost` and
   `ChannelClosed`, with its path. `tests/sftp_start.rs` has a server of its own for each case.
 - **A finished transfer lets go of its server (SSH-204)**: a job holds its `Arc<Files>` (its
   `Link::Held`), and so its server's connection, only while it has work left: queued, running
