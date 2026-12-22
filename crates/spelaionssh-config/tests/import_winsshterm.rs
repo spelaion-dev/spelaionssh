@@ -242,6 +242,70 @@ fn what_is_not_winsshterms_file_is_refused() {
     ));
 }
 
+/// Every text of the file that lands in a field where the app replaces variables is read back
+/// as the file has it, and the ones in a field that takes none are written as they are.
+#[test]
+fn a_dollar_of_the_file_reads_back_as_winsshterm_has_it() {
+    let mut nodes = String::from(
+        "<Node Name='all$${x}' Type='Connection' Hostname='h$${x}' Descr='d$${x}' \
+         Username='ana${user.a}$' PrivateKey='/k$${x}.ppk' Certificate='/c$${x}.pub'/>\
+         <Node Name='US$ box' Type='Connection' Hostname='h.example.test' Username='ana'/>",
+    );
+    for kind in ["socks4", "socks5", "http", "jump"] {
+        nodes += &format!(
+            "<Node Name='{kind}' Type='Connection' Hostname='h.example.test' Username='ana' \
+             pSshProxy='enabled' pType='{kind}' "
+        );
+        nodes += "pHost='gw$${x}' pUser='ops${user.a}$'/>";
+    }
+    let xml = format!("<WinSSHTerm Version='1'>{nodes}</WinSSHTerm>");
+    let import = import_winsshterm(&xml, "winsshterm").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let written = save_import(root.path(), &import);
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    let config = Config::load(root.path(), &[]);
+    let resolve = |id: &str| {
+        config
+            .resolve(&personal(id))
+            .unwrap_or_else(|error| panic!("{id}: {error:?}"))
+    };
+
+    for id in ["winsshterm/socks4", "winsshterm/socks5", "winsshterm/http"] {
+        let proxy = resolve(id).route.proxy.expect("proxy");
+        assert_eq!(proxy.host, "gw$${x}", "{id}");
+        assert_eq!(proxy.user.as_deref(), Some("ops${user.a}$"), "{id}");
+    }
+    let hop = resolve("winsshterm/jump").route.hops.remove(0);
+    assert_eq!(hop.host, "gw$${x}");
+    assert_eq!(hop.user, "ops${user.a}$");
+
+    let imported = |alias: &str| {
+        import
+            .servers
+            .iter()
+            .find(|server| server.alias == alias)
+            .expect("imported")
+    };
+    let all = imported("all$${x}");
+    assert_eq!(all.server.description.as_deref(), Some("d$${x}"));
+    let all = resolve(all.id.as_str());
+    assert_eq!(all.name, "all$${x}");
+    let ResolvedEndpoint::Ssh { server } = &all.endpoint else {
+        panic!("SSH");
+    };
+    assert_eq!(server.host, "h$${x}");
+    assert_eq!(server.user, "ana${user.a}$");
+    let key = server.identity_file.as_ref().expect("key");
+    assert!(key.ends_with("k$${x}.ppk"), "{key:?}");
+    let certificate = server.certificate.as_ref().expect("certificate");
+    assert!(certificate.ends_with("c$${x}.pub"), "{certificate:?}");
+
+    // The tree shows a name as its file has it: one that reads as itself is not escaped.
+    let plain = imported("US$ box");
+    assert_eq!(plain.server.name.as_deref(), Some("US$ box"));
+    assert_eq!(resolve(plain.id.as_str()).name, "US$ box");
+}
+
 #[test]
 fn hostile_names_stay_inside_the_folder() {
     let xml = "<WinSSHTerm Version='1'>\

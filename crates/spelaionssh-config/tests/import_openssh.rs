@@ -16,6 +16,21 @@ fn personal(id: &str) -> ConnectionKey {
     ConnectionKey::personal(ConnectionId::new(id))
 }
 
+/// A host's name and its jump server's are read back as the file has them, `$` included.
+#[test]
+fn a_dollar_in_a_hosts_name_or_its_jump_reads_back_as_the_file_has_it() {
+    let config = "Host a$${x}\n  HostName h.example.test\n  User ana\n  ProxyJump ops@gw$${x}\n";
+    let import = import_openssh(config, "openssh");
+    let root = tempfile::tempdir().unwrap();
+    let written = save_import(root.path(), &import);
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    let resolved = Config::load(root.path(), &[])
+        .resolve(&personal(import.servers[0].id.as_str()))
+        .expect("resolves");
+    assert_eq!(resolved.name, "a$${x}");
+    assert_eq!(resolved.route.hops[0].host, "gw$${x}");
+}
+
 const AGENT_THEN_QUESTIONS: [AuthMethod; 3] = [
     AuthMethod::Agent,
     AuthMethod::KeyboardInteractive,

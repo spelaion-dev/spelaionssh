@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use crate::folder::invalid_id;
 use crate::import::{
     ConnectionImport, DEFAULT_USER, ForwardProblem, ImportNote, ImportedProfile, ImportedServer,
-    NoteReason, ProxyProblem, PuttySetting, file_name, note, profile_name,
+    NoteReason, ProxyProblem, PuttySetting, file_name, literal, literal_name, note, profile_name,
 };
 use crate::model::{
     ForwardEntry, ForwardKind, PasswordRef, Protocol, SCHEMA_VERSION, ServerFile, SessionSection,
@@ -481,11 +481,6 @@ impl ProxyMethod {
     }
 }
 
-/// A text for a field where the app replaces variables: a `$` of PuTTY's stays a `$`.
-fn literal(text: &str) -> String {
-    text.replace('$', "$$")
-}
-
 /// A port of a session: `None` for 0 or one out of range.
 fn port_of(number: u32) -> Option<u16> {
     u16::try_from(number).ok().filter(|port| *port > 0)
@@ -681,9 +676,9 @@ fn route_of(
                 connect_timeout: None,
                 proxy: Some(ProfileProxy {
                     kind,
-                    host: host.to_owned(),
+                    host: literal(host),
                     port: port.unwrap_or(default_port),
-                    user: user.map(str::to_owned),
+                    user: user.map(literal),
                     password,
                 }),
                 ssm: None,
@@ -826,7 +821,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
 
         let (in_host, host) = split_user(written_host);
         let mut server = ServerFile::new(literal(host));
-        server.name = Some(name.to_owned());
+        server.name = Some(literal_name(name));
         server.tunnel = route;
         let default_port = match protocol {
             Protocol::Telnet => 23,
@@ -853,6 +848,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             server.auth = Some(auth_of(session, key.is_some()));
             // A `.ppk` key is read as it is.
             server.identity_file = key.map(literal);
+            // The certificate's field takes no variables: written as it is.
             server.certificate = session
                 .said("DetachedCertificate")
                 .map(|path| path.trim().to_owned());
@@ -872,7 +868,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             term_type: session
                 .said("TerminalType")
                 .filter(|term| *term != "xterm")
-                .map(str::to_owned),
+                .map(literal),
             ..TerminalSection::default()
         };
         if let Some(page) = session.said("LineCodePage")
@@ -901,7 +897,8 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
                 if key.is_empty() {
                     continue;
                 }
-                env.insert(literal(&key), literal(&value));
+                // Variables are replaced in a value, never in its name.
+                env.insert(key, literal(&value));
             }
             session_section.env = (!env.is_empty()).then_some(env);
         }

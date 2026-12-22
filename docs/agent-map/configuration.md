@@ -316,13 +316,17 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   note's `reason` is a `NoteReason` (SSH-248), with its parts (`PathProblem`, `JumpProblem`,
   `ProxyProblem`, `ForwardProblem`, `PuttySetting`, `OpensshBlock`): the source's words as
   it wrote them, never a sentence; its `Display` is the command line's English, which the
-  tests read. A new note is a new variant, worded by the window in both languages.
+  tests read. A new note is a new variant, worded by the window in both languages. A source's
+  text written to a field with variables (`texts_mut` of `config.rs` and `profiles.rs`) goes
+  through `literal` (`$` → `$$`), a server's name through `literal_name` (escaped only when it
+  would read otherwise: the tree shows it as written), and any other field, a `[session.env]`
+  key or a certificate, as it is. `profile_name` leaves no `$` in a profile's name, which a
+  `tunnel` repeats.
 - `import_openssh.rs` (SSH-69, CONN-7): `import_openssh(text, folder)` parses an OpenSSH
   `config` into blocks (global, `Host` patterns, `Match`) with `ssh`'s first-value rule per
   host (`effective`) without touching the disk. `hops_of` turns a `ProxyJump` into
-  `ProfileHop`s, recursively through each jump's own options, with a circle refused. Every
-  text written to a field with variables goes through `literal` (`$` → `$$`). Tested over
-  `tests/fixtures/openssh/config`.
+  `ProfileHop`s, recursively through each jump's own options, with a circle refused. Tested
+  over `tests/fixtures/openssh/config`.
 - `import_putty.rs` (SSH-70, CONN-7): `putty_sessions_from_reg` reads a registry export
   (UTF-16 with its BOM or UTF-8, `REGEDIT4` or version 5) and `putty_sessions_from_dir` the
   Unix folder, both into `PuttySession`s with PuTTY's name escaping undone; `import_putty`

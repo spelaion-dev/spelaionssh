@@ -332,6 +332,74 @@ fn an_old_puttys_socks_version_chooses_the_proxys_protocol() {
     }
 }
 
+/// Every text of PuTTY's that lands in a field where the app replaces variables is read back as
+/// PuTTY has it, and the ones in a field that takes none are written as they are.
+#[test]
+fn a_dollar_of_a_session_reads_back_as_putty_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = |name: &str, lines: &str| {
+        std::fs::write(dir.path().join(name), lines).unwrap();
+    };
+    for (name, method) in [("socks4", 1), ("socks5", 2), ("http", 3), ("jump", 6)] {
+        let proxy = "ProxyHost=gw$${x}\nProxyUsername=ops${user.a}$\n";
+        session(
+            name,
+            &format!("HostName=h.example.test\nUserName=ana\nProxyMethod={method}\n{proxy}"),
+        );
+    }
+    session(
+        "all%24%24%7Bx%7D",
+        "HostName=h$${x}\nUserName=ana${user.a}$\nPublicKeyFile=/k$${x}.ppk\n\
+         DetachedCertificate=/c$${x}.pub\nTerminalType=t$${x}\nEnvironment=A$$B=v$${x}\n\
+         PortForwardings=L8080=d$${x}:80\n",
+    );
+    session("US%24%20box", "HostName=h.example.test\nUserName=ana\n");
+
+    let import = import_putty(&putty_sessions_from_dir(dir.path()).unwrap(), "putty");
+    let root = tempfile::tempdir().unwrap();
+    let written = save_import(root.path(), &import);
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    let config = Config::load(root.path(), &[]);
+    let resolve = |id: &str| {
+        config
+            .resolve(&personal(id))
+            .unwrap_or_else(|error| panic!("{id}: {error:?}"))
+    };
+
+    for id in ["putty/socks4", "putty/socks5", "putty/http"] {
+        let proxy = resolve(id).route.proxy.expect("proxy");
+        assert_eq!(proxy.host, "gw$${x}", "{id}");
+        assert_eq!(proxy.user.as_deref(), Some("ops${user.a}$"), "{id}");
+    }
+    let hop = resolve("putty/jump").route.hops.remove(0);
+    assert_eq!(hop.host, "gw$${x}");
+    assert_eq!(hop.user, "ops${user.a}$");
+
+    let all = resolve("putty/all$${x}");
+    assert_eq!(all.name, "all$${x}");
+    let ResolvedEndpoint::Ssh { server } = &all.endpoint else {
+        panic!("SSH");
+    };
+    assert_eq!(server.host, "h$${x}");
+    assert_eq!(server.user, "ana${user.a}$");
+    let key = server.identity_file.as_ref().expect("key");
+    assert!(key.ends_with("k$${x}.ppk"), "{key:?}");
+    let certificate = server.certificate.as_ref().expect("certificate");
+    assert!(certificate.ends_with("c$${x}.pub"), "{certificate:?}");
+    assert_eq!(all.terminal.term_type, "t$${x}");
+    assert_eq!(all.session.env, [("A$$B".to_owned(), "v$${x}".to_owned())]);
+    assert_eq!(all.forwards[0].to_host.as_deref(), Some("d$${x}"));
+
+    // The tree shows a name as its file has it: one that reads as itself is not escaped.
+    let plain = import
+        .servers
+        .iter()
+        .find(|server| server.alias == "US$ box")
+        .expect("imported");
+    assert_eq!(plain.server.name.as_deref(), Some("US$ box"));
+    assert_eq!(resolve(plain.id.as_str()).name, "US$ box");
+}
+
 #[test]
 fn what_is_not_a_registry_export_is_refused_with_its_line() {
     assert_eq!(

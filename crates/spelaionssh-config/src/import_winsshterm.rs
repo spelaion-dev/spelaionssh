@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use crate::folder::invalid_id;
 use crate::import::{
     ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, NoteReason,
-    ProxyProblem, file_name, note, profile_name,
+    ProxyProblem, file_name, literal, literal_name, note, profile_name,
 };
 use crate::model::{
     FilesProtocol, FilesSection, SCHEMA_VERSION, ServerFile, SessionSection, ToolUse,
@@ -63,11 +63,6 @@ const KNOWN: [&str; 19] = [
     "pUser",
     "pTelnetCmd",
 ];
-
-/// A text for a field where the app replaces variables: a `$` of the file stays a `$`.
-fn literal(text: &str) -> String {
-    text.replace('$', "$$")
-}
 
 /// A connection's attribute that says something: `None` when absent or empty.
 fn said<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
@@ -121,9 +116,9 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
                 connect_timeout: None,
                 proxy: Some(ProfileProxy {
                     kind,
-                    host: host.to_owned(),
+                    host: literal(host),
                     port: port.unwrap_or(default_port),
-                    user: user.map(str::to_owned),
+                    user: user.map(literal),
                     password: None,
                 }),
                 ssm: None,
@@ -304,7 +299,7 @@ impl Walk<'_> {
             });
         }
         let mut server = ServerFile::new(literal(host));
-        server.name = Some(name.to_owned());
+        server.name = Some(literal_name(name));
         server.description = said(node, "Descr").map(str::to_owned);
         server.tunnel = tunnel;
         match tool_of(said(node, "LaunchToolInt").unwrap_or_default(), port) {
@@ -325,6 +320,7 @@ impl Walk<'_> {
         server.auth = Some(auth_for(key.is_some()));
         // A `.ppk` key is read as it is.
         server.identity_file = key.map(literal);
+        // The certificate's field takes no variables: written as it is.
         server.certificate = said(node, "Certificate").map(str::to_owned);
         if said(node, "Password").is_some() {
             say(NoteReason::StoredPassword);
