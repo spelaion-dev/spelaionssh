@@ -16,7 +16,7 @@ use toml_edit::{DocumentMut, Item, TableLike, Value};
 use crate::agents::folder_root;
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
-use crate::{ConnectionId, ConnectionKey, TreeFolder};
+use crate::{ConnectionId, ConnectionKey, FolderRoot, TreeFolder};
 
 /// The file of whose figures are shown, under the personal folder.
 pub const SERVER_FIGURES_FILE: &str = "ssh/server-figures.toml";
@@ -201,6 +201,69 @@ pub fn set_server_figures(
     write(&file, &document)
 }
 
+/// Takes the entries of the person's file along with what they are about: `place` says what each
+/// is about now, or `None` for one that goes. Nothing is written when that changes none.
+///
+/// For after the servers' files changed, and nothing waits on it: a file that does not load, or
+/// cannot be written, is left as it is. This says what is shown and no more, so it never stops a
+/// server from being created, moved or deleted, as agent access does.
+pub(crate) fn follow(personal: &Path, place: &dyn Fn(&FiguresTarget) -> Option<FiguresTarget>) {
+    let _changing = changing();
+    let file = personal.join(SERVER_FIGURES_FILE);
+    let Ok(mut document) = editable(personal, &file) else {
+        return;
+    };
+    let mut changed = false;
+    each_entry(&mut document, &mut |entry| {
+        let Some(target) = target_named(entry) else {
+            return true;
+        };
+        let now = place(&target);
+        changed |= now.as_ref() != Some(&target);
+        if let Some(now) = &now {
+            name(entry, &target, now);
+        }
+        now.is_some()
+    });
+    if changed {
+        let _ = write(&file, &document);
+    }
+}
+
+/// Makes an entry about `before` one about `now`, changing only what differs. Both are servers,
+/// or both folders.
+fn name(entry: &mut dyn TableLike, before: &FiguresTarget, now: &FiguresTarget) {
+    let ((layer_before, _, path_before), (layer, field, path)) = (parts(before), parts(now));
+    if path_before != path {
+        put(entry, field, path);
+    }
+    if layer_before != layer {
+        match layer {
+            Some(root) => put(entry, "folder", &root.as_path().display().to_string()),
+            None => {
+                entry.remove("folder");
+            }
+        }
+    }
+}
+
+/// Writes `text` as an entry's `field`, keeping the comment beside what was there.
+fn put(entry: &mut dyn TableLike, field: &str, text: &str) {
+    let mut value = Value::from(text);
+    if let Some(there) = entry.get(field).and_then(Item::as_value) {
+        *value.decor_mut() = there.decor().clone();
+    }
+    entry.insert(field, Item::Value(value));
+}
+
+/// A target as an entry writes it: its layer, its field and that field's text.
+fn parts(target: &FiguresTarget) -> (Option<&FolderRoot>, &'static str, &str) {
+    match target {
+        FiguresTarget::Server(key) => (key.folder.as_ref(), "server", key.id.as_str()),
+        FiguresTarget::Folder(folder) => (folder.layer.as_ref(), "tree_folder", &folder.path),
+    }
+}
+
 /// Held by whoever changes the file, from reading it to its last write. In this process; the
 /// app is the only one that writes it.
 fn changing() -> MutexGuard<'static, ()> {
@@ -263,15 +326,12 @@ fn target_named(entry: &dyn TableLike) -> Option<FiguresTarget> {
 }
 
 fn add(document: &mut DocumentMut, target: &FiguresTarget, on: bool) {
-    let (layer, name, value) = match target {
-        FiguresTarget::Server(key) => (&key.folder, "server", key.id.as_str()),
-        FiguresTarget::Folder(folder) => (&folder.layer, "tree_folder", folder.path.as_str()),
-    };
+    let (layer, field, text) = parts(target);
     let mut entry = toml_edit::Table::new();
     if let Some(root) = layer {
         entry["folder"] = toml_edit::value(root.as_path().display().to_string());
     }
-    entry[name] = toml_edit::value(value);
+    entry[field] = toml_edit::value(text);
     entry["on"] = toml_edit::value(on);
     match document.get_mut("show") {
         Some(Item::ArrayOfTables(entries)) => entries.push(entry),

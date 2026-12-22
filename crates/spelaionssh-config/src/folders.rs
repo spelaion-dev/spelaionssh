@@ -4,7 +4,8 @@
 //!
 //! A folder is a directory of `servers/`. Everything that names a server inside it by its path
 //! follows a move or a rename, or the change is refused before anything is written: the cluster
-//! entries of its layer that reach their cluster through one, and what agents may do on it. What
+//! entries of its layer that reach their cluster through one, and what agents may do on it. Whether
+//! its CPU, memory and disk are shown follows too, and refuses nothing (`server_figures.rs`). What
 //! lives outside the files (the keychain, the pinned and recent servers, the open tabs) is the
 //! core's and the app's to move, from the list of servers a change returns.
 //!
@@ -38,6 +39,7 @@ use crate::left::clearing;
 use crate::model::{FOLDER_FILE, FolderFile, parse_folder, parse_server};
 use crate::naming::id_from_name;
 use crate::save::{self, SaveError};
+use crate::server_figures::{self, FiguresTarget};
 use crate::trust::{Snapshot, TrustFile, save_trust, snapshot_of};
 use crate::{
     AgentTarget, AgentsWriteError, ClearedAt, ClusterKey, Config, ConnectionId, ConnectionKey,
@@ -121,6 +123,19 @@ impl Servers<'_> {
         match self {
             Self::In(folder) => folder.holds(key),
             Self::One(server) => key == *server,
+        }
+    }
+
+    /// Whether an entry of `ssh/server-figures.toml` is about one of them, or about the folder or
+    /// one below it.
+    fn holds_figures(&self, target: &FiguresTarget) -> bool {
+        match (self, target) {
+            (_, FiguresTarget::Server(key)) => self.holds(key),
+            (Self::In(folder), FiguresTarget::Folder(named)) => {
+                named.layer == folder.layer
+                    && (named.path == folder.path || is_under(&named.path, &folder.path))
+            }
+            (Self::One(_), FiguresTarget::Folder(_)) => false,
         }
     }
 
@@ -556,6 +571,7 @@ impl Config {
             save_trust(self.personal_folder(), trust)?;
         }
         removed?;
+        self.figures_follow(Servers::In(folder), None);
         Ok(gone)
     }
 
@@ -873,6 +889,7 @@ impl Config {
             self.put_back(undo, access, (from, source), Some(to));
             return Err(error);
         }
+        self.figures_follow(from, Some(to));
 
         let mut agents_off = Vec::new();
         if let Some(access) = access {
@@ -914,6 +931,29 @@ impl Config {
             servers,
             agents_off,
         })
+    }
+
+    /// The person's choice of whose CPU, memory and disk are shown (ADR-041) goes with `from`:
+    /// to `to`, or away when they were deleted. What was left at `to` is of none of them.
+    fn figures_follow(&self, from: Servers<'_>, to: Option<Servers<'_>>) {
+        server_figures::follow(self.personal_folder(), &|target| {
+            if !from.holds_figures(target) {
+                let left = to.is_some_and(|to| to.holds_figures(target));
+                return (!left).then(|| target.clone());
+            }
+            let to = to?;
+            let layer = to.layer().cloned();
+            Some(match target {
+                FiguresTarget::Server(key) => FiguresTarget::Server(ConnectionKey {
+                    folder: layer,
+                    id: ConnectionId::new(moved_path(key.id.as_str(), from.path(), to.path())),
+                }),
+                FiguresTarget::Folder(folder) => FiguresTarget::Folder(TreeFolder {
+                    layer,
+                    path: moved_path(&folder.path, from.path(), to.path()),
+                }),
+            })
+        });
     }
 
     /// Undoes a change of `from` that failed. Once every server is where it was, so is what agents
@@ -1025,6 +1065,7 @@ impl Config {
             );
             return Err(error);
         }
+        self.figures_follow(Servers::One(from), Some(Servers::One(to)));
         Ok(ServersMoved {
             servers: vec![(from.clone(), to.clone())],
             agents_off: self
@@ -1063,6 +1104,7 @@ impl Config {
             self.put_back(undo, access, (Servers::One(key), &file), None);
             return Err(error);
         }
+        self.figures_follow(Servers::One(key), None);
         Ok(())
     }
 
@@ -1151,6 +1193,7 @@ impl Config {
             copy.record(&mut trust, to);
             save_trust(self.personal_folder(), &trust)?;
         }
+        self.figures_follow(Servers::In(from), Some(Servers::In(to)));
         Ok(FolderMoved {
             folder: to.clone(),
             servers,
