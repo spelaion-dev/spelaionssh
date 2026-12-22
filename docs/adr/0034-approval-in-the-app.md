@@ -6,6 +6,9 @@
 - **Amends:** ADR-011 (the second item of "Not in the first release" is decided here; the
   first, agents' own shells, is ADR-028), ADR-007 (what "the MCP server's implementation
   refuses every question" leaves out) and, through them, MCP-4
+- **Amended by:** ADR-039 (the person may ask to approve every agent's write, in containers and
+  pods too; the wait is theirs to set; a system notification; access checked again after an
+  approval)
 
 ## Context
 ADR-011 leaves **approval in the app** out of the first release: the person approves each of

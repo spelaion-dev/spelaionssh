@@ -1,7 +1,9 @@
 # ADR-040: A new server never starts with the agent access or the password an old one left at its path
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
+- **Accepted by the owner:** 2026-12-22, in chat ("Accept all five", for ADR-038 to ADR-042: the
+  four answers below, as recommended)
 - **Amends:** nothing. It keeps what ADR-011 (agents get nothing until the person turns it on)
   and ADR-035 (an accepted proposal has no agent access) already promise. The texts it adds are
   under "What changes in other documents"; they come with the implementation (SSH-319).
@@ -103,14 +105,14 @@ Under the servers, only when there is something to show, "Access with no server"
   on Windows, macOS and Linux.
 
 ## What changes in other documents
-With the implementation, once accepted:
+With the implementation:
 - **`docs/product-spec.md`**, MCP-2: "A server or cluster that is new at a path starts without
   access, whatever was there before." CONN-6: the same for its saved password.
 - **`docs/mcp-security.md`**: that claim, with a test for each way of creating a server, and the
   hand-written file under "Not covered".
 - **`docs/contracts.md`** and **`docs/agent-map/`**: the core's function, and that nothing
   creates a server without it.
-- **The guide**, in English and Spanish: the list and what "Remove" does.
+- **The guide**: the list and what "Remove" does.
 
 ## Alternatives considered
 - **Asking, when creating, whether the new server keeps the old access.** The person would have
@@ -133,6 +135,8 @@ keychain proves reliable on the three systems, which would let the page show pas
 behind too.
 
 ## What the owner decides
+Decided on 2026-12-22: all four, as recommended.
+
 1. When a new server or cluster is created at a path where something was left, does the app
    remove the old agent access and password, and say so? **Yes** (recommended) / no.
 2. The same when you accept a new server of a team folder? **Yes** (recommended) / no.
@@ -142,5 +146,5 @@ behind too.
    removable only by hand after a question? **Yes** (recommended) / show it, but do not let it be
    removed.
 
-## Items that follow (in Backlog, "Needs: SSH-315")
-- SSH-319, the implementation, adjusted to the answers.
+## Items that follow ("Needs: SSH-315")
+- SSH-319, the implementation, as decided.
