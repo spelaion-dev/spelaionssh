@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
+import type { ConnectionKeyItem_Serialize, HighlightRuleItem, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
 import { commands } from "../bindings";
 import {
   type AuthChoice,
@@ -27,6 +27,7 @@ import type { Folder } from "../tree";
 import { CheckResults, useCheck } from "./CheckResults";
 import { Dialog } from "./Dialog";
 import { MethodList, SelectField, TextField } from "./Fields";
+import { HighlightField } from "./HighlightField";
 import { Icon } from "./Icons";
 import { ProfilesDialog } from "./ProfilesDialog";
 import { rovingTarget } from "../roving";
@@ -114,6 +115,13 @@ export function ConnectionDialog({
       if (result.status === "ok") setSchemes(result.data.schemes);
     });
   }, []);
+  // The person's highlighting rules (TERM-14), for the Terminal section.
+  const [highlightRules, setHighlightRules] = useState<readonly HighlightRuleItem[]>([]);
+  useEffect(() => {
+    void commands.getSettings().then((result) => {
+      if (result.status === "ok") setHighlightRules(result.data.settings.highlightRules);
+    });
+  }, []);
   // The tools there are (the person's and the app's), for the Tools section (SSH-128).
   const [toolList, setToolList] = useState<readonly ToolDefinitionItem[]>([]);
   useEffect(() => {
@@ -137,6 +145,10 @@ export function ConnectionDialog({
   const local = form.protocol === "local" && folder === null;
   /** Only the personal folder can hold a local shell: a team folder cannot name a program. */
   const personal = mode.kind === "add" ? team === null : mode.kind !== "folder" && mode.key.folder === null;
+
+  /** The highlighting rules are the person's own: a team folder's choice of them is never used,
+   *  so its connections offer none. */
+  const ownHighlight = folder === null ? personal : folder.team === null;
 
   const loadProfiles = useCallback(async () => {
     const result = await commands.listProfiles();
@@ -194,7 +206,8 @@ export function ConnectionDialog({
 
   /** Saves the form; the connection's key, or `null` when there was something to fix. */
   const save = async (): Promise<ConnectionKeyItem_Serialize | null> => {
-    const checked = fieldsOf(form);
+    // A new connection of a team folder says nothing of the person's own rules.
+    const checked = fieldsOf(key === null && !ownHighlight ? { ...form, terminalHighlight: { kind: "default" } } : form);
     if ("problem" in checked) {
       setProblem(checked.problem);
       // The field's tab shows, and the focus goes to the field (the effect below).
@@ -777,6 +790,15 @@ export function ConnectionDialog({
             onChange={(value) => set("terminalScheme", value)}
             help={from("terminal.scheme") ? t("editor.inheritedFrom", { file: from("terminal.scheme")?.from }) : t("schemes.help")}
           />
+          {ownHighlight && (
+            <HighlightField
+              id={field("terminalHighlight")}
+              rules={highlightRules}
+              choice={form.terminalHighlight}
+              inherited={from("terminal.highlight")}
+              onChange={(choice) => set("terminalHighlight", choice)}
+            />
+          )}
         </>
         )}
 

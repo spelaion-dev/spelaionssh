@@ -444,6 +444,7 @@ env = { LANG = "C.UTF-8" }
             term_type: None,
             encoding: Some("iso-8859-1".into()),
             scheme: None,
+            highlight: None,
         });
         server.session = Some(SessionSection {
             env: Some([("LANG".to_owned(), "C".to_owned())].into_iter().collect()),
@@ -559,6 +560,7 @@ env = { LANG = "C.UTF-8" }
             term_type: Some("vt100".into()),
             encoding: None,
             scheme: None,
+            highlight: None,
         });
         save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);

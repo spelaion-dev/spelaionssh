@@ -123,6 +123,16 @@ pub enum SettingProblemItem {
     },
     TermType,
     SchemeName,
+    HighlightRules {
+        max: u32,
+    },
+    HighlightId {
+        id: String,
+    },
+    HighlightText {
+        id: String,
+        max: u32,
+    },
     WindowTitle,
     UnknownPlaceholder {
         placeholder: String,
@@ -1023,6 +1033,9 @@ pub fn setting_problem(problem: SettingProblem) -> SettingProblemItem {
         SettingProblem::Scrollback { found } => SettingProblemItem::Scrollback { found },
         SettingProblem::TermType => SettingProblemItem::TermType,
         SettingProblem::SchemeName => SettingProblemItem::SchemeName,
+        SettingProblem::HighlightRules { max } => SettingProblemItem::HighlightRules { max },
+        SettingProblem::HighlightId { id } => SettingProblemItem::HighlightId { id },
+        SettingProblem::HighlightText { id, max } => SettingProblemItem::HighlightText { id, max },
         SettingProblem::WindowTitle => SettingProblemItem::WindowTitle,
         SettingProblem::UnknownPlaceholder { placeholder } => {
             SettingProblemItem::UnknownPlaceholder { placeholder }

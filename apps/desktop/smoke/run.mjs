@@ -1984,6 +1984,122 @@ async function settingsLive(page) {
   await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
 }
 
+/** SSH-306 (TERM-14): a rule turned on in Settings' Highlighting, and a pattern added there, mark
+ *  the output of the session already open in their tones, with its text as it was; a pattern that
+ *  is not one is refused where it is written; the server's own choice of none wins over the
+ *  settings. */
+async function highlighting(page) {
+  const LINE = "ERROR took 1532 ms";
+  // What each marked part of the line's output says and its background, from the DOM renderer's
+  // cells: a decorated cell has its colors in its own style.
+  const MARKED = `(() => {
+    const row = [...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].filter((r) => r.textContent.trim() === ${JSON.stringify(LINE)}).at(-1);
+    if (!row) return null;
+    const parts = [];
+    for (const span of row.querySelectorAll('span')) {
+      const color = span.style.backgroundColor;
+      if (!color) continue;
+      const last = parts.at(-1);
+      if (last && last.color === color && last.next === span) last.text += span.textContent;
+      else parts.push({ text: span.textContent, color });
+      parts.at(-1).next = span.nextElementSibling;
+    }
+    return parts.map((part) => part.text + ' ' + part.color).join('|');
+  })()`;
+  const tone = (name) => driver.evaluate(`(() => { const e = document.createElement('span');
+    e.style.color = getComputedStyle(document.documentElement).getPropertyValue('--tone-${name}-soft'); document.body.append(e);
+    const color = getComputedStyle(e).color; e.remove(); return color; })()`);
+  const openRules = async () => {
+    await page.clickButton("Settings", { label: true });
+    await page.clickButton("Highlighting");
+    await page.waitForDialog("Words and patterns that stand out");
+  };
+  const closeSettings = async () => {
+    await page.clickButton("Close settings", { label: true });
+    await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+  };
+  const RULE = (text) => `[...document.querySelectorAll('dialog[open] .host-row')].find((r) => r.querySelector('.highlight-sample')?.textContent === ${JSON.stringify(text)})`;
+  const PATTERN = "\\b\\d+ ms\\b";
+
+  await page.typeInTerminal(`echo ${LINE}`);
+  await page.waitForTerminal(LINE);
+  const plain = await driver.evaluate(MARKED);
+  if (plain !== "") throw new Error(`with every rule off, something is marked: ${plain}`);
+
+  await openRules();
+  await page.accessible("Settings' Highlighting");
+  const box = await page.mark("the ERROR rule's box", `${RULE("ERROR")}?.querySelector('input')`);
+  if (await driver.evaluate(`document.querySelector(${JSON.stringify(box)}).checked`)) throw new Error("the ERROR rule starts turned on");
+  await driver.evaluate(`document.querySelector(${JSON.stringify(box)}).click()`);
+  await page.waitFor("the ERROR rule on", `${RULE("ERROR")}?.querySelector('input').checked`);
+  await page.clickButton("Add rule");
+  await page.select("Matches", "pattern");
+  await page.fill("Pattern", "(ms");
+  await page.select("Color", "blue");
+  await page.clickButton("Save rule");
+  await page.waitFor("the pattern refused, saying where", `document.querySelector('dialog[open] .field-error')?.textContent.includes('at character 1 is never closed')`);
+  await page.fill("Pattern", PATTERN);
+  await page.clickButton("Save rule");
+  await page.waitFor("the pattern in the list", `!!${RULE(PATTERN)}`);
+  await page.shot("05r-highlighting-settings");
+  await closeSettings();
+  const expected = `ERROR ${await tone("red")}|1532 ms ${await tone("blue")}`;
+  await page.waitFor("the output already there marked by both rules", `(${MARKED}) === ${JSON.stringify(expected)}`);
+  await page.shot("05s-highlighted");
+  log(`the open session's line is marked: ${expected}`);
+
+  // The other theme's tones, at once.
+  const theme = await driver.evaluate(`document.documentElement.dataset.theme`);
+  await saveSettings({ theme: theme === "dark" ? "light" : "dark" });
+  await page.waitFor("the other theme", `document.documentElement.dataset.theme !== ${JSON.stringify(theme)}`);
+  const other = `ERROR ${await tone("red")}|1532 ms ${await tone("blue")}`;
+  if (other === expected) throw new Error("the two themes have the same tones");
+  await page.waitFor("the marks in the other theme's tones", `(${MARKED}) === ${JSON.stringify(other)}`);
+  await page.shot("05t-highlighted-other-theme");
+  await saveSettings({ theme: "system" });
+  await page.waitFor("the theme back", `document.documentElement.dataset.theme === ${JSON.stringify(theme)}`);
+
+  // The server's own choice, in its editor: nothing, then as in Settings again.
+  const choose = async (choice) => {
+    const row = await page.mark("the server's row", `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith('Smoke password'))`);
+    await driver.evaluate(`document.querySelector(${JSON.stringify(row)}).click()`);
+    await driver.evaluate(`document.querySelector('.connection-tree').dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }))`);
+    await page.waitFor("the server's editor", `!!document.querySelector('dialog[open] [role=tablist]')`);
+    await page.clickButton("Terminal");
+    await page.select("Highlighting", choice);
+    if (choice === "none") await page.shot("05u-highlighting-server");
+    await page.clickButton("Save connection");
+    await page.waitFor("the editor closed", `!document.querySelector('dialog[open]')`);
+  };
+  // The server is edited from the tree: the side panel is shown if an earlier step hid it.
+  const hidden = await driver.evaluate(`!document.querySelector('#connections-panel')`);
+  if (hidden) {
+    await fromPalette(page, "Hide or show the side panel");
+    await page.waitFor("the side panel", `!!document.querySelector('#connections-panel .connection-tree')`);
+  }
+  await choose("none");
+  await page.waitFor("nothing marked for this server", `(${MARKED}) === ''`);
+  await choose("default");
+  await page.waitFor("the settings' rules again", `(${MARKED}) === ${JSON.stringify(expected)}`);
+  if (hidden) {
+    await fromPalette(page, "Hide or show the side panel");
+    await page.waitFor("the side panel hidden again", `!document.querySelector('#connections-panel')`);
+  }
+
+  // Every rule off or gone again, for the steps that follow.
+  await openRules();
+  await page.clickButton(`Delete the rule ${PATTERN}`, { label: true });
+  await page.waitForDialog("Delete this rule?");
+  await page.clickButton("Delete rule");
+  await page.waitFor("the pattern deleted", `!${RULE(PATTERN)} && !!${RULE("ERROR")}`);
+  const again = await page.mark("the ERROR rule's box", `${RULE("ERROR")}?.querySelector('input')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(again)}).click()`);
+  await page.waitFor("the ERROR rule off", `${RULE("ERROR")}?.querySelector('input').checked === false`);
+  await closeSettings();
+  await page.waitFor("nothing marked", `(${MARKED}) === ''`);
+  log("the server's own choice won over the settings, and nothing is marked with the rules off");
+}
+
 /** SSH-196: the servers named have a dot on their icon (and the tab in front, connected, has its
  *  green one), each says "Connected" in its icon's name and its tooltip, every other server has
  *  no dot and says "Not connected", and the panel's last line counts the open sessions. */
@@ -3984,6 +4100,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await settingsLive(page);
+      },
+    },
+    {
+      name: "words highlighted by the person's rules, in the session already open (SSH-306)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await highlighting(page);
       },
     },
     {

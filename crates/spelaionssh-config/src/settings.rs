@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
 use crate::atomic;
+use crate::highlight::{HighlightRule, highlight_problem, ready_highlight_rules};
 use crate::log::SessionLogSettings;
 use crate::problem::{FileProblem, ProblemKind};
 use crate::save::merge_tables;
@@ -325,6 +326,9 @@ pub struct TerminalSettings {
     /// The color scheme of a server whose files name none (SSH-49): `system` for the app's own
     /// of its theme, `light`, `dark`, or one of `ssh/schemes/`.
     pub scheme: String,
+    /// The words and patterns that stand out in a session's output (TERM-14). Absent, a few
+    /// ready to turn on, every one off.
+    pub highlight_rules: Vec<HighlightRule>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -351,6 +355,7 @@ impl Default for TerminalSettings {
             environment_border: true,
             environment_tint: false,
             scheme: crate::SYSTEM_SCHEME.into(),
+            highlight_rules: ready_highlight_rules(),
         }
     }
 }
@@ -693,6 +698,17 @@ pub enum SettingProblem {
     TermType,
     #[error("a scheme's name is letters, digits, - and _")]
     SchemeName,
+    #[error("at most {max} highlighting rules")]
+    HighlightRules { max: u32 },
+    #[error(
+        "`{id}` cannot name a highlighting rule: letters, digits, - and _, and no other rule's"
+    )]
+    HighlightId { id: String },
+    #[error(
+        "the highlighting rule `{id}` needs a text of 1 to {max} characters, with no control \
+         characters"
+    )]
+    HighlightText { id: String, max: u32 },
     #[error("the window title is at most 200 characters, with no control characters")]
     WindowTitle,
     #[error("{placeholder} is not a placeholder: use {{name}}, {{user}} or {{host}}")]
@@ -803,6 +819,9 @@ impl Settings {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
             push("terminal.scheme", SettingProblem::SchemeName);
+        }
+        if let Some(problem) = highlight_problem(&self.terminal.highlight_rules) {
+            push("terminal.highlight_rules", problem);
         }
         let title = &self.tabs.window_title;
         if title.chars().count() > MAX_WINDOW_TITLE || has_control(title) {

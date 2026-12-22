@@ -125,6 +125,21 @@ the list and each tab's choice (`src/schemes.ts`'s `chooseScheme`), and a termin
 scheme at once (`TerminalController::setScheme`), so a scheme edited in Settings' Color schemes
 shows in the open sessions that use it as it is edited. A name the person lacks says so in the
 tab. The server editor's Terminal section and Settings' Terminal (the default) choose one.
+Highlighted words (SSH-306, TERM-14): `src/highlight.ts` matches and `src/highlighter.ts` draws.
+A pattern never goes to JavaScript's `RegExp`, which nothing can stop once it runs: it is
+compiled to a small program whose ways are followed at once (Pike's machine), at most
+`MAX_STEPS` a line and rule, and tested against `RegExp` on random patterns. The marks are
+xterm.js decorations (the one proposed API used, so `allowProposedApi` is on), which change the
+colors of cells and nothing of the buffer: what is copied, searched and in the core is
+untouched. `Highlighter` looks at the rows in view and a few beyond, when output is parsed and
+at most once a frame, for `FRAME_MS`, and then rests for `RESTS` times what that took: marks cost
+xterm.js more than finding them, and a flood with a look in every frame was five times slower
+(`measurements/windows-highlight.md`). It leaves cells with
+colors of the program's own and the alternate screen alone, since decorations know no buffer,
+and keeps one marker a row: each marker costs something on every line the scrollback drops. App
+keeps the ids each tab's files name (`connection_highlight`) as it does the schemes, and
+Settings' Highlighting (`HighlightPage.tsx`) and the editor's Terminal section
+(`HighlightField.tsx`, not for a team folder's) choose them.
 The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
 menu ("Show files"; hidden again from the same menu or the × at the end of the panel's bar,
 SSH-277, which gives the terminal the focus back), or a tab of its own with no terminal, from
@@ -1013,6 +1028,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   spike drew ~29 MB/s. SSH-161: the session sent one batch per SSH packet (~2.2 KB), each a
   channel message and an acknowledgement. Gathered into batches it is 23.3–24.6 MB/s, and the
   longest frame gap 18.2 ms (`measurements/windows-batched.md`): PERF-6 met.
+- **With highlighting rules on** (SSH-306) a flood of a log is 13 to 15 MB/s against 20 to 23
+  with them off, the longest frame gap 24.5 ms (`measurements/windows-highlight.md`).
 - Measured with tabs only: the flooding session was behind while keys were timed.
 
 ## What phase 0 found about windows (ADR-004's evidence)

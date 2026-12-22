@@ -404,6 +404,11 @@ pub struct TerminalSection {
     /// have falls back to it, saying so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<String>,
+    /// Which of the person's highlighting rules (`[[terminal.highlight_rules]]` of
+    /// `ssh/settings.toml`) this server's sessions use, by id (TERM-14); `[]` for none. The ones
+    /// on in the settings when absent. Only in the personal folder: a team folder's is never used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<Vec<String>>,
 }
 
 /// `[session]`.

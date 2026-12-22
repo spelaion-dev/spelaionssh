@@ -182,6 +182,8 @@ export type Form = {
   readonly terminalEncoding: string;
   /** A color scheme's id; empty for a folder's, else the person's default (SSH-49). */
   readonly terminalScheme: string;
+  /** Which of the person's highlighting rules its sessions use (TERM-14). */
+  readonly terminalHighlight: HighlightChoice;
   readonly sessionCommand: string;
   /** `[session] start_directory` (SSH-120); empty for a folder's, else the home directory. */
   readonly sessionStartDirectory: string;
@@ -234,6 +236,7 @@ export const EMPTY_FORM: Form = {
   terminalType: "",
   terminalEncoding: "",
   terminalScheme: "",
+  terminalHighlight: { kind: "default" },
   sessionCommand: "",
   sessionStartDirectory: "",
   sessionEnv: [],
@@ -320,6 +323,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     terminalType: text(fields.terminalType),
     terminalEncoding: text(fields.terminalEncoding),
     terminalScheme: text(fields.terminalScheme),
+    terminalHighlight: highlightOf(fields.terminalHighlight ?? null),
     sessionCommand: text(fields.sessionCommand),
     sessionStartDirectory: text(fields.sessionStartDirectory),
     sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
@@ -466,6 +470,7 @@ export function fieldsOf(
       terminalType: said(form.terminalType),
       terminalEncoding: said(form.terminalEncoding),
       terminalScheme: said(form.terminalScheme),
+      terminalHighlight: highlightSaid(form.terminalHighlight),
       sessionCommand: ssh ? said(form.sessionCommand) : null,
       sessionStartDirectory: ssh ? said(form.sessionStartDirectory) : null,
       sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
@@ -479,6 +484,30 @@ export function fieldsOf(
       legacyAlgorithms: ssh ? flagOf(form.legacy) : null,
     },
   };
+}
+
+/** The highlighting rules a file names: none said (a folder's, else the ones on in the
+ *  settings), none at all, or these. */
+export type HighlightChoice = { readonly kind: "default" } | { readonly kind: "none" } | { readonly kind: "chosen"; readonly rules: readonly string[] };
+
+function highlightOf(rules: readonly string[] | null): HighlightChoice {
+  if (rules === null) return { kind: "default" };
+  return rules.length === 0 ? { kind: "none" } : { kind: "chosen", rules };
+}
+
+function highlightSaid(choice: HighlightChoice): string[] | null {
+  switch (choice.kind) {
+    case "default":
+      return null;
+    case "none":
+      return [];
+    case "chosen":
+      return [...choice.rules];
+    default: {
+      const unknown: never = choice;
+      return unknown;
+    }
+  }
 }
 
 /** What a local shell's form saves (SSH-108): its name, tags, environment type, terminal and
@@ -513,6 +542,7 @@ function localFieldsOf(form: Form): ConnectionFields_Deserialize {
     terminalType: said(form.terminalType),
     terminalEncoding: said(form.terminalEncoding),
     terminalScheme: said(form.terminalScheme),
+    terminalHighlight: highlightSaid(form.terminalHighlight),
     sessionCommand: null,
     sessionEnv: null,
     sessionLoginCommands: null,
@@ -650,7 +680,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   ) {
     said.add("route");
   }
-  if (fields.terminalType !== null || fields.terminalEncoding !== null || (fields.terminalScheme ?? null) !== null) {
+  if (fields.terminalType !== null || fields.terminalEncoding !== null || (fields.terminalScheme ?? null) !== null || (fields.terminalHighlight ?? null) !== null) {
     said.add("terminal");
   }
   if (

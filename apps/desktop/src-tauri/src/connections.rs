@@ -220,6 +220,18 @@ pub enum ToneItem {
     Red,
 }
 
+impl From<ToneItem> for Tone {
+    fn from(tone: ToneItem) -> Self {
+        match tone {
+            ToneItem::Neutral => Self::Neutral,
+            ToneItem::Green => Self::Green,
+            ToneItem::Blue => Self::Blue,
+            ToneItem::Amber => Self::Amber,
+            ToneItem::Red => Self::Red,
+        }
+    }
+}
+
 impl From<Tone> for ToneItem {
     fn from(tone: Tone) -> Self {
         match tone {
@@ -513,6 +525,10 @@ pub struct ConnectionFields {
     pub terminal_encoding: Option<String>,
     /// The color scheme's id (SSH-49); `null` for a folder's, else the person's default.
     pub terminal_scheme: Option<String>,
+    /// The highlighting rules it uses, by id (TERM-14); `[]` for none, `null` for a folder's,
+    /// else the ones on in the settings.
+    #[serde(default)]
+    pub terminal_highlight: Option<Vec<String>>,
     pub session_command: Option<String>,
     /// `[session] start_directory` (SSH-120): where the shell starts and the explorer opens.
     pub session_start_directory: Option<String>,
@@ -590,6 +606,7 @@ impl ConnectionFields {
             terminal_type: terminal.term_type,
             terminal_encoding: terminal.encoding,
             terminal_scheme: terminal.scheme,
+            terminal_highlight: terminal.highlight,
             session_command: session.command,
             session_start_directory: session.start_directory,
             session_env: session.env.map(|env| {
@@ -672,6 +689,7 @@ impl ConnectionFields {
             term_type: said(self.terminal_type),
             encoding: said(self.terminal_encoding),
             scheme: said(self.terminal_scheme),
+            highlight: self.terminal_highlight,
         };
         server.terminal = (terminal != TerminalSection::default()).then_some(terminal);
         let session = SessionSection {
@@ -806,6 +824,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::TerminalType => terminal.term_type,
         Field::TerminalEncoding => terminal.encoding,
         Field::TerminalScheme => terminal.scheme,
+        Field::TerminalHighlight => terminal.highlight.map(|rules| rules.join(", ")),
         Field::SessionCommand => session.command,
         Field::SessionStartDirectory => session.start_directory,
         Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),

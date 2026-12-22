@@ -221,6 +221,12 @@ export function settingProblemSaid(problem: SettingProblemItem): StateText {
       return { key, values: { display: problem.display } };
     case "notFullPath":
       return { key, values: { path: problem.path } };
+    case "highlightRules":
+      return { key, values: { max: String(problem.max) } };
+    case "highlightId":
+      return { key, values: { id: problem.id } };
+    case "highlightText":
+      return { key, values: { id: problem.id, max: String(problem.max) } };
     case "logFileNameLength":
       return { key, values: { max: String(problem.max) } };
     case "unknownLogPlaceholder":

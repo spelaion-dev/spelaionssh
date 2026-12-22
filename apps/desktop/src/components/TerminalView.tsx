@@ -1,4 +1,4 @@
-import type { EnvironmentNameItem, ToneItem } from "../bindings";
+import type { EnvironmentNameItem, HighlightRuleItem, ToneItem } from "../bindings";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalColors } from "../schemes";
@@ -18,6 +18,7 @@ import { Menu } from "./Menu";
 export function TerminalView({
   session,
   colors,
+  highlight,
   visible,
   focused,
   settings,
@@ -33,6 +34,8 @@ export function TerminalView({
   session: number;
   /** Its color scheme's colors (SSH-49); `null` for the app's own of its theme. */
   colors: TerminalColors | null;
+  /** The highlighting rules it uses (TERM-14). */
+  highlight: readonly HighlightRuleItem[];
   visible: boolean;
   /** Its tab's focused pane (SSH-40): it takes the keys when it is shown. */
   focused: boolean;
@@ -131,6 +134,9 @@ export function TerminalView({
   useEffect(() => {
     controller.current?.setScheme(colors);
   }, [colors, session]);
+  useEffect(() => {
+    controller.current?.setHighlight(highlight);
+  }, [highlight, session]);
 
   const closeQuestion = () => {
     setQuestion(null);

@@ -90,6 +90,13 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   the settings' `terminal.scheme` (`system` follows the app's theme); a name the person does
   not have falls back and is reported. `[terminal] scheme` is inherited as the other
   `[terminal]` fields (`Field::TerminalScheme`).
+- `highlight.rs` (SSH-306, TERM-14): the person's highlighting rules,
+  `[[terminal.highlight_rules]]` of `ssh/settings.toml` (`HighlightRule`;
+  `ready_highlight_rules`, the default list, every one off), checked with the settings
+  (`highlight_problem`). `Config::highlight` gives the ids a personal server's files name
+  (`[terminal] highlight`, `Field::TerminalHighlight`), and always `None` for a team folder's,
+  whose field is ignored rather than refused: a server moved there keeps its file as it is.
+  Nothing here matches text, and a pattern is not checked here: the page has the only matcher.
 - `profiles.rs` (SSH-33): `ProfileFile`, a mirror of SpelaionDB's `TunnelFile` (every field,
   its order, its defaults and what it leaves out when writing), checked as its
   `validate_tunnel` (with `check_ssm` and `check_kubernetes_profile`). `Config` loads every

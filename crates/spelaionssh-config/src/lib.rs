@@ -48,6 +48,7 @@ mod clusters;
 mod config;
 mod folder;
 mod folders;
+mod highlight;
 mod import;
 mod import_openssh;
 mod import_putty;
@@ -101,6 +102,9 @@ pub use folder::{
     invalid_folder_path, invalid_id, invalid_id_reason, personal_folder,
 };
 pub use folders::{FolderContents, FolderError, FolderMoved, ServersMoved, TreeFolder};
+pub use highlight::{
+    HighlightKind, HighlightRule, MAX_HIGHLIGHT_RULES, MAX_HIGHLIGHT_TEXT, ready_highlight_rules,
+};
 pub use import::{
     ConnectionImport, ForwardProblem, ImportNote, ImportWriteError, ImportWritten, ImportedProfile,
     ImportedServer, JumpProblem, NoteReason, OpensshBlock, PathProblem, ProxyProblem, PuttySetting,
@@ -270,7 +274,9 @@ impl fmt::Display for ConnectionKey {
 
 /// The fixed palette of an environment type's badge. Only a color: what asks first is
 /// [`Environment::guarded`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Tone {
     #[default]

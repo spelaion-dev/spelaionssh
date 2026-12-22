@@ -176,6 +176,11 @@ into several of them, and move files between their machines and the servers.
 - **TERM-13** When the person turns it on for a server or a folder, off by default, the status
   line of a Linux server's session shows its CPU, memory and disk in use. They are read over
   SFTP with no command run, only while the pane is visible, and never stored or given to agents.
+- **TERM-14** Words and patterns the person chooses stand out in a session's output, each in a
+  tone of the palette, by rules of their own. Every rule is off until turned on; a server or a
+  folder of the personal folder can use other ones. Only how the text looks changes: never what
+  is copied, logged, searched or given to an agent. A program's own colors are kept,
+  full-screen programs are left alone, and no pattern can hold up the window.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.

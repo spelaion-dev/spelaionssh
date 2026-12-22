@@ -48,6 +48,8 @@ pub enum Field {
     TerminalType,
     TerminalEncoding,
     TerminalScheme,
+    /// `[terminal] highlight` (TERM-14): the person's own, never used from a team folder.
+    TerminalHighlight,
     SessionCommand,
     /// `[session] start_directory` (SSH-120).
     SessionStartDirectory,
@@ -102,6 +104,7 @@ impl Field {
             "before_connect" => Field::BeforeConnect,
             "forwards" => Field::Forwards,
             "terminal.scheme" => Field::TerminalScheme,
+            "terminal.highlight" => Field::TerminalHighlight,
             "session.command" => Field::SessionCommand,
             "session.start_directory" => Field::SessionStartDirectory,
             "session.agent_forwarding" => Field::SessionAgentForwarding,
@@ -136,6 +139,7 @@ impl Field {
             | Field::TerminalType
             | Field::TerminalEncoding
             | Field::TerminalScheme
+            | Field::TerminalHighlight
             | Field::SessionCommand
             | Field::SessionStartDirectory
             | Field::SessionEnv(_)
@@ -190,7 +194,8 @@ impl Field {
             | Field::TerminalEncoding
             | Field::Tools
             | Field::BeforeConnect
-            | Field::TerminalScheme => false,
+            | Field::TerminalScheme
+            | Field::TerminalHighlight => false,
         }
     }
 
@@ -220,6 +225,7 @@ impl Field {
             | Field::TerminalType
             | Field::TerminalEncoding
             | Field::TerminalScheme
+            | Field::TerminalHighlight
             | Field::SessionCommand
             | Field::SessionStartDirectory
             | Field::SessionEnv(_)
@@ -262,6 +268,7 @@ impl fmt::Display for Field {
             Field::TerminalType => "terminal.type",
             Field::TerminalEncoding => "terminal.encoding",
             Field::TerminalScheme => "terminal.scheme",
+            Field::TerminalHighlight => "terminal.highlight",
             Field::SessionCommand => "session.command",
             Field::SessionStartDirectory => "session.start_directory",
             Field::SessionEnv(variable) => return write!(f, "session.env.{variable}"),
@@ -546,6 +553,11 @@ pub(crate) fn inherit(
             if let Some(scheme) = &terminal.scheme {
                 target.scheme = Some(scheme.clone());
                 set(Field::TerminalScheme);
+            }
+            if let Some(rules) = &terminal.highlight {
+                // A list replaces a folder's; an empty one is none of them.
+                target.highlight = Some(rules.clone());
+                set(Field::TerminalHighlight);
             }
         }
         if let Some(files) = layer.files {

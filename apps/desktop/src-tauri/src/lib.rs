@@ -257,6 +257,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             kube::local_kubectl,
             kube::input_groups,
             settings::get_settings,
+            settings::connection_highlight,
             settings::settings_limits,
             settings::save_settings,
             x_server::x_server_status,
