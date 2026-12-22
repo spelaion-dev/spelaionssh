@@ -388,6 +388,8 @@ fn same_route(one: &ResolvedConnection, other: &ResolvedConnection) -> bool {
         && one.knock == other.knock
         // Its keys were checked against these: other trusted entries get their own connection.
         && one.team_known_hosts == other.team_known_hosts
+        // One made while legacy algorithms were on may be using them (ADR-019).
+        && one.legacy_algorithms == other.legacy_algorithms
 }
 
 struct RouteActor {
