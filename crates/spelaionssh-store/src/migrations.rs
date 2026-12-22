@@ -172,6 +172,14 @@ const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER audit_entry_never_replaced BEFORE INSERT ON audit_entry
     WHEN EXISTS (SELECT 1 FROM audit_entry WHERE sequence = NEW.sequence)
     BEGIN SELECT RAISE(ABORT, 'audit entries are never replaced'); END;",
+    // 10: `REPLACE` deletes the row in its way without asking the delete rule, for a proposal and
+    // its items as for an audit entry: an insert over one is refused too (SSH-331, ADR-035).
+    "CREATE TRIGGER proposal_never_replaced BEFORE INSERT ON proposal
+    WHEN EXISTS (SELECT 1 FROM proposal WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'proposals are never replaced'); END;
+    CREATE TRIGGER proposal_item_never_replaced BEFORE INSERT ON proposal_item
+    WHEN EXISTS (SELECT 1 FROM proposal_item WHERE proposal = NEW.proposal AND item = NEW.item)
+    BEGIN SELECT RAISE(ABORT, 'a proposal''s items are never replaced'); END;",
 ];
 
 /// The schema version this build writes, and the newest it reads.
