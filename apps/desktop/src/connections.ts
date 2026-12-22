@@ -765,9 +765,24 @@ export type QuickItem = QuickItem_Serialize;
 /** The window's tabs: every pane (`tabs`, the strip's tabs first, in order, then the panes
  *  of split tabs that are not their leader), the strip's tab in front, and each split tab's
  *  layout (SSH-40, `panes.ts`). */
-export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null; readonly groups: Groups };
+export type Tabs = {
+  readonly tabs: readonly Tab[];
+  readonly active: number | null;
+  readonly groups: Groups;
+  /** The panel a tab is drawn in, by its leader, when another pane led the tab before it
+   *  (`panelOf`). */
+  readonly panels: ReadonlyMap<number, number>;
+};
 
-export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map() };
+export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map(), panels: new Map() };
+
+/** What tells the panel of `leader`'s tab apart on the page: the id of the pane that led the tab
+ *  first. It stays when that pane closes and another leads, so the panes left are not drawn
+ *  anew (SSH-290). Ids are never reused and a panel passes on only from a pane that closed, so
+ *  no two tabs share one. */
+export function panelOf(tabs: Tabs, leader: number): number {
+  return tabs.panels.get(leader) ?? leader;
+}
 
 /** `tab`, its session already open, added to the strip and in front: a tab moved here from
  *  another window (SSH-41), or a container's (SSH-95). */
@@ -802,7 +817,7 @@ export function splitTab(tabs: Tabs, id: number, direction: Direction, pane: Tab
   const group = tabs.groups.get(leader);
   const layout = splitLayout(group?.layout ?? { kind: "pane", id: leader }, id, direction, pane.id);
   const groups = new Map(tabs.groups).set(leader, { layout, focused: pane.id, zoomed: false });
-  return { tabs: [...tabs.tabs, pane], active: leader, groups };
+  return { ...tabs, tabs: [...tabs.tabs, pane], active: leader, groups };
 }
 
 /** The tab whose leader is `leader` with its group changed by `change`. */
@@ -990,6 +1005,8 @@ export function closed(tabs: Tabs, id: number): Tabs {
   if (index < 0) return tabs;
   const leader = leaderOf(tabs.groups, id);
   const group = tabs.groups.get(leader);
+  const panels = new Map(tabs.panels);
+  panels.delete(id);
   if (group) {
     // A pane of a split tab: the others take its room; the tab stays.
     const layout = removeFromLayout(group.layout, id);
@@ -997,7 +1014,8 @@ export function closed(tabs: Tabs, id: number): Tabs {
     const next = id === leader ? (remaining[0] ?? leader) : leader;
     let rest = tabs.tabs.filter((tab) => tab.id !== id);
     if (next !== leader) {
-      // The new leader takes the old one's place in the strip.
+      // The new leader takes the old one's place in the strip, and its panel.
+      panels.set(next, panelOf(tabs, leader));
       const promoted = rest.find((tab) => tab.id === next);
       rest = rest.filter((tab) => tab.id !== next);
       if (promoted) rest.splice(index, 0, promoted);
@@ -1008,14 +1026,14 @@ export function closed(tabs: Tabs, id: number): Tabs {
       const focused = group.focused === id ? (remaining[0] ?? next) : group.focused;
       groups.set(next, { layout, focused, zoomed: group.zoomed && group.focused !== id });
     }
-    return { tabs: rest, active: tabs.active === leader ? next : tabs.active, groups };
+    return { tabs: rest, active: tabs.active === leader ? next : tabs.active, groups, panels };
   }
   const rest = tabs.tabs.filter((tab) => tab.id !== id);
   const others = followers(tabs.groups);
   const strip = rest.filter((tab) => !others.has(tab.id));
   const active =
     tabs.active === id ? (strip[index] ?? strip[index - 1] ?? null)?.id ?? null : tabs.active;
-  return { ...tabs, tabs: rest, active };
+  return { ...tabs, tabs: rest, active, panels };
 }
 
 /** Why the configuration refused to save, move or delete a connection, as a text (SSH-153):

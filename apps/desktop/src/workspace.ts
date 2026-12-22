@@ -104,7 +104,7 @@ export function restoredTabs(saved: SavedWindowItem_Serialize, connections: read
     }
     if (saved.active === index) active = leader.id;
   });
-  result = { tabs: [...leaders, ...panes], active: active ?? leaders[0]?.id ?? null, groups };
+  result = { ...NO_TABS, tabs: [...leaders, ...panes], active: active ?? leaders[0]?.id ?? null, groups };
   return result;
 }
 

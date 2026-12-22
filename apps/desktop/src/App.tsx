@@ -74,6 +74,7 @@ import {
   hasFiles,
   withFilesPanel,
   openedQuick,
+  panelOf,
   type QuickItem,
   quickForm,
   savedQuick,
@@ -1727,26 +1728,22 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             };
             return (
               <div
-                key={id}
+                key={panelOf(tabs, id)}
                 id={`tab-panel-${id}`}
                 role="tabpanel"
                 aria-labelledby={`tab-${id}`}
                 className="tab-panel"
                 hidden={id !== tabs.active}
               >
-                {group ? (
-                  <Panes
-                    layout={group.layout}
-                    zoomed={group.zoomed}
-                    focused={focused}
-                    pane={content}
-                    onSizes={(path, sizes) =>
-                      setTabs((now) => withGroup(now, id, (g) => ({ ...g, layout: withSizes(g.layout, path, sizes) })))
-                    }
-                  />
-                ) : (
-                  content(id, true)
-                )}
+                <Panes
+                  layout={group?.layout ?? { kind: "pane", id }}
+                  zoomed={group?.zoomed ?? false}
+                  focused={focused}
+                  pane={content}
+                  onSizes={(path, sizes) =>
+                    setTabs((now) => withGroup(now, id, (g) => ({ ...g, layout: withSizes(g.layout, path, sizes) })))
+                  }
+                />
               </div>
             );
           })}

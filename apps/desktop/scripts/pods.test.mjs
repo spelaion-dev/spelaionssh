@@ -41,7 +41,7 @@ test("a pod's session is a tab of its host's connection, named after the pod, wh
 });
 
 test("a workload opens as one tab: a pane per pod in an even grid, the first one leading with the focus", () => {
-  const before = { tabs: [host], active: host.id, groups: new Map() };
+  const before = { tabs: [host], active: host.id, groups: new Map(), panels: new Map() };
   const opened = { group: 3, pods: ["trio-a", "trio-b", "trio-c"].map((name, index) => ({ target: target(name), session: 20 + index })) };
   const after = workloadOpened(before, host, opened, [10, 11, 12]);
   assert.deepEqual(

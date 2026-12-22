@@ -19,7 +19,7 @@ export function stepRegion(at: number, count: number, step: 1 | -1): number | nu
 // A full page (the MCP agents page) stands where the side panel and the workspace were.
 const WINDOW_REGIONS = [".title-bar", ".activity-bar", "aside.sidebar", ".full-page", ".tab-strip[role=tablist]", ".welcome"];
 const PANE_REGIONS = ".xterm, .files, .containers-panel";
-// A split tab's focused pane; a tab that is not split is one pane with no frame of its own.
+// A split tab's focused pane; a tab that is not split is one pane, and does not mark it.
 const FOCUSED_PANE = ".tab-panel:not([hidden]) .pane[data-focused]";
 const TAB_IN_FRONT = ".tab-panel:not([hidden])";
 const FOCUSABLE =
