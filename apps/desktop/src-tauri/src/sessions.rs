@@ -27,6 +27,7 @@ use tauri_specta::Event;
 
 use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
+use crate::server_figures::ServerFiguresItem;
 
 /// The app's core, made once at start over the personal folder, and the questions its sessions
 /// wait on.
@@ -658,6 +659,8 @@ pub struct SessionItem {
     pub post_quantum_throughout: bool,
     /// The post-quantum host keys its servers proved and nothing pins yet (ADR-029).
     pub host_key_offers: Vec<HostKeyOfferItem>,
+    /// Its server's CPU, memory and disk (ADR-041); `null` when they are not shown for it.
+    pub server_figures: Option<ServerFiguresItem>,
 }
 
 /// A post-quantum host key a known host's server proved (ADR-029), for the window to offer.
@@ -920,6 +923,7 @@ impl From<SessionSummary> for SessionItem {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
+            server_figures: summary.server_figures.map(Into::into),
         }
     }
 }
@@ -958,6 +962,12 @@ pub enum SessionEvent {
     HostKeyOffers {
         session: SessionIdItem,
         offers: Vec<HostKeyOfferItem>,
+    },
+    /// The CPU, memory and disk of the session's server (ADR-041), or `null` when they are no
+    /// longer shown for it.
+    ServerFigures {
+        session: SessionIdItem,
+        figures: Option<ServerFiguresItem>,
     },
     /// What the session's options did (SSH-71): agent forwarding on, or what the server refused.
     Notices {
@@ -1013,6 +1023,7 @@ impl From<CoreEvent> for SessionEvent {
                     key_exchanges: Vec::new(),
                     post_quantum_throughout: false,
                     host_key_offers: Vec::new(),
+                    server_figures: None,
                 },
             },
             CoreEvent::SessionChanged { session, state } => Self::Changed {
@@ -1040,6 +1051,10 @@ impl From<CoreEvent> for SessionEvent {
             CoreEvent::HostKeyOffers { session, offers } => Self::HostKeyOffers {
                 session: SessionIdItem(session.0),
                 offers: offers.into_iter().map(Into::into).collect(),
+            },
+            CoreEvent::ServerFigures { session, figures } => Self::ServerFigures {
+                session: SessionIdItem(session.0),
+                figures: figures.map(Into::into),
             },
             CoreEvent::SessionNotices { session, notices } => Self::Notices {
                 session: SessionIdItem(session.0),

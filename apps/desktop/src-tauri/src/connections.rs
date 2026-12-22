@@ -168,6 +168,8 @@ pub struct ConnectionTree {
     /// The list of open team folders does not load: none is open until it does. Why, with
     /// its file and line.
     pub teams_problem: Option<crate::problems::FileProblemItem>,
+    /// Where the person turned on the servers' CPU, memory and disk (ADR-041).
+    pub figures: crate::server_figures::FiguresShownItem,
 }
 
 /// An open team folder: a group of the tree.
@@ -1058,6 +1060,7 @@ pub(crate) fn connection_tree() -> CmdResult<ConnectionTree> {
         folders,
         teams,
         teams_problem,
+        figures: crate::server_figures::FiguresShownItem::of(&config, &roots),
     })
 }
 

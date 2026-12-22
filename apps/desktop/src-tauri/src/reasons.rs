@@ -1441,6 +1441,13 @@ pub fn agents_write(error: spelaionssh_config::AgentsWriteError) -> ReasonItem {
     }
 }
 
+pub fn figures_write(error: spelaionssh_config::FiguresWriteError) -> ReasonItem {
+    match error {
+        spelaionssh_config::FiguresWriteError::Broken(problem) => file_does_not_load(&problem),
+        spelaionssh_config::FiguresWriteError::Io { file, source } => io(&file, &source),
+    }
+}
+
 fn container_name_problem(problem: ContainerNameProblem) -> ContainerNameProblemItem {
     match problem {
         ContainerNameProblem::Empty => ContainerNameProblemItem::Empty,

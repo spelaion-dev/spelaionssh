@@ -153,6 +153,7 @@
       "trust": "trust the team folder",
       "pin": "pin the server",
       "unpin": "unpin the server",
+      "showFigures": "change what the status line shows",
       "joinGroup": "join the input group",
       "review": "read the changes",
       "accept": "accept the changes",
@@ -2974,6 +2975,21 @@
     "unpin": "Unpin",
     "menu": "Servers",
     "menuEmpty": "No servers yet"
+  },
+  "figures": {
+    "show": "Show CPU, memory and disk",
+    "hide": "Hide CPU, memory and disk",
+    "cpu": "CPU {{percent}}\u00a0%",
+    "memory": "Memory {{used}} of {{total}}\u00a0GB",
+    "disk": "Disk {{percent}}\u00a0%",
+    "reported": "CPU, memory and disk in use, as the server reports them.",
+    "paused": "As the server reported them at {{time}}. Paused because nothing was typed or printed here for a while: they go on with the next key or output.",
+    "none": "No CPU, memory or disk data",
+    "noSftp": "They are read over SFTP, and this server does not offer it or its file says to use SCP.",
+    "noProc": "The server does not have the files of a Linux server that say it (/proc).",
+    "noFreeSession": "The server has no session free on this connection. They are tried again when the pane is next shown.",
+    "noAnswer": "The server did not answer. They are tried again when the pane is next shown.",
+    "problem": "No server's CPU, memory and disk are shown until this is fixed: {{detail}}"
   },
   "terminalDrop": {
     "overTo": "Drop to upload to {{folder}}",

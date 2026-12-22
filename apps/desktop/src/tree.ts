@@ -7,6 +7,7 @@ import type {
   ClusterKeyItem_Serialize,
   ConnectionTree_Serialize,
   EnvironmentNameItem,
+  FiguresShownItem,
   FileProblemItem,
   FolderItem,
   TeamFolderItem,
@@ -38,6 +39,8 @@ export type Tree = {
   readonly teams: readonly Team[];
   /** The list of open team folders does not load: why. */
   readonly teamsProblem: FileProblemItem | null;
+  /** Where the servers' CPU, memory and disk are on (ADR-041). */
+  readonly figures: FiguresShownItem;
   /** The personal cluster entries (SSH-199), after the personal servers. */
   readonly clusters: readonly Cluster[];
 };
@@ -133,6 +136,7 @@ export function buildTree(
     folders: personal.folders,
     teams,
     teamsProblem: listing.teamsProblem ?? null,
+    figures: listing.figures,
     clusters: clustersOf(listing, null, collator),
   };
 }

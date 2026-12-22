@@ -157,6 +157,9 @@ mkdirSync(config.artifacts, { recursive: true });
 const BIG_FILE = "spelaion-smoke-big.bin";
 const SHELLS = {
   sh: {
+    // ADR-041: what its server's status line says once the figures are on, and when pointed at.
+    // `testing/docker`'s target is Linux and has them.
+    figures: { what: "the server's three figures", text: /CPU \d+\s%.*Memory [\d.]+ of [\d.]+\sGB.*Disk \d+\s%/, title: "as the server reports them" },
     setMark: "SMOKE_MARK=mark-$((40 + 1))",
     bar: "echo bar-$((40 + 2))",
     // Typed as the pane beside closes (SSH-290); it prints ready-<n>-42.
@@ -184,6 +187,8 @@ const SHELLS = {
     bigGone: `rm -f "$HOME/${BIG_FILE}"; echo big-gone-$((6*7))`,
   },
   cmd: {
+    // Windows' own OpenSSH server has SFTP and no /proc.
+    figures: { what: "that the server has no figures", text: /^No CPU, memory or disk data$/, title: "(/proc)" },
     setMark: "set SMOKE_MARK=mark-4^1",
     bar: "echo bar^-42",
     ready: (n) => `echo ready-${n}^-42`,
@@ -1484,6 +1489,58 @@ async function paneNames(page) {
   await driver.evaluate(`document.querySelector(${JSON.stringify(confirm)}).click()`);
   await page.waitFor("the remote pane alone again", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1`);
   log(`each pane's line names its connection ("${remote.name}", "${local.name}"), and a short one cuts the name, not the state`);
+}
+
+/** ADR-041 (TERM-13): "Smoke password"'s CPU, memory and disk, turned on in its menu, come to its
+ *  status line before the state and outside what is announced; turned off there, they go. The
+ *  server counts its sessions as before: nothing asks. */
+async function serverFigures(page) {
+  const LINE = `document.querySelector('.tab-panel:not([hidden]) .session-status')`;
+  const chooseOfServer = async (text) => {
+    const row = await page.mark(
+      'the tree row "Smoke password"',
+      `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.querySelector('.connection-name')?.textContent === 'Smoke password')`,
+    );
+    await driver.evaluate(
+      `(() => { const e = document.querySelector(${JSON.stringify(row)}); const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); })()`,
+    );
+    await chooseInMenu(page, text);
+  };
+  // They are turned on from the tree: the side panel is shown if an earlier step hid it.
+  const hidden = await driver.evaluate(`!document.querySelector('#connections-panel')`);
+  if (hidden) {
+    await fromPalette(page, "Hide or show the side panel");
+    await page.waitFor("the side panel", `!!document.querySelector('#connections-panel .connection-tree')`);
+  }
+  if (await driver.evaluate(`!!${LINE}.querySelector('.session-figures')`)) throw new Error("the figures show before anyone turned them on");
+  await chooseOfServer("Show CPU, memory and disk");
+  // The CPU is the difference between two readings, a second apart.
+  const shown = await page.waitFor(
+    SHELL.figures.what,
+    `(() => { const t = ${LINE}.querySelector('.session-figures')?.textContent ?? ''; return ${SHELL.figures.text}.test(t) && t; })()`,
+  );
+  const place = await driver.evaluate(`(() => {
+    const figures = ${LINE}.querySelector('.session-figures');
+    const state = ${LINE}.querySelector('.session-state');
+    return {
+      beforeState: figures.getBoundingClientRect().right <= state.getBoundingClientRect().left,
+      announced: !!figures.closest('[role=status]'),
+      title: figures.title,
+      asked: !!document.querySelector('dialog[open]'),
+    };
+  })()`);
+  if (!(place.beforeState && !place.announced && place.title.includes(SHELL.figures.title) && !place.asked)) {
+    throw new Error(`the figures are not where they go: ${JSON.stringify(place)}`);
+  }
+  await page.shot("05ic-server-figures");
+  await chooseOfServer("Hide CPU, memory and disk");
+  await page.waitFor("the figures gone", `!${LINE}.querySelector('.session-figures')`);
+  if (hidden) {
+    await fromPalette(page, "Hide or show the side panel");
+    await page.waitFor("the side panel hidden again", `!document.querySelector('#connections-panel')`);
+  }
+  log(`the server's status line says "${shown}" once turned on in its menu, and nothing of it once turned off`);
 }
 
 /** SSH-108 (WORK-8): a shell of this computer, the system's own, opens in a pane beside the
@@ -4515,6 +4572,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await paneNames(page);
+      },
+    },
+    {
+      name: "a server's CPU, memory and disk show in its status line once turned on in its menu (ADR-041)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await serverFigures(page);
       },
     },
     {

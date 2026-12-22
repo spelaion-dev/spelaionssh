@@ -27,6 +27,7 @@ import {
   type HighlightRuleItem,
   type SchemeItem,
   type HostKeyOfferItem,
+  type ServerFiguresItem,
   type SessionNoticeItem,
   type SessionStateItem,
   type SettingsState_Serialize,
@@ -45,6 +46,7 @@ import { Panes } from "./components/Panes";
 import { LogPanel } from "./components/LogPanel";
 import { Prompts } from "./components/PromptDialog";
 import { Approvals } from "./components/Approvals";
+import { ServerFigures } from "./components/ServerFigures";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
@@ -110,6 +112,7 @@ import {
 } from "./tabs";
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { followSessions, withListed } from "./openSessions";
+import { withFigures } from "./serverFigures";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
 import { CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled, type View } from "./sidePanel";
@@ -186,6 +189,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [exchanges, setExchanges] = useState<ReadonlyMap<number, Agreed>>(new Map());
   // The post-quantum host keys each session offers (ADR-029), as the core announced them.
   const [keyOffers, setKeyOffers] = useState<ReadonlyMap<number, readonly HostKeyOfferItem[]>>(new Map());
+  // Each session's server's CPU, memory and disk (ADR-041), where the person turned them on.
+  const [figures, setFigures] = useState<ReadonlyMap<number, ServerFiguresItem>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -496,6 +501,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             setKeyOffers((current) => new Map(current).set(payload.session, payload.offers));
             return;
           }
+          if (payload.event === "serverFigures") {
+            setFigures((current) => withFigures(current, payload.session, payload.figures));
+            return;
+          }
           if (payload.event === "secretNotSaved") {
             setNotSaved((current) => new Map(current).set(payload.session, payload.message));
             return;
@@ -545,6 +554,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               next.delete(payload.session);
               return next;
             });
+            setFigures((current) => withFigures(current, payload.session, null));
             setExchanges((current) => {
               if (!current.has(payload.session)) return current;
               const next = new Map(current);
@@ -606,6 +616,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           setKeyOffers((current) =>
             withListed(current, sessions, "offers", (session) => (session.hostKeyOffers.length > 0 ? session.hostKeyOffers : undefined), heard),
           );
+          setFigures((current) => withListed(current, sessions, "figures", (session) => session.serverFigures ?? undefined, heard));
           setExchanges((current) =>
             withListed(
               current,
@@ -624,6 +635,20 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
    *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
    *  changed team folder) opens, and its tab says why. */
   const openConnection = (connection: Connection) => askValuesThen(connection, "session");
+  // Which sessions this window shows now: the core reads a server's CPU, memory and disk only
+  // while somebody can see them (ADR-041). A page the system hides shows none; that a window is
+  // minimised, which not every system tells its page, is the app's to notice.
+  const onScreen = [...sessionsInView(tabs, panel.kind !== "agents")].join(",");
+  useEffect(() => {
+    const report = () => {
+      const sessions = document.hidden || onScreen === "" ? [] : onScreen.split(",").map(Number);
+      void commands.sessionsInView(sessions);
+    };
+    report();
+    document.addEventListener("visibilitychange", report);
+    return () => document.removeEventListener("visibilitychange", report);
+  }, [onScreen]);
+
   // The pinned and recent servers (SSH-137): the side panel, the palette and the Servers menu
   // open them the same way, after the review of a team folder with changes waiting.
   const { tree: serversTree, atHand } = useAtHand();
@@ -1787,6 +1812,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         notices={notices}
                         exchanges={exchanges}
                         keyOffers={keyOffers}
+                        figures={figures}
                         notSaved={notSaved}
                         onDismissNotSaved={dismissNotSaved}
                         logFailed={logFailed}
@@ -2209,6 +2235,7 @@ function TabContent({
   notices,
   exchanges,
   keyOffers,
+  figures,
   notSaved,
   onDismissNotSaved,
   logFailed,
@@ -2245,6 +2272,7 @@ function TabContent({
   exchanges: ReadonlyMap<number, Agreed>;
   /** The post-quantum host keys each session offers (ADR-029). */
   keyOffers: ReadonlyMap<number, readonly HostKeyOfferItem[]>;
+  figures: ReadonlyMap<number, ServerFiguresItem>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -2428,35 +2456,38 @@ function TabContent({
             />
           )}
           {state && text && (
-            <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
-              {/* Which connection this pane is (SSH-264), after its environment type (SSH-268,
-                  CONN-3): on the left, the name cut first when short, then the type. */}
-              <span className="session-who" data-badge={tab.environment ? true : undefined}>
-                {tab.environment && (
-                  <span className={`${badgeClass(tab.environment)} session-badge`} title={environmentName(t, tab.environment.name)}>
-                    {environmentName(t, tab.environment.name)}
+            <div className={isTrouble(state) ? "session-status session-trouble" : "session-status"}>
+              <p className="session-said" role="status">
+                {/* Which connection this pane is (SSH-264), after its environment type (SSH-268,
+                    CONN-3): on the left, the name cut first when short, then the type. */}
+                <span className="session-who" data-badge={tab.environment ? true : undefined}>
+                  {tab.environment && (
+                    <span className={`${badgeClass(tab.environment)} session-badge`} title={environmentName(t, tab.environment.name)}>
+                      {environmentName(t, tab.environment.name)}
+                    </span>
+                  )}
+                  <span className="session-name" title={tab.name}>
+                    {tab.name}
                   </span>
-                )}
-                <span className="session-name" title={tab.name}>
-                  {tab.name}
                 </span>
-              </span>
-              <span className="session-state">
-                {isTrouble(state) && <Icon name="error" />}
-                <span>{sayText(t, text)}</span>
-                {exchange !== null && !isTrouble(state) && (
-                  <span
-                    className="session-exchange"
-                    role="img"
-                    data-tone={exchange.tone}
-                    aria-label={exchange.label}
-                    title={exchange.detail}
-                  >
-                    <Icon name={PADLOCKS[exchange.tone]} />
-                  </span>
-                )}
-              </span>
-            </p>
+                <span className="session-state">
+                  {isTrouble(state) && <Icon name="error" />}
+                  <span>{sayText(t, text)}</span>
+                  {exchange !== null && !isTrouble(state) && (
+                    <span
+                      className="session-exchange"
+                      role="img"
+                      data-tone={exchange.tone}
+                      aria-label={exchange.label}
+                      title={exchange.detail}
+                    >
+                      <Icon name={PADLOCKS[exchange.tone]} />
+                    </span>
+                  )}
+                </span>
+              </p>
+              <ServerFigures shown={figures.get(session.session)} />
+            </div>
           )}
         </>
       );
