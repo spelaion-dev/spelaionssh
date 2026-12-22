@@ -33,7 +33,42 @@ export class Page {
     throw new Error(`timed out waiting for ${what}${last ? ` (${last.message})` : ""}`);
   }
 
-  /** Marks the element `finder` (an expression) finds, and returns a selector for it. */
+  /** Does `action` (a function of the element, as text) to the element `finder` (an expression)
+   *  finds, waiting for it to be there. Both in one call: between two, the page can draw the
+   *  element again as another one (a list read again), and the one found is gone (SSH-348).
+   *  Only finding it is tried again: `action` runs once, and a failure of it, or of a call, which
+   *  may have run it, is the step's. */
+  async act(what, finder, action, ms = WAIT_MS) {
+    const deadline = Date.now() + ms;
+    let last;
+    while (Date.now() < deadline) {
+      const now = await this.driver.evaluate(
+        `(() => { let e;
+                  try { e = ${finder}; } catch (error) { return { looking: String(error) }; }
+                  if (!e) return {};
+                  try { (${action})(e); } catch (error) { return { failed: String(error) }; }
+                  return { done: true }; })()`,
+      );
+      if (now.done) return;
+      if (now.failed) throw new Error(`${what}: ${now.failed}`);
+      last = now.looking;
+      await sleep(200);
+    }
+    throw new Error(`timed out waiting for ${what}${last ? ` (${last})` : ""}`);
+  }
+
+  /** Opens the context menu of the element `finder` finds, as a right click does. */
+  openMenu(what, finder) {
+    return this.act(
+      what,
+      finder,
+      `(e) => { const b = e.getBoundingClientRect();
+                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); }`,
+    );
+  }
+
+  /** Marks the element `finder` (an expression) finds, and returns a selector for it, for what the
+   *  driver does itself (typing). To click it or send it an event, `act`. */
   async mark(what, finder) {
     const mark = `m${++this.marks}`;
     const found = await this.waitFor(
@@ -65,53 +100,53 @@ export class Page {
   /** Clicks a button by its text: in the open dialog if there is one, else anywhere. With
    *  `label`, by its accessible name (an icon button). */
   async clickButton(text, { label = false } = {}) {
-    const selector = await this.mark(
+    await this.act(
       `the button "${text}"`,
       `[...(document.querySelector('dialog[open]') ?? document).querySelectorAll('button')]
          .find((b) => !b.disabled && (${label} ? b.getAttribute('aria-label') === ${js(text)} : b.textContent.trim() === ${js(text)}))`,
+      `(e) => e.click()`,
     );
-    await this.driver.evaluate(`document.querySelector(${js(selector)}).click()`);
     this.log(`clicked "${text}"`);
+  }
+
+  /** What finds the field of the open dialog whose label is `label`. */
+  fieldFinder(label) {
+    return `(() => { const l = [...document.querySelectorAll('dialog[open] label')].find((l) => l.textContent.trim() === ${js(label)});
+                     return l && document.getElementById(l.htmlFor); })()`;
   }
 
   /** The field of the open dialog whose label is `label`. */
   field(label) {
-    return this.mark(
-      `the field "${label}"`,
-      `(() => { const l = [...document.querySelectorAll('dialog[open] label')].find((l) => l.textContent.trim() === ${js(label)});
-               return l && document.getElementById(l.htmlFor); })()`,
-    );
+    return this.mark(`the field "${label}"`, this.fieldFinder(label));
   }
 
   /** Types `text` into the field labelled `label`, after emptying it. */
   async fill(label, text) {
-    const selector = await this.field(label);
-    await this.driver.evaluate(
-      `(() => { const e = document.querySelector(${js(selector)});
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '');
-                e.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+    await this.act(
+      `the field "${label}"`,
+      this.fieldFinder(label),
+      `(e) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '');
+                e.dispatchEvent(new Event('input', { bubbles: true })); }`,
     );
-    await this.driver.typeInto(selector, text);
+    await this.driver.typeInto(await this.field(label), text);
   }
 
   /** Chooses `value` in the select labelled `label`. */
   async select(label, value) {
-    const selector = await this.field(label);
-    await this.driver.evaluate(
-      `(() => { const e = document.querySelector(${js(selector)});
-                Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, ${js(value)});
-                e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
+    await this.act(
+      `the field "${label}"`,
+      this.fieldFinder(label),
+      `(e) => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, ${js(value)});
+                e.dispatchEvent(new Event('change', { bubbles: true })); }`,
     );
   }
 
   /** Opens the connection named `name`, as a double click on its row does. */
   async open(name) {
-    const selector = await this.mark(
+    await this.act(
       `the connection "${name}" in the tree`,
       `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith(${js(name)}))`,
-    );
-    await this.driver.evaluate(
-      `document.querySelector(${js(selector)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`,
+      `(e) => e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`,
     );
     this.log(`opened "${name}"`);
   }
@@ -193,11 +228,11 @@ export class Page {
     }
     if (asked) {
       this.log(`asked before closing: ${asked.replace(/\s+/g, " ")}`);
-      const selector = await this.mark(
+      await this.act(
         "the confirmation's action",
         `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`,
+        `(e) => e.click()`,
       );
-      await this.driver.evaluate(`document.querySelector(${js(selector)}).click()`);
     }
     await this.waitFor(
       `the tab "${name}" closed`,
