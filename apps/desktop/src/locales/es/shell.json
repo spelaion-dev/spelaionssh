@@ -153,6 +153,7 @@
       "trust": "confiar en la carpeta de equipo",
       "pin": "fijar el servidor",
       "unpin": "dejar de fijar el servidor",
+      "showFigures": "cambiar lo que muestra la línea de estado",
       "joinGroup": "unir al grupo de entrada",
       "review": "leer los cambios",
       "accept": "aceptar los cambios",
@@ -2975,6 +2976,21 @@
     "unpin": "Dejar de fijar",
     "menu": "Servidores",
     "menuEmpty": "Todavía no hay servidores"
+  },
+  "figures": {
+    "show": "Mostrar CPU, memoria y disco",
+    "hide": "Ocultar CPU, memoria y disco",
+    "cpu": "CPU {{percent}}\u00a0%",
+    "memory": "Memoria {{used}} de {{total}}\u00a0GB",
+    "disk": "Disco {{percent}}\u00a0%",
+    "reported": "CPU, memoria y disco en uso, tal como los da el servidor.",
+    "paused": "Tal como los dio el servidor a las {{time}}. En pausa porque hace un rato que aquí no se escribe ni sale nada: siguen con la próxima tecla o salida.",
+    "none": "Sin datos de CPU, memoria ni disco",
+    "noSftp": "Se leen por SFTP, y este servidor no lo ofrece o su archivo dice que se use SCP.",
+    "noProc": "El servidor no tiene los archivos de un servidor Linux que lo dicen (/proc).",
+    "noFreeSession": "El servidor no tiene ninguna sesión libre en esta conexión. Se vuelve a intentar cuando se muestre de nuevo el panel.",
+    "noAnswer": "El servidor no respondió. Se vuelve a intentar cuando se muestre de nuevo el panel.",
+    "problem": "No se muestra la CPU, la memoria y el disco de ningún servidor hasta que se arregle esto: {{detail}}"
   },
   "terminalDrop": {
     "overTo": "Suelta para subir a {{folder}}",

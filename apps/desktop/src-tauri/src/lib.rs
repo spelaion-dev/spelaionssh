@@ -41,6 +41,7 @@ mod reasons;
 mod refusals;
 mod runner;
 mod schemes;
+mod server_figures;
 mod sessions;
 mod settings;
 mod snippets;
@@ -119,6 +120,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             at_hand::at_hand,
             at_hand::pin_connection,
             at_hand::unpin_connection,
+            server_figures::set_server_figures,
+            server_figures::sessions_in_view,
             known_hosts::known_hosts,
             known_hosts::forget_known_host,
             known_hosts::trust_host_authority,
@@ -365,6 +368,7 @@ pub fn run() {
         })
         .manage(windows::Windows::default())
         .manage(notifications::Notifications::default())
+        .manage(server_figures::InView::default())
         // A window that closes cancels the questions it was asked; its page closes its tabs
         // before it goes (SSH-41).
         .on_window_event(|window, event| {
@@ -372,6 +376,7 @@ pub fn run() {
                 prompts::window_gone(window);
                 workspace::window_gone(window);
             }
+            server_figures::on_window_event(window, event);
             windows::on_window_event(window, event);
         })
         .setup(move |app| {

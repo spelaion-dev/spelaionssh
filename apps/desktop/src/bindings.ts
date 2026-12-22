@@ -211,6 +211,17 @@ export const commands = {
 	pinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("pin_connection", { key })),
 	/**  Unpins a server. */
 	unpinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("unpin_connection", { key })),
+	/**
+	 *  Turns the figures on or off for a server or a folder, in the person's own file: a team
+	 *  folder's file has no field for it. The sessions open now follow at once, and every window's
+	 *  tree.
+	 */
+	setServerFigures: (target: FiguresTargetItem_Deserialize, on: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_server_figures", { target, on })),
+	/**
+	 *  The calling window's panes on screen are these sessions' and no others: it says so each time
+	 *  that changes. Not `async`, so two calls are taken in the order they were made.
+	 */
+	sessionsInView: (sessions: SessionIdItem[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("sessions_in_view", { sessions })),
 	/**  Every `known_hosts`, line by line, read now. */
 	knownHosts: () => typedError<KnownHostsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("known_hosts")),
 	/**
@@ -2255,6 +2266,8 @@ export type ConnectionTree_Deserialize = {
 	 *  its file and line.
 	 */
 	teamsProblem?: FileProblemItem_Deserialize | null,
+	/**  Where the person turned on the servers' CPU, memory and disk (ADR-041). */
+	figures: FiguresShownItem_Deserialize,
 };
 
 /**
@@ -2273,6 +2286,8 @@ export type ConnectionTree_Serialize = {
 	 *  its file and line.
 	 */
 	teamsProblem: FileProblemItem_Serialize | null,
+	/**  Where the person turned on the servers' CPU, memory and disk (ADR-041). */
+	figures: FiguresShownItem_Serialize,
 };
 
 /**  A file of the connections changed on disk: every window reads the tree again. */
@@ -2650,6 +2665,66 @@ export type FieldChangeItem_Serialize = {
 	 */
 	weakensConnection: boolean,
 };
+
+/**  One reading; `null` for what the server did not give. */
+export type FiguresItem = FiguresItem_Serialize | FiguresItem_Deserialize;
+
+/**  One reading; `null` for what the server did not give. */
+export type FiguresItem_Deserialize = {
+	/**  0 to 100. */
+	cpuPercent?: number | null,
+	memory?: MemoryFiguresItem | null,
+	/**  Of `/`, 0 to 100. */
+	diskPercent?: number | null,
+};
+
+/**  One reading; `null` for what the server did not give. */
+export type FiguresItem_Serialize = {
+	/**  0 to 100. */
+	cpuPercent: number | null,
+	memory: MemoryFiguresItem | null,
+	/**  Of `/`, 0 to 100. */
+	diskPercent: number | null,
+};
+
+/**
+ *  Where the figures are on, for the tree's menus: what the nearest entry of the person's
+ *  `ssh/server-figures.toml` says of each server and folder there is.
+ */
+export type FiguresShownItem = FiguresShownItem_Serialize | FiguresShownItem_Deserialize;
+
+/**
+ *  Where the figures are on, for the tree's menus: what the nearest entry of the person's
+ *  `ssh/server-figures.toml` says of each server and folder there is.
+ */
+export type FiguresShownItem_Deserialize = {
+	servers: ConnectionKeyItem_Deserialize[],
+	/**  Folders of the tree, each open team folder's own row (`path` `""`) among them. */
+	folders: TreeFolderItem_Deserialize[],
+	/**  The file does not load: nothing is on until it does. Why, with its file and line. */
+	problem?: FileProblemItem_Deserialize | null,
+};
+
+/**
+ *  Where the figures are on, for the tree's menus: what the nearest entry of the person's
+ *  `ssh/server-figures.toml` says of each server and folder there is.
+ */
+export type FiguresShownItem_Serialize = {
+	servers: ConnectionKeyItem_Serialize[],
+	/**  Folders of the tree, each open team folder's own row (`path` `""`) among them. */
+	folders: TreeFolderItem_Serialize[],
+	/**  The file does not load: nothing is on until it does. Why, with its file and line. */
+	problem: FileProblemItem_Serialize | null,
+};
+
+/**  A server, or a folder of the tree and what is in it. */
+export type FiguresTargetItem = FiguresTargetItem_Serialize | FiguresTargetItem_Deserialize;
+
+/**  A server, or a folder of the tree and what is in it. */
+export type FiguresTargetItem_Deserialize = { kind: "server"; key: ConnectionKeyItem_Deserialize } | { kind: "folder"; folder: TreeFolderItem_Deserialize };
+
+/**  A server, or a folder of the tree and what is in it. */
+export type FiguresTargetItem_Serialize = { kind: "server"; key: ConnectionKeyItem_Serialize } | { kind: "folder"; folder: TreeFolderItem_Serialize };
 
 /**
  *  What the explorer does to a container's files that its image may lack a program for
@@ -3707,6 +3782,12 @@ export type McpClientsItem_Serialize = {
 	clients: McpClientItem_Serialize[],
 };
 
+/**  In MiB. */
+export type MemoryFiguresItem = {
+	usedMib: number,
+	totalMib: number,
+};
+
 export type MiddleButtonItem = "paste" | "nothing";
 
 /**  What a connection needs that the person has not given: asked together, once. */
@@ -3842,6 +3923,9 @@ export type NewKeyItem_Serialize = {
 	argon2Passes: number | null,
 	argon2Parallelism: number,
 };
+
+/**  Why a server gives no figures: the core's `NoFigures`, by its names. */
+export type NoFiguresItem = "noSftp" | "noProc" | "noFreeSession" | "noAnswer";
 
 export type NotAddedEntryItem = NotAddedEntryItem_Serialize | NotAddedEntryItem_Deserialize;
 
@@ -5587,6 +5671,29 @@ export type SectionItem = "session" | "files" | "container";
 /**  A value of a session's server that a snippet uses. */
 export type ServerFieldItem = "name" | "host" | "port" | "user" | "tags";
 
+/**  What a session shows of its server's load: the core's `ServerFigures`. */
+export type ServerFiguresItem = ServerFiguresItem_Serialize | ServerFiguresItem_Deserialize;
+
+/**  What a session shows of its server's load: the core's `ServerFigures`. */
+export type ServerFiguresItem_Deserialize = 
+/**  On, and nothing read yet. */
+{ state: "starting" } | { state: "reading"; figures: FiguresItem_Deserialize } | 
+/**
+ *  Nothing was typed or printed for a while: the last figures, and when they were read, in
+ *  seconds since 1970.
+ */
+{ state: "paused"; figures: FiguresItem_Deserialize; at: number } | { state: "notAvailable"; why: NoFiguresItem };
+
+/**  What a session shows of its server's load: the core's `ServerFigures`. */
+export type ServerFiguresItem_Serialize = 
+/**  On, and nothing read yet. */
+{ state: "starting" } | { state: "reading"; figures: FiguresItem_Serialize } | 
+/**
+ *  Nothing was typed or printed for a while: the last figures, and when they were read, in
+ *  seconds since 1970.
+ */
+{ state: "paused"; figures: FiguresItem_Serialize; at: number } | { state: "notAvailable"; why: NoFiguresItem };
+
 /**  What of a server's file cannot be used, with its values. */
 export type ServerProblemItem = ServerProblemItem_Serialize | ServerProblemItem_Deserialize;
 
@@ -5642,6 +5749,11 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
  *  its connection ends.
  */
 { event: "hostKeyOffers"; session: SessionIdItem; offers: HostKeyOfferItem[] } | 
+/**
+ *  The CPU, memory and disk of the session's server (ADR-041), or `null` when they are no
+ *  longer shown for it.
+ */
+{ event: "serverFigures"; session: SessionIdItem; figures?: ServerFiguresItem_Deserialize | null } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Deserialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -5675,6 +5787,11 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
  *  its connection ends.
  */
 { event: "hostKeyOffers"; session: SessionIdItem; offers: HostKeyOfferItem[] } | 
+/**
+ *  The CPU, memory and disk of the session's server (ADR-041), or `null` when they are no
+ *  longer shown for it.
+ */
+{ event: "serverFigures"; session: SessionIdItem; figures: ServerFiguresItem_Serialize | null } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Serialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -5723,6 +5840,8 @@ export type SessionItem_Deserialize = {
 	postQuantumThroughout: boolean,
 	/**  The post-quantum host keys its servers proved and nothing pins yet (ADR-029). */
 	hostKeyOffers: HostKeyOfferItem[],
+	/**  Its server's CPU, memory and disk (ADR-041); `null` when they are not shown for it. */
+	serverFigures?: ServerFiguresItem_Deserialize | null,
 };
 
 /**  A session as the core lists it. */
@@ -5750,6 +5869,8 @@ export type SessionItem_Serialize = {
 	postQuantumThroughout: boolean,
 	/**  The post-quantum host keys its servers proved and nothing pins yet (ADR-029). */
 	hostKeyOffers: HostKeyOfferItem[],
+	/**  Its server's CPU, memory and disk (ADR-041); `null` when they are not shown for it. */
+	serverFigures: ServerFiguresItem_Serialize | null,
 };
 
 export type SessionKindItem = "ssh" | "telnet" | 

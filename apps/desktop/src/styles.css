@@ -1882,8 +1882,42 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* What is announced when it changes: the name and the state, never the figures (ADR-041). Its
+   parts are laid out in the line itself, the figures between them. */
+.session-said {
+  display: contents;
+}
+/* The server's CPU, memory and disk (ADR-041): they take only the room the name and the state
+   leave. One line tall, so a figure that does not fit wraps out of sight, whole; the empty
+   first item lets the first one do so too. */
+.session-figures {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  height: var(--leading-sm);
+  margin-right: var(--space-sm);
+  overflow: hidden;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.session-figures::before {
+  content: "";
+  height: 100%;
+}
+.session-figures[data-muted] {
+  color: var(--muted);
+}
+.session-figure {
+  white-space: nowrap;
+}
+.session-figure + .session-figure::before {
+  content: "\00a0·\00a0";
+}
 .session-state {
   display: flex;
+  order: 1;
   flex: none;
   align-items: center;
   gap: var(--space-sm);

@@ -6,11 +6,13 @@ import { problemText } from "../problems";
 import { invalidClusterText } from "../invalid";
 import { idProblemSaid } from "../reasons";
 import { clearedAtPaths, clearedHere } from "../left";
+import { showsFigures } from "../serverFigures";
 import { sayText, type StateText } from "../sessionState";
 import type {
   ClearedItem,
   ConnectionKeyItem_Serialize,
   EnvironmentItem,
+  FiguresTargetItem,
   FolderMovedItem_Serialize,
   ImportSourceItem,
   TreeFolderItem_Serialize,
@@ -533,6 +535,21 @@ export function Sidebar({
     const result = pinned ? await commands.pinConnection(connection.key) : await commands.unpinConnection(connection.key);
     if (result.status === "error") setNotice(errorText(t, pinned ? "pin" : "unpin", result.error));
   };
+  /** Shows or hides the CPU, memory and disk of a server, or of every one in a folder (ADR-041):
+   *  the person's own too, for a team folder's as well, never in a file of theirs. */
+  const figures = (target: FiguresTargetItem): MenuItem => {
+    const on = tree !== null && showsFigures(tree.figures, target);
+    return {
+      id: "figures",
+      label: t(on ? "figures.hide" : "figures.show"),
+      onSelect: () => void setFigures(target, !on),
+    };
+  };
+  const setFigures = async (target: FiguresTargetItem, on: boolean) => {
+    setNotice(null);
+    const result = await commands.setServerFigures(target, on);
+    if (result.status === "error") setNotice(errorText(t, "showFigures", result.error));
+  };
   const edit = async (connection: Connection) => {
     setNotice(null);
     const result = await commands.connectionFields(connection.key);
@@ -602,6 +619,7 @@ export function Sidebar({
         onSelect: () => onGroupFolder(team, path),
       });
       items.push({ id: "runCommand", label: t("runner.folderEntry"), onSelect: () => onRunInFolder(team, path) });
+      items.push(figures({ kind: "folder", folder: { team, path } }));
       const folder = row.kind === "team" ? row.team.root : row.folder;
       if (folderChangeable(folder)) {
         items.push({ id: "newFolder", label: t("folders.new"), onSelect: () => setDialog({ kind: "newFolder", parent: folder }) });
@@ -664,11 +682,15 @@ export function Sidebar({
     const pin: MenuItem = pinned
       ? { id: "unpin", label: t("atHand.unpin"), onSelect: () => void setPinned(connection, false) }
       : { id: "pin", label: t("atHand.pin"), disabled: !loads, onSelect: () => void setPinned(connection, true) };
+    const serverFigures: MenuItem = {
+      ...figures({ kind: "server", key: connection.key }),
+      disabled: connection.listing.kind !== "server" || connection.listing.protocol !== "ssh",
+    };
     // A team folder's connection the app may not change (not trusted, read-only, out of
     // reach): opened from here, and a read-only one viewed in the editor.
     if (!changeable(connection)) {
       const team = teamOf(connection);
-      const items: MenuItem[] = [...openItems, files, startForwards, pin];
+      const items: MenuItem[] = [...openItems, files, startForwards, pin, serverFigures];
       if (team?.item.readOnly && team.item.trust.kind === "trusted") {
         items.push({ id: "view", label: t("connections.view"), disabled: !loads, onSelect: () => void view(connection) });
       }
@@ -679,6 +701,7 @@ export function Sidebar({
       files,
       startForwards,
       pin,
+      serverFigures,
       { id: "edit", label: t("connections.edit"), disabled: !loads, onSelect: () => void edit(connection) },
       { id: "duplicate", label: t("connections.duplicate"), disabled: !loads, onSelect: () => void duplicate(connection) },
       { id: "move", label: t("connections.move"), onSelect: () => setDialog({ kind: "move", connection }) },
@@ -1031,6 +1054,12 @@ export function Sidebar({
         <p className="sidebar-banner" role="alert">
           <Icon name="broken" />
           <span>{t("teams.listProblem", { detail: problemText(t, tree.teamsProblem) })}</span>
+        </p>
+      )}
+      {loaded && tree?.figures.problem != null && (
+        <p className="sidebar-banner" role="alert">
+          <Icon name="broken" />
+          <span>{t("figures.problem", { detail: problemText(t, tree.figures.problem) })}</span>
         </p>
       )}
       {waiting.map((team) => (

@@ -32,6 +32,7 @@ export type Action =
   | "trust"
   | "pin"
   | "unpin"
+  | "showFigures"
   | "joinGroup"
   | "review"
   | "accept"
@@ -231,6 +232,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.pin");
     case "unpin":
       return t("shell:errors.actions.unpin");
+    case "showFigures":
+      return t("shell:errors.actions.showFigures");
     case "joinGroup":
       return t("shell:errors.actions.joinGroup");
     case "readCluster":
