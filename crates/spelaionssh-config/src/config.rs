@@ -23,6 +23,7 @@ use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
 use crate::save::{self, SaveError};
+use crate::server_figures::{FiguresState, FiguresTarget, load_server_figures};
 use crate::team_snippets::{
     TEAM_SNIPPETS_DIR, TeamSnippetEntry, find_team_snippets, snapshot_of_team_snippet,
     team_snippet_label,
@@ -77,6 +78,8 @@ pub struct Config {
     unreachable: Vec<FolderRoot>,
     /// `ssh/agents.toml`: what agents may do on which server (SSH-60).
     agents: AgentsState,
+    /// `ssh/server-figures.toml`: whose CPU, memory and disk are shown (ADR-041).
+    server_figures: FiguresState,
     /// `ssh/tools.toml` and the app's own tools (ADR-018).
     tools: ToolsState,
     /// Every cluster entry of every layer, sorted by key (SSH-102).
@@ -322,6 +325,7 @@ impl Config {
             trust: load_trust(personal),
             unreachable: Vec::new(),
             agents: load_agents(personal),
+            server_figures: load_server_figures(personal),
             tools: load_tools(personal),
             clusters: Vec::new(),
             local_shell: LocalShellSettings::default(),
@@ -621,6 +625,7 @@ impl Config {
             .chain(team_types)
             .chain(trust)
             .chain(agents)
+            .chain(self.server_figures.problem().cloned())
             .chain(tools)
             .chain(user)
             .chain(types)
@@ -1884,6 +1889,19 @@ impl Config {
     /// from a team folder.
     pub fn agent_rules(&self) -> AgentRules {
         self.agents.rules()
+    }
+
+    /// Whether the sessions of `target`, or of the servers in it with no nearer entry, show their
+    /// server's CPU, memory and disk (ADR-041): from the person's `ssh/server-figures.toml` only,
+    /// off while it does not load. Never a quick connection's.
+    pub fn shows_server_figures(&self, target: &FiguresTarget) -> bool {
+        self.server_figures.on(target)
+    }
+
+    /// Why the person's `ssh/server-figures.toml` does not load, when it does not: then nothing
+    /// is shown for any server.
+    pub fn server_figures_problem(&self) -> Option<&FileProblem> {
+        self.server_figures.problem()
     }
 
     /// Why the person's `ssh/agents.toml` does not load, when it does not: then no agent gets

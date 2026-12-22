@@ -314,7 +314,7 @@ fn target_of(entry: &AccessEntry) -> Result<AgentTarget, &'static str> {
 
 /// A folder as the person wrote it, made the canonical root the app names it by when it can
 /// be (it may be written another way, or not exist now: then as written).
-fn folder_root(written: &str) -> FolderRoot {
+pub(crate) fn folder_root(written: &str) -> FolderRoot {
     crate::open_folders::team_folder_root(Path::new(written.trim()))
         .unwrap_or_else(|_| FolderRoot::new(written.trim()))
 }
