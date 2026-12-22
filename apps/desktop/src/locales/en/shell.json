@@ -2070,6 +2070,7 @@
         "manualHostKeys": "the host keys written into the session are not imported: the server's key is checked against known_hosts the first time",
         "proxyExcludeList": "the addresses that skip the proxy are not imported: the server always goes through it",
         "proxyLocalhost": "\"proxy local addresses too\" is not imported",
+        "proxyDns": "PuTTY looked up the server's name on this computer (ProxyDNS), which is not imported: the app gives the name to the proxy; if the proxy cannot look it up, as a SOCKS4 one without SOCKS4a, write the server's IP address as its host",
         "noShell": "\"no shell or command at all\" is not imported",
         "noPty": "\"don't allocate a terminal\" is not imported",
         "gssapi": "Kerberos (GSSAPI) is not offered by the app: its setting is not imported",

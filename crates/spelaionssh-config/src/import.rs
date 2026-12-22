@@ -551,6 +551,8 @@ pub enum PuttySetting {
     ManualHostKeys,
     ProxyExcludeList,
     ProxyLocalhost,
+    /// `ProxyDNS`: PuTTY looked the server's name up on this computer; the app never does.
+    ProxyDns,
     NoShell,
     NoPty,
     Gssapi,
@@ -582,6 +584,11 @@ impl fmt::Display for PuttySetting {
                  through it"
             }
             Self::ProxyLocalhost => "\"proxy local addresses too\" is not imported",
+            Self::ProxyDns => {
+                "PuTTY looked up the server's name on this computer (`ProxyDNS`), which is not \
+                 imported: the app gives the name to the proxy; if the proxy cannot look it up, \
+                 as a SOCKS4 one without SOCKS4a, write the server's IP address as its host"
+            }
             Self::NoShell => "\"no shell or command at all\" is not imported",
             Self::NoPty => "\"don't allocate a terminal\" is not imported",
             Self::Gssapi => {

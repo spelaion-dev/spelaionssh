@@ -4029,7 +4029,7 @@ export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout"
 export type PublicFormatItem = "openSsh" | "rfc4716";
 
 /**  A PuTTY session's setting, about the connection, that is not imported. */
-export type PuttySettingItem = "remoteCommand" | "compression" | "tcpKeepalives" | "localUserName" | "userNameFromEnvironment" | "manualHostKeys" | "proxyExcludeList" | "proxyLocalhost" | "noShell" | "noPty" | "gssapi" | "sshVersion";
+export type PuttySettingItem = "remoteCommand" | "compression" | "tcpKeepalives" | "localUserName" | "userNameFromEnvironment" | "manualHostKeys" | "proxyExcludeList" | "proxyLocalhost" | "proxyDns" | "noShell" | "noPty" | "gssapi" | "sshVersion";
 
 /**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
 export type QuestionItem = 

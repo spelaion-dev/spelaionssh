@@ -334,7 +334,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   (the proposed rule of ADR-030/032 on crates whose work is unsafe calls). A proxy that is a
   program (Telnet, a local command, exec, subsystem) refuses the session; a stored
   `ProxyPassword` becomes `PasswordRef "keychain"` and a note, or only a note for SOCKS4, which
-  has none. Tested over `tests/fixtures/putty/sessions.reg`, made up.
+  has none. `ProxyDNS` (0 No, 1 Auto, 2 Yes; Auto is No for SOCKS4) has no field in a profile,
+  whose proxy always gets the name: `PuttySetting::ProxyDns` says when PuTTY resolved it here.
+  Tested over `tests/fixtures/putty/sessions.reg`, made up.
 - `import_winsshterm.rs` (SSH-70, CONN-7): `import_winsshterm(text, folder)` reads
   `connections.xml` with `roxmltree` (no unsafe; a DTD is refused), its `Container`s as
   folders. `KNOWN` lists the attributes read; any other is named in the report, never its

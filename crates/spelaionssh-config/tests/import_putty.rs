@@ -217,6 +217,10 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
         "{report:#?}"
     );
     assert!(
+        has("(old socks): PuTTY looked up the server's name on this computer (`ProxyDNS`)"),
+        "{report:#?}"
+    );
+    assert!(
         has(
             "(through a command): not imported: it is reached through the local command `plink.exe -nc %host:%port gw.example.test`"
         ),
@@ -398,6 +402,49 @@ fn a_dollar_of_a_session_reads_back_as_putty_has_it() {
         .expect("imported");
     assert_eq!(plain.server.name.as_deref(), Some("US$ box"));
     assert_eq!(resolve(plain.id.as_str()).name, "US$ box");
+}
+
+/// PuTTY's `ProxyDNS`: 0 looks the server's name up here, 2 leaves it to the proxy, and 1 (or
+/// no value), its default, looks it up here for SOCKS4 only. A network profile has no field for
+/// it and the app always gives the proxy the name, so the report says when PuTTY did not.
+#[test]
+fn a_name_putty_looked_up_here_is_reported_since_the_proxy_gets_it() {
+    let (socks4, socks5, http, jump) = (1, 2, 3, 6);
+    let name = "h.example.test";
+    for (host, method, dns, reported) in [
+        (name, socks4, None, true),
+        (name, socks4, Some(0), true),
+        (name, socks4, Some(1), true),
+        (name, socks4, Some(2), false),
+        (name, socks5, None, false),
+        (name, socks5, Some(0), true),
+        (name, socks5, Some(1), false),
+        (name, socks5, Some(2), false),
+        (name, http, Some(0), true),
+        (name, http, Some(1), false),
+        (name, jump, Some(0), true),
+        (name, jump, Some(1), false),
+        // An address has no name to look up, and no proxy is no one to give it to.
+        ("ana@192.0.2.7", socks4, Some(0), false),
+        ("[2001:db8::7]", socks5, Some(0), false),
+        (name, 0, Some(0), false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let dns_line = dns.map_or(String::new(), |dns| format!("ProxyDNS={dns}\n"));
+        std::fs::write(
+            dir.path().join("web"),
+            format!("HostName={host}\nProxyMethod={method}\nProxyHost=gw\n{dns_line}"),
+        )
+        .unwrap();
+        let import = import_putty(&putty_sessions_from_dir(dir.path()).unwrap(), "putty");
+        assert_eq!(import.servers.len(), 1);
+        let report: Vec<String> = import.notes.iter().map(ToString::to_string).collect();
+        let case = format!("{host}, ProxyMethod {method}, ProxyDNS {dns:?}: {report:#?}");
+        let said = report.iter().any(|line| line.contains("ProxyDNS"));
+        assert_eq!(said, reported, "{case}");
+        // It is read, so it is not one of the settings the report only counts.
+        assert_eq!(import.notes.len(), usize::from(reported), "{case}");
+    }
 }
 
 #[test]

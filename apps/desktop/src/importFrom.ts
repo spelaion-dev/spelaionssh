@@ -256,6 +256,7 @@ function settingText(setting: PuttySettingItem): StateText {
     case "manualHostKeys":
     case "proxyExcludeList":
     case "proxyLocalhost":
+    case "proxyDns":
     case "noShell":
     case "noPty":
     case "gssapi":
