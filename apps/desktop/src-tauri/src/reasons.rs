@@ -668,6 +668,15 @@ pub enum ReasonItem {
     NoSftp {
         detail: String,
     },
+    /// The connection to `server` ended while SFTP was starting on it.
+    SftpStartLost {
+        server: String,
+    },
+    /// `server` closed the file channel while SFTP was starting on it, for a reason it did not
+    /// say.
+    SftpStartClosed {
+        server: String,
+    },
     NoSuchFile {
         path: String,
     },
@@ -1612,6 +1621,8 @@ pub fn files(error: FilesError) -> Reasoned {
         .into(),
         FilesError::NoFreeSession(detail) => ReasonItem::NoFreeSession { detail }.into(),
         FilesError::NoSftp(detail) => ReasonItem::NoSftp { detail }.into(),
+        FilesError::StartLost { server } => ReasonItem::SftpStartLost { server }.into(),
+        FilesError::StartClosed { server } => ReasonItem::SftpStartClosed { server }.into(),
         FilesError::NoSuchFile { path } => ReasonItem::NoSuchFile { path }.into(),
         FilesError::PermissionDenied { path } => ReasonItem::PermissionDenied { path }.into(),
         FilesError::Failed { path, message } => ReasonItem::FileFailed {
@@ -2858,6 +2869,22 @@ mod tests {
                 },
                 ReasonItem::ConnectionLost {
                     path: "/etc/x".into(),
+                    server: "web".into(),
+                },
+            ),
+            (
+                FilesError::StartLost {
+                    server: "web".into(),
+                },
+                ReasonItem::SftpStartLost {
+                    server: "web".into(),
+                },
+            ),
+            (
+                FilesError::StartClosed {
+                    server: "web".into(),
+                },
+                ReasonItem::SftpStartClosed {
                     server: "web".into(),
                 },
             ),

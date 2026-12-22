@@ -76,6 +76,16 @@ pub enum Job {
     Sync(Arc<crate::sync::Sync>),
 }
 
+impl Job {
+    /// What it copies or writes on the server.
+    fn remote(&self) -> &RemotePath {
+        match self {
+            Job::Download { remote, .. } | Job::Upload { remote, .. } => remote,
+            Job::Sync(sync) => &sync.remote,
+        }
+    }
+}
+
 /// What to do with a file that already exists where it goes: the window asked once for the
 /// batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +205,8 @@ impl From<FilesError> for TransferFailure {
             | FilesError::NeedsPerson { .. }
             | FilesError::NoFreeSession(_)
             | FilesError::NoSftp(_)
+            | FilesError::StartLost { .. }
+            | FilesError::StartClosed { .. }
             | FilesError::NoSuchFile { .. }
             | FilesError::PermissionDenied { .. }
             | FilesError::Failed { .. }
@@ -885,7 +897,11 @@ impl Work {
         let session = if self.files.without_sftp_subsystem() {
             None
         } else {
-            Some(self.files.queued_transfer_session().await?)
+            Some(
+                self.files
+                    .queued_transfer_session(self.job.remote())
+                    .await?,
+            )
         };
         let result = match &self.job {
             Job::Download { remote, local } => self.download(session.as_ref(), remote, local).await,

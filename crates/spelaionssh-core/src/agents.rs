@@ -1122,6 +1122,8 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         | FilesError::NotInNameEncoding { .. }
         | FilesError::ConnectionLost { .. }
         | FilesError::ChannelClosed { .. }
+        | FilesError::StartLost { .. }
+        | FilesError::StartClosed { .. }
         | FilesError::NoShellInContainer { .. }
         | FilesError::ContainerLacks { .. }
         | FilesError::StartupFileNotLogin { .. } => error.to_string(),

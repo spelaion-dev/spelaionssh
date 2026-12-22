@@ -692,6 +692,17 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   apart, so the window says them in its language. Nothing reconnects; resuming continues from
   the partial file. `tests/transfer_lost.rs` kills the upload's own `sftp-server`, or its
   `sshd-session`, from a connection of its own, once the partial file has grown.
+- **SFTP that does not start says why (SSH-343)**: only a server that may have no SFTP is used
+  through SCP. `Opener::channel` gives `FilesError::NoSftp` for a refusal, and
+  `Ended::while_starting` for a request that got no answer: `StartLost` when the connection went
+  down, else `StartClosed`. `Files::begin` takes that `StartClosed` as a refusal too, since some
+  servers without SFTP close the channel instead of answering (Cisco's IOS XE); a channel that
+  dies just then cannot be told from it. Once the server agreed, SCP is not tried:
+  `Starting::failed` says `StartLost` or `StartClosed`, or that what arrived is not SFTP when the
+  stream never ended (`KeepLease::closed`). `Starting` holds the channel's lease until that is
+  known: released with the connection's last channel, the route would close the connection itself
+  and it would be taken for a lost one. A transfer says the two as `ConnectionLost` and
+  `ChannelClosed`, with its path. `tests/sftp_start.rs` has a server of its own for each case.
 - **A finished transfer lets go of its server (SSH-204)**: a job holds its `Arc<Files>` (its
   `Link::Held`), and so its server's connection, only while it has work left: queued, running
   or paused. `Entry::settle` is the one place a job's state changes, and once it is done,

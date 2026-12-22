@@ -391,6 +391,8 @@
       "filesUnavailable": "no se pudo llegar al servidor para sus archivos. {{why}}",
       "filesNeedPerson": "no se pudo llegar al servidor para sus archivos. {{why}} {{action}}",
       "noSftp": "el servidor no tiene subsistema SFTP: {{detail}}",
+      "sftpStartLost": "se perdió la conexión con {{server}} mientras arrancaba SFTP.",
+      "sftpStartClosed": "{{server}} cerró el canal de archivos mientras arrancaba SFTP; puede que no tenga SFTP instalado.",
       "noSuchFile": "{{path}}: no existe ese archivo ni esa carpeta.",
       "permissionDenied": "{{path}}: permiso denegado.",
       "fileFailed": "{{path}}: el servidor dijo: {{detail}}",

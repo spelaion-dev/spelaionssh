@@ -769,6 +769,10 @@ impl Files {
 - **Only a regular file is opened**: `download` of a FIFO, a socket or a device is
   `FilesError::NotARegularFile`, refused before anything is sent. A request that times out
   replaces the explorer's channel and is not sent again (`FilesError::TimedOut`).
+- **SCP is only for a server that may have no SFTP**: one that refuses the subsystem, or closes
+  the channel without an answer while its connection stays up. A connection lost while SFTP
+  starts is `FilesError::StartLost`, and a channel closed once the server agreed is
+  `StartClosed`: neither tries SCP, connects again or asks again.
 - **Nothing of a file's contents reaches an adapter's page**: they go between the disk and the
   server in the core. An upload is written beside its name and renamed over it once whole.
 - **Editing locally** (SSH-56, FILE-5): `Core::edits()` gives the core's `Edits`, shared by

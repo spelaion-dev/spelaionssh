@@ -526,6 +526,9 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "connectionLost":
     case "channelClosed":
       return { key, values: { path: reason.path, server: reason.server } };
+    case "sftpStartLost":
+    case "sftpStartClosed":
+      return { key, values: { server: reason.server } };
     case "unknownNameEncoding":
       return { key, values: { encoding: reason.encoding } };
     case "notInNameEncoding":

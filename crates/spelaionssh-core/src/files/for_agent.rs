@@ -186,7 +186,7 @@ impl Files {
         if self.explorer.is_none() {
             return self.agent_scp_read(path, limit).await;
         }
-        let session = self.transfer_session().await?;
+        let session = self.transfer_session(path).await?;
         let file = match session
             .sftp
             .open_with_flags(path.as_bytes(), OpenFlags::READ)

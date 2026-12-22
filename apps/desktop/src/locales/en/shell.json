@@ -391,6 +391,8 @@
       "filesUnavailable": "the server could not be reached for its files. {{why}}",
       "filesNeedPerson": "the server could not be reached for its files. {{why}} {{action}}",
       "noSftp": "the server has no SFTP subsystem: {{detail}}",
+      "sftpStartLost": "the connection to {{server}} was lost while SFTP was starting.",
+      "sftpStartClosed": "{{server}} closed the file channel while SFTP was starting; it may not have SFTP installed.",
       "noSuchFile": "{{path}}: there is no such file or folder.",
       "permissionDenied": "{{path}}: permission denied.",
       "fileFailed": "{{path}}: the server said: {{detail}}",
