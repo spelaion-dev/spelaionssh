@@ -476,8 +476,13 @@ downloads a regular file to a folder of its own under the app's temporary folder
 Unix) and watches it by polling twice a second; a save that stopped changing is uploaded, its
 mode put back. The server's copy is known by size and time of change: one that differs before
 an upload is `EditState::Conflict`, and nothing is uploaded until `resolve` (overwrite, or take
-the server's copy, which is not uploaded back). `close`, `close_owner` (an explorer that goes)
-and `close_all` (the app that exits) delete the local copies. `tests/edits.rs` saves twice and
+the server's copy, which is not uploaded back). While the app writes the local copy the edit is
+`Downloading` and `watch` looks at nothing, and what was written is recorded (`local_seen`)
+before that state ends: else a slow server had half a file uploaded over its own (SSH-342,
+`tests/edits_slow_server.rs`). The server's copy is downloaded beside the local one and written
+over it once whole, so a failure keeps the person's text. The server's copy is `stat`ed before
+the download, never after. `close`, `close_owner` (an explorer that goes) and `close_all` (the
+app that exits) delete the local copies. `tests/edits.rs` saves twice and
 sees the conflict against the containers. `edits::open_in_program` (SSH-170) opens a local copy
 in the editor of the person's settings (`[files] editor`): found as `tools::find_program` finds
 a program, the path as its one argument, no shell; its unit tests run a stand-in script that
