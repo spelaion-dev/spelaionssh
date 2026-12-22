@@ -55,7 +55,8 @@
 - **Many servers at once:** tabs, panes and several windows; input groups, where what is typed
   in one session is repeated to every member, never a terminal's answers; a folder opened as
   tabs or as a grid; a command bar that sends a line to the sessions you tick; snippets, login
-  commands, and a command run on several servers with each one's result.
+  commands, and a command run on several servers with each one's result; a Linux server's CPU,
+  memory and disk under its terminal, when you turn it on.
 - **Files:** a built-in explorer beside the terminal, a transfers queue, this computer's files
   beside a server's with drag and drop between them, files dropped on a terminal uploaded to
   its shell's directory, the explorer following the terminal's directory, and a server's file

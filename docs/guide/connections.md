@@ -27,9 +27,11 @@ load**, with the reason.
 - **A server's menu** (right click, the menu key, Shift+F10, or its row's "…"): **Open**, each
   **Open in …** of its tools ([Tools](tools.md)), **Open files** ([Files](files.md)), **Start
   forwards** ([Port forwards](forwards.md)), **Pin** or **Unpin**
-  ([below](#pinned-and-recent-servers)), **Edit…**, **Duplicate**, **Move to…** and **Delete…**. A
-  team folder's server that may not be changed from here (not trusted, read-only, out of reach)
-  offers only what opens or pins it, and **View…** in a read-only folder.
+  ([below](#pinned-and-recent-servers)), **Show CPU, memory and disk** ([Terminal and
+  workspace](workspace.md#a-servers-cpu-memory-and-disk)), **Edit…**, **Duplicate**, **Move to…**
+  and **Delete…**. A team folder's server that may not be changed from here (not trusted,
+  read-only, out of reach) offers only what opens or pins it or shows its figures, and **View…**
+  in a read-only folder.
 - **Moving**: **Move to…** picks a folder, your personal folder's or a team folder's you trust
   and may save in; the server's file moves there and takes that folder's defaults. A personal
   server can also be dragged onto a personal folder, or onto the tree's empty space for the top.
@@ -48,9 +50,9 @@ load**, with the reason.
   open sessions in an input group**, see [Terminal and
   workspace](workspace.md#typing-in-several-sessions-at-once)), runs a command on them (**Run a
   command on its servers…**, see [Terminal and
-  workspace](workspace.md#running-a-command-on-several-servers)), and holds **New folder…**,
-  **Edit defaults…**, **Rename…**, **Duplicate**, **Move to…** and **Delete…**: see
-  [Managing folders](#managing-folders).
+  workspace](workspace.md#running-a-command-on-several-servers)), shows or hides their CPU, memory
+  and disk, and holds **New folder…**, **Edit defaults…**, **Rename…**, **Duplicate**, **Move
+  to…** and **Delete…**: see [Managing folders](#managing-folders).
 - **Keys**, with the tree focused: ↑ ↓ Home End select; → opens a folder, then goes into it;
   ← closes it, or goes to the folder above; Enter opens; F2 edits a server and renames a
   folder; Delete deletes either, after its confirmation; the menu key or Shift+F10 opens the row's menu; Escape cancels a drag.
