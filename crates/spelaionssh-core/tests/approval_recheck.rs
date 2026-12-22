@@ -420,7 +420,7 @@ impl Fixture {
         self.other.clear();
         let (core, store, key) = (self.core.clone(), self.store.clone(), self.key());
         let shell = shell.to_owned();
-        let made = tokio::spawn(async move {
+        let mut made = tokio::spawn(async move {
             match call {
                 Call::Run => core
                     .agent_run_command(
@@ -458,7 +458,10 @@ impl Fixture {
                     .map(drop),
             }
         });
-        let question = self.asked().await;
+        let question = tokio::select! {
+            question = self.asked() => question,
+            ended = &mut made => panic!("{call:?} ended before the person was asked: {ended:?}"),
+        };
         meanwhile(self);
         self.endpoint.answer(&question, answer).unwrap();
         made.await.unwrap()
@@ -492,16 +495,34 @@ const EVERYTHING: &str = "run_commands = true\nread_files = true\nwrite_files = 
 type Change = fn(&Fixture, Call);
 
 /// Makes every call with each of `changes` done to the files while its card waits, approves it,
-/// and says each that was not refused as it must be. Each has a fixture of its own, so they run
-/// at once.
-async fn refused_after(whose: Whose, changes: &[(&'static str, Change)]) {
-    let mut cases = tokio::task::JoinSet::new();
-    for call in Call::ALL {
-        for (what, change) in changes.iter().copied() {
-            cases.spawn(refused_after_one(whose, call, what, change));
+/// and says each that was not refused as it must be. They run at once, each with a fixture and
+/// a runtime of its own: a fixture flushes its files to the disk on the thread it runs on, and
+/// on a shared runtime the slow flushes of some would hold every worker while the question of
+/// another waits for one, past the time the core gives the app to prove its key.
+fn refused_after(whose: Whose, changes: &[(&'static str, Change)]) {
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let mut cases = Vec::new();
+        for call in Call::ALL {
+            for (what, change) in changes.iter().copied() {
+                let case = scope.spawn(move || {
+                    tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(2)
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(refused_after_one(whose, call, what, change))
+                });
+                cases.push((call, what, case));
+            }
         }
-    }
-    let wrong: Vec<String> = cases.join_all().await.into_iter().flatten().collect();
+        cases
+            .into_iter()
+            .flat_map(|(call, what, case)| {
+                case.join()
+                    .unwrap_or_else(|_| vec![format!("{call:?}, {what}: it panicked, see above")])
+            })
+            .collect()
+    });
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
@@ -539,8 +560,8 @@ async fn refused_after_one(whose: Whose, call: Call, what: &str, change: Change)
     wrong
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_call_approved_after_its_access_was_taken_away_runs_nothing() {
+#[test]
+fn a_call_approved_after_its_access_was_taken_away_runs_nothing() {
     assert_eq!(AgentError::ChangedSinceAsked.to_string(), REFUSAL);
     assert!(!REFUSAL.contains(MARKER));
     refused_after(
@@ -561,12 +582,11 @@ async fn a_call_approved_after_its_access_was_taken_away_runs_nothing() {
                 write(fx.personal.path(), AGENTS_FILE, "schema_version = ");
             }),
         ],
-    )
-    .await;
+    );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_call_approved_after_its_server_changed_runs_nowhere() {
+#[test]
+fn a_call_approved_after_its_server_changed_runs_nowhere() {
     refused_after(
         Whose::Persons,
         &[
@@ -603,12 +623,11 @@ async fn a_call_approved_after_its_server_changed_runs_nowhere() {
                 std::fs::remove_file(fx.personal.path().join("servers").join("web.toml")).unwrap();
             }),
         ],
-    )
-    .await;
+    );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_call_approved_after_its_folder_lost_its_trust_runs_nothing() {
+#[test]
+fn a_call_approved_after_its_folder_lost_its_trust_runs_nothing() {
     refused_after(
         Whose::Teams,
         &[
@@ -631,8 +650,7 @@ async fn a_call_approved_after_its_folder_lost_its_trust_runs_nothing() {
                 close_team_folder(fx.personal.path(), &roots[0]).unwrap();
             }),
         ],
-    )
-    .await;
+    );
 }
 
 /// Approval turned off while the card waits neither lets a refused call through nor asks an
