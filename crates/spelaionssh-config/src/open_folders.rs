@@ -19,6 +19,7 @@ use crate::folder::{SERVERS_DIR, TEAM_DIR};
 use crate::model::SCHEMA_VERSION;
 use crate::problem::FileProblem;
 use crate::profiles::TUNNELS_DIR;
+use crate::server_figures::SERVER_FIGURES_FILE;
 use crate::trust::TRUST_FILE;
 use crate::types::CONNECTION_TYPES_FILE;
 use crate::vars::USER_FILE;
@@ -267,6 +268,7 @@ pub fn files_fingerprint(personal: &Path, folders: &[FolderRoot]) -> u64 {
         TRUST_FILE,
         OPEN_FOLDERS_FILE,
         SETTINGS_FILE,
+        SERVER_FIGURES_FILE,
     ] {
         stamp(&personal.join(file), &mut hasher);
     }

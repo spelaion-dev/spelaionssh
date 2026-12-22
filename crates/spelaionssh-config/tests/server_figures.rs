@@ -136,7 +136,9 @@ fn a_file_that_does_not_load_turns_nothing_on_and_is_not_written_over() {
         on.to_owned(),
         format!("schema_version = 1\nevery = 1\n{on}"),
         format!("schema_version = 1\n{on}[[show]]\non = true\n"),
-        format!("schema_version = 1\n{on}[[show]]\nserver = \"web\"\ntree_folder = \"a\"\non = true\n"),
+        format!(
+            "schema_version = 1\n{on}[[show]]\nserver = \"web\"\ntree_folder = \"a\"\non = true\n"
+        ),
         format!("schema_version = 1\n{on}[[show]]\nserver = \"web\"\n"),
         format!("schema_version = 1\n{on}{on}"),
         "schema_version = 1\n[[show".to_owned(),
@@ -196,7 +198,10 @@ fn what_else_the_person_wrote_is_kept() {
     person.set(&own("web"), true);
     let file = person.file();
     assert!(file.starts_with("# mine\n"), "{file}");
-    assert!(file.contains("# the shop\n[[show]]\ntree_folder = \"shop\" # all\n"), "{file}");
+    assert!(
+        file.contains("# the shop\n[[show]]\ntree_folder = \"shop\" # all\n"),
+        "{file}"
+    );
     assert_eq!(shown(&person.config(), ALL), [true, true, true]);
 }
 
@@ -215,9 +220,18 @@ fn a_list_written_in_one_line_is_read_and_changed_too() {
 #[test]
 fn a_team_folder_cannot_turn_it_on() {
     for (file, text) in [
-        ("servers/web.toml", format!("{SERVER}server_figures = true\n")),
-        ("servers/web.toml", format!("{SERVER}[session]\nserver_figures = true\n")),
-        ("servers/shop/_folder.toml", "schema_version = 1\nserver_figures = true\n".to_owned()),
+        (
+            "servers/web.toml",
+            format!("{SERVER}server_figures = true\n"),
+        ),
+        (
+            "servers/web.toml",
+            format!("{SERVER}[session]\nserver_figures = true\n"),
+        ),
+        (
+            "servers/shop/_folder.toml",
+            "schema_version = 1\nserver_figures = true\n".to_owned(),
+        ),
     ] {
         let person = Person::new();
         write(person.team.path(), &format!(".spelaion/{file}"), &text);
@@ -227,7 +241,10 @@ fn a_team_folder_cannot_turn_it_on() {
     }
     let person = Person::new();
     let on = "schema_version = 1\n[[show]]\ntree_folder = \"\"\non = true\n";
-    for place in [".spelaion/ssh/server-figures.toml", ".spelaion/server-figures.toml"] {
+    for place in [
+        ".spelaion/ssh/server-figures.toml",
+        ".spelaion/server-figures.toml",
+    ] {
         write(person.team.path(), place, on);
     }
     let key = ConnectionKey::in_folder(person.root(), ConnectionId::new("web"));

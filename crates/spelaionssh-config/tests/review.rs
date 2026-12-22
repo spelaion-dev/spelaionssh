@@ -10,9 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, FolderTrust, ItemReview,
-    OPEN_FOLDERS_FILE, OpenFolderError, ResolveError, ReviewItem, TrustError, close_team_folder,
-    files_fingerprint, open_team_folder, open_team_folders, team_folder_root,
+    Config, ConnectionId, ConnectionKey, FieldChange, FiguresTarget, FolderRoot, FolderTrust,
+    ItemReview, OPEN_FOLDERS_FILE, OpenFolderError, ResolveError, ReviewItem, TreeFolder,
+    TrustError, close_team_folder, files_fingerprint, open_team_folder, open_team_folders,
+    set_server_figures, team_folder_root,
 };
 
 use passwords::Saved;
@@ -499,6 +500,14 @@ fn the_fingerprint_changes_when_a_file_is_written_added_or_removed() {
     // The personal trust file counts too: another window's acceptance is noticed.
     let before = files_fingerprint(personal, &folders);
     fx.trust();
+    assert_ne!(before, files_fingerprint(personal, &folders));
+    // And whose figures are shown (ADR-041): the tree's menus say it.
+    let before = files_fingerprint(personal, &folders);
+    let everything = FiguresTarget::Folder(TreeFolder {
+        layer: None,
+        path: String::new(),
+    });
+    set_server_figures(personal, &everything, true).unwrap();
     assert_ne!(before, files_fingerprint(personal, &folders));
 }
 
