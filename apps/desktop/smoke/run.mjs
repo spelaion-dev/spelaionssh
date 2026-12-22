@@ -1743,6 +1743,54 @@ async function commandBar(page) {
   await page.waitFor("one pane again", `${PANES}.length === 1`);
 }
 
+/** SSH-356: fourteen pinned servers scroll in their part of the side panel, and the tree under them
+ *  keeps its rows; End and Home bring the selected server into sight. The servers are written and
+ *  pinned for the step, and removed after it. */
+async function manyPinned(page) {
+  const folder = join(dirs.personal, "servers", "many-pinned");
+  mkdirSync(folder, { recursive: true });
+  const ids = Array.from({ length: 14 }, (_, n) => `many-pinned/pin-${String(n + 1).padStart(2, "0")}`);
+  const invoke = (command) =>
+    driver.evaluate(
+      `Promise.all(${JSON.stringify(ids)}.map((id) => window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, { key: { folder: null, id } }))).then(() => true)`,
+    );
+  const LIST = `document.querySelector('.at-hand')`;
+  try {
+    for (const id of ids) {
+      writeFileSync(join(dirs.personal, "servers", `${id}.toml`), `schema_version = 1\nname = "P${id.slice(-6)}"\nhost = "smoke-pinned.invalid"\n`);
+    }
+    await page.waitFor("the step's folder in the tree", `!!(${folderRow("many-pinned")})`);
+    await invoke("pin_connection");
+    await page.waitFor("the fourteen pinned", `${LIST}?.querySelectorAll('[role=group]')[0]?.querySelectorAll('[role=option]').length >= 14`);
+    await page.shot("02c-many-pinned");
+    const room = await driver.evaluate(
+      `(() => { const list = ${LIST}; const row = document.querySelector('.connection-tree .tree-row').getBoundingClientRect().height;
+        return { panel: list.closest('.sidebar').clientHeight, list: list.clientHeight, all: list.scrollHeight, rows: document.querySelector('.connection-tree').clientHeight / row }; })()`,
+    );
+    if (room.list > room.panel / 2 + 1 || room.all <= room.list || room.rows < 4) {
+      throw new Error(`the pinned servers do not scroll in half the panel, leaving the tree four rows: ${JSON.stringify(room)}`);
+    }
+    const list = await page.mark("the pinned servers", LIST);
+    for (const [key, at] of [
+      ["End", -1],
+      ["Home", 0],
+    ]) {
+      await driver.pressKey(list, key);
+      await page.waitFor(
+        `${key}'s server selected and in sight`,
+        `(() => { const l = ${LIST}.getBoundingClientRect(); const e = [...${LIST}.querySelectorAll('[role=option]')].at(${at}); const b = e.getBoundingClientRect();
+          return e.getAttribute('aria-selected') === 'true' && b.top >= l.top - 1 && b.bottom <= l.bottom + 1; })()`,
+        5_000,
+      );
+    }
+    log(`fourteen pinned servers scroll in ${room.list} of the side panel's ${room.panel} pixels, and the tree keeps ${Math.floor(room.rows)} rows`);
+  } finally {
+    await invoke("unpin_connection").catch(() => {});
+    rmSync(folder, { recursive: true, force: true });
+  }
+  await page.waitFor("the step's folder gone from the tree", `!(${folderRow("many-pinned")})`);
+}
+
 /** SSH-73 (WORK-9): a snippet written in Settings' Snippets, pinned as a button, goes to the
  *  session in front with its button; from the palette, its dialog shows the line the session
  *  will get (its `$$` made a `$`) before Send. */
@@ -4753,6 +4801,12 @@ function steps() {
       name: "a menu taller than the window scrolls, and its focused item has the ring (SSH-355, SSH-358)",
       run: async (page) => {
         await tallMenu(page);
+      },
+    },
+    {
+      name: "many pinned servers scroll, and the tree under them keeps its rows (SSH-356)",
+      run: async (page) => {
+        await manyPinned(page);
       },
     },
     {

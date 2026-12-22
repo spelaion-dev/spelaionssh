@@ -53,7 +53,8 @@ export function useAtHand(): { readonly tree: Tree | null; readonly atHand: AtHa
 type Group = { readonly id: "pinned" | "recent"; readonly servers: readonly Connection[] };
 
 /** The pinned servers, then the recent ones, at the top of the side panel (SSH-137, CONN-9): one
- *  list the keys move through as the tree's (↑ ↓ Home End), Enter or a double click opens the
+ *  list the keys move through as the tree's (↑ ↓ Home End), scrolled to the server they select
+ *  when there are more than fit (SSH-356). Enter or a double click opens the
  *  server, and the menu key, Shift+F10 or the right button open its menu, the tree's own. Nothing
  *  is drawn while there is neither. */
 export function AtHandList({
@@ -87,7 +88,11 @@ export function AtHandList({
     if (moved !== null) {
       event.preventDefault();
       const target = servers[moved];
-      if (target) setSelected(optionId(target.group, target.connection));
+      if (target) {
+        const option = optionId(target.group, target.connection);
+        setSelected(option);
+        document.getElementById(option)?.scrollIntoView({ block: "nearest" });
+      }
       return;
     }
     if (!current) return;
