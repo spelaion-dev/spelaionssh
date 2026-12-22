@@ -132,7 +132,7 @@ import { checksOnStart, type Offer, offered, type UpdateState } from "./updates"
 import { asksValues } from "./values";
 import { isWatched, seen, sessionsInView, tabTell, type Tells, toldByState, type Told, withTold, withWatch, without } from "./tell";
 import { movedOf, tabOfMoved } from "./windows";
-import { restoredTabs, savedOf, waitingPanes } from "./workspace";
+import { type Moves, restoreWindow, savedOf, waitingPanes } from "./workspace";
 import type { Finish } from "./finish";
 import { filesSizes, restoredSizes } from "./filesPanel";
 
@@ -361,11 +361,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // Counted once more when this window listens: what was read before may have changed since.
   useEffect(() => onceListening((changed) => events.connectionsChanged.listen(changed), () => setFilesChanged((n) => n + 1)), []);
   // A server was moved, or a folder of the tree renamed or moved, from any window: this one's tabs
-  // of its servers follow, and with them the layout it is restored with.
+  // of its servers follow, and with them the layout it is restored with. Kept too, for the
+  // saved tabs still on their way (`restoreWindow`).
+  const movesHeard = useRef<{ listening: Promise<unknown>; readonly moves: Moves[] }>({ listening: Promise.resolve(), moves: [] });
   useEffect(() => {
-    const listening = events.connectionsMoved.listen(({ payload }) =>
-      setTabs((now) => withMovedServers(now, payload.moves as ConnectionsMoved_Serialize["moves"])),
-    );
+    const listening = events.connectionsMoved.listen(({ payload }) => {
+      const moves = payload.moves as ConnectionsMoved_Serialize["moves"];
+      movesHeard.current.moves.push(moves);
+      setTabs((now) => withMovedServers(now, moves));
+    });
+    movesHeard.current.listening = listening;
     return () => {
       void listening.then((unlisten) => unlisten());
     };
@@ -1300,23 +1305,29 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const closingRef = useRef(false);
   useEffect(() => {
     const restore = async () => {
-      const result = await commands.restoreWorkspace();
-      const saved = result.status === "ok" ? result.data : null;
-      // The files panel's sizes the window had (SSH-266), for every tab it shows them in.
-      if (saved) filesSizes.set(restoredSizes(saved.window));
-      if (saved && saved.window.tabs.length > 0) {
-        const listing = await commands.listConnections();
-        if (listing.status === "ok") {
-          const back = restoredTabs(saved.window, listing.data.connections, newTabId);
+      await restoreWindow(
+        movesHeard.current,
+        async () => {
+          const result = await commands.restoreWorkspace();
+          const saved = result.status === "ok" ? result.data : null;
+          // The files panel's sizes the window had (SSH-266), for every tab it shows them in.
+          if (saved) filesSizes.set(restoredSizes(saved.window));
+          return saved;
+        },
+        async () => {
+          const listing = await commands.listConnections();
+          return listing.status === "ok" ? listing.data.connections : null;
+        },
+        newTabId,
+        (back, saved) => {
           setTabs((current) => (current.tabs.length === 0 ? back : current));
-          if (saved.connect) {
-            for (const pane of waitingPanes(back)) {
-              setTabs((current) => withSession(current, pane.id, { kind: "opening" }));
-              startSession(pane.id, pane.key);
-            }
+          if (!saved.connect) return;
+          for (const pane of waitingPanes(back)) {
+            setTabs((current) => withSession(current, pane.id, { kind: "opening" }));
+            startSession(pane.id, pane.key);
           }
-        }
-      }
+        },
+      );
       setRestored(true);
     };
     void restore();

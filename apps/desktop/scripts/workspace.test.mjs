@@ -2,9 +2,9 @@
 // them, and what a saved window comes back as.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_TABS, opened, openedQuick, splitTab } from "../src/connections.ts";
+import { NO_TABS, opened, openedQuick, splitTab, withMovedServers } from "../src/connections.ts";
 import { DEFAULT_SIZES, restoredSizes } from "../src/filesPanel.ts";
-import { restoredTabs, savedOf, waitingPanes } from "../src/workspace.ts";
+import { restoredTabs, restoreWindow, savedOf, waitingPanes } from "../src/workspace.ts";
 
 const server = (id) => ({ key: { folder: null, id }, listing: { kind: "server", name: id.toUpperCase(), description: null, protocol: "ssh", host: `${id}.example` } });
 const tabOf = (id, connection) => ({ ...opened(NO_TABS, connection, id).tabs[0], session: { kind: "open", session: id } });
@@ -94,4 +94,104 @@ test("the files panel's sizes are saved with the window, and come back with it (
   const plain = savedOf(window(), DEFAULT_SIZES);
   assert.deepEqual([plain.filesWidth, plain.filesLocalShare], [null, null]);
   assert.deepEqual(restoredSizes({ filesWidth: null, filesLocalShare: null }), DEFAULT_SIZES);
+});
+
+const settled = () => new Promise((done) => setImmediate(done));
+const at = (id) => ({ folder: null, id });
+
+/** A window that starts while servers move: the core's servers by their path, each with its name,
+ *  and the window's saved tab of the one at `a`. The saved layout keeps the paths it was saved
+ *  with; a listing is taken when it is asked; each answer, and the listener's registration, is let
+ *  through by hand. The window hears a move, once it listens, as App.tsx does. */
+function startingWindow(servers = { a: "ana" }) {
+  const core = { servers, tabs: NO_TABS, register: null, layout: null, listings: [] };
+  const moves = [];
+  let hears = false;
+  const listening = new Promise((registered) => {
+    core.register = () => {
+      hears = true;
+      registered(() => {});
+    };
+  });
+  let id = 0;
+  core.move = (from, to) => {
+    const { [from]: name, ...others } = core.servers;
+    core.servers = { ...others, [to]: name };
+    if (!hears) return;
+    const batch = [{ from: at(from), to: at(to) }];
+    moves.push(batch);
+    core.tabs = withMovedServers(core.tabs, batch);
+  };
+  const saved = { tabs: [{ layout: { kind: "pane", key: at("a"), customName: null }, focused: 0, zoomed: false }], active: 0, filesWidth: null, filesLocalShare: null };
+  void restoreWindow(
+    { listening, moves },
+    () => new Promise((answered) => (core.layout = () => answered({ window: saved }))),
+    () => {
+      const listed = Object.entries(core.servers).map(([path, name]) => ({ key: at(path), listing: { ...server(path).listing, name } }));
+      return new Promise((answered) => core.listings.push(() => answered(listed)));
+    },
+    () => (id += 1),
+    (tabs) => (core.tabs = tabs),
+  );
+  core.answerListings = async () => {
+    await settled();
+    while (core.listings.length > 0) {
+      core.listings.shift()();
+      await settled();
+    }
+  };
+  return core;
+}
+
+test("a server moved while its window was reading the list keeps its tab, at its new path", async () => {
+  const core = startingWindow();
+  core.register();
+  await settled();
+  core.layout();
+  await settled();
+  core.move("a", "b");
+  await core.answerListings();
+  assert.equal(core.tabs.tabs.length, 1);
+  assert.equal(core.tabs.tabs[0].key.id, "b");
+});
+
+test("a server moved between the saved layout and the list does not lose its tab", async () => {
+  const core = startingWindow();
+  core.register();
+  await settled();
+  core.move("a", "b");
+  core.layout();
+  await core.answerListings();
+  assert.deepEqual(core.tabs.tabs.map((tab) => tab.key.id), ["b"]);
+});
+
+test("another server moved to the old path meanwhile never gets the tab", async () => {
+  const core = startingWindow({ a: "ana", c: "carlos" });
+  core.register();
+  await settled();
+  core.move("a", "b");
+  core.move("c", "a");
+  core.layout();
+  await core.answerListings();
+  assert.deepEqual(core.tabs.tabs.map((tab) => core.servers[tab.key.id]), ["ana"]);
+});
+
+test("a window asks for its saved tabs only once it hears moves", async () => {
+  const core = startingWindow();
+  await settled();
+  assert.equal(core.layout, null);
+  core.register();
+  await settled();
+  assert.notEqual(core.layout, null);
+});
+
+test("a move after the tabs came back is applied once, and one of another server changes nothing", async () => {
+  const core = startingWindow({ a: "ana", c: "carlos" });
+  core.register();
+  await settled();
+  core.layout();
+  await core.answerListings();
+  core.move("a", "b");
+  core.move("c", "d");
+  assert.deepEqual(core.tabs.tabs.map((tab) => tab.key.id), ["b"]);
 });

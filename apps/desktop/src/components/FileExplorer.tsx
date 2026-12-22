@@ -13,7 +13,7 @@ import type {
 import { commands, events } from "../bindings";
 import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
-import { isFinished } from "../transfers";
+import { type OwnKind, OwnTransfers } from "../transfers";
 import { shownKeys } from "../keymap";
 import {
   type Entry,
@@ -231,10 +231,9 @@ export function FileExplorer({
   const [dragging, setDragging] = useState<Dragging | null>(null);
   /** Where a drag (the pointer's, or files from the system) would drop now. */
   const [over, setOver] = useState<DropTarget | null>(null);
-  /** The transfers this explorer queued, by kind: when an upload ends the server's folder is
-   *  listed again, when a download ends the local pane's, and both when a synchronisation
-   *  stops, done or not: it may have changed either by then. */
-  const ours = useRef(new Map<number, "upload" | "download" | "sync">());
+  /** The transfers this explorer queued: when an upload ends the server's folder is listed
+   *  again, when a download ends the local pane's, and both when a synchronisation stops. */
+  const [ours] = useState(() => new OwnTransfers());
 
   // Its own channel, for as long as it is open.
   useEffect(() => {
@@ -310,32 +309,33 @@ export function FileExplorer({
   const shownFolder = opened.kind === "open" ? path : null;
   useEffect(() => onFolder?.(shownFolder), [onFolder, shownFolder]);
   useEffect(() => () => onFolder?.(null), [onFolder]);
-  useEffect(() => {
-    const listening = events.transferChanged.listen(({ payload }) => {
-      const kind = ours.current.get(payload.id);
-      if (kind === undefined) return;
-      if (kind === "sync" ? !isFinished(payload.state) : payload.state.kind !== "done") return;
-      // A failed one may be tried again.
-      if (payload.state.kind !== "failed") ours.current.delete(payload.id);
-      switch (kind) {
-        case "sync":
-          void reload(pathNow.current, true);
-          setLocalReload((n) => n + 1);
-          return;
-        case "upload":
-          void reload(pathNow.current, true);
-          return;
-        case "download":
-          setLocalReload((n) => n + 1);
-          return;
-        default: {
-          const unknown: never = kind;
-          return unknown;
-        }
+  /** Lists again what a transfer of this explorer changed; `null`: nothing yet. */
+  const listAgain = (kind: OwnKind | null) => {
+    switch (kind) {
+      case null:
+        return;
+      case "sync":
+        void reload(pathNow.current, true);
+        setLocalReload((n) => n + 1);
+        return;
+      case "upload":
+        void reload(pathNow.current, true);
+        return;
+      case "download":
+        setLocalReload((n) => n + 1);
+        return;
+      default: {
+        const unknown: never = kind;
+        return unknown;
       }
-    });
+    }
+  };
+  const listAgainNow = useRef(listAgain);
+  listAgainNow.current = listAgain;
+  useEffect(() => {
+    const listening = events.transferChanged.listen(({ payload }) => listAgainNow.current(ours.changed(payload.id, payload.state)));
     return () => void listening.then((unlisten) => unlisten());
-  }, [reload]);
+  }, [ours]);
 
   useEffect(() => {
     const element = list.current;
@@ -415,7 +415,7 @@ export function FileExplorer({
     const result = await commands.transferDownload(handle, remote, exists, folder);
     if (result.status === "error") setProblem(errorText(t, "download", result.error));
     else {
-      ours.current.set(result.data, "download");
+      listAgainNow.current(ours.queued(result.data, "download"));
       setProblem(null);
       setQueued(t("files.queued", { name, local }));
     }
@@ -489,7 +489,7 @@ export function FileExplorer({
         setProblem(errorText(t, "upload", result.error));
         return;
       }
-      ours.current.set(result.data, "upload");
+      listAgainNow.current(ours.queued(result.data, "upload"));
     }
     setProblem(null);
     setQueued(
@@ -1060,7 +1060,7 @@ export function FileExplorer({
           server={name}
           onClose={() => setComparing(null)}
           onQueued={(transfer) => {
-            ours.current.set(transfer, "sync");
+            listAgainNow.current(ours.queued(transfer, "sync"));
             setComparing(null);
             setProblem(null);
             setQueued(t("compare.queued"));

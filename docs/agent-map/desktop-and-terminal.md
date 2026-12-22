@@ -80,7 +80,11 @@ save. At start the main window's page asks `restore_workspace`: the first saved 
 back there and the others open, each taking its own. A restored pane is a `Tab` whose session
 is `{ kind: "waiting" }`, with a Connect button; it connects by itself only when the core says
 so (`RestoredWindowItem.connect`). A quick connection is not saved, and a pane whose connection
-is gone is left out. The smoke test closes the app, opens it again, and kills it with the
+is gone is left out. `restoreWindow` asks for the layout once the window hears `ConnectionsMoved`
+and applies every move heard since to its saved paths before looking for their servers, listing
+them again when one moved meanwhile: another server at the old path never gets the tab (SSH-339).
+The layouts `workspace.rs` holds keep their old paths, so a move made before the window listens
+still misses it. The smoke test closes the app, opens it again, and kills it with the
 setting on: both times the tabs wait and the core has no session.
 Split panes (SSH-40, WORK-2): every pane is a `Tab` with its session; a split tab is a group
 (`src/panes.ts`, tested in `scripts/panes.test.mjs`): its leader is the tab the strip lists
@@ -971,7 +975,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   "changed" (the approvals, the proposals, the servers at hand, the other windows);
   `onceListening` for a read asked for elsewhere too, or whose every answer counts (the tree, the
   tabs moved to a window); `followQueue` in `src/transfers.ts` for the transfers, forwards and
-  tools; `followPrompts` in `src/prompts.ts` for the questions.
+  tools; `followPrompts` in `src/prompts.ts` for the questions. Reads that overlap can answer in
+  another order: `inOrder` drops the older answer, for `followChanges` and for the tree and its
+  marks (`Sidebar.tsx`). A transfer's end can come before the reply with its number:
+  `OwnTransfers` in `src/transfers.ts` remembers it for the file explorer (SSH-339).
 - `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
   `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other
   (`emit_to` its label); `answer_prompt` and `pending_prompts` take the window from the call,

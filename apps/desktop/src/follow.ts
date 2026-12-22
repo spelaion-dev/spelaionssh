@@ -21,13 +21,32 @@ export function onceListening(listen: (changed: () => void) => Promise<() => voi
 }
 
 /**
+ * Keeps the answers of reads that overlap in order: they can arrive in another one. Call what it
+ * returns as each read goes out, and what that returns once, when its answer arrives: whether to
+ * apply it. An answer asked before one already applied is older, and is not. An answer is not
+ * dropped only because a newer one was asked for, so what is shown keeps up while changes keep
+ * coming.
+ */
+export function inOrder(): () => () => boolean {
+  let asked = 0;
+  let applied = 0;
+  return () => {
+    asked += 1;
+    const mine = asked;
+    return () => {
+      if (mine < applied) return false;
+      applied = mine;
+      return true;
+    };
+  };
+}
+
+/**
  * Keeps the page on what `read` gives: read once `listen` has registered, and again at every
  * change it hears. A change made before that was announced to nobody here, since registering a
  * listener is itself a question to the core, and that read is what shows it.
  *
- * Reads overlap, and their answers can arrive in another order: one asked before an answer
- * already applied is older, and is dropped. An answer is not dropped only because a newer one
- * was asked for, so what is shown keeps up while changes keep coming.
+ * An answer older than the one applied is dropped (`inOrder`).
  *
  * `read` gives `undefined` when the core refuses, which changes nothing. `listen` resolves to
  * what stops it. Returns what stops following.
@@ -38,15 +57,11 @@ export function followChanges<T>(
   apply: (now: T) => void,
 ): () => void {
   let live = true;
-  let asked = 0;
-  let applied = 0;
+  const asked = inOrder();
   const ask = () => {
-    asked += 1;
-    const mine = asked;
+    const newest = asked();
     void read().then((now) => {
-      if (!live || now === undefined || mine < applied) return;
-      applied = mine;
-      apply(now);
+      if (live && now !== undefined && newest()) apply(now);
     });
   };
   const stop = onceListening(listen, ask);

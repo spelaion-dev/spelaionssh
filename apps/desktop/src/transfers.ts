@@ -241,3 +241,41 @@ export function followQueue<T extends { readonly id: number; readonly state: unk
     for (const one of listening) void one.then((stop) => stop());
   };
 }
+
+/** What a transfer an explorer queued changes when it ends: the server's folder (an upload), this
+ *  machine's (a download), or either (a synchronisation). */
+export type OwnKind = "upload" | "download" | "sync";
+
+/** The transfers an explorer queued, and when what they changed is to be listed again: once an
+ *  upload or a download is done, and once a synchronisation stops, done or not, since it may have
+ *  changed either side by then.
+ *
+ *  A transfer's number comes with the reply to queueing it, and its changes as events, which
+ *  travel apart: a short one can end before its number is known. So one that ended without being
+ *  known as this explorer's is remembered, for `queued` to find. */
+export class OwnTransfers {
+  private readonly kinds = new Map<number, OwnKind>();
+  private readonly endedUnknown = new Map<number, TransferState>();
+
+  /** This explorer queued `id`: what to list again now, when it has ended already. */
+  queued(id: number, kind: OwnKind): OwnKind | null {
+    this.kinds.set(id, kind);
+    const state = this.endedUnknown.get(id);
+    this.endedUnknown.delete(id);
+    return state === undefined ? null : this.changed(id, state);
+  }
+
+  /** The core announced a transfer's state, of any explorer: what to list again. */
+  changed(id: number, state: TransferState): OwnKind | null {
+    const kind = this.kinds.get(id);
+    if (kind === undefined) {
+      if (isFinished(state)) this.endedUnknown.set(id, state);
+      else this.endedUnknown.delete(id);
+      return null;
+    }
+    if (kind === "sync" ? !isFinished(state) : state.kind !== "done") return null;
+    // A failed one may be tried again.
+    if (state.kind !== "failed") this.kinds.delete(id);
+    return kind;
+  }
+}
