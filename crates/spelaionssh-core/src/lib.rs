@@ -64,6 +64,7 @@ mod routes;
 pub mod runner;
 mod screen;
 pub mod secrets;
+pub mod server_figures;
 pub mod session;
 mod session_forwards;
 mod session_log;
