@@ -4561,7 +4561,9 @@ button {
 }
 
 /* Agents' calls waiting for the person's approval (ADR-034, SSH-217): cards at the bottom right,
-   above everything so a dialog never hides one, never modal and never taking the focus. */
+   never modal and never taking the focus. A modal dialog is above any z-index, so with one open
+   they are drawn inside it (approvalsPlace.ts, SSH-351): the z-index puts them above the rest of
+   the page, or of that dialog. */
 .approvals {
   position: fixed;
   right: var(--space-xl);

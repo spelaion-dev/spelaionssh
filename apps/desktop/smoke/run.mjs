@@ -41,7 +41,8 @@
 // approving agents' commands in the app (SSH-217, ADR-034): turned on for a server in the
 // MCP agents page, a command an agent sends through `spelaionssh mcp` waits for the card, which takes no
 // focus and has no default button; one approved runs and returns its output, one refused runs
-// nothing. And the tree's folders (SSH-304): made, given defaults, renamed, copied, moved and
+// nothing; with dialogs open a call is answered by click and by keyboard, and by no key typed in
+// them or in a terminal (SSH-351). And the tree's folders (SSH-304): made, given defaults, renamed, copied, moved and
 // deleted, with agent access following a server and never given to a copy; and one server moved
 // and deleted by the same rules (SSH-314). And what an earlier server left (SSH-319, ADR-040): a
 // server added where agents had access starts without it and the tree says so, and what is left
@@ -4223,12 +4224,152 @@ async function approveInApp(page) {
     }
     log(`an agent's command waits for the person's approval in the app (${byKey ? "a key" : "a password in the keychain"}): approved it runs, refused it does not`);
 
+    await approveOverDialogs(page, agent);
     await everyAgent(page, { agent, asked, answer, tick, written });
   } finally {
     if (agent !== null) await agent.close();
     await turnOff();
     rmSync(server, { force: true });
   }
+}
+
+/** SSH-351: a call waiting for approval is answered whatever dialog is open, by click and by
+ *  keyboard, and by no key meant for something else (ADR-034). The first call waits while Enter,
+ *  Space and Escape are typed in a terminal and in a dialog's field, while dialogs open and close,
+ *  and with one dialog over another: its card stays the same one, seen and never focused. It is
+ *  approved by a click with Settings open. The second arrives with Settings open, and is reached
+ *  with Ctrl+F6 and approved with Tab and Enter. */
+async function approveOverDialogs(page, agent) {
+  const card = `document.querySelector('.approval-card')`;
+  const inCard = `!!document.activeElement?.closest('.approval-card')`;
+  const ask = async () => {
+    const result = agent.call("run_command", { connection: "agent-approve", command: SHELL.approved }, 150_000);
+    await page.waitFor("the call's card", `${card} && (window.smokeCard = ${card}, true)`);
+    // In an object: a promise returned as it is would be waited for here, unanswered.
+    return { result };
+  };
+  const ran = async (call, how) => {
+    const result = await call.result;
+    if (result.isError || !result.text.includes("approved-42")) throw new Error(`the command approved ${how} did not run: ${result.text}`);
+  };
+  // An answered card goes at once, so the same one still there is a call nobody answered.
+  const stillWaits = async (after) => {
+    if (!(await driver.evaluate(`window.smokeCard.isConnected && ${card} === window.smokeCard`))) throw new Error(`${after}, the call was answered or its card drawn again`);
+    if (await driver.evaluate(inCard)) throw new Error(`${after}, the card has the focus`);
+  };
+  // The button of the card that a click there would press: what a modal dialog makes inert, or
+  // covers, is never what the page finds under the pointer.
+  const underThePointer = (button) => `(() => {
+    const b = [...${card}.querySelectorAll('button')].find((e) => e.textContent.trim() === ${JSON.stringify(button)});
+    const r = b.getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b ? b : null; })()`;
+  const answerable = (where) => page.waitFor(`the call's buttons under the pointer ${where}`, `!!${underThePointer("Approve")} && !!${underThePointer("Refuse")}`);
+  const focused = () => page.mark("the focused element", "document.activeElement !== document.body ? document.activeElement : null");
+  const region = async (shift) => driver.pressKey(await focused(), "F6", { ctrl: true, shift });
+  const toTheCard = async (most) => {
+    for (let pressed = 1; pressed <= most; pressed++) {
+      await region(false);
+      if (await driver.evaluate(inCard)) return pressed;
+    }
+    throw new Error(`Ctrl+F6 pressed ${most} times did not reach the call waiting`);
+  };
+  const typeKeys = async (selector) => {
+    await driver.pressEnter(selector);
+    await driver.pressCharacter(selector, " ");
+  };
+  const noDialog = () => page.waitFor("no dialog", `!document.querySelector('dialog[open]')`);
+
+  const mounted = await driver.evaluate(`(() => { window.smokeCards = document.querySelector('.approvals'); return window.smokeCards?.getAttribute('aria-live') === 'polite' && window.smokeCards.childElementCount === 0; })()`);
+  if (!mounted) throw new Error("the cards' live region is not in the page before a call waits");
+
+  // In a terminal.
+  await page.open("Smoke approve");
+  const reached = await reachedOne(page);
+  if (reached !== "connected") throw new Error(`Smoke approve reached "${reached}", not "connected"`);
+  const terminal = await page.mark("the terminal's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
+  await driver.evaluate(`(window.smokeTerminal = document.querySelector(${JSON.stringify(terminal)}), window.smokeTerminal.focus(), true)`);
+  const first = await askWhile(ask, () => driver.evaluate(`document.activeElement === window.smokeTerminal`), "a call that arrived took the focus from the terminal");
+  if (!(await driver.evaluate(`window.smokeCard.parentNode === window.smokeCards`))) throw new Error("the card is not in the live region that was there before it");
+  await typeKeys(terminal);
+  await driver.pressKey(terminal, "Escape");
+  await stillWaits("after Enter, Space and Escape in a terminal");
+  const presses = await toTheCard(9);
+  for (let i = 0; i < presses; i++) await region(true);
+  if (!(await driver.evaluate(`document.activeElement === window.smokeTerminal`))) throw new Error("Ctrl+Shift+F6 from the card did not go back to the terminal");
+
+  // In a dialog's field: what was typed stays, and Escape closes the dialog and answers nothing.
+  await page.clickButton("New connection…", { label: true });
+  await page.waitFor("the connection dialog", `!!document.querySelector('dialog[open]')`);
+  await answerable("over the connection editor");
+  await stillWaits("after a dialog opened");
+  await page.fill("Name", "typed meanwhile");
+  await typeKeys(await page.field("Name"));
+  await stillWaits("after Enter and Space in a dialog's field");
+  const typed = await driver.evaluate(`document.querySelector(${JSON.stringify(await page.field("Name"))}).value`);
+  if (typed.trim() !== "typed meanwhile") throw new Error(`the dialog's field lost what was typed: "${typed}"`);
+  await driver.pressKey(await page.field("Name"), "Escape");
+  await noDialog();
+  await stillWaits("after Escape in a dialog");
+  await answerable("once the dialog closed");
+
+  // A dialog opened from a card does not give the focus back to it: an Enter still held would
+  // answer the call.
+  await driver.evaluate(`(window.smokeTerminal.focus(), true)`);
+  await toTheCard(9);
+  await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`);
+  await page.waitForDialog("Show all commands");
+  await answerable("over the palette");
+  await stillWaits("after the palette opened");
+  await driver.pressKey(await focused(), "Escape");
+  await noDialog();
+  await stillWaits("after the palette closed");
+
+  // One dialog over another, then a click with Settings open.
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Keys and agents");
+  await page.clickButton("Generate a key…");
+  await page.waitFor("the generate dialog over Settings", `document.querySelectorAll('dialog[open]').length === 2`);
+  await answerable("over two dialogs");
+  await stillWaits("after a second dialog opened");
+  await driver.pressCharacter(await focused(), " ");
+  await stillWaits("after Space in the second dialog");
+  await driver.pressKey(await focused(), "Escape");
+  await page.waitFor("the second dialog closed", `document.querySelectorAll('dialog[open]').length < 2`);
+  await stillWaits("after the second dialog closed");
+  // Whether that Escape closes Settings too is not this step's to say.
+  if (!(await driver.evaluate(`!!document.querySelector('dialog[open]')`))) await page.clickButton("Settings", { label: true });
+  await answerable("over Settings");
+  await page.shot("17-agents-approval-over-settings");
+  await page.accessible("a call waiting over Settings");
+  await driver.evaluate(`(${underThePointer("Approve")}.click(), true)`);
+  await page.waitFor("the card gone", `!${card}`);
+  await ran(first, "by click with Settings open");
+
+  // By keyboard with Settings open, from the category that has the focus and back to it.
+  await page.clickButton("Appearance");
+  await driver.evaluate(`(window.smokeField = document.querySelector('dialog[open] [role=tab][aria-selected=true]'), window.smokeField.focus(), true)`);
+  const second = await askWhile(ask, () => driver.evaluate(`document.activeElement === window.smokeField`), "a call that arrived took the focus from Settings");
+  await typeKeys(await focused());
+  await stillWaits("after Enter and Space in Settings");
+  await toTheCard(1);
+  await region(true);
+  if (!(await driver.evaluate(`document.activeElement === window.smokeField`))) throw new Error("Ctrl+Shift+F6 from the card did not go back to where the focus was in Settings");
+  await toTheCard(1);
+  for (let i = 0; i < 6 && (await driver.evaluate(`document.activeElement?.textContent.trim()`)) !== "Approve"; i++) await driver.pressKey(await focused(), "Tab");
+  await driver.pressEnter(await page.mark("Approve, focused", `document.activeElement?.closest('.approval-card') && document.activeElement.textContent.trim() === 'Approve' && document.activeElement`));
+  await page.waitFor("the card gone", `!${card}`);
+  await ran(second, "by keyboard with Settings open");
+  await page.clickButton("Close settings", { label: true });
+  await noDialog();
+  await page.closeTab("Smoke approve", { asks: true });
+  log(`a call waiting is answered with Settings open, by click and by keyboard, ${presses} regions after the terminal; Enter, Space and Escape in a terminal and in dialogs answered none`);
+}
+
+/** Asks with `ask`, and fails with `otherwise` unless `holds` once its card is there. */
+async function askWhile(ask, holds, otherwise) {
+  const asked = await ask();
+  if (!(await holds())) throw new Error(otherwise);
+  return asked;
 }
 
 /** SSH-318, ADR-039: what holds for every agent, at the top of the page's Security, with an agent
@@ -5282,7 +5423,7 @@ function steps() {
       },
     },
     {
-      name: "an agent's command waits for the person's approval in the app: one approved, one refused; and every agent read-only or asked about (SSH-217, SSH-318)",
+      name: "an agent's command waits for the person's approval in the app: one approved, one refused; with a dialog open too; and every agent read-only or asked about (SSH-217, SSH-318, SSH-351)",
       needs: ["accept the host key, then cancel the password"],
       run: async (page) => {
         await approveInApp(page);

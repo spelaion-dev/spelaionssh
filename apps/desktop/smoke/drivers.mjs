@@ -6,8 +6,9 @@
 //   awaited), as JSON.
 // - `typeInto(selector, text)`: real keystrokes into the element, as a person types.
 // - `pressEnter(selector)`: the Enter key in the element.
-// - `pressKey(selector, key, { shift, ctrl })`: a key that moves the focus, pressed in the
-//   element as a person presses it (Tab moves the focus as the browser does): one of `KEYS`.
+// - `pressKey(selector, key, { shift, ctrl })`: a key that moves the focus, or Escape, pressed
+//   in the element as a person presses it (Tab moves the focus and Escape closes a dialog, as
+//   the browser does): one of `KEYS`.
 // - `pressCharacter(selector, character)`: one printable key typed in an element that is not a
 //   text field (a file list's type-ahead), as key events: `typeInto` inserts text, which a
 //   list never sees.
@@ -38,6 +39,7 @@ const KEYS = {
   Home: { code: 36, webdriver: "" },
   End: { code: 35, webdriver: "" },
   F6: { code: 117, webdriver: "" },
+  Escape: { code: 27, webdriver: "" },
 };
 
 /** Sends keys or text (`send`) and waits for the answer, which WebView2 gives once the page has

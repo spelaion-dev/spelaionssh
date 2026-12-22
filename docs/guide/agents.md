@@ -159,8 +159,9 @@ card at the bottom right shows the server, the agent's client as it names itself
 what would run (the command, the file's path and size, or the text and keys with the shell's
 screen as the server sent it), with the time left to answer, **Refuse** and **Approve**. **Refuse
 and make every agent read-only** refuses that call and stops the rest at once. The card takes no focus and has
-no default button, so nothing you were typing in a terminal answers it; the window asks for
-your attention when it is not in front.
+no default button, so nothing you were typing in a terminal or a dialog answers it; the window
+asks for your attention when it is not in front. The card is above any open dialog, and
+**Ctrl+F6** takes the keyboard to it.
 
 To be asked everywhere, turn on **Ask me before every agent's write** at the top of the same
 page: every command, file written and input typed then waits for you on every server, and in

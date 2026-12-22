@@ -1,26 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { ApprovalAnswerItem, ApprovalCallItem, ApprovalRequestItem_Serialize, ApprovalTargetItem } from "../bindings";
 import { commands } from "../bindings";
 import { clock, folderName } from "../agents";
 import { followApprovals } from "../approvals";
+import { placeCards } from "../approvalsPlace";
 import { errorText } from "../errorText";
 import { sizeText } from "../explorer";
 
 /** Agents' calls waiting for the person's approval (ADR-034, ADR-039, SSH-217, SSH-318): one card
  *  each, at most one per server or cluster entry, with exactly what would run or be sent, where,
  *  and the time left. The cards take no focus and have no default button: Enter typed into a
- *  terminal never answers one. Whether a call runs is the core's to decide; this only shows it
- *  and passes the answer. */
+ *  terminal or a dialog never answers one. Whether a call runs is the core's to decide; this only
+ *  shows it and passes the answer. They are drawn in an element of their own, which goes where
+ *  they can be reached (approvalsPlace.ts, SSH-351) and is always in the page: a screen reader
+ *  reads what is added to a live region it already knew. */
 export function Approvals() {
   const { t } = useTranslation("shell");
   const { waiting, answer, refuseAndMakeReadOnly, failure, forgetFailure } = useWaitingApprovals();
+  const [holder] = useState(cardsHolder);
+  useLayoutEffect(() => placeCards(holder), [holder]);
 
-  if (waiting.length === 0 && failure === null) return null;
-
-  return (
-    <div className="approvals" aria-live="polite">
+  return createPortal(
+    <>
       {failure !== null && (
         <section className="approval-card approval-failure" role="alert" aria-label={t("approvals.notReadOnly")}>
           <h2 className="approval-title">{t("approvals.notReadOnly")}</h2>
@@ -49,8 +53,17 @@ export function Approvals() {
           </section>
         );
       })}
-    </div>
+    </>,
+    holder,
   );
+}
+
+/** The live region that holds the cards. */
+function cardsHolder(): HTMLElement {
+  const holder = document.createElement("div");
+  holder.className = "approvals";
+  holder.setAttribute("aria-live", "polite");
+  return holder;
 }
 
 /** The answers to a waiting call: refuse, approve, or refuse and make every agent read-only
