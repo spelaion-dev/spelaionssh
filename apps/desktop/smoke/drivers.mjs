@@ -40,6 +40,7 @@ const KEYS = {
   End: { code: 35, webdriver: "" },
   F6: { code: 117, webdriver: "" },
   Escape: { code: 27, webdriver: "" },
+  F10: { code: 121, webdriver: "" },
 };
 
 /** Sends keys or text (`send`) and waits for the answer, which WebView2 gives once the page has

@@ -357,8 +357,14 @@ pane is downloaded there (`download_place` and `transfer_download` with its `fol
 there already is asked once for the whole drop. Files from the system's file manager arrive by
 Tauri's own drop (`onDragDropEvent`, its position in physical pixels): the webview's drag and
 drop stays Tauri's, so HTML5 drag and drop is not used anywhere in the app. Dragging out to the
-file manager is not done. When an upload the explorer queued ends, the server's folder is listed
-again (what the status line says stays); when a download ends, the local pane's.
+file manager is not done.
+Uploading without dragging (SSH-357, FILE-3): a row of the local pane has a menu whose one item
+uploads it into the folder the server's side shows (`dropped`, as a drag does), and the server's
+menu and Ctrl+U choose files or a folder in the system's dialog, opened from Rust
+(`browse_to_upload`), whose paths go through the same `upload`. The smoke test drives the local
+pane's menu; it never opens the system's dialog. When an upload the explorer queued ends, the
+server's folder is listed again (what the status line says stays); when a download ends, the local
+pane's.
 The panel is also the palette's "containers" command, with Ctrl+Shift+K as its fixed keys.
 This machine's containers (SSH-183, CONT-13): the same panel (`ContainersOf` `{ kind: "local" }`)
 as a view of the side panel, "This machine's containers" in the activity bar and the palette's

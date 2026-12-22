@@ -176,6 +176,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             local_files::local_home,
             local_files::local_list,
             local_files::local_join,
+            local_files::browse_to_upload,
             local_files::local_up,
             sessions::open_quick_session,
             sessions::open_local_shell,

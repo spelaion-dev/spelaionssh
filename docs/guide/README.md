@@ -31,9 +31,6 @@ part. What each one says is missing is not in the app:
 - **TERM-4**, in part: a folder or a server can have its own color scheme; the font, its size and the
   cursor are the same for all.
 - **WORK-7**, in part: the keys of the panes and of the terminal's search cannot be changed.
-- **FILE-3**, in part: uploading by menu. Downloading by menu, dragging between this computer's pane
-  and the server's, and dropping from the file manager are there; dragging out of the app goes
-  through this computer's pane.
 - **FILE-8**: browsing as another user through `sudo`.
 - **FWD-3**, in part: a forward listens on 127.0.0.1 only; there is no field for another address.
 - **CONT-5**, in part: the files of this machine's containers cannot be browsed; a server's can.
