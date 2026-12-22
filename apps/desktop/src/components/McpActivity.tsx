@@ -235,6 +235,8 @@ function RecordedCalls() {
         return t("agents.toolCloseShell");
       case "approveInApp":
         return t("agents.toolApproveInApp");
+      case "unknownTool":
+        return t("agents.toolUnknownTool");
       default: {
         const unknown: never = which;
         return unknown;

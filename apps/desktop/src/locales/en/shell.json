@@ -1721,6 +1721,7 @@
     "toolReadScreen": "Read a shell's screen",
     "toolCloseShell": "Close a shell",
     "toolApproveInApp": "Approve in the app",
+    "toolUnknownTool": "A tool that does not exist",
     "clusterNamed": "cluster {{id}}",
     "outcomeDone": "Done",
     "outcomeFailed": "Failed",

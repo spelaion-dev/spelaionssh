@@ -1152,7 +1152,9 @@ export type AuditOutcomeItem = "done" | "failed" | "refused";
 
 export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal" | "openShell" | "sendInput" | "readScreen" | "closeShell" | 
 /**  The person's answer to an agent's call they approve in the app (ADR-034). */
-"approveInApp";
+"approveInApp" | 
+/**  A call of a tool that does not exist (ADR-036). */
+"unknownTool";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";

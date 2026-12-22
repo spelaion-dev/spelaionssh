@@ -376,17 +376,23 @@ to get around it against testing/docker's target.
 
 ## Every call is recorded before its result
 
-- Every call, allowed or refused, is appended to the audit before its result is returned. If
-  the entry cannot be written, the result is dropped.
+- Every call that reaches our code, allowed or refused, is appended to the audit before its
+  result is returned. If the entry cannot be written, the result is dropped. `rmcp` refuses a few
+  before that, and no tool runs for them: "Not covered", below.
   - `crates/spelaionssh-core/tests/agents.rs: the_entry_is_written_before_the_result_is_returned`
   - `crates/spelaionssh-core/tests/agents.rs: no_result_is_returned_without_its_audit_entry`
 - No program can change or delete an entry, not even SQL from outside the app.
   - `crates/spelaionssh-store/tests/audit.rs: no_program_can_change_or_delete_an_entry`
 - The audit says which cluster entry, and which container or pod, a call ran in.
   - `crates/spelaionssh-store/tests/audit.rs: a_call_in_a_container_or_a_pod_says_where_it_ran`
-- A handler that rejects an encoding, file payload or container engine records one refusal
-  using its tool name and a fixed reason. It omits unvalidated target fields and file contents.
-  The MCP wire test `malformed_tool_arguments_are_audited_once_without_the_payload` covers each handler.
+- A call whose arguments do not decode, whatever the reason (a wrong type, a field missing,
+  arguments that are not an object, an encoding, a payload or an engine refused), records
+  one refusal with its tool's name and a fixed reason; a call of a tool that does not exist
+  records one with no name. Neither holds the arguments or what the decoder said of them. When
+  the entry cannot be written, the reply says that and nothing else.
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: every_tool_call_that_does_not_decode_is_audited_once_without_the_payload`
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_that_does_not_decode_and_cannot_be_recorded_says_only_that`
+  - `crates/spelaionssh-mcp/tests/files.rs: malformed_tool_arguments_are_audited_once_without_the_payload`
 - Host file reads check the byte limit again as content arrives. Directory reads stop on the
   first excess entry. A 60-second deadline includes opening the route and receiving the result.
 - A file read opens only a regular file, judged by what a link points at, as the open follows
@@ -399,6 +405,15 @@ to get around it against testing/docker's target.
 
 ## Not covered
 
+- **A message that is not a request the server can answer:** a line that is not JSON, a
+  `tools/call` whose `params` is not an object, a notification. `rmcp` answers none of them as a
+  call and none is audited.
+- **A `tools/call` whose `_meta` `rmcp` refuses:** one that names there a protocol version the
+  server does not speak (`-32022`), or 2026-07-28 without the client's capabilities, which that
+  version requires (`-32602`), and one sent before `initialize` without both (`-32602`). `rmcp`
+  answers it with that protocol error before any code of ours, so it is not audited. No tool
+  runs, and nothing is returned but the error.
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_whose_meta_rmcp_refuses_runs_no_tool_and_is_not_audited`
 - **What the account can do.** Restricting it is the person's, on the server.
 - **What the agent does with what it reads.** SpelaionSSH marks output as data and bounds it;
   it cannot make a model ignore it.

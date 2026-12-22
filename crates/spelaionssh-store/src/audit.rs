@@ -35,6 +35,8 @@ pub enum AuditAction {
     /// The person was asked in the app whether an agent's call may run, and how it ended
     /// (ADR-034): approved, refused, not answered in time, withdrawn, or not asked.
     ApproveInApp,
+    /// An agent called a tool that does not exist (ADR-036). The name it used is never kept.
+    UnknownTool,
 }
 
 impl AuditAction {
@@ -54,6 +56,7 @@ impl AuditAction {
             AuditAction::ReadScreen => "read_screen",
             AuditAction::CloseShell => "close_shell",
             AuditAction::ApproveInApp => "approve_in_app",
+            AuditAction::UnknownTool => "unknown_tool",
         }
     }
 
@@ -73,6 +76,7 @@ impl AuditAction {
             AuditAction::ReadScreen,
             AuditAction::CloseShell,
             AuditAction::ApproveInApp,
+            AuditAction::UnknownTool,
         ]
         .into_iter()
         .find(|action| action.as_text() == text)

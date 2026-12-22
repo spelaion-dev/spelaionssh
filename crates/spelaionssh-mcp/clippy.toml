@@ -1,0 +1,5 @@
+# A tool that takes its arguments with rmcp's extractor answers a call that does not decode
+# with nothing in the audit (ADR-036).
+disallowed-types = [
+    { path = "rmcp::handler::server::wrapper::Parameters", reason = "a call whose arguments do not decode would not be audited (ADR-036): use crate::arguments::Parameters" },
+]

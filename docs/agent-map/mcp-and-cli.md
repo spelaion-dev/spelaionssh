@@ -157,14 +157,21 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
 - **A refusal is a tool result marked as an error** (`CallToolResult::error`), not a
   protocol error: the client shows a failed call and its model reads the message, which says
   what to do in the app.
-- **Arguments `rmcp` cannot decode are a tool result too, not a protocol error** (ADR-036,
-  `spikes/mcp-undecodable/`). A wrong type, a required field missing or no `arguments` for
-  one of our tools: `rmcp`'s router answers with a tool result marked as an error
-  (`failed to deserialize parameters: …`) and the tool's handler never runs, so it is not
-  audited until SSH-292 gives the tools an extractor of our own. Protocol errors come only for
-  a `tools/call` without its shape (`-32601` from `on_custom_request`), a tool that does not
-  exist (`-32602` from `call_tool`), and messages that are not a request (`-32600`, or no
-  answer). ADR-036 decides which of these are audited, and how.
+- **Arguments that do not decode are a tool result marked as an error too, and audited**
+  (ADR-036, SSH-292). A tool takes its arguments with our own `Parameters` (`src/arguments.rs`),
+  never `rmcp`'s, which Clippy refuses (the crate's `clippy.toml`): `rmcp`'s answers by itself
+  and the handler never runs. Ours gives the handler the arguments or an `Undecodable`, which
+  the handler passes to `McpServer::undecodable` with its action and name: the audit gets a
+  fixed reason, the agent also what the decoder said. The type must be called `Parameters`,
+  since `#[tool]` finds the input schema by that name.
+- **Protocol errors stay for a request that reaches no handler**, both audited before the reply:
+  a tool that does not exist (`call_tool`, `AuditAction::UnknownTool` with no name, then
+  `rmcp`'s `-32602`), and a `tools/call` without its shape (`on_custom_request`, `-32602` with a
+  fixed text; under its tool's action and name when it names one of ours). `tool_named` gives
+  that action and name: a new tool adds its line there. `tests/undecodable.rs` walks
+  `tools/list`, so it fails for a tool that is missing there or takes its arguments otherwise.
+  What `rmcp` refuses before our code (a message that is not a request, a `_meta` it does not
+  accept) is not audited: "Not covered" in `docs/mcp-security.md`.
 - **Clients offer elicitation; do not use it.** Codex declares the capability, so the server
   could ask the person through the agent's client. Accepting a host key or typing a
   passphrase there is not the person checking it in the app, and that client may run with
@@ -177,7 +184,7 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   `default_tools_approval_mode = "approve"`. The guide must say, per client, how to allow
   the tools, and that this is the person's choice.
 - **What `rmcp` gives:** `#[tool_router]` and `#[tool_handler(name, version, instructions)]`
-  with no field in the server struct; arguments as `Parameters<T>` with `schemars` 1; the
+  with no field in the server struct; arguments as `Parameters<T>` (ours, above) with `schemars` 1; the
   client's name, version, protocol and capabilities through a `Peer<RoleServer>` argument
   (for the audit). Nothing may print to standard output: it is the MCP stream.
 - **An OS error inside a refusal comes in the system's language** ("El sistema no puede

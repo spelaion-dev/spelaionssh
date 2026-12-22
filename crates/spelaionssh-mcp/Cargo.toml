@@ -29,6 +29,8 @@ tokio = { workspace = true, features = ["rt", "macros", "io-std", "sync"] }
 tokio-util = "0.7"
 
 [dev-dependencies]
+# Stops the audit from being written, to test what a call gets then (ADR-036).
+rusqlite.workspace = true
 rmcp = { version = "3.12", default-features = false, features = ["client", "server", "macros", "transport-io", "base64"] }
 spelaionssh-testing.workspace = true
 tempfile.workspace = true
