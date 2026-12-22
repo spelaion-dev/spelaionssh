@@ -1218,7 +1218,10 @@ both while a cluster that cannot follow is reached through it.
   minutes; `Core::set_approval_limits` for tests). The adapter passes a `Withdrawal`
   (`Withdrawal::when(future)` ends when the client gives the call up; `Withdrawal::never()`
   for a caller with no client), and a call withdrawn, refused, unanswered or with no app is
-  `AgentError::NotApproved { id, why }`, nothing run. The request and the answer are one
+  `AgentError::NotApproved { id, why }`, nothing run. Once approved, the call passes its gate
+  again over the files as they are then (`Core::agent_check_again`, with `Config::load_now`),
+  and is `AgentError::ChangedSinceAsked`, nothing run, when the gate refuses it or gives another
+  server than the one asked about (ADR-039). The request and the answer are one
   `AuditAction::ApproveInApp` entry, written before the call's own. The app's side is
   `ApprovalEndpoint::open(personal)` (with its `ApprovalNotices`: `ApprovalNotice::Asked` and
   `Ended` with `ApprovalEnded`), `waiting()` and `answer(id, ApprovalAnswer)` (`NotWaiting`

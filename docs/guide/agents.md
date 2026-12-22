@@ -96,12 +96,15 @@ no default button, so nothing you were typing in a terminal answers it; the wind
 your attention when it is not in front.
 
 Nothing runs until you approve it. With SpelaionSSH not running, no answer within 2 minutes,
-or the agent giving the call up, it is refused and nothing runs. One call waits at a time on a
-server, and an approval is for that call alone: there is no "approve all like this". If the
-shell's screen changes before you answer, the input is not sent, and the agent is told. Reading
-files and screens is not asked. Each question and your answer are in the audit, as **Approve in
-the app**. It is written to your `ssh/agents.toml` as `approve_in_app = true`; a production
-server asks twice before you turn it off.
+or the agent giving the call up, it is refused and nothing runs. One call waits at a time on
+a server, and an approval is for that call alone: there is no "approve all like this". If the
+shell's screen changes before you answer, the input is not sent, and the agent is told. If
+you take the server's access away, change the server or stop trusting its folder while a call
+waits, approving it runs nothing: the agent is told to call again, and if it was typing into
+its shell, the shell is closed. Reading files and screens is not asked. Each question and
+your answer are in the audit, as **Approve in the app**. It is written to your
+`ssh/agents.toml` as `approve_in_app = true`; a production server asks twice before you turn
+it off.
 
 ## Agents proposing connections
 

@@ -33,7 +33,8 @@ use tokio::time::Instant;
 
 use crate::Core;
 use crate::agents::{
-    AgentCall, AgentError, AuditLog, Audited, Capability, Failure, Record, connection_ref,
+    AgentCall, AgentError, AuditLog, Audited, Capability, Failure, Record, connection_ref, gate,
+    same_server,
 };
 
 /// The terminal type an agent's shell asks for, whatever the server's `[terminal]` says.
@@ -464,6 +465,12 @@ struct Handle {
     connection: ConnectionKey,
     state: Arc<ShellState>,
     commands: mpsc::UnboundedSender<Command>,
+}
+
+impl Handle {
+    fn close(&self, why: &str) {
+        let _ = self.commands.send(Command::Close(why.to_owned()));
+    }
 }
 
 enum Slot {
@@ -966,9 +973,7 @@ impl Core {
         match self.agent_check(&call) {
             Ok(resolved) => Ok((id, handle, resolved)),
             Err(refused) => {
-                let _ = handle.commands.send(Command::Close(
-                    "agents may no longer use shells on its server, so it was closed".to_owned(),
-                ));
+                handle.close("agents may no longer use shells on its server, so it was closed");
                 Err(refused)
             }
         }
@@ -1001,7 +1006,9 @@ impl Core {
     ///
     /// On a server with `approve_in_app` (ADR-034) the person is asked first, with the shell's
     /// screen as it is; the approval holds for that screen only, so input whose screen changed
-    /// before the person answered is not sent.
+    /// before the person answered is not sent. Once approved the call passes the gate again
+    /// ([`Core::agent_check_again`]); refused there, the shell is closed, since it is one on the
+    /// server as it was.
     pub async fn agent_send_input(
         &self,
         audit: &dyn AuditLog,
@@ -1040,11 +1047,27 @@ impl Core {
                         screen: seen.lines.clone(),
                     },
                 };
-                match self.agent_approval(audit, asking, &mut withdrawal).await {
-                    Ok(()) if Seen::of(&handle.state) == seen => {
+                let approved = self
+                    .agent_approval(audit, asking, &mut withdrawal)
+                    .await
+                    .and_then(|()| {
+                        let call = AgentCall {
+                            connection: handle.connection.clone(),
+                            ..call
+                        };
+                        self.agent_check_again(&resolved, |now| gate(now, &call), same_server)
+                            .inspect_err(|_| {
+                                handle.close(
+                                    "its server, or what agents may do on it, changed while the \
+                                     person was being asked, so it was closed",
+                                );
+                            })
+                    });
+                match approved {
+                    Ok(_) if Seen::of(&handle.state) == seen => {
                         Ok(((id, handle), input, Some(seen)))
                     }
-                    Ok(()) => Err(self.not_approved(
+                    Ok(_) => Err(self.not_approved(
                         &handle.connection,
                         crate::approval::NotApproved::ScreenChanged,
                     )),

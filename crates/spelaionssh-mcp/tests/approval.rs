@@ -298,3 +298,54 @@ async fn a_client_that_goes_away_withdraws_its_call_at_once() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(knocks.load(Ordering::SeqCst), 0, "a withdrawn call ran");
 }
+
+/// The person takes the server's access away in the files, as the app does from its own process,
+/// while the card waits, and then approves it: the agent is told to call again, and that call
+/// is refused with no question.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_after_the_access_was_taken_away_runs_nothing() {
+    let mut fx = Fixture::new().await;
+    let call = tokio::spawn({
+        let peer = fx.client.peer().clone();
+        async move { peer.call_tool(run_params("touch /tmp/taken-away")).await }
+    });
+    let request = fx.asked().await;
+    write(
+        fx.personal.path(),
+        AGENTS_FILE,
+        "schema_version = 1\n\n[[access]]\nserver = \"asks\"\nread_files = true\n\
+         approve_in_app = true\n",
+    );
+    fx.endpoint
+        .answer(&request.id, ApprovalAnswer::Approve)
+        .unwrap();
+    let refused = call.await.unwrap().unwrap();
+    assert_eq!(refused.is_error, Some(true), "{}", text(&refused));
+    assert!(text(&refused).contains("Nothing ran"), "{}", text(&refused));
+    assert!(text(&refused).contains("call again"), "{}", text(&refused));
+
+    let peer = fx.client.peer().clone();
+    let again = tokio::time::timeout(
+        Duration::from_secs(5),
+        peer.call_tool(run_params("touch /tmp/taken-away")),
+    )
+    .await
+    .expect("refused without asking")
+    .unwrap();
+    assert!(text(&again).contains("not turned on"), "{}", text(&again));
+    assert!(!fx.reached().await, "the call reached the server");
+
+    let audit = fx.audit().await;
+    let outcomes: Vec<_> = audit
+        .iter()
+        .map(|(action, outcome, _)| (*action, *outcome))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (AuditAction::ApproveInApp, AuditOutcome::Done),
+            (AuditAction::RunCommand, AuditOutcome::Refused),
+            (AuditAction::RunCommand, AuditOutcome::Refused),
+        ]
+    );
+}

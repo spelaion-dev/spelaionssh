@@ -291,6 +291,16 @@ impl ReviewItem {
 }
 
 impl Config {
+    /// Loads the personal folder and the team folders the person has open, as their files are
+    /// now: what an agent's call is checked against. A list of open folders that does not load
+    /// opens none.
+    pub fn load_now(personal: &Path) -> Config {
+        Config::load(
+            personal,
+            &crate::open_team_folders(personal).unwrap_or_default(),
+        )
+    }
+
     /// Loads the personal folder (`personal`, usually [`folder::personal_folder`]) and the
     /// open team folders (each a repository's root, the directory that holds `.spelaion/`).
     pub fn load(personal: &Path, folders: &[FolderRoot]) -> Config {

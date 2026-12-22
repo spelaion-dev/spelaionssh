@@ -31,7 +31,7 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 use spelaionssh_config::ClusterKey;
-use spelaionssh_config::{ConnectionId, ConnectionKey, FolderRoot, Listing, open_team_folders};
+use spelaionssh_config::{ConnectionId, ConnectionKey, FolderRoot, Listing};
 use spelaionssh_core::agent_shells::{COLUMNS, ROWS, WaitFor};
 use spelaionssh_core::agents::{
     AgentError, CommandExit, CommandLimits, CommandOutput, FileContent, FileLimits,
@@ -1711,7 +1711,7 @@ impl McpServer {
 }
 
 fn load(personal: &Path) -> Config {
-    Config::load(personal, &open_team_folders(personal).unwrap_or_default())
+    Config::load_now(personal)
 }
 
 /// The client's input, which says when it ends.

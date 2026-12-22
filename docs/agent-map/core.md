@@ -342,7 +342,16 @@ then `ask`, then `audit_approval`, the `AuditAction::ApproveInApp` entry, before
 and `NotApproved` with its words for the agent (`said`) and the audit (`audited`). `agents.rs`'s
 `agent_call_approved` asks only when `resolved.agent_access.approve_in_app`, after `agent_check`
 and before `agent_audited`; `agent_send_input` snapshots the screen (`Seen`), sends it with the
-request, and compares it after the answer and again before typing. `ask.rs` is the MCP side:
+request, and compares it after the answer and again before typing. Both pass
+`Core::agent_check_again` between the approval and the run (ADR-039): it loads the files again
+(`Config::load_now`, since another process changes them), runs the call's own gate on them
+(`gate` for a server) and compares what it gives with what the person was asked about
+(`same_server`: every field but `agent_access`); anything else is
+`AgentError::ChangedSinceAsked`, whose text is fixed because the audit keeps it, and an input's
+shell is closed, so a second card never names the changed server for a shell on the old one. It
+takes any gate and comparison, so a call in a container or a pod that comes to be approved
+passes it too. `tests/approval_recheck.rs` tries it for each call, on an SSH server of its own.
+`ask.rs` is the MCP side:
 no key file is no app; it connects (`connect_within`), proves (`wire::prove_as_mcp`, before any
 byte of the call), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
 deadline, then the answer; `Ok` only if the answer names the request, approves it, and the

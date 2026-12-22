@@ -219,6 +219,21 @@ without it.
   - `crates/spelaionssh-core/src/approval/tests.rs: the_persons_answer_goes_to_the_request_it_was_for`
   - `crates/spelaionssh-core/tests/approval.rs: only_the_persons_approval_lets_a_call_reach_the_server`
   - `crates/spelaionssh-mcp/tests/approval.rs: a_call_waits_for_the_persons_answer_and_only_an_approval_lets_it_through`
+- What runs is what the person was asked about, as things are when they answer. After the
+  yes, the files are read again, whichever process changed them, and the call passes the same
+  checks: it is refused, and nothing reaches any server, when agents may no longer do it
+  there, when the server resolves to anything else (its host, port, user, way to log in,
+  route or any other setting), or when its team folder is closed, no longer trusted or
+  changed. The same holds for a command, a file written and input typed into an agent's
+  shell, which is closed then: it is a shell on the server as it was. The refusal is audited
+  before the reply, in a fixed text with nothing of the request. Approval turned off
+  meanwhile neither lets a refused call through nor asks twice (ADR-039).
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_approved_after_its_access_was_taken_away_runs_nothing`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_approved_after_its_server_changed_runs_nowhere`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_approved_after_its_folder_lost_its_trust_runs_nothing`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_runs_once_approved_when_only_what_it_is_not_about_changed`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_shell_that_changed_while_its_input_waited_is_closed`
+  - `crates/spelaionssh-mcp/tests/approval.rs: an_approval_after_the_access_was_taken_away_runs_nothing`
 - No answer within two minutes is a refusal, and an approval that comes afterwards runs
   nothing.
   - `crates/spelaionssh-core/src/approval/tests.rs: no_answer_in_time_is_refused_and_a_late_approval_runs_nothing`
