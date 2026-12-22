@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import xterm from "@xterm/xterm";
+import { LineScan } from "../src/highlight.ts";
 import { Highlighter } from "../src/highlighter.ts";
 
 const COLORS = Object.fromEntries(
@@ -228,27 +229,43 @@ test("when the time of a frame is up, the rest waits for the next ones", async (
   assert.deepEqual(at.marked(), ["0: w0 red", "0: w9 red", "1: w5 red"]);
 });
 
-test("a slow pattern never holds a frame, however much there is to look at", async () => {
+test("a slow pattern never holds a frame, however much there is to look at", async (t) => {
+  // Counted in the matcher's steps, never timed: a busy machine stops this process for longer than
+  // any frame may take, whatever it was doing. The clock goes by the steps, a millisecond for each
+  // 50,000: slower than the matcher is once warm, so a frame has time for 200,000 and one rule more.
+  const STEPS_PER_MS = 50_000;
+  const rules = [rule("(a+)+$", "red", "pattern"), rule("((a{0,9}){0,9}){0,9}b", "blue", "pattern"), rule("(.*)(.*)(.*)=", "green", "pattern")];
+  const at = harness({ cols: 200, rows: 60, scrollback: 1000, rules });
+  let steps = 0;
+  const { step } = LineScan.prototype;
+  t.after(() => void (LineScan.prototype.step = step));
+  LineScan.prototype.step = function () {
+    const before = this.steps;
+    const last = step.call(this);
+    steps += this.steps - before;
+    at.advance((this.steps - before) / STEPS_PER_MS);
+    return last;
+  };
   const frames = [];
-  const term = new xterm.Terminal({ cols: 200, rows: 60, scrollback: 1000, allowProposedApi: true });
-  // A second goes by between frames, so it never rests: each frame is one that looks.
-  let gone = 0;
-  const highlighter = new Highlighter(term, { now: () => performance.now() + gone, frame: (run) => (frames.push(run), () => undefined) });
-  highlighter.setColors(COLORS);
-  highlighter.setRules([rule("(a+)+$", "red", "pattern"), rule("((a{0,9}){0,9}){0,9}b", "blue", "pattern"), rule("(.*)(.*)(.*)=", "green", "pattern")]);
-  highlighter.setVisible(true);
-  await new Promise((done) => term.write(`${"a".repeat(4000)}!\r\n`.repeat(20), done));
-  const took = [];
-  while (frames.length > 0 && took.length < 5000) {
-    gone += 1000;
-    const start = performance.now();
-    frames.splice(0).forEach((run) => run());
-    took.push(performance.now() - start);
+  const frame = async (run) => {
+    steps = 0;
+    await run();
+    frames.push(steps);
+  };
+  // Each line its own: what is known of a line is kept by its text.
+  const lines = Array.from({ length: 60 }, (_, n) => `${"a".repeat(390)}!${n}\r\n`).join("");
+  await frame(() => at.write(lines));
+  while (at.frames.length > 0 && frames.length < 1000) {
+    // Long enough for it to have rested: each frame is one that looks.
+    at.advance(1000);
+    await frame(() => at.runFrame());
   }
-  assert.ok(took.length < 5000, "it never ends");
-  took.sort((a, b) => a - b);
-  // PERF-6 allows 100 ms without drawing. A busy machine may stop this process for a while, so
-  // the longest is judged loosely and the usual one closely.
-  assert.ok(took[Math.floor(took.length * 0.9)] < 25, `p90 ${took[Math.floor(took.length * 0.9)]} ms`);
-  assert.ok(took.at(-1) < 100, `${took.at(-1)} ms`);
+  assert.equal(at.frames.length, 0, "it never ends");
+  // A number of its own, not MAX_STEPS: a larger limit has to be seen here. It is some 10 ms of a
+  // matcher just started, and PERF-6 allows 100 without drawing.
+  const longest = Math.max(...frames);
+  assert.ok(longest <= 500_000, `a frame took ${longest} steps`);
+  // All of it is many frames' worth, so it was the limits that kept each one short.
+  const all = frames.reduce((sum, one) => sum + one, 0);
+  assert.ok(all > 10 * 500_000, `only ${all} steps in all`);
 });
