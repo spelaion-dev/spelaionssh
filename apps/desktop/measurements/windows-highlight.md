@@ -35,6 +35,15 @@ someone using the computer, and those runs stopped after 8 to 19 keys. The two r
 rules on are of earlier versions, which looked for matches more often than the merged one (a
 twentieth of the time at most).
 
+**The code as it is now is measured by the release workflow** (`.github/workflows/release.yml`,
+its `measure` job), with every key pressed, on every release and on every pull request that
+rehearses one: the same two runs, rules off and on, on a Linux runner that draws in software.
+Its figures compare with each other, not with the ones here. They are:
+
+- under the table of "Performance budgets", in the run's summary and in the release's notes;
+- whole, in the run's artifact `measurements-Linux`: `linux-runner-highlight-off.md` and
+  `linux-runner-highlight-on.md`, with the `.json` of each.
+
 ## What it found
 
 Looking for matches in every frame, for 4 ms, left a flood 2.8 MB/s of 13: the screen draws

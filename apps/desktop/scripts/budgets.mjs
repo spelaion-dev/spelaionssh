@@ -14,7 +14,8 @@
 // with `SPELAION_PERF8_OUT` naming its file. `report` ends with an
 // error when a budget it holds is missed. PERF-5 and PERF-6 are timings of a shared runner
 // that draws in software: they are shown against their budget, not held to it. A budget with
-// no figure from this run keeps the one measured by hand, with where and when.
+// no figure from this run keeps the one measured by hand, with where and when. Under the table,
+// PERF-5 and PERF-6 again with the highlighting rules off and on (`measure.mjs --highlight`).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -398,6 +399,24 @@ function floodRow(app) {
 }
 
 /**
+ * PERF-5 and PERF-6 with the highlighting rules off and on (TERM-14), under the budgets' table:
+ * two runs of `measure.mjs --highlight` that flood with the same log, so they compare with each
+ * other and not with the table's own run, whose flood is plain lines. Shown, never held.
+ */
+function highlightLines({ off = null, on = null }) {
+  const figures = (app) => (app ? [keyLatencyRow(app), floodRow(app)].map((row) => cell(row.figure)) : ["not measured", "not measured"]);
+  return [
+    "PERF-5 and PERF-6 with a log flooding instead of plain lines, and rules that highlight four words or numbers in each of its lines (TERM-14) off and on. Shown to compare one with the other, not held:",
+    "",
+    "| Highlighting rules | PERF-5 | PERF-6 |",
+    "|---|---|---|",
+    `| off | ${figures(off).join(" | ")} |`,
+    `| on | ${figures(on).join(" | ")} |`,
+    "",
+  ];
+}
+
+/**
  * PERF-8 from the core's input group test: one line typed in one member of a group of 50, once
  * per round; each round's spread is from the first to the last member whose view the core
  * handed the line's echo. The median is held; the worst is shown beside it.
@@ -484,9 +503,11 @@ function installerKind(name) {
   return name;
 }
 
+/** A text as a table's cell. */
+const cell = (text) => String(text ?? "—").replaceAll("|", "\\|");
+
 /** The section of the release notes. */
-export function formatBudgets(rows) {
-  const cell = (text) => String(text ?? "—").replaceAll("|", "\\|");
+export function formatBudgets(rows, highlight = null) {
   const verdict = (row) => (row.verdict.startsWith("missed") ? `**missed**${cell(row.verdict.slice("missed".length))}` : cell(row.verdict));
   return [
     "## Performance budgets",
@@ -497,25 +518,35 @@ export function formatBudgets(rows) {
     "|---|---|---|---|",
     ...rows.map((row) => `| **${row.id}** ${cell(row.what)} | ${cell(row.budget)} | ${cell(row.figure ?? "not measured")} | ${verdict(row)} |`),
     "",
+    ...(highlight ? highlightLines(highlight) : []),
   ].join("\n");
 }
 
-function report(dist, files) {
-  const measured = { launches: [], tree: null, app: null, perf8: null };
-  for (const file of files) {
-    const data = JSON.parse(readFileSync(file, "utf8"));
+/**
+ * What the workflow's jobs measured, from their files in any order. A run of `measure.mjs` with
+ * `--highlight` says so in its file, and never stands in for the run the budgets are read from.
+ */
+export function gather(files) {
+  const measured = { launches: [], tree: null, app: null, perf8: null, highlight: { off: null, on: null } };
+  for (const data of files) {
     if (data.launch) measured.launches.push(data.launch);
     if (data.tree) measured.tree = data.tree;
-    if (data.measure) measured.app = data.measure;
+    if (data.measure?.highlight) measured.highlight[data.measure.highlight] = data.measure;
+    else if (data.measure) measured.app = data.measure;
     if (data.perf8) measured.perf8 = data.perf8;
   }
   measured.launches.sort((a, b) => a.system.localeCompare(b.system));
+  return measured;
+}
+
+function report(dist, files) {
+  const { highlight, ...measured } = gather(files.map((file) => JSON.parse(readFileSync(file, "utf8"))));
   const installers = readdirSync(dist)
     .filter((name) => !name.endsWith(".sig") && !name.endsWith(".tar.gz") && !name.endsWith(".json"))
     .map((name) => ({ name, bytes: statSync(join(dist, name)).size }));
   const known = knownMisses(readFileSync(KNOWN_MISSES_FILE, "utf8"));
   const rows = budgetRows({ ...measured, installers, known });
-  process.stdout.write(formatBudgets(rows));
+  process.stdout.write(formatBudgets(rows, highlight));
   const failing = rows.filter((row) => row.failing.length);
   if (failing.length) {
     throw new Error(`Budgets missed: ${failing.map((row) => `${row.id} (${row.failing.join(", ")})`).join("; ")}. A miss the owner knows about and is deciding goes in apps/desktop/scripts/budgets-known-misses.json, with its item.`);

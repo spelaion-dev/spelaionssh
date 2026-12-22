@@ -564,11 +564,33 @@ jobs:
           set +a
           mkdir -p "$RUNNER_TEMP/budgets"
           xvfb-run -a -s "-screen 0 1920x1080x24"             node scripts/measure.mjs --take-focus --skip-build --label linux-runner --out "$RUNNER_TEMP/budgets/measure-Linux.json"
+      # The same with the highlighting rules off and on (TERM-14), each into files of its own: both
+      # flood with a log's lines, so they compare with each other and not with the run above.
+      # Without the sessions of PERF-4, which rules do not change. Shown under the table and not
+      # held, so a run that fails is said there ("not measured") and does not stop a release.
+      - name: Measure PERF-5 and PERF-6 with highlighting rules off and on
+        working-directory: apps/desktop
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -a
+          . ../../testing/docker/test.env
+          set +a
+          failed=0
+          for rules in off on; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              node scripts/measure.mjs --take-focus --skip-build --sessions 0 --highlight "$rules" \
+              --label "linux-runner-highlight-$rules" --out "$RUNNER_TEMP/budgets/measure-highlight-$rules-Linux.json" \
+              || { echo "::warning title=Highlighting rules $rules::PERF-5 and PERF-6 were not measured"; failed=1; }
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: budgets-measure-Linux
           path: |
             ${{ runner.temp }}/budgets/measure-Linux.json
+            ${{ runner.temp }}/budgets/measure-highlight-*-Linux.json
             ${{ runner.temp }}/budgets/perf8-Linux.json
           if-no-files-found: error
           retention-days: 14
