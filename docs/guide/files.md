@@ -73,6 +73,22 @@ Pasting a whole path into the path bar goes there too.
 If the connection drops, the explorer says so and offers **Connect again**; it does not
 reconnect on its own.
 
+## Dropping files on a terminal
+
+Drag files or folders from the system's file manager onto a server's terminal to upload them to
+the directory its shell is in, with no explorer open. While they are over it, the terminal shows
+where they will go. Nothing is typed into the shell, and in an input group they go to that session
+alone.
+
+The shell has to say which directory it is in, as for [following the
+terminal](#following-the-terminal). When it has not, the drop asks for the folder, and shows the line
+to add so that the next one asks nothing. A guarded server asks first, naming the folder, and what is
+already there is asked about as [in any upload](#when-a-file-already-exists). The terminal then says
+what was queued, with **Show transfers**.
+
+On the shell of a server's container or pod, they are uploaded into it. A Telnet session, a local
+shell and a container of this machine have no files: dropping there uploads nothing, and says so.
+
 ## This computer's files, and drag and drop
 
 **This computer's files**, in the explorer's bar, shows this computer's folders on the

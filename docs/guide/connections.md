@@ -1,11 +1,11 @@
 # Connections
 
 The activity bar, on the window's edge, shows or hides the side panel's views: **Connections**,
-**Transfers**, **Forwards**, **This machine's containers** (only where this computer has Docker
-or Podman) and, at the bottom, **MCP agents** (a page of its own in place of the side panel and
-the sessions, [Agents](agents.md)) and **Settings**. Pressing the active view's button again
-hides the side panel; **Ctrl+B** does the same outside a terminal. The side panel can sit on the right
-(**Settings → Appearance → Side panel**).
+**Transfers**, **Forwards**, **This machine's containers** (only where this computer has Docker or
+Podman), **Kubernetes** (only where it has `kubectl`) and, at the bottom, **MCP agents** (a page
+of its own in place of the side panel and the sessions, [Agents](agents.md)) and **Settings**.
+Pressing the active view's button again hides the side panel; **Ctrl+B** does the same outside a
+terminal. The side panel can sit on the right (**Settings → Appearance → Side panel**).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/connections-main-window-dark.png">
@@ -26,9 +26,10 @@ load**, with the reason.
   workspace](workspace.md)); a server set to open in a tool opens there instead ([Tools](tools.md)).
 - **A server's menu** (right click, the menu key, Shift+F10, or its row's "…"): **Open**, each
   **Open in …** of its tools ([Tools](tools.md)), **Open files** ([Files](files.md)), **Start
-  forwards** ([Port forwards](forwards.md)), **Edit…**, **Duplicate**, **Move to…** and **Delete…**. A team folder's server
-  that may not be changed from here (not trusted, read-only, out of reach) offers only what
-  opens it, and **View…** in a read-only folder.
+  forwards** ([Port forwards](forwards.md)), **Pin** or **Unpin**
+  ([below](#pinned-and-recent-servers)), **Edit…**, **Duplicate**, **Move to…** and **Delete…**. A
+  team folder's server that may not be changed from here (not trusted, read-only, out of reach)
+  offers only what opens or pins it, and **View…** in a read-only folder.
 - **Moving**: **Move to…** picks a folder, your personal folder's or a team folder's you trust
   and may save in; the server's file moves there and takes that folder's defaults. A personal
   server can also be dragged onto a personal folder, or onto the tree's empty space for the top.
@@ -37,12 +38,17 @@ load**, with the reason.
 - **Deleting** asks first: the server is removed and its file deleted, with its saved password and
   what agents could do on it. It cannot be undone. It is refused, naming them, while a cluster is
   reached through the server.
-- **Choosing several servers**: Ctrl+click (⌘+click on macOS) adds a server to the ones
-  chosen, with the one selected before, or takes it away; Shift+click chooses every server from
-  the last one clicked to this one. The menu of any of them opens them all at once: **Open all
-  as tabs**, **as a grid**, or **as a grid, typing into all** (one input group). A plain click
-  chooses one again. Enter, dragging and a server's other actions still act on the row in focus.
-- **A folder's menu** (the same ways) expands or collapses it, and holds **New folder…**,
+- **Choosing several servers**: Ctrl+click (⌘+click on macOS) adds a server to the ones chosen,
+  with the one selected before, or takes it away; Shift+click chooses every server from the last
+  one clicked to this one. The menu of any of them [opens them all at
+  once](#opening-several-servers-at-once). A plain click chooses one again. Enter, dragging and a
+  server's other actions still act on the row in focus.
+- **A folder's menu** (the same ways) expands or collapses it, [opens its servers at
+  once](#opening-several-servers-at-once), puts the ones already open in an input group (**Put its
+  open sessions in an input group**, see [Terminal and
+  workspace](workspace.md#typing-in-several-sessions-at-once)), runs a command on them (**Run a
+  command on its servers…**, see [Terminal and
+  workspace](workspace.md#running-a-command-on-several-servers)), and holds **New folder…**,
   **Edit defaults…**, **Rename…**, **Duplicate**, **Move to…** and **Delete…**: see
   [Managing folders](#managing-folders).
 - **Keys**, with the tree focused: ↑ ↓ Home End select; → opens a folder, then goes into it;
@@ -57,8 +63,9 @@ the session in front is selected in the tree and scrolled into view.
 The header of the side panel has **Network profiles…** ([Routes and
 authentication](routes.md)), **Open team folder…** ([Teams](teams.md)), **New connection…** and
 **Hide side panel**. **New connection…** is a split button: its arrow, **More ways to add a
-connection**, holds **New folder…**, **Import from OpenSSH…**, **Import from PuTTY…**, **Import from
-WinSSHTerm…** and **Quick connect**.
+connection**, holds **Import from OpenSSH…**, **Import from PuTTY…**, **Import from WinSSHTerm…**,
+**New folder…**, **New cluster…** ([Containers](containers.md#cluster-entries)) and **Quick
+connect**.
 
 ## Finding a server
 
@@ -77,7 +84,28 @@ in that field alone:
 | `folder:eu` | the folder |
 
 The tree shows the servers that match and how many. Enter opens the selected match, else the
-first; ↓ goes into the tree; Escape clears the filter.
+first; ↓ goes into the tree; Escape clears the filter. The button at the end of the filter, **Open
+the servers shown**, opens every match at once.
+
+## Opening several servers at once
+
+A folder's menu (with the folders inside it), the menu of the servers chosen, and **Open the
+servers shown** beside the filter each have three ways to open all of theirs:
+
+- **Open all as tabs**, a tab for each;
+- **Open all as a grid**, a pane for each in one tab;
+- **Open all as a grid, typing into all**: the same grid with its sessions in one input group, so
+  that what you type in one goes to all of them ([Terminal and
+  workspace](workspace.md#typing-in-several-sessions-at-once)).
+
+Each says how many servers it opens. A server that opens in a tool instead of a terminal, or whose
+file does not load, is left out. Above 10 servers the app lists them and asks first (**Settings →
+Tabs and windows → Ask before opening more servers than**). All the tabs or panes appear at once and
+connect a few at a time, so one that fails or waits for a password holds only its own.
+
+In a grid that types into all, each session joins the group as it connects, and one that does not
+connect stays out. A server that asks first, such as a production one, is asked about once the
+others have opened, one at a time.
 
 ## Folders and what they pass down
 
@@ -169,9 +197,10 @@ field to change, the editor shows that field's tab and puts the cursor in it.
   folder, **Highlighting** ([Terminal and workspace](workspace.md#highlighting)).
 - **Session:** **Command** (runs instead of the shell), **Start directory** (where the shell
   starts and the file explorer opens: absolute, or under the home directory, as `~/projects`),
-  **Environment variables**, **Agent forwarding**, **X11 forwarding**, **Session log**,
-  **Keepalive interval (seconds)** and **Unanswered keepalives**. Agent and X11 forwarding are
-  off by default; the editor says what each lets the server do.
+  **Login commands** ([below](#login-commands)), **Environment variables**, **Agent forwarding**,
+  **X11 forwarding**, **Session log**, **Keepalive interval (seconds)** and **Unanswered
+  keepalives**. Agent and X11 forwarding are off by default; the editor says what each lets the
+  server do.
 - **Files:** **Protocol for files**, **Port for files** and **Encoding of file names**. See
   [Files](files.md#how-the-files-are-reached).
 - **Forwards:** see [Port forwards](forwards.md).
@@ -186,15 +215,33 @@ A server of a team folder opened read-only is shown in the same editor with noth
 
 **Duplicate** saves a copy named "… (copy)" beside it, with everything the server says.
 
+### Login commands
+
+**Login commands**, in the **Session** tab, are lines the app types for you after each login you
+start, one per line, each followed by Enter: opening the server, or **Reconnect**. They wait until
+the shell has shown its prompt. Nothing else sends them: not a tab that moves to another window, nor
+one restored that you have not connected.
+
+A folder can give them to every server below it; a server that lists its own does not send the
+folder's. They are written in the server's file, so never put a password in one. `$$` writes a `$`
+before a `{`: a shell's `${PATH}` is written `$${PATH}`, while its `$HOME` is written as it is.
+
 ## Environment types
 
 `dev`, `test` and `prod` exist from the start, named **Development**, **Test** and
 **Production**. A `connection-types.toml`, in your personal folder or a team folder, changes
 their looks or adds the team's own, shared with SpelaionDB
 ([`../configuration.md`](../configuration.md#connection-typestoml)). A type that asks before
-running or changing things, as `prod` does, is **guarded**. On a guarded server, the question
-before a paste of several lines says so; starting, stopping or restarting one of its containers,
-and installing a key on it, ask a second time; and turning agents on for it asks twice.
+running or changing things, as `prod` does, is **guarded**. On a guarded server:
+
+- the question before a paste of several lines says so;
+- joining an input group, and a line sent to it from the command bar or a snippet, ask first,
+  naming it;
+- a command run on several servers asks about it apart from the others;
+- files dropped on its terminal, and deletions when synchronising folders, ask first;
+- starting, stopping or restarting one of its containers, and installing a key on it, ask a second
+  time;
+- turning agents on for it asks twice.
 
 A session always shows its type's name above its terminal and in its tab. Its tone can also
 border the pane and tint the terminal (**Settings → Terminal**). A server whose type no file

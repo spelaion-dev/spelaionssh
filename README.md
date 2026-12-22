@@ -32,7 +32,9 @@
 > **Status:** v0.11, a release candidate for 1.0, for using every day. Installers for Windows,
 > macOS and Linux, not signed by the operating systems yet. Not in v0.11: Windows 11's snap
 > layouts on the title bar's maximise button, which wait for Tauri
-> ([ADR-037](docs/adr/0037-snap-layouts-on-the-maximise-button.md)). Measured on one Windows
+> ([ADR-037](docs/adr/0037-snap-layouts-on-the-maximise-button.md)), and the few parts of the
+> [spec](docs/product-spec.md) that the guide lists as [not in the app
+> yet](docs/guide/README.md#not-in-the-app-yet). Measured on one Windows
 > desktop only; macOS is built and tested on CI, but nobody has used it at a screen.
 
 ## What it does
