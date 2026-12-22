@@ -67,7 +67,8 @@
 - **An MCP server for AI agents:** agents get nothing by default, and every call is audited
   before its result is returned. You turn on, server by server, what they may do; they can
   propose new connections that only you add, get shells of their own (off by default), and
-  have their commands approved in the app on the servers you choose.
+  have their commands approved in the app, on the servers you choose or on all. One switch makes
+  every agent read-only.
 - **A window for long days:** its own title bar with the Servers menu and the search, pinned
   and recent servers, port forwards, a shell of this computer in a tab or a pane, Remote
   Desktop, VNC or a browser opened from a server, the keyboard alone to move between regions,

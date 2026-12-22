@@ -7,13 +7,13 @@ How to use SpelaionSSH, one page per part of the app. It describes the app as it
 | --- | --- |
 | [Connections](connections.md) | The side panel's tree, folders and what they pass down, the server editor and its tabs, environment types, the filter and its terms (`tag:`, `env:`), opening several servers at once, login commands, quick connect, importing from OpenSSH, PuTTY and WinSSHTerm, moving your personal servers to another machine |
 | [Routes and authentication](routes.md) | Network profiles: hops, proxies, a command that reaches a hop, port knocking; testing a route; passwords and where they are kept, keys, agents and passphrases; host keys and the known hosts page; legacy algorithms; the key exchange padlock; the connection log |
-| [Terminal and workspace](workspace.md) | Tabs, panes and windows, typing in several sessions at once, the command bar, snippets, the command palette and the shortcut map, search, copy and paste, color schemes, highlighting, the session log, X11 forwarding, a shell of this computer, what comes back at the next start, running a command on several servers |
+| [Terminal and workspace](workspace.md) | Tabs, panes and windows, typing in several sessions at once, being told when a session finishes, the command bar, snippets, the command palette and the shortcut map, search, copy and paste, color schemes, highlighting, the session log, X11 forwarding, a shell of this computer, what comes back at the next start, running a command on several servers |
 | [Files](files.md) | A server's file explorer, beside its terminal or in a tab of its own; this computer's files beside it; comparing and synchronising two folders; dropping files on a terminal; downloads and the Transfers view; editing a server's file in your own editor |
 | [Containers](containers.md) | A host's containers beside its session, this machine's containers, their shells, logs and files, starting and stopping them; Kubernetes, a server's and your own clusters', and cluster entries; a container saved as a connection; typing at a shell's first prompt |
 | [Port forwards](forwards.md) | Local, remote and dynamic forwards, started from the tree with no terminal, and the Forwards view |
 | [Tools](tools.md) | Opening a server in Remote Desktop, a VNC viewer, the browser or a tool of yours, and a tool that runs before a session connects |
 | [Teams](teams.md) | Team folders: opening, trusting and reviewing them, variables and named secrets, read-only folders, `spelaionssh check` |
-| [Agents (MCP)](agents.md) | What AI agents may do through `spelaionssh mcp`, turning it on per server, their own shells, approving each command, the connections they propose, their activity, adding it to an MCP client |
+| [Agents (MCP)](agents.md) | What AI agents may do through `spelaionssh mcp`, turning it on per server, their own shells, making every agent read-only, approving what they do, the connections they propose, their activity, adding it to an MCP client |
 | [Settings](settings.md) | Every page of Settings, and the app's updates |
 
 The files these pages mention are described field by field in
