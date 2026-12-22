@@ -1,7 +1,9 @@
 # ADR-041: A server's CPU, memory and disk in the status line, read over SFTP with no command
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
+- **Accepted by the owner:** 2026-12-22, through the coordinator ("Accept all five", for
+  ADR-038 to ADR-042: the five answers below, as recommended)
 - **Builds on:** ADR-010 (SFTP on a channel of the session's connection), ADR-017 (what is the
   person's own lives under `ssh/`), ADR-021 (every channel counts against the server's limit;
   what the app does on its own never asks), ADR-022 (commands on a server)
@@ -61,7 +63,7 @@ because every user's polling loads a machine they all share
 
 A program installed on the server is not an option: ADR-010 and ADR-015 rule it out.
 
-## Recommendation
+## Decision
 **D, off by default, turned on by each person for a server or a folder of the tree.** The app
 never runs a command on a server by itself, so the question of what may be run does not come
 up: ADR-022 stays as it is, and what the feature does is what the explorer already does.
@@ -150,7 +152,8 @@ may do.
   - no request while hidden or paused;
   - a hostile server that answers with escape sequences, endless data or nothing;
   - a team folder's file that names the setting is refused, as any unknown field is.
-- **Documents:** `docs/configuration.md`; and in `docs/product-spec.md`, a new requirement:
+- **Documents:** `docs/configuration.md` and the agent map. `docs/product-spec.md` gains, with
+  this ADR:
   *"**TERM-13** When the person turns it on for a server or a folder, off by default, the
   status line of a Linux server's session shows its CPU, memory and disk in use. They are read
   over SFTP with no command run, only while the pane is visible, and never stored or given to
@@ -170,13 +173,16 @@ may do.
   until decided otherwise.
 
 ## What the owner decides
-1. May the app read a server's CPU, memory and disk by itself, **off until the person turns it
-   on** for a server or a folder? *Recommended: **yes**.*
-2. How are they read? *Recommended: **A**.*
-   - **A.** Through the file channel (SFTP), with no command run. Linux servers with SFTP only.
-   - **B.** The same, and with a small script where there is no SFTP.
-3. May a team's shared folder turn it on for everybody? *Recommended: **no**, each person
-   does.*
-4. A reading every 5 seconds, only while the terminal is visible, pausing after 10 minutes of
-   no activity? *Recommended: **yes**.*
-5. Only shown: nothing stored, and nothing given to agents? *Recommended: **yes**.*
+Decided on 2026-12-22: all five, as recommended.
+
+1. The app **may read** a server's CPU, memory and disk by itself, **off until the person turns
+   it on** for a server or a folder.
+2. It reads them **through the file channel (SFTP), with no command run** (A): Linux servers with
+   SFTP only, and no script where there is no SFTP (not B).
+3. A team's shared folder **cannot turn it on** for everybody: each person does.
+4. **Every 5 seconds, only while the terminal is visible**, pausing after 10 minutes of no
+   activity.
+5. **Only shown:** nothing stored, and nothing given to agents.
+
+## Items that follow
+- SSH-321, the implementation, as decided.
