@@ -13,7 +13,7 @@ use spelaionssh_config::{
 };
 use spelaionssh_core::folders::FolderChanged;
 use spelaionssh_desktop_macros::command;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager as _, State};
 use tauri_specta::Event as _;
 
 use crate::at_hand::Change;
@@ -25,6 +25,7 @@ use crate::error::{CmdResult, CommandError};
 use crate::left::{ClearedItem, cleared_items};
 use crate::refusals::{count, folder_change_error, folder_error, ids};
 use crate::sessions::Sessions;
+use crate::workspace::WorkspaceState;
 
 /// A folder of the tree: its team folder (`null`: personal) and its path under `servers/`, `""`
 /// for the top.
@@ -81,9 +82,12 @@ pub struct ConnectionMoveItem {
     pub to: ConnectionKeyItem,
 }
 
-/// Servers are at other paths now, one or a folder's: a window's tabs of them follow.
+/// Servers are at other paths now, one or a folder's: a window's tabs of them follow. Numbered
+/// in the order they were made, so a window tells which its restored layout has already
+/// (`RestoredWindowItem::moves`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct ConnectionsMoved {
+    pub number: u32,
     pub moves: Vec<ConnectionMoveItem>,
 }
 
@@ -166,11 +170,15 @@ pub async fn rename_folder(
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<FolderMovedItem> {
     let sessions = sessions(&state)?;
-    let changed = sessions
-        .reloaded_core()?
-        .rename_folder(&folder.into(), &name);
-    sessions.reloaded_core()?;
-    Ok(folder_moved(&app, changed.map_err(folder_change_error)?).await)
+    let change = || {
+        let changed = sessions
+            .reloaded_core()?
+            .rename_folder(&folder.into(), &name);
+        sessions.reloaded_core()?;
+        changed.map_err(folder_change_error)
+    };
+    let changed = moving(&app, change, |changed| &changed.moved.servers).await?;
+    Ok(folder_moved(&changed))
 }
 
 /// Moves a folder, with all that is in it, into `parent`, in the same layer or another.
@@ -182,11 +190,15 @@ pub async fn move_folder(
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<FolderMovedItem> {
     let sessions = sessions(&state)?;
-    let changed = sessions
-        .reloaded_core()?
-        .move_folder(&folder.into(), &parent.into());
-    sessions.reloaded_core()?;
-    Ok(folder_moved(&app, changed.map_err(folder_change_error)?).await)
+    let change = || {
+        let changed = sessions
+            .reloaded_core()?
+            .move_folder(&folder.into(), &parent.into());
+        sessions.reloaded_core()?;
+        changed.map_err(folder_change_error)
+    };
+    let changed = moving(&app, change, |changed| &changed.moved.servers).await?;
+    Ok(folder_moved(&changed))
 }
 
 /// A folder copied: where the copy is, and what was removed from its servers' paths first.
@@ -239,34 +251,39 @@ pub async fn delete_folder(
     Ok(ids(&gone.passwords_left))
 }
 
-async fn folder_moved(app: &AppHandle, changed: FolderChanged) -> FolderMovedItem {
-    let FolderChanged {
-        moved,
-        passwords_lost,
-        passwords_left,
-    } = changed;
-    follow(app, moved.servers).await;
+fn folder_moved(changed: &FolderChanged) -> FolderMovedItem {
     FolderMovedItem {
-        folder: (&moved.folder).into(),
-        agents_off: ids(&moved.agents_off),
-        passwords_lost: ids(&passwords_lost),
-        passwords_left: ids(&passwords_left),
+        folder: (&changed.moved.folder).into(),
+        agents_off: ids(&changed.moved.agents_off),
+        passwords_lost: ids(&changed.passwords_lost),
+        passwords_left: ids(&changed.passwords_left),
     }
 }
 
-/// Servers moved, one or a folder's: the pinned and recent ones follow, then every window's tabs
-/// and tree.
-pub(crate) async fn follow(app: &AppHandle, servers: Vec<(ConnectionKey, ConnectionKey)>) {
-    let moves = servers
-        .iter()
-        .map(|(from, to)| ConnectionMoveItem {
-            from: from.into(),
-            to: to.into(),
-        })
-        .collect();
-    crate::at_hand::record(app, Change::Moved(servers)).await;
-    let _ = ConnectionsMoved { moves }.emit(app);
+/// Makes `change`, which moves servers (`servers`, one or a folder's), and all that follows them:
+/// the layouts still to be restored and every window's tabs, told in the order the moves were
+/// made (`WorkspaceState::moving`), then the pinned and recent ones, and every window's tree.
+pub(crate) async fn moving<T>(
+    app: &AppHandle,
+    change: impl FnOnce() -> CmdResult<T>,
+    servers: impl Fn(&T) -> &[(ConnectionKey, ConnectionKey)],
+) -> CmdResult<T> {
+    let changed = app
+        .state::<WorkspaceState>()
+        .moving(change, &servers, |number, moved| {
+            let moves = moved
+                .iter()
+                .map(|(from, to)| ConnectionMoveItem {
+                    from: from.into(),
+                    to: to.into(),
+                })
+                .collect();
+            let _ = ConnectionsMoved { number, moves }.emit(app);
+        })?;
+    let moved = servers(&changed).to_vec();
+    crate::at_hand::record(app, Change::Moved(moved)).await;
     changed_here(app);
+    Ok(changed)
 }
 
 /// A folder's defaults as a server that says the same, for the editor's fields. Every field is

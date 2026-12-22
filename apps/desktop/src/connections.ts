@@ -1008,11 +1008,16 @@ export function quickForm(target: QuickItem): Form {
 }
 
 /** Servers are at other paths now, moved or their folder renamed or moved (CONN-6): the tabs of each are
- *  the same server's still. */
-export function withMovedServers(tabs: Tabs, moves: readonly { readonly from: ConnectionKey; readonly to: ConnectionKey }[]): Tabs {
+ *  the same server's still. The tabs `except` names are at their new paths already. */
+export function withMovedServers(
+  tabs: Tabs,
+  moves: readonly { readonly from: ConnectionKey; readonly to: ConnectionKey }[],
+  except: ReadonlySet<number> = new Set(),
+): Tabs {
   const now = new Map(moves.map((move) => [keyText(move.from), move.to]));
-  if (!tabs.tabs.some((tab) => now.has(keyText(tab.key)))) return tabs;
-  return { ...tabs, tabs: tabs.tabs.map((tab) => ({ ...tab, key: now.get(keyText(tab.key)) ?? tab.key })) };
+  const follows = (tab: Tab) => !except.has(tab.id) && now.has(keyText(tab.key));
+  if (!tabs.tabs.some(follows)) return tabs;
+  return { ...tabs, tabs: tabs.tabs.map((tab) => (follows(tab) ? { ...tab, key: now.get(keyText(tab.key)) ?? tab.key } : tab)) };
 }
 
 /** The core opened the session of tab `id`, or the configuration refused it. */

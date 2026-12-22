@@ -2,9 +2,9 @@
 // them, and what a saved window comes back as.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_TABS, opened, openedQuick, splitTab, withMovedServers } from "../src/connections.ts";
+import { NO_TABS, opened, openedQuick, splitTab } from "../src/connections.ts";
 import { DEFAULT_SIZES, restoredSizes } from "../src/filesPanel.ts";
-import { restoredTabs, restoreWindow, savedOf, waitingPanes } from "../src/workspace.ts";
+import { restoredTabs, restoreWindow, savedOf, waitingPanes, WindowMoves } from "../src/workspace.ts";
 
 const server = (id) => ({ key: { folder: null, id }, listing: { kind: "server", name: id.toUpperCase(), description: null, protocol: "ssh", host: `${id}.example` } });
 const tabOf = (id, connection) => ({ ...opened(NO_TABS, connection, id).tabs[0], session: { kind: "open", session: id } });
@@ -100,14 +100,15 @@ const settled = () => new Promise((done) => setImmediate(done));
 const at = (id) => ({ folder: null, id });
 
 /** A window that starts while servers move: the core's servers by their path, each with its name,
- *  and the window's saved tab of the one at `a`. The saved layout keeps the paths it was saved
- *  with; a listing is taken when it is asked; each answer, and the listener's registration, is let
- *  through by hand. The window hears a move, once it listens, as App.tsx does. */
-function startingWindow(servers = { a: "ana" }) {
-  const core = { servers, tabs: NO_TABS, register: null, layout: null, listings: [] };
-  const moves = [];
+ *  and the window's saved tab of the one at `path`. The core numbers each move, applies it to the
+ *  layout it holds, and answers the layout with its servers and the last move both have, all of
+ *  one moment (src-tauri/src/workspace.rs). The listener's registration, that answer and the news
+ *  of each move (`tell`) are let through by hand, since they travel apart. */
+function startingWindow(path = "a", servers = { a: "ana", c: "carlos" }) {
+  const core = { servers, path, number: 0, news: [], tabs: NO_TABS, register: null, answer: null };
+  const moves = new WindowMoves();
   let hears = false;
-  const listening = new Promise((registered) => {
+  moves.listening = new Promise((registered) => {
     core.register = () => {
       hears = true;
       registered(() => {});
@@ -117,81 +118,100 @@ function startingWindow(servers = { a: "ana" }) {
   core.move = (from, to) => {
     const { [from]: name, ...others } = core.servers;
     core.servers = { ...others, [to]: name };
-    if (!hears) return;
-    const batch = [{ from: at(from), to: at(to) }];
-    moves.push(batch);
-    core.tabs = withMovedServers(core.tabs, batch);
+    if (core.path === from) core.path = to;
+    core.number += 1;
+    // Told to nobody here while it does not listen.
+    if (hears) core.news.push({ number: core.number, moves: [{ from: at(from), to: at(to) }] });
   };
-  const saved = { tabs: [{ layout: { kind: "pane", key: at("a"), customName: null }, focused: 0, zoomed: false }], active: 0, filesWidth: null, filesLocalShare: null };
-  void restoreWindow(
-    { listening, moves },
-    () => new Promise((answered) => (core.layout = () => answered({ window: saved }))),
+  core.tell = () => {
+    for (const batch of core.news.splice(0)) core.tabs = moves.hear(batch)(core.tabs);
+  };
+  core.restored = restoreWindow(
+    moves,
     () => {
-      const listed = Object.entries(core.servers).map(([path, name]) => ({ key: at(path), listing: { ...server(path).listing, name } }));
-      return new Promise((answered) => core.listings.push(() => answered(listed)));
+      const window = { tabs: [{ layout: { kind: "pane", key: at(core.path), customName: null }, focused: 0, zoomed: false }], active: 0, filesWidth: null, filesLocalShare: null };
+      const connections = Object.entries(core.servers).map(([place, name]) => ({ key: at(place), listing: { ...server(place).listing, name } }));
+      const answer = { window, connections, moves: core.number, connect: false };
+      return new Promise((answered) => (core.answer = () => answered(answer)));
     },
     () => (id += 1),
     (tabs) => (core.tabs = tabs),
   );
-  core.answerListings = async () => {
+  /** The window listens, and asks. */
+  core.start = async () => {
+    core.register();
     await settled();
-    while (core.listings.length > 0) {
-      core.listings.shift()();
-      await settled();
-    }
   };
+  /** The server each tab is on. */
+  core.shown = () => core.tabs.tabs.map((tab) => core.servers[tab.key.id]);
   return core;
 }
 
-test("a server moved while its window was reading the list keeps its tab, at its new path", async () => {
+test("a move made before the window listened is in what it is answered", async () => {
   const core = startingWindow();
-  core.register();
-  await settled();
-  core.layout();
-  await settled();
-  core.move("a", "b");
-  await core.answerListings();
-  assert.equal(core.tabs.tabs.length, 1);
-  assert.equal(core.tabs.tabs[0].key.id, "b");
-});
-
-test("a server moved between the saved layout and the list does not lose its tab", async () => {
-  const core = startingWindow();
-  core.register();
-  await settled();
-  core.move("a", "b");
-  core.layout();
-  await core.answerListings();
-  assert.deepEqual(core.tabs.tabs.map((tab) => tab.key.id), ["b"]);
-});
-
-test("another server moved to the old path meanwhile never gets the tab", async () => {
-  const core = startingWindow({ a: "ana", c: "carlos" });
-  core.register();
-  await settled();
   core.move("a", "b");
   core.move("c", "a");
-  core.layout();
-  await core.answerListings();
-  assert.deepEqual(core.tabs.tabs.map((tab) => core.servers[tab.key.id]), ["ana"]);
+  await core.start();
+  core.answer();
+  await core.restored;
+  core.tell();
+  assert.deepEqual(core.shown(), ["ana"]);
+});
+
+test("a move heard while the answer was on its way is applied when the tabs come back", async () => {
+  const core = startingWindow();
+  await core.start();
+  core.move("a", "b");
+  core.move("c", "a");
+  core.tell();
+  core.answer();
+  await core.restored;
+  assert.deepEqual(core.shown(), ["ana"]);
+});
+
+test("a move the answer has already is not applied again, whether it is heard before the tabs or after", async () => {
+  for (const heardFirst of [true, false]) {
+    // carlos goes to `a`, which ana has left: applying ana's move to him would send him to `b`.
+    const core = startingWindow("c");
+    core.register();
+    core.move("a", "b");
+    core.move("c", "a");
+    await settled();
+    if (heardFirst) core.tell();
+    core.answer();
+    await core.restored;
+    core.tell();
+    assert.deepEqual(core.shown(), ["carlos"], `heard first: ${heardFirst}`);
+  }
+});
+
+test("a move after the tabs came back is applied, and one of another server changes nothing", async () => {
+  const core = startingWindow();
+  await core.start();
+  core.answer();
+  await core.restored;
+  core.move("a", "b");
+  core.move("c", "a");
+  core.tell();
+  assert.deepEqual(core.shown(), ["ana"]);
+});
+
+test("a move the answer has is still applied to a tab opened since, which the answer did not bring", async () => {
+  const core = startingWindow("c");
+  core.register();
+  core.move("a", "b");
+  await settled();
+  core.answer();
+  await core.restored;
+  core.tabs = opened(core.tabs, server("a"), 9);
+  core.tell();
+  assert.deepEqual(core.tabs.tabs.map((tab) => tab.key.id), ["c", "b"]);
 });
 
 test("a window asks for its saved tabs only once it hears moves", async () => {
   const core = startingWindow();
   await settled();
-  assert.equal(core.layout, null);
-  core.register();
-  await settled();
-  assert.notEqual(core.layout, null);
-});
-
-test("a move after the tabs came back is applied once, and one of another server changes nothing", async () => {
-  const core = startingWindow({ a: "ana", c: "carlos" });
-  core.register();
-  await settled();
-  core.layout();
-  await core.answerListings();
-  core.move("a", "b");
-  core.move("c", "d");
-  assert.deepEqual(core.tabs.tabs.map((tab) => tab.key.id), ["b"]);
+  assert.equal(core.answer, null);
+  await core.start();
+  assert.notEqual(core.answer, null);
 });

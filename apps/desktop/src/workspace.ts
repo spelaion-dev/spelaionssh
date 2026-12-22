@@ -1,9 +1,16 @@
 // The workspace to restore (SSH-46, WORK-6), as logic that needs no window: a window's tabs as
 // the core saves them, and the tabs a saved window comes back as, each waiting to connect.
 // Whether they connect by themselves is the core's to say (`RestoredWindowItem.connect`).
-import type { SavedLayoutItem_Deserialize, SavedLayoutItem_Serialize, SavedWindowItem_Deserialize, SavedWindowItem_Serialize } from "./bindings";
+import type {
+  ConnectionsMoved_Serialize,
+  RestoredWindowItem_Serialize,
+  SavedLayoutItem_Deserialize,
+  SavedLayoutItem_Serialize,
+  SavedWindowItem_Deserialize,
+  SavedWindowItem_Serialize,
+} from "./bindings";
 import type { FilesSizes } from "./filesPanel.ts";
-import { type Connection, type ConnectionKey, isLocalShellTab, NO_TABS, opened, sameKey, type Tab, type Tabs } from "./connections.ts";
+import { type Connection, isLocalShellTab, NO_TABS, opened, sameKey, type Tab, type Tabs, withMovedServers } from "./connections.ts";
 import { followers, type Layout, paneIds } from "./panes.ts";
 
 /** A layout the page sends to be saved. */
@@ -72,22 +79,10 @@ export function savedOf(tabs: Tabs, files: FilesSizes): SavedWindowItem_Deserial
   return { tabs: saved, active, filesWidth: files.width, filesLocalShare: files.localShare };
 }
 
-/** Servers at other paths now, as one announcement of the core says them. */
-export type Moves = readonly { readonly from: ConnectionKey; readonly to: ConnectionKey }[];
-
-/** The moves a window has heard since it started, in order, and the registration of the listener
- *  that hears them. */
-export type MovesHeard = { readonly listening: Promise<unknown>; readonly moves: readonly Moves[] };
-
-/** Where the server that was at `key` is after `moves`. */
-function movedKey(key: ConnectionKey, moves: readonly Moves[]): ConnectionKey {
-  return moves.reduce((now, batch) => batch.find((move) => sameKey(move.from, now))?.to ?? now, key);
-}
-
 /** The tabs a saved window comes back as, each pane waiting to connect, with ids from
- *  `newId`; its servers are looked for where `moves` left them. A pane whose connection is not in `connections` any more is left out. Each split
+ *  `newId`; A pane whose connection is not in `connections` any more is left out. Each split
  *  tab's leader is its first pane. */
-export function restoredTabs(saved: SavedWindowItem_Serialize, connections: readonly Connection[], newId: () => number, moves: readonly Moves[] = []): Tabs {
+export function restoredTabs(saved: SavedWindowItem_Serialize, connections: readonly Connection[], newId: () => number): Tabs {
   let result: Tabs = NO_TABS;
   const leaders: Tab[] = [];
   const panes: Tab[] = [];
@@ -97,8 +92,7 @@ export function restoredTabs(saved: SavedWindowItem_Serialize, connections: read
     // Panes whose connection is gone are left out first; the rest get their tabs.
     const made = new Map<Extract<RestoredLayout, { kind: "pane" }>, Tab>();
     for (const pane of savedPanes(tab.layout)) {
-      const key = movedKey(pane.key, moves);
-      const connection = connections.find((candidate) => sameKey(candidate.key, key));
+      const connection = connections.find((candidate) => sameKey(candidate.key, pane.key));
       if (!connection) continue;
       const opening = opened(NO_TABS, connection, newId()).tabs[0];
       if (opening) made.set(pane, { ...opening, session: { kind: "waiting" }, customName: pane.customName ?? null });
@@ -153,33 +147,47 @@ export function waitingPanes(tabs: Tabs): Tab[] {
   return tabs.tabs.filter((tab) => tab.session.kind === "waiting");
 }
 
+/** The moves of servers a window hears, and which of them its restored tabs have already. */
+export class WindowMoves {
+  /** The registration of the listener that hears them. */
+  listening: Promise<unknown> = Promise.resolve();
+  private readonly heard: ConnectionsMoved_Serialize[] = [];
+  /** The tabs that came back, and the last move they had then. */
+  private back: { readonly ids: ReadonlySet<number>; readonly last: number } = { ids: new Set(), last: 0 };
+
+  /** A move was heard: what it does to the window's tabs. One the restored tabs had already, whose
+   *  news came later than they did, is for the others alone. */
+  hear(moved: ConnectionsMoved_Serialize): (tabs: Tabs) => Tabs {
+    this.heard.push(moved);
+    const { ids, last } = this.back;
+    return (tabs) => withMovedServers(tabs, moved.moves, moved.number > last ? undefined : ids);
+  }
+
+  /** The restored `tabs`, which have the moves up to `last`: with the later ones heard so far. */
+  restored(tabs: Tabs, last: number): Tabs {
+    this.back = { ids: new Set(tabs.tabs.map((tab) => tab.id)), last };
+    return this.heard.filter((moved) => moved.number > last).reduce((now, moved) => withMovedServers(now, moved.moves), tabs);
+  }
+}
+
 /**
- * Brings back a window's saved tabs while servers may be moving. The saved layout has the paths it
- * was saved with, so every move heard since (`heard.moves`, in order) is applied to it before its
- * servers are looked for: one looked for at its old path would be left out, or would be another
- * server that took that path.
+ * Brings back a window's saved tabs while servers may be moving. The core answers the layout and
+ * its servers as they are at one moment, with the last move they have; the window's own listener
+ * tells the later ones (`WindowMoves`). It asks once that listener has registered, so every move
+ * is in the answer or heard, and each is applied once: a tab never comes back on another server
+ * that took its old path.
  *
- * The layout is asked for once `heard.listening` has registered, and the servers are listed again
- * when one moved while the list was on its way. `put` gets the tabs with no wait after the last
- * look at the moves: the next one heard finds them there. `read` and `list` give `null` when the
- * core refuses or has nothing, which brings back nothing.
+ * `read` gives `null` when the core refuses or has nothing, which brings back nothing. `put` gets
+ * the tabs with no wait after the last look at the moves: the next one heard finds them there.
  */
-export async function restoreWindow<R extends { readonly window: SavedWindowItem_Serialize }>(
-  heard: MovesHeard,
-  read: () => Promise<R | null>,
-  list: () => Promise<readonly Connection[] | null>,
+export async function restoreWindow(
+  moves: WindowMoves,
+  read: () => Promise<RestoredWindowItem_Serialize | null>,
   newId: () => number,
-  put: (tabs: Tabs, restored: R) => void,
+  put: (tabs: Tabs, restored: RestoredWindowItem_Serialize) => void,
 ): Promise<void> {
-  await heard.listening;
+  await moves.listening;
   const restored = await read();
   if (restored === null || restored.window.tabs.length === 0) return;
-  for (;;) {
-    const known = heard.moves.length;
-    const connections = await list();
-    if (connections === null) return;
-    if (heard.moves.length !== known) continue;
-    put(restoredTabs(restored.window, connections, newId, heard.moves), restored);
-    return;
-  }
+  put(moves.restored(restoredTabs(restored.window, restored.connections, newId), restored.moves), restored);
 }

@@ -957,6 +957,11 @@ fn save_new(
 /// and the open team folders with where each one's trust stands.
 #[command]
 pub async fn list_connections() -> CmdResult<ConnectionTree> {
+    connection_tree()
+}
+
+/// The tree, from the files as they are now.
+pub(crate) fn connection_tree() -> CmdResult<ConnectionTree> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let (entries, teams_problem) = match open_team_folder_entries(&personal) {
         Ok(entries) => (entries, None),
@@ -1094,10 +1099,12 @@ pub async fn move_connection(
         id: to,
     };
     let sessions = sessions(&state)?;
-    let changed = sessions.reloaded_core()?.move_server(&key, &to);
-    sessions.reloaded_core()?;
-    let changed = changed.map_err(server_change_error)?;
-    crate::folders::follow(&app, changed.moved.servers).await;
+    let change = || {
+        let changed = sessions.reloaded_core()?.move_server(&key, &to);
+        sessions.reloaded_core()?;
+        changed.map_err(server_change_error)
+    };
+    let changed = crate::folders::moving(&app, change, |changed| &changed.moved.servers).await?;
     Ok(ConnectionMovedItem {
         key: (&to).into(),
         agents_off: ids(&changed.moved.agents_off),
