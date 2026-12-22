@@ -403,6 +403,25 @@ to get around it against testing/docker's target.
   - `crates/spelaionssh-store/tests/audit.rs: entries_are_filtered_by_connection_tool_and_outcome`
   - `crates/spelaionssh-core/tests/agents_access.rs: the_audit_is_read_by_connection_tool_and_outcome`
 
+## Setting up an AI client gives no access (SSH-300)
+
+The app writes its own entry in an AI client's configuration, a file of another program that may
+hold other servers' tokens.
+
+- Nothing is written but the change the person was shown: a file that changed since, also at the
+  last moment, stays as it is.
+  - `crates/spelaionssh-config/tests/mcp_clients.rs: a_change_that_was_not_the_one_shown_is_not_written`
+- Only our own entry changes: every other byte stays, comments and order included.
+  - `crates/spelaionssh-config/tests/mcp_clients.rs: claude_code_gets_our_entry_and_every_other_byte_stays`
+  - `crates/spelaionssh-config/tests/mcp_clients.rs: codex_gets_our_table_and_every_other_byte_stays`
+  - `crates/spelaionssh-config/tests/mcp_clients.rs: an_entry_of_ours_changes_only_its_command_and_arguments`
+- No other value of the file is shown, and no error says any of it.
+  - `crates/spelaionssh-config/tests/mcp_clients.rs: the_change_shown_has_no_value_but_our_own`
+  - `crates/spelaionssh-config/tests/mcp_clients.rs: a_file_that_is_not_right_is_never_written_and_what_is_said_quotes_nothing_of_it`
+- It gives agents no server, and no tool of theirs reaches it.
+  - `crates/spelaionssh-config/tests/mcp_clients.rs: setting_a_client_up_gives_agents_nothing`
+  - `crates/spelaionssh-mcp/tests/client.rs: no_tool_sets_up_an_ai_client`
+
 ## Not covered
 
 - **A message that is not a request the server can answer:** a line that is not JSON, a

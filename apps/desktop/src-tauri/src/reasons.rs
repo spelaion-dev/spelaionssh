@@ -12,9 +12,9 @@
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    AddedKeysError, ClusterError, FolderRoot, OpenFolderError, ProfileError, ProfileResolveError,
-    QuickError, ResolveError, SchemeError, SettingProblem, SettingsError, ShortcutProblem,
-    ToolsWriteError, TransferFileError, TrustError, UserFileError,
+    AddedKeysError, ClientFileError, ClientFileShape, ClusterError, FolderRoot, OpenFolderError,
+    ProfileError, ProfileResolveError, QuickError, ResolveError, SchemeError, SettingProblem,
+    SettingsError, ShortcutProblem, ToolsWriteError, TransferFileError, TrustError, UserFileError,
 };
 use spelaionssh_core::agents::AgentAccessError;
 use spelaionssh_core::containers::{ContainerError, ContainerNameProblem};
@@ -738,6 +738,40 @@ pub enum ReasonItem {
         detail: String,
     },
 
+    // Setting up AI clients (SSH-300). Of their files, only which one and where in it.
+    /// The system does not say where the person's folders are.
+    HomeFolderNotFound,
+    /// The app runs from a copy that will not be there later, so no client can be told to
+    /// start it.
+    ProgramWillNotLast,
+    ClientFileNotText {
+        file: String,
+    },
+    /// The client's file does not load as it is: where its mistake is.
+    ClientFileMistake {
+        file: String,
+        line: u32,
+        column: u32,
+    },
+    ClientFileNotSettings {
+        file: String,
+    },
+    ClientServersNotATable {
+        file: String,
+    },
+    /// The entry under our name is not a program to start: another server's.
+    ClientEntryNotOurs {
+        file: String,
+    },
+    /// Its servers are written in a way the app does not add to.
+    ClientFileOtherWay {
+        file: String,
+    },
+    /// It changed since the person was shown the change: nothing was written.
+    ClientFileChanged {
+        file: String,
+    },
+
     // Links.
     /// The text is not a link: the URL reader's words.
     NotALink {
@@ -1332,6 +1366,35 @@ pub fn agent_access(error: AgentAccessError) -> ReasonItem {
 }
 
 /// The person's `ssh/agents.toml` was not written: it does not load, or the system refused it.
+/// An AI client's file not read or not written (SSH-300).
+pub fn client_file(error: ClientFileError) -> ReasonItem {
+    match error {
+        ClientFileError::Read { file, source } | ClientFileError::Write { file, source } => {
+            io(&file, &source)
+        }
+        ClientFileError::NotText { file } => ReasonItem::ClientFileNotText {
+            file: path_text(&file),
+        },
+        ClientFileError::DoesNotParse { file, line, column } => ReasonItem::ClientFileMistake {
+            file: path_text(&file),
+            line: small(line),
+            column: small(column),
+        },
+        ClientFileError::Shape { file, shape } => {
+            let file = path_text(&file);
+            match shape {
+                ClientFileShape::NotSettings => ReasonItem::ClientFileNotSettings { file },
+                ClientFileShape::ServersNotATable => ReasonItem::ClientServersNotATable { file },
+                ClientFileShape::AnotherEntry => ReasonItem::ClientEntryNotOurs { file },
+                ClientFileShape::WrittenAnotherWay => ReasonItem::ClientFileOtherWay { file },
+            }
+        }
+        ClientFileError::Changed { file } => ReasonItem::ClientFileChanged {
+            file: path_text(&file),
+        },
+    }
+}
+
 pub fn agents_write(error: spelaionssh_config::AgentsWriteError) -> ReasonItem {
     match error {
         spelaionssh_config::AgentsWriteError::Broken(problem) => file_does_not_load(&problem),

@@ -51,7 +51,7 @@ const website = join(root, "docs", "website", "ssh");
 const keys = resolve(process.env.SMOKE_KEYS ?? join(root, "testing", "docker", "keys"));
 const home = resolve(process.env.SHOTS_HOME ?? (windows ? "C:/spelaion-demo" : "/tmp/spelaion-demo"));
 // The app and its command line run from a copy in the made-up folder: the MCP agents page shows
-// the path of the program beside the app, which must not be the build's, with someone's name in it.
+// the app's own path, which must not be the build's, with someone's name in it.
 const programs = join(home, "SpelaionSSH");
 rmSync(programs, { recursive: true, force: true });
 mkdirSync(programs, { recursive: true });
@@ -78,7 +78,9 @@ const listening = (host, at) =>
 function folders(theme) {
   const personal = join(home, "personal");
   const team = join(home, "ops-team");
-  for (const dir of [personal, team, join(home, "keys")]) rmSync(dir, { recursive: true, force: true });
+  // The AI clients' files, whose paths the MCP agents page shows (SSH-300): none is there.
+  const aiClients = join(home, "ana");
+  for (const dir of [personal, team, aiClients, join(home, "keys")]) rmSync(dir, { recursive: true, force: true });
   // The webview's own data is never shown, and a closing webview may still hold it a while.
   const data = mkdtempSync(join(tmpdir(), "spelaion-shots-"));
   const key = join(home, "keys", "id_ed25519");
@@ -105,13 +107,13 @@ function folders(theme) {
   writeFileSync(join(personal, "known_hosts"), `[127.0.0.1]:${port} ${hostKey}\n`);
   // What agents may do on web-01, for the MCP agents page (SSH-261, SSH-299).
   writeFileSync(join(personal, "ssh", "agents.toml"), `schema_version = 1\n\n[[access]]\nserver = "web/web-01"\nrun_commands = true\nread_files = true\n`);
-  return { personal, team, data, teamFile: join(team, ".spelaion", "servers", "bastion.toml"), server };
+  return { personal, team, data, aiClients, teamFile: join(team, ".spelaion", "servers", "bastion.toml"), server };
 }
 
 async function shots(theme) {
   const dirs = folders(theme);
   const log = (line) => console.log(`[${theme}] ${line}`);
-  const env = { ...process.env, SPELAION_USER_DIR: dirs.personal, WEBVIEW2_USER_DATA_FOLDER: dirs.data };
+  const env = { ...process.env, SPELAION_USER_DIR: dirs.personal, WEBVIEW2_USER_DATA_FOLDER: dirs.data, SPELAION_MCP_CLIENTS_HOME: dirs.aiClients };
   const driver = await cdp({ app, env, port: cdpPort, log });
   const page = new Page(driver, log, out);
   const shot = async (name) => {

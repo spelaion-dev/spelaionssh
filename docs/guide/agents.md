@@ -9,8 +9,8 @@ turn on what they may do on it, and every call is audited before its result is r
 **MCP agents**, at the bottom of the activity bar (its plug, right above Settings, or
 **Ctrl+Shift+Y**), opens a page of its own in place of the side panel and the sessions, laid out
 like SpelaionDB's MCP page. Its header says when an agent last called (the client and the exact
-time on hover), or **No calls yet**: the app does not run the server, each AI client starts its
-own. Below it, three sections: **Configuration** (adding the server to an AI client),
+time on hover). With no call recorded it says in how many AI clients the server is set up, or
+**Not set up**: the app does not run the server, each AI client starts its own. Below it, three sections: **Configuration** (adding the server to an AI client),
 **Activity** (what waits for you and what agents did) and **Security** (what agents may do).
 Your sessions carry on behind it: opening or switching a tab goes back to them, and so does
 pressing **MCP agents** again, which shows the connections.
@@ -154,13 +154,35 @@ your answer, is in the activity.
 
 ## Adding it to an MCP client
 
-**Configuration** shows how to add SpelaionSSH's server to the client that runs your agent. At
-the left, the **AI clients**: **Claude Code** (its command line), **Claude Desktop**
-(`claude_desktop_config.json`) and **Codex** (`~/.codex/config.toml`), with the program they
-will run, the `spelaionssh` beside the app. At the right, the chosen one's manual configuration,
-with what to do with it, and **Copy**. SpelaionSSH writes no client's file. If the `spelaionssh`
-program is not beside the app, the page says so: install it where the client can find it, or
-write its full path.
+**Configuration** lists the **AI clients** at the left, **Claude Code**, **Claude Desktop** and
+**Codex**, each with its configuration file on this computer and its state:
+
+- **Not set up:** press **Install configuration**.
+- **Set up:** the client starts this app's server.
+- **Set up with another command:** its entry starts something else, for example the app where it
+  was before you moved it. **Update configuration** changes it.
+- **File cannot be read:** the file has a mistake, or is written in a way SpelaionSSH does not
+  change. It says why, with the line, and the file is left as it is.
+
+The button shows the change to the file before anything is written: the lines added (`+`) and
+removed (`-`), with every other value of the file as "…", since it may hold other servers'
+tokens. **Cancel** writes nothing. **Write the file** changes only SpelaionSSH's own entry, keeps
+everything else as it was, comments included, and keeps a copy of the file as it was beside it
+(`….spelaionssh-backup-<date>`). That copy holds whatever the file held, so delete it when you
+no longer need it. If the file changed after you were shown the change, nothing is written and
+the page says so. Then restart the client.
+
+Setting a client up gives agents no server: that is still your choice, in **Security**.
+
+At the right is the chosen client's configuration to add by hand, with **Copy**, and for Claude
+Code a command that does the same from a terminal.
+
+The clients start SpelaionSSH's own program with `mcp`, which is the server and opens no window.
+It works with the app closed. The path written is where the app is now: **if you move the app,
+or delete the AppImage for one with another name, the clients cannot start it** until you open
+the app from its new place and press **Update configuration** on each. An update from inside the
+app keeps its place. When the app runs from a temporary copy (a macOS app opened from where it
+was downloaded, for example) no client can be set up: move it to Applications and open it there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-configuration-dark.png">

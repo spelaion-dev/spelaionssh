@@ -125,11 +125,15 @@ export const commands = {
 	setAgentAccess: (target: AgentTargetItem_Deserialize, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { target, access, confirmedTwice })),
 	/**  The latest audit entries the filter keeps, the latest first, from before `older_than`. */
 	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
+	/**  Every AI client: its file, whether it starts our server, and its configuration to copy. */
+	mcpClients: () => typedError<McpClientsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("mcp_clients")),
+	/**  The change that sets `client` up. Nothing is written. */
+	mcpClientChange: (client: AiClientItem) => typedError<McpClientChangeItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_client_change", { client })),
 	/**
-	 *  How an MCP client starts SpelaionSSH's server: `spelaionssh mcp`, from beside the app when
-	 *  it is there.
+	 *  Writes the change the person was shown and no other (the configuration checks its
+	 *  `fingerprint`). Returns the copy kept of the file as it was, if there was one.
 	 */
-	mcpSetup: () => typedError<McpSetupItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_setup")),
+	setUpMcpClient: (client: AiClientItem, fingerprint: string) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("set_up_mcp_client", { client, fingerprint })),
 	/**  Whether this app answers agents' calls waiting for approval (ADR-034). */
 	approvalEndpoint: () => __TAURI_INVOKE<ApprovalEndpointItem>("approval_endpoint"),
 	/**  The calls waiting for the person's answer, oldest first; none when the endpoint is not open. */
@@ -924,6 +928,9 @@ export type AgentTargetItem_Deserialize = { kind: "server"; folder?: string | nu
  *  pods, each turned on apart.
  */
 export type AgentTargetItem_Serialize = { kind: "server"; folder: string | null; id: string } | { kind: "containers"; folder: string | null; id: string } | { kind: "cluster"; folder: string | null; id: string };
+
+/**  An AI client the app can set up. */
+export type AiClientItem = "claudeCode" | "claudeDesktop" | "codex";
 
 /**  The kind of algorithm a handshake found nothing in common for. */
 export type AlgorithmItem = "keyExchange" | "hostKeyType" | "cipher" | "mac" | "compression";
@@ -3232,15 +3239,95 @@ export type MadeKeyItem = {
 	publicLine: string,
 };
 
-/**  How an MCP client starts SpelaionSSH's server: the program and its arguments. */
-export type McpSetupItem = {
-	command: string,
-	args: string[],
+/**  One line of a change to a client's file. */
+export type McpChangeLineItem = { kind: "same"; text: string } | { kind: "added"; text: string } | { kind: "removed"; text: string } | 
+/**  Unchanged lines left out. */
+{ kind: "gap" };
+
+/**  The change that sets a client up, to show before writing it. */
+export type McpClientChangeItem = {
+	client: AiClientItem,
+	file: string,
+	/**  The file does not exist yet. */
+	creates: boolean,
+	lines: McpChangeLineItem[],
+	/**  Given back to write this change and no other. */
+	fingerprint: string,
+};
+
+/**  A client, as the page lists it. */
+export type McpClientItem = McpClientItem_Serialize | McpClientItem_Deserialize;
+
+/**  A client, as the page lists it. */
+export type McpClientItem_Deserialize = {
+	client: AiClientItem,
+	/**  Its configuration file on this computer. */
+	file: string,
+	state: McpClientStateItem_Deserialize,
+	/**  The configuration to add to its file by hand. */
+	manual: string,
+	/**  The command line that does the same, for a client that has one. */
+	addCommand?: string | null,
+};
+
+/**  A client, as the page lists it. */
+export type McpClientItem_Serialize = {
+	client: AiClientItem,
+	/**  Its configuration file on this computer. */
+	file: string,
+	state: McpClientStateItem_Serialize,
+	/**  The configuration to add to its file by hand. */
+	manual: string,
+	/**  The command line that does the same, for a client that has one. */
+	addCommand: string | null,
+};
+
+/**  Whether a client starts our server. */
+export type McpClientStateItem = McpClientStateItem_Serialize | McpClientStateItem_Deserialize;
+
+/**  Whether a client starts our server. */
+export type McpClientStateItem_Deserialize = 
+/**  Its file does not exist yet. */
+{ kind: "noFile" } | 
+/**  Its file has no entry of ours. */
+{ kind: "notSetUp" } | { kind: "setUp" } | 
+/**  Our entry runs another command: the app was moved, or the person wrote it. */
+{ kind: "otherCommand" } | 
+/**  Its file is left alone: why. */
+{ kind: "unreadable"; reason: ReasonItem_Deserialize };
+
+/**  Whether a client starts our server. */
+export type McpClientStateItem_Serialize = 
+/**  Its file does not exist yet. */
+{ kind: "noFile" } | 
+/**  Its file has no entry of ours. */
+{ kind: "notSetUp" } | { kind: "setUp" } | 
+/**  Our entry runs another command: the app was moved, or the person wrote it. */
+{ kind: "otherCommand" } | 
+/**  Its file is left alone: why. */
+{ kind: "unreadable"; reason: ReasonItem_Serialize };
+
+/**  Every client, and the program they run. */
+export type McpClientsItem = McpClientsItem_Serialize | McpClientsItem_Deserialize;
+
+/**  Every client, and the program they run. */
+export type McpClientsItem_Deserialize = {
 	/**
-	 *  The `spelaionssh` program was found beside the app; when not, `command` is its bare
-	 *  name, for one installed where the client can find it.
+	 *  This app's own path; `null` when it runs from a copy that will not be there later, and
+	 *  then no client can be set up.
 	 */
-	found: boolean,
+	program?: string | null,
+	clients: McpClientItem_Deserialize[],
+};
+
+/**  Every client, and the program they run. */
+export type McpClientsItem_Serialize = {
+	/**
+	 *  This app's own path; `null` when it runs from a copy that will not be there later, and
+	 *  then no client can be set up.
+	 */
+	program: string | null,
+	clients: McpClientItem_Serialize[],
 };
 
 export type MiddleButtonItem = "paste" | "nothing";
@@ -4237,6 +4324,21 @@ export type ReasonItem_Deserialize =
 { kind: "encryptionFailed"; detail: string } | { kind: "passphrasesDiffer" } | { kind: "invalidItemName"; name: string; problem: IdProblemItem } | 
 /**  An item could not be written as a file: the TOML writer's words. */
 { kind: "itemNotWritten"; detail: string } | 
+/**  The system does not say where the person's folders are. */
+{ kind: "homeFolderNotFound" } | 
+/**
+ *  The app runs from a copy that will not be there later, so no client can be told to
+ *  start it.
+ */
+{ kind: "programWillNotLast" } | { kind: "clientFileNotText"; file: string } | 
+/**  The client's file does not load as it is: where its mistake is. */
+{ kind: "clientFileMistake"; file: string; line: number; column: number } | { kind: "clientFileNotSettings"; file: string } | { kind: "clientServersNotATable"; file: string } | 
+/**  The entry under our name is not a program to start: another server's. */
+{ kind: "clientEntryNotOurs"; file: string } | 
+/**  Its servers are written in a way the app does not add to. */
+{ kind: "clientFileOtherWay"; file: string } | 
+/**  It changed since the person was shown the change: nothing was written. */
+{ kind: "clientFileChanged"; file: string } | 
 /**  The text is not a link: the URL reader's words. */
 { kind: "notALink"; url: string; detail: string } | { kind: "linkHasNoHost"; url: string } | { kind: "linkScheme"; scheme: string } | { kind: "quickEmpty" } | { kind: "quickScheme"; scheme: string } | { kind: "quickNoUser"; host: string } | { kind: "quickTelnetUser" } | { kind: "quickNoHost" } | { kind: "quickPort"; port: string } | { kind: "quickHost" };
 
@@ -4442,6 +4544,21 @@ export type ReasonItem_Serialize =
 { kind: "encryptionFailed"; detail: string } | { kind: "passphrasesDiffer" } | { kind: "invalidItemName"; name: string; problem: IdProblemItem } | 
 /**  An item could not be written as a file: the TOML writer's words. */
 { kind: "itemNotWritten"; detail: string } | 
+/**  The system does not say where the person's folders are. */
+{ kind: "homeFolderNotFound" } | 
+/**
+ *  The app runs from a copy that will not be there later, so no client can be told to
+ *  start it.
+ */
+{ kind: "programWillNotLast" } | { kind: "clientFileNotText"; file: string } | 
+/**  The client's file does not load as it is: where its mistake is. */
+{ kind: "clientFileMistake"; file: string; line: number; column: number } | { kind: "clientFileNotSettings"; file: string } | { kind: "clientServersNotATable"; file: string } | 
+/**  The entry under our name is not a program to start: another server's. */
+{ kind: "clientEntryNotOurs"; file: string } | 
+/**  Its servers are written in a way the app does not add to. */
+{ kind: "clientFileOtherWay"; file: string } | 
+/**  It changed since the person was shown the change: nothing was written. */
+{ kind: "clientFileChanged"; file: string } | 
 /**  The text is not a link: the URL reader's words. */
 { kind: "notALink"; url: string; detail: string } | { kind: "linkHasNoHost"; url: string } | { kind: "linkScheme"; scheme: string } | { kind: "quickEmpty" } | { kind: "quickScheme"; scheme: string } | { kind: "quickNoUser"; host: string } | { kind: "quickTelnetUser" } | { kind: "quickNoHost" } | { kind: "quickPort"; port: string } | { kind: "quickHost" };
 

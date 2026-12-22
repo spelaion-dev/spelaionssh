@@ -86,9 +86,14 @@ The app's MCP agents page (SSH-64, SSH-299) is a full page of the activity bar, 
 SpelaionDB's MCP page (`McpPage.tsx`, logic in `src/agents.ts`, commands in
 `src-tauri/src/agents.rs`). Its Security (`McpSecurity.tsx`): a box per capability per server,
 written by `Core::set_agent_access`; a guarded server asks twice in the page and the core
-refuses it without `GuardedConfirmation::GivenTwice`. Its Configuration: a snippet for Claude
-Code, Claude Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is
-there, `mcp_setup`), copied and never written to a client's file. Its Activity
+refuses it without `GuardedConfirmation::GivenTwice`. Its Configuration
+(`McpConfiguration.tsx`, commands in `src-tauri/src/mcp_clients.rs`, SSH-300) sets the server up
+in Claude Code, Claude Desktop and Codex, after the person sees the change: the configuration's
+`mcp_clients.rs` does it all (`docs/agent-map/configuration.md`). What it writes is the app's own
+executable with `mcp`: no installer carries the `spelaionssh` program, so `src-tauri/src/main.rs`
+runs `spelaionssh_mcp::run_stdio` (as the command line does) before anything of the app when its
+one argument is `mcp`. That process is ADR-011's standalone server, one per client, with no
+window. Its Activity
 (SSH-261, `McpActivity.tsx`, `docs/agent-map/desktop-and-terminal.md`): `Core::agent_audit` with
 the store's `AuditQuery`, filtered by server or cluster, tool and outcome, searched by `search`
 (a `LIKE` over the request, the message and the server's or cluster's id, its `%`, `_` and `!`

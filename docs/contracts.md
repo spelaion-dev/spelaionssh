@@ -32,7 +32,7 @@ Several agents build these crates at the same time; this is what lets their work
 | `spelaionssh-store` | nothing of ours | secrets, session output |
 | `spelaionssh-core` | config, transport, store | Tauri, an adapter |
 | `spelaionssh-mcp` | core, config, store | the transport directly |
-| `apps/desktop` | core, config | the transport or the store directly |
+| `apps/desktop` | core, config; mcp, for its executable started as `<app> mcp` alone | the transport or the store directly |
 | `apps/cli` | mcp, config | the core for `check` |
 | `spelaionssh-testing` (`testing/support`) | nothing | being a normal dependency: it is only a dev-dependency |
 
@@ -133,6 +133,13 @@ Rules:
 - `ResolveError` is never a failure of the program. Each variant is something the person
   does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
   (ADR-014) and then asks again.
+- **AI clients** (SSH-300) are other programs' files, apart from `Config`: `client_state`,
+  `client_change` and `set_up_client(client, homes, command, fingerprint)` for an `AiClient`
+  (Claude Code, Claude Desktop, Codex). A change is a `ClientChange` whose lines hide every value
+  but our entry's own, and only the change whose `fingerprint` was shown is written
+  (`ClientFileError::Changed` otherwise), atomically and with a copy kept. No error carries text
+  of a file. `lasting_program` gives the path a client can start, or none. Only the window calls
+  them: no tool of an agent does, and they give no access to any server.
 - **Clusters** (SSH-102, CONT-11, ADR-015): `Config::clusters()` lists every cluster entry
   (`ClusterSummary`, keyed by `ClusterKey { folder, id }`) as written, trusted or not;
   `Config::resolve_cluster(key)` gives a `ResolvedCluster { key, name, context, namespace,

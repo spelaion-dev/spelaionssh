@@ -13,7 +13,6 @@ import {
   matching,
   serverKey,
   serverTarget,
-  snippet,
   turnsOn,
   withCapability,
 } from "../src/agents.ts";
@@ -102,17 +101,4 @@ test("servers are told apart by folder and id, and found by id, folder or type",
   assert.deepEqual(matching([personal, team, prod], "producción", typeNameIn("es")).map((s) => s.id), ["db"]);
   const live = server("live", true, none, null, { kind: "written", text: "Live EU" });
   assert.deepEqual(matching([prod, live], "live eu", typeNameIn("es")).map((s) => s.id), ["live"]);
-});
-
-test("each client's snippet starts `spelaionssh mcp`, quoted as its format wants", () => {
-  const setup = { command: "C:\\Program Files\\SpelaionSSH\\spelaionssh.exe", args: ["mcp"], found: true };
-  assert.equal(snippet("claudeCode", setup), 'claude mcp add spelaionssh -- "C:\\Program Files\\SpelaionSSH\\spelaionssh.exe" mcp');
-  assert.deepEqual(JSON.parse(snippet("claudeDesktop", setup)), {
-    mcpServers: { spelaionssh: { command: setup.command, args: ["mcp"] } },
-  });
-  assert.equal(
-    snippet("codex", setup),
-    '[mcp_servers.spelaionssh]\ncommand = "C:\\\\Program Files\\\\SpelaionSSH\\\\spelaionssh.exe"\nargs = ["mcp"]\n',
-  );
-  assert.equal(snippet("claudeCode", { command: "spelaionssh", args: ["mcp"], found: false }), "claude mcp add spelaionssh -- spelaionssh mcp");
 });

@@ -2880,6 +2880,10 @@ button {
   background: var(--success-soft);
   color: var(--success-fg);
 }
+.status-chip-warning {
+  background: var(--warning-soft);
+  color: var(--warning-fg);
+}
 .status-chip-dot {
   gap: var(--space-xs);
 }
@@ -2924,20 +2928,14 @@ button {
   font-family: var(--font-code);
   overflow-wrap: anywhere;
 }
-/* A client: its name and where its configuration lives; the selected one, whose configuration
-   shows, has the soft fill, its secondary text --fg on it. */
+/* A client: its name, state and file at the left, its one button at the right; the selected
+   one, whose configuration shows, has the soft fill, its secondary text --fg on it. */
 .mcp-client-row {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2xs);
-  width: 100%;
+  align-items: center;
+  gap: var(--space-lg);
   padding: var(--space-sm) var(--space-md);
-  border: 0;
   border-radius: var(--radius-md);
-  color: var(--fg);
-  background: transparent;
-  font: inherit;
-  text-align: start;
   cursor: pointer;
 }
 .mcp-client-row:hover {
@@ -2946,12 +2944,48 @@ button {
 .mcp-client-row.selected {
   background: var(--accent-soft);
 }
-.mcp-client-row:focus-visible {
-  outline: var(--focus-ring) solid var(--accent);
-  outline-offset: calc(-1 * var(--focus-ring));
+.mcp-client-row > .button {
+  flex: none;
+}
+.mcp-client-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  flex: 1;
+  min-width: 0;
+}
+.mcp-client-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+  min-width: 0;
 }
 .mcp-client-name {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
   font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.mcp-client-name:focus-visible,
+.mcp-diff:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-ring);
+}
+.mcp-client-problem {
+  margin: 0;
+  color: var(--danger-fg);
+  overflow-wrap: anywhere;
+}
+.mcp-notice {
+  margin: 0;
+  color: var(--success-fg);
+  overflow-wrap: anywhere;
 }
 .mcp-client-path {
   font-size: var(--text-sm);
@@ -2967,10 +3001,10 @@ button {
   position: relative;
   margin-bottom: var(--space-lg);
 }
-.mcp-code pre {
+.mcp-code pre,
+.mcp-diff {
   margin: 0;
   padding: var(--space-md) var(--space-lg);
-  padding-inline-end: calc(var(--control-lg) * 3);
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-md);
   background: var(--bg);
@@ -2981,6 +3015,28 @@ button {
   overflow-wrap: anywhere;
   overflow: auto;
   max-height: var(--paste-preview-h);
+}
+.mcp-code pre {
+  padding-inline-end: calc(var(--control-lg) * 3);
+}
+/* The change to a client's file: its signs say what changes, the colors only help. */
+.mcp-install {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+}
+.mcp-install .input-code {
+  overflow-wrap: anywhere;
+}
+.mcp-diff-added {
+  color: var(--success-fg);
+}
+.mcp-diff-removed {
+  color: var(--danger-fg);
+}
+.mcp-diff-gap {
+  color: var(--muted);
 }
 .mcp-code .button {
   position: absolute;

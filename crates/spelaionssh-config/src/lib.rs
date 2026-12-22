@@ -55,6 +55,7 @@ mod import_winsshterm;
 mod inherit;
 mod invalid;
 mod log;
+mod mcp_clients;
 mod model;
 mod naming;
 mod open_folders;
@@ -122,6 +123,11 @@ pub use invalid::{
 pub use log::{
     DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,
     SessionLogSettings,
+};
+pub use mcp_clients::{
+    AiClient, CLIENTS_HOME_ENV, ChangeLine, ClientChange, ClientFileError, ClientFileShape,
+    ClientHomes, ClientState, ClientSystem, MCP_ENTRY, ServerCommand, claude_code_command,
+    client_change, client_state, lasting_program, manual_configuration, set_up_client,
 };
 pub use model::{
     ContainerEngineName, ContainerSection, ContainerSessionKind, FOLDER_FILE, FOLDER_SCHEMA_URL,

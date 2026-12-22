@@ -304,17 +304,6 @@ pub struct AuditFilterItem {
     pub limit: u32,
 }
 
-/// How an MCP client starts SpelaionSSH's server: the program and its arguments.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct McpSetupItem {
-    pub command: String,
-    pub args: Vec<String>,
-    /// The `spelaionssh` program was found beside the app; when not, `command` is its bare
-    /// name, for one installed where the client can find it.
-    pub found: bool,
-}
-
 /// What a change of the page is about: a server itself, its containers, or a cluster entry's
 /// pods, each turned on apart.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
@@ -432,27 +421,4 @@ pub async fn agent_audit(
         .await
         .map_err(|error| crate::reasons::unreadable(crate::reasons::store(error)))?;
     Ok(records.into_iter().map(Into::into).collect())
-}
-
-/// How an MCP client starts SpelaionSSH's server: `spelaionssh mcp`, from beside the app when
-/// it is there.
-#[command]
-pub async fn mcp_setup() -> CmdResult<McpSetupItem> {
-    let name = if cfg!(windows) {
-        "spelaionssh.exe"
-    } else {
-        "spelaionssh"
-    };
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|folder| folder.join(name)))
-        .filter(|path| path.is_file());
-    Ok(McpSetupItem {
-        command: beside.as_ref().map_or_else(
-            || "spelaionssh".to_owned(),
-            |path| path.display().to_string(),
-        ),
-        args: vec!["mcp".to_owned()],
-        found: beside.is_some(),
-    })
 }

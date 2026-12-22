@@ -196,6 +196,20 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   in `resolve_with` among the person's own tools only (`!built_in`). `ssh/before-connect.toml`
   keeps the person's yes to a team folder (`before_connect_allowed`, `allow_before_connect`);
   a file that does not load allows none and is never written over.
+- `mcp_clients.rs` (SSH-300): SpelaionSSH's server set up in AI clients, whose files are other
+  programs' and may hold tokens. A security barrier. `ClientHomes::of_the_person` finds each
+  file (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, and the packaged Claude Desktop of
+  Windows under `%LOCALAPPDATA%\Packages\Claude_*`); `SPELAION_MCP_CLIENTS_HOME` puts them all
+  in one folder, and **every script that starts the app sets it, so the person's own files are
+  never read by a test**. JSON is edited in place with a scanner of our own that only finds
+  where a member starts and ends, TOML with `toml_edit`'s spans; the result is then parsed and
+  must equal the old tree plus our entry, or nothing is offered. The lines shown are the file's
+  with every value but our `command`, `args` and `type`, and every comment, as `…`. The write
+  checks the fingerprint, looks at the file again right before the rename (`atomic.rs`), and
+  keeps `<file>.spelaionssh-backup-<time>`. An error names the file, a line and a column, never
+  the parser's words, which quote the file. `lasting_program`: an AppImage's own file, none for a
+  macOS app run from its random folder. `tests/mcp_clients.rs`, over
+  `tests/fixtures/mcp_clients/`.
 - `agents.rs` (SSH-60): `ssh/agents.toml` in the personal folder, `deny_unknown_fields`;
   a folder written in it is made canonical (`team_folder_root`) when it can be, so it matches
   the root the app names a team folder by. A file that does not load turns access off for

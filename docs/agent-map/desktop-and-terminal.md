@@ -356,12 +356,13 @@ a side panel and sets `hidden` on `<main>`, so the sessions stay mounted and the
 told they are not visible (`refit` does nothing without a size); a change of the tab in front or
 of the number of tabs leaves it for the connections, and so does its button again (`pressed`,
 `toggled`). The section is kept in `App.tsx`; with proposals waiting the button opens Activity.
-Settings has no MCP agents category. Configuration: `mcp_setup` and `snippet` per client, copied,
-never written to a client's file. Security: `McpSecurity.tsx` (below). Activity:
+Settings has no MCP agents category. Configuration (`McpConfiguration.tsx`, SSH-300):
+`mcp_clients` lists each client's file, state and texts to copy, `mcp_client_change` gives the
+change to show, and `set_up_mcp_client` writes it by its fingerprint. Security: `McpSecurity.tsx` (below). Activity:
 `McpActivity.tsx`, the waiting approvals (`useWaitingApprovals` and `ApprovalBody` of
 `Approvals.tsx`, the cards' own answer), the waiting proposals, and the app's one audit list.
-The header's state is the latest audit entry (`agent_audit` with `limit: 1`): the last call, or
-none. Then `agent_audit`'s calls, newest first, as a table. Every filter and the text search go to the core in `AuditFilterItem`
+The header's state is the latest audit entry (`agent_audit` with `limit: 1`): the last call;
+with none, how many clients are set up. Then `agent_audit`'s calls, newest first, as a table. Every filter and the text search go to the core in `AuditFilterItem`
 (`search` is a `LIKE` with its wildcards escaped in the store); "Load more" asks for what is
 `olderThan` the last row shown, the store's sequence, a cursor that stays right while
 `spelaionssh mcp` appends. The page asks for one more than a page (`AUDIT_PAGE` + 1) to know

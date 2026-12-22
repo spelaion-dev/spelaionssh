@@ -1,0 +1,16 @@
+# hidden-1: the person's own note
+model = "hidden-2"   # hidden-3
+
+[mcp_servers.other]
+command = 'npx'
+args = [
+  "-y", # hidden-4
+  "hidden-5",
+]
+env = { OTHER_TOKEN = "hidden-6" }
+
+[mcp_servers.other.tools."a#b"]
+approval_mode = "hidden-7"
+
+[projects.'C:\work\infra']
+trust_level = "trusted" # hidden-8

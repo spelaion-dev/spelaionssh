@@ -101,6 +101,43 @@ async fn no_tool_reaches_a_snippet() {
     client.cancel().await.ok();
 }
 
+/// SSH-300: only the person, in the window, has an AI client's configuration written. No tool
+/// speaks of it, and neither this server nor the command line has the call that does it.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_tool_sets_up_an_ai_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = connect(dir.path(), CommandLimits::default()).await;
+    for tool in client.list_all_tools().await.unwrap() {
+        let described = serde_json::to_string(&tool).unwrap().to_lowercase();
+        for word in ["mcpservers", "mcp_servers", "ai client", "claude", "codex"] {
+            assert!(!described.contains(word), "{word}: {described}");
+        }
+    }
+    client.cancel().await.ok();
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut folders = vec![
+        root.join("crates/spelaionssh-mcp/src"),
+        root.join("apps/cli/src"),
+    ];
+    let mut read = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let code = std::fs::read_to_string(&path).unwrap();
+                for name in ["set_up_client", "client_change", "ClientHomes"] {
+                    assert!(!code.contains(name), "{} has {name}", path.display());
+                }
+                read += 1;
+            }
+        }
+    }
+    assert!(read > 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_lists_and_runs_a_command_through_two_hops() {
     let Some(dir) = personal() else {

@@ -1742,6 +1742,27 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for WatchedInput<R> {
     }
 }
 
+/// `spelaionssh mcp`, and the app's own executable started with `mcp` (SSH-300): this process
+/// serves MCP on standard input and output until the client goes away, and nothing else. Notes go
+/// to standard error: standard output is the MCP stream.
+pub fn run_stdio() -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("spelaionssh mcp: could not start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(serve_stdio()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("spelaionssh mcp: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `spelaionssh mcp`: serves on standard input and output, over the person's own folder.
 pub async fn serve_stdio() -> Result<(), McpError> {
     let personal = spelaionssh_config::personal_folder().ok_or(McpError::NoPersonalFolder)?;

@@ -26,6 +26,7 @@ mod known_hosts;
 mod kube;
 mod links;
 mod local_files;
+mod mcp_clients;
 #[cfg(feature = "measure")]
 mod measure;
 mod onboarding;
@@ -93,7 +94,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             agents::agent_servers,
             agents::set_agent_access,
             agents::agent_audit,
-            agents::mcp_setup,
+            mcp_clients::mcp_clients,
+            mcp_clients::mcp_client_change,
+            mcp_clients::set_up_mcp_client,
             approvals::approval_endpoint,
             approvals::waiting_approvals,
             approvals::answer_approval,
