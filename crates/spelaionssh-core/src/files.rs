@@ -19,13 +19,16 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
-use spelaion_transport::{ConnectionState, Interaction, RouteSpec, Secret, TransportError};
+use spelaion_transport::{
+    ConnectionState, HopProblem, Interaction, RouteSpec, Secret, TransportError,
+};
 use spelaionssh_config::{FilesProtocol, ResolvedConnection, ResolvedEndpoint};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, watch};
@@ -240,6 +243,17 @@ pub enum FilesError {
     /// stayed (its SFTP program ended or was stopped).
     #[error("{path}: {server} closed the file channel")]
     ChannelClosed { path: String, server: String },
+    /// The connection to the server ended while SFTP was starting on it: not a server without
+    /// SFTP, so SCP is not tried. Nothing reconnects on its own.
+    #[error("the connection to {server} was lost while SFTP was starting")]
+    StartLost { server: String },
+    /// The server closed the channel while SFTP was starting on it, and the connection stayed.
+    /// A missing SFTP program does it, and so does one that was stopped: neither is said as the
+    /// cause.
+    #[error(
+        "{server} closed the file channel while SFTP was starting; it may not have SFTP installed"
+    )]
+    StartClosed { server: String },
     /// `files.name_encoding` names no encoding `encoding_rs` knows (the WHATWG's labels).
     #[error("unknown character encoding \"{0}\" in files.name_encoding")]
     UnknownNameEncoding(String),
@@ -307,21 +321,36 @@ struct Ended {
 }
 
 impl Ended {
-    /// The error for `path` once its SFTP session stopped: the connection was lost when it went
-    /// down, or goes down within [`CONNECTION_SETTLES`]; otherwise the server closed the
-    /// channel.
-    async fn error(&self, path: &RemotePath) -> FilesError {
+    /// Whether the connection went with the channel: it is down, or goes down within
+    /// [`CONNECTION_SETTLES`]. Otherwise the server closed only the channel.
+    async fn connection_lost(&self) -> bool {
         let mut connection = self.connection.clone();
-        let down = tokio::time::timeout(
+        tokio::time::timeout(
             CONNECTION_SETTLES,
             connection.wait_for(|state| !matches!(state, ConnectionState::Up)),
         )
-        .await;
+        .await
+        // Down, closed, or gone with every handle of the connection: it ended.
+        .is_ok()
+    }
+
+    /// The error for `path` once its SFTP session stopped.
+    async fn error(&self, path: &RemotePath) -> FilesError {
         let (path, server) = (path.display(), self.server.clone());
-        match down {
-            // Down, closed, or gone with every handle of the connection: it ended.
-            Ok(_) => FilesError::ConnectionLost { path, server },
-            Err(_) => FilesError::ChannelClosed { path, server },
+        if self.connection_lost().await {
+            FilesError::ConnectionLost { path, server }
+        } else {
+            FilesError::ChannelClosed { path, server }
+        }
+    }
+
+    /// The error once the channel ended while SFTP was starting on it.
+    async fn while_starting(&self) -> FilesError {
+        let server = self.server.clone();
+        if self.connection_lost().await {
+            FilesError::StartLost { server }
+        } else {
+            FilesError::StartClosed { server }
         }
     }
 
@@ -438,7 +467,7 @@ struct Channel {
     /// What tells, once its SFTP session stopped, whether that connection went with it.
     ended: Ended,
     /// Held, never read: dropped after the stream, it tells the route the channel is gone.
-    _lease: Lease,
+    lease: Arc<Lease>,
 }
 
 impl Opener {
@@ -458,14 +487,20 @@ impl Opener {
         let opened = self.session(route, asker).await?;
         let ended = self.ended(&opened.connection);
         let mut channel = opened.channel;
-        channel.subsystem("sftp").await.map_err(|error| {
-            // One that did not answer may have it: that is not to be without SFTP.
-            if matches!(error, TransportError::Timeout { .. }) {
-                FilesError::Unavailable(crate::Unreached::transport(&error))
-            } else {
-                FilesError::NoSftp(error.to_string())
-            }
-        })?;
+        if let Err(error) = channel.subsystem("sftp").await {
+            return Err(match &error {
+                TransportError::Hop {
+                    problem: HopProblem::Refused { .. },
+                    ..
+                } => FilesError::NoSftp(error.to_string()),
+                // One that did not answer may have it: that is not to be without SFTP.
+                TransportError::Timeout { .. } => {
+                    FilesError::Unavailable(crate::Unreached::transport(&error))
+                }
+                // The channel ended before an answer, alone or with its connection.
+                _ => ended.while_starting().await,
+            });
+        }
         let stream = channel
             .into_stream()
             .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
@@ -473,7 +508,7 @@ impl Opener {
             stream,
             number: opened.number,
             ended,
-            _lease: opened.lease,
+            lease: Arc::new(opened.lease),
         })
     }
 
@@ -652,7 +687,7 @@ fn running(
         stream,
         number,
         ended,
-        _lease: lease,
+        lease: Arc::new(lease),
     })
 }
 
@@ -908,7 +943,16 @@ impl Files {
                 }),
             };
         }
-        let channel = match opener.channel(route, asker).await {
+        let opened = match opener.channel(route, asker).await {
+            // Some servers without SFTP close the channel instead of answering (Cisco's IOS XE):
+            // on a connection still up it counts as a refusal. A channel that ended for another
+            // reason just then cannot be told from it.
+            Err(closed @ FilesError::StartClosed { .. }) => {
+                Err(FilesError::NoSftp(closed.to_string()))
+            }
+            answered => answered,
+        };
+        let channel = match opened {
             Ok(channel) => channel,
             // No SFTP subsystem: listings by commands, contents by SCP (FILE-6, SSH-57), unless
             // the server's file says SFTP.
@@ -1566,28 +1610,58 @@ impl Files {
     /// russh-sftp's 32 KiB packets, as phase 0 found fast through hops; raising the packet size
     /// too (SSH-52 measured it) put 16 MB ahead of the shell's keys, which then echoed in 31 ms
     /// instead of 10.
-    async fn transfer_session(&self) -> Result<TransferSession, FilesError> {
-        self.transfer_session_for(self.opener.asker).await
+    async fn transfer_session(&self, path: &RemotePath) -> Result<TransferSession, FilesError> {
+        self.transfer_session_for(self.opener.asker, path).await
     }
 
     /// A transfer's session for the queue (SSH-52): asked as the app's work, so a full
     /// connection is a refusal (`FilesError::NoFreeSession`) and never a second login.
-    pub(crate) async fn queued_transfer_session(&self) -> Result<TransferSession, FilesError> {
-        self.transfer_session_for(Asker::App).await
+    pub(crate) async fn queued_transfer_session(
+        &self,
+        path: &RemotePath,
+    ) -> Result<TransferSession, FilesError> {
+        self.transfer_session_for(Asker::App, path).await
     }
 
-    async fn transfer_session_for(&self, asker: Asker) -> Result<TransferSession, FilesError> {
+    /// A transfer's session, for `path`. The server had SFTP when the explorer opened, so one
+    /// that ends while it starts is said as any that ends under a transfer: what ended, and the
+    /// path.
+    async fn transfer_session_for(
+        &self,
+        asker: Asker,
+        path: &RemotePath,
+    ) -> Result<TransferSession, FilesError> {
+        self.start_transfer_session(asker)
+            .await
+            .map_err(|error| match error {
+                FilesError::StartLost { server } => FilesError::ConnectionLost {
+                    path: path.display(),
+                    server,
+                },
+                FilesError::StartClosed { server } => FilesError::ChannelClosed {
+                    path: path.display(),
+                    server,
+                },
+                error => error,
+            })
+    }
+
+    async fn start_transfer_session(&self, asker: Asker) -> Result<TransferSession, FilesError> {
         let channel = self.opener.channel(self.opener.route()?, asker).await?;
-        let ended = channel.ended.clone();
         let config = SftpConfig {
             max_concurrent_writes: WRITES_IN_FLIGHT,
             request_timeout_secs: REQUEST_TIMEOUT_SECS,
             ..SftpConfig::default()
         };
-        let sftp = SftpSession::new_with_config(KeepLease(channel), config)
-            .await
-            .map_err(|error| FilesError::NoSftp(error.to_string()))?;
-        Ok(TransferSession { sftp, ended })
+        let (stream, starting) = KeepLease::new(channel);
+        let sftp = match SftpSession::new_with_config(stream, config).await {
+            Ok(sftp) => sftp,
+            Err(error) => return Err(starting.failed(&error).await),
+        };
+        Ok(TransferSession {
+            sftp,
+            ended: starting.ended,
+        })
     }
 
     /// Downloads the regular file `remote` to `local` (created or replaced), on a channel of
@@ -1616,7 +1690,7 @@ impl Files {
                 .await
                 .map(|(bytes, _)| bytes);
         }
-        let session = self.transfer_session().await?;
+        let session = self.transfer_session(remote).await?;
         let mut file = match session
             .sftp
             .open_with_flags(remote.as_bytes(), OpenFlags::READ)
@@ -1663,7 +1737,7 @@ impl Files {
             return Ok(bytes);
         }
         let source = Source::of(&input, local).await?;
-        let session = self.transfer_session().await?;
+        let session = self.transfer_session(remote).await?;
         let (stage, mut file) = SftpUpload::create(self, &session, remote, source).await?;
         let written = async {
             let copied = match tokio::io::copy(&mut input, &mut file).await {
@@ -1747,24 +1821,76 @@ async fn start(channel: Channel) -> Result<(Explorer, russh_sftp::protocol::Vers
         request_timeout_secs: REQUEST_TIMEOUT_SECS,
         ..SftpConfig::default()
     };
-    let ended = channel.ended.clone();
-    let raw = RawSftpSession::new_with_config(KeepLease(channel), config);
-    let version = raw
-        .init()
-        .await
-        .map_err(|error| FilesError::NoSftp(error.to_string()))?;
+    let (stream, starting) = KeepLease::new(channel);
+    let raw = RawSftpSession::new_with_config(stream, config);
+    let version = match raw.init().await {
+        Ok(version) => version,
+        Err(error) => return Err(starting.failed(&error).await),
+    };
     Ok((
         Explorer {
             raw: Arc::new(raw),
-            ended,
+            ended: starting.ended,
         },
         version,
     ))
 }
 
+/// What says why SFTP did not start on a channel.
+struct Starting {
+    ended: Ended,
+    /// [`KeepLease::closed`].
+    closed: Arc<AtomicBool>,
+    /// Holds the connection until it is known what ended: released with a channel that was its
+    /// last, the connection would be closed from here, and be taken for a lost one.
+    _lease: Arc<Lease>,
+}
+
+impl Starting {
+    /// `error` of the SFTP session's first exchange. A session stops when its channel ends, and
+    /// also when what arrives is not SFTP (a greeting printed by the account's startup files),
+    /// which `russh-sftp` says in the same words.
+    async fn failed(&self, error: &SftpError) -> FilesError {
+        if !session_stopped(error) {
+            FilesError::NoSftp(error.to_string())
+        } else if self.closed.load(Ordering::SeqCst) {
+            self.ended.while_starting().await
+        } else {
+            FilesError::NoSftp("what it answered is not SFTP".into())
+        }
+    }
+}
+
 /// A transfer channel's stream that holds its session's lease as long as the SFTP session
 /// reads and writes it.
-struct KeepLease(Channel);
+struct KeepLease {
+    channel: Channel,
+    /// Set once the channel's stream ended or failed, before the SFTP session is told.
+    closed: Arc<AtomicBool>,
+}
+
+impl KeepLease {
+    fn new(channel: Channel) -> (Self, Starting) {
+        let closed = Arc::new(AtomicBool::new(false));
+        let starting = Starting {
+            ended: channel.ended.clone(),
+            closed: closed.clone(),
+            _lease: channel.lease.clone(),
+        };
+        (Self { channel, closed }, starting)
+    }
+
+    /// `polled`, noting a failure as the stream's end.
+    fn noting<T>(
+        &self,
+        polled: std::task::Poll<std::io::Result<T>>,
+    ) -> std::task::Poll<std::io::Result<T>> {
+        if matches!(polled, std::task::Poll::Ready(Err(_))) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        polled
+    }
+}
 
 impl tokio::io::AsyncRead for KeepLease {
     fn poll_read(
@@ -1772,7 +1898,13 @@ impl tokio::io::AsyncRead for KeepLease {
         cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.0.stream).poll_read(cx, buf)
+        let (before, room) = (buf.filled().len(), buf.remaining());
+        let polled = std::pin::Pin::new(&mut self.channel.stream).poll_read(cx, buf);
+        // Nothing read where there was room: the stream's end.
+        if polled.is_ready() && room > 0 && buf.filled().len() == before {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        self.noting(polled)
     }
 }
 
@@ -1782,21 +1914,23 @@ impl tokio::io::AsyncWrite for KeepLease {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
-        std::pin::Pin::new(&mut self.0.stream).poll_write(cx, buf)
+        let polled = std::pin::Pin::new(&mut self.channel.stream).poll_write(cx, buf);
+        self.noting(polled)
     }
 
     fn poll_flush(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.0.stream).poll_flush(cx)
+        let polled = std::pin::Pin::new(&mut self.channel.stream).poll_flush(cx);
+        self.noting(polled)
     }
 
     fn poll_shutdown(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.0.stream).poll_shutdown(cx)
+        std::pin::Pin::new(&mut self.channel.stream).poll_shutdown(cx)
     }
 }
 
@@ -2063,6 +2197,8 @@ impl FilesError {
             | FilesError::TimedOut { .. }
             | FilesError::ConnectionLost { .. }
             | FilesError::ChannelClosed { .. }
+            | FilesError::StartLost { .. }
+            | FilesError::StartClosed { .. }
             | FilesError::UnknownNameEncoding(_)
             | FilesError::NoShellInContainer { .. }
             | FilesError::ContainerLacks { .. }

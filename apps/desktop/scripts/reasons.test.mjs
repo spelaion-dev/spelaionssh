@@ -342,6 +342,8 @@ const reasons = [
     ["1", "web"],
   ]),
   [{ kind: "noSftp", detail: "subsystem request failed" }, ["subsystem request failed"]],
+  [{ kind: "sftpStartLost", server: "web" }, ["web"]],
+  [{ kind: "sftpStartClosed", server: "web" }, ["web"]],
   [{ kind: "noSuchFile", path: "/etc/x" }, ["/etc/x"]],
   [{ kind: "permissionDenied", path: "/etc/x" }, ["/etc/x"]],
   [{ kind: "fileFailed", path: "/etc/x", detail: "Failure" }, ["/etc/x", "Failure"]],

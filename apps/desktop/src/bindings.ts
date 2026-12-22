@@ -4678,7 +4678,14 @@ export type ReasonItem_Deserialize =
 /**  The server could not be reached, for a reason only the person settles in the app. */
 { kind: "filesNeedPerson"; action: PersonActionItem; failure: FailureKindItem_Deserialize } | 
 /**  The server has no SFTP subsystem: its words. */
-{ kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
+{ kind: "noSftp"; detail: string } | 
+/**  The connection to `server` ended while SFTP was starting on it. */
+{ kind: "sftpStartLost"; server: string } | 
+/**
+ *  `server` closed the file channel while SFTP was starting on it, for a reason it did not
+ *  say.
+ */
+{ kind: "sftpStartClosed"; server: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
 { kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
 /**
@@ -4902,7 +4909,14 @@ export type ReasonItem_Serialize =
 /**  The server could not be reached, for a reason only the person settles in the app. */
 { kind: "filesNeedPerson"; action: PersonActionItem; failure: FailureKindItem_Serialize } | 
 /**  The server has no SFTP subsystem: its words. */
-{ kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
+{ kind: "noSftp"; detail: string } | 
+/**  The connection to `server` ended while SFTP was starting on it. */
+{ kind: "sftpStartLost"; server: string } | 
+/**
+ *  `server` closed the file channel while SFTP was starting on it, for a reason it did not
+ *  say.
+ */
+{ kind: "sftpStartClosed"; server: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
 { kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
 /**
