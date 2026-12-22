@@ -595,6 +595,66 @@ fn a_jump_through_a_session_the_app_cannot_reach_is_refused_with_why() {
     }
 }
 
+/// PuTTY refuses an SSH proxy that is a saved session of another protocol, so there is no hop to
+/// it: the session that jumps through it is not imported, never left to connect directly, and
+/// the report names the session on its way and its protocol. A serial line has no host either.
+#[test]
+fn a_jump_through_a_session_that_is_not_ssh_is_refused_with_why() {
+    for (protocol, lines) in [
+        ("telnet", "Protocol=telnet\nPortNumber=23\n"),
+        ("raw", "Protocol=raw\nPortNumber=4000\n"),
+        ("serial", "Protocol=serial\nHostName=\n"),
+    ] {
+        let (import, report) = import_of(&[
+            ("gw", lines),
+            ("inner", "ProxyMethod=6\nProxyHost=gw\n"),
+            (
+                "web",
+                "ProxyMethod=6\nProxyHost=inner\nProxyPassword=made-up\n",
+            ),
+        ]);
+        // The Telnet session is still a server of its own, with no way through anything.
+        let servers: Vec<_> = import
+            .servers
+            .iter()
+            .map(|s| (s.id.as_str(), s.server.tunnel.as_deref()))
+            .collect();
+        let expected: &[_] = match protocol {
+            "telnet" => &[("putty/gw", None)],
+            _ => &[],
+        };
+        assert_eq!(servers, expected, "{protocol}");
+        assert!(import.profiles.is_empty(), "{:#?}", import.profiles);
+        let why = format!("its SSH proxy is the session `gw`, which is of `{protocol}`, not SSH");
+        let refused: Vec<&String> = report
+            .iter()
+            .filter(|line| !line.starts_with("gw: "))
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                &format!("inner: not imported: {why}"),
+                &format!(
+                    "web: not imported: it goes through the session `inner`, and this is why \
+                     that one cannot be reached: {why}"
+                ),
+            ]
+        );
+    }
+}
+
+/// A proxy host that is no saved session is reached with SSH, whatever protocol PuTTY's default
+/// settings have.
+#[test]
+fn a_jump_that_is_no_session_is_ssh_whatever_the_default_settings_say() {
+    let (import, _) = import_of(&[
+        ("web", "ProxyMethod=6\nProxyHost=gw.example.test\n"),
+        ("Default%20Settings", "Protocol=telnet\n"),
+    ]);
+    let way = way_of(&import, "putty/web");
+    assert_eq!(hops_of(way), [("gw.example.test", "${user.name}")]);
+}
+
 #[test]
 fn sessions_that_jump_through_each_other_in_a_circle_are_refused() {
     let (import, report) = import_of(&[

@@ -816,8 +816,8 @@ when no file is named. Servers go to `servers/putty/`, their routes to `tunnels/
   imported: the profile asks for it and the keychain keeps it, except for SOCKS 4, which has
   none. Telnet, a local command and SSH's exec and subsystem proxies are not imported: the
   session is refused, so it is never reached around the way its file says. So is one whose jump
-  is a saved session reached that way, whose jumps go round in a circle, or that goes through
-  more than 16.
+  is a saved session reached that way or of another protocol than SSH (Telnet, raw, serial),
+  whose jumps go round in a circle, or that goes through more than 16.
 - **A report** names each session it skipped and why, each setting the app has no field for
   that is not PuTTY's default (a remote command, compression, host keys typed by hand, GSSAPI,
   a code page that is not UTF-8), and how many of PuTTY's other settings it did not read.

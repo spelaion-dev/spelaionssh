@@ -368,7 +368,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   SSH jump through the saved session it names, whole, as PuTTY's `sshproxy.c` does (any other
   host, through the proxy of `Default Settings`), so one profile has the outermost proxy and
   every hop; a problem on the way refuses the session (`NoteReason::JumpSession` names whose
-  proxy it is), and so do a circle and more than `MAX_JUMPS`. A stored
+  proxy it is), and so do a saved session on it that is not an SSH one
+  (`ProxyProblem::SessionNotSsh`; a host that is no session is always SSH, whatever
+  `Default Settings` says), a circle and more than `MAX_JUMPS`. A stored
   `ProxyPassword` becomes `PasswordRef "keychain"` and a note, or only a note for SOCKS4, which
   has none. `ProxyDNS` (0 No, 1 Auto, 2 Yes; Auto is No for SOCKS4) has no field in a profile,
   whose proxy always gets the name: `PuttySetting::ProxyDns` says when PuTTY resolved it here.
