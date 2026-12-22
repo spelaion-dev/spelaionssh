@@ -225,6 +225,7 @@ async fn a_workloads_pods_open_through_this_machines_kubectl_in_one_group() {
     for session in sessions {
         core.close(session);
     }
+    core.end_container_shells(LIMIT).await;
 
     // A pod's followed logs: trio's pods print nothing, so its session simply opens and stays.
     let logs = core

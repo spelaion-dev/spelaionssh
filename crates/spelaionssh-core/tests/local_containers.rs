@@ -289,6 +289,7 @@ async fn a_local_container_s_shell_opens_behind_a_pseudo_terminal_and_answers() 
     })
     .await;
     core.close(session);
+    core.end_container_shells(LIMIT).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -343,6 +344,7 @@ async fn a_local_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_
         );
         core.close(session);
     }
+    core.end_container_shells(LIMIT).await;
     keys.finish();
 }
 
@@ -390,6 +392,7 @@ async fn a_local_container_resized_as_it_opens_takes_the_size() {
         }
         core.close(session);
     }
+    core.end_container_shells(LIMIT).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

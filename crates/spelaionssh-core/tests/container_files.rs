@@ -213,6 +213,7 @@ async fn checksum_in_container(core: &Core, container: &str, path: &str) -> Stri
     .await
     .unwrap_or_else(|_| panic!("the container's sha256sum; output {:?}", text()));
     core.close(shell);
+    core.end_container_shells(LIMIT).await;
     answered
 }
 

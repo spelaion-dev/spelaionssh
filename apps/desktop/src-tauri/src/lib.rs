@@ -418,6 +418,10 @@ pub fn run() {
                     .map(|state| state.inner().as_ref().map(sessions::Sessions::core))
                 {
                     core.edits().close_all();
+                    // The shells open in containers end with the app (SSH-349).
+                    tauri::async_runtime::block_on(
+                        core.end_container_shells(sessions::END_SHELLS_WITHIN),
+                    );
                 }
             }
         }),

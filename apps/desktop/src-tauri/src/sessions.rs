@@ -29,6 +29,10 @@ use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
 use crate::server_figures::ServerFiguresItem;
 
+/// How long the app, as it ends, waits for the shells open in containers to end: all at once,
+/// and only when there are some (SSH-349).
+pub(crate) const END_SHELLS_WITHIN: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// The app's core, made once at start over the personal folder, and the questions its sessions
 /// wait on.
 pub struct Sessions {

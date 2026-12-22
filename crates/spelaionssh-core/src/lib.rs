@@ -36,6 +36,7 @@ pub mod check;
 pub mod command_bar;
 pub mod compare;
 mod connection_log;
+mod container_shell;
 pub mod containers;
 mod core;
 pub mod edits;

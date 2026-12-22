@@ -38,6 +38,7 @@ use spelaionssh_config::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
+use crate::container_shell::{self, END_BODY, SHELL_BODY, ShellMark};
 use crate::forwards::{Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget};
 
 /// How long one call of `kubectl` may take before it is stopped.
@@ -566,6 +567,7 @@ impl Kubectl {
             args.push(format!("--kubeconfig={}", kubeconfig.display()));
             env.push(("KUBECONFIG".to_owned(), kubeconfig.display().to_string()));
         }
+        let container = target.local(&args)?;
         args.extend(target.local_arguments()?);
         let name = match &target.container {
             Some(container) => format!("{}/{container}", target.pod),
@@ -576,7 +578,7 @@ impl Kubectl {
             program: program.display().to_string(),
             args,
             env,
-            container: Some(target.session),
+            container: Some(container),
         })
     }
 
@@ -918,13 +920,13 @@ impl PodTarget {
 
     /// The command its session runs on an exec channel with a PTY of the host's connection: the
     /// fixed program and options, the checked names written bare, and for a shell the fixed
-    /// script containers use.
-    pub(crate) fn host_command(&self) -> Result<String, KubeError> {
+    /// script containers use, with its mark.
+    pub(crate) fn host_command(&self, mark: ShellMark) -> Result<String, KubeError> {
         let args = self.args()?.join(" ");
         Ok(match self.session {
             crate::containers::ContainerSession::Shell => format!(
                 "{HOST_KUBECTL} exec -it {args} -- {}",
-                crate::containers::SHELL_SCRIPT
+                container_shell::on_host(SHELL_BODY, mark)
             ),
             crate::containers::ContainerSession::Logs => format!(
                 "{HOST_KUBECTL} logs --follow --tail={} {args}",
@@ -933,20 +935,42 @@ impl PodTarget {
         })
     }
 
+    /// The command that ends the shell marked with `mark` (SSH-349), built the same way.
+    pub(crate) fn host_end_command(&self, mark: ShellMark) -> Result<String, KubeError> {
+        Ok(format!(
+            "{HOST_KUBECTL} exec {} -- {}",
+            self.args()?.join(" "),
+            container_shell::on_host(END_BODY, mark)
+        ))
+    }
+
+    /// What its session opens through this machine's `kubectl`, run with `kubeconfig`'s arguments
+    /// first, with what ends its shell.
+    fn local(&self, kubeconfig: &[String]) -> Result<crate::local::LocalContainer, KubeError> {
+        Ok(match self.session {
+            crate::containers::ContainerSession::Shell => {
+                let mut ends = kubeconfig.to_vec();
+                ends.push("exec".to_owned());
+                ends.extend(self.args()?);
+                ends.push("--".to_owned());
+                ends.extend(container_shell::as_arguments(END_BODY));
+                crate::local::LocalContainer::Shell { ends }
+            }
+            crate::containers::ContainerSession::Logs => crate::local::LocalContainer::Logs,
+        })
+    }
+
     /// The arguments of its session for this machine's `kubectl` (SSH-101): the same as
-    /// [`PodTarget::host_command`], as a list that no shell reads.
+    /// [`PodTarget::host_command`], as a list that no shell reads. A shell's mark goes after
+    /// them, one for each life of the session.
     pub(crate) fn local_arguments(&self) -> Result<Vec<String>, KubeError> {
         let names = self.args()?;
         Ok(match self.session {
             crate::containers::ContainerSession::Shell => {
                 let mut args = vec!["exec".to_owned(), "-it".to_owned()];
                 args.extend(names);
-                args.extend([
-                    "--".to_owned(),
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    crate::containers::SHELL_BODY.to_owned(),
-                ]);
+                args.push("--".to_owned());
+                args.extend(container_shell::as_arguments(SHELL_BODY));
                 args
             }
             crate::containers::ContainerSession::Logs => {
@@ -1597,13 +1621,13 @@ mod tests {
             ContainerSession::Shell,
         );
         assert_eq!(
-            shell.host_command().unwrap(),
+            shell.host_command(ShellMark::of(7)).unwrap(),
             "kubectl exec -it --context=test --namespace=apps web-1 --container=main -- \
-             sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'"
+             sh -c 'export SPELAION_SESSION=$1.$$.; if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi' sh 7"
         );
         assert_eq!(
             target("test", "apps", "once-x", None, ContainerSession::Logs)
-                .host_command()
+                .host_command(ShellMark::of(7))
                 .unwrap(),
             "kubectl logs --follow --tail=500 --context=test --namespace=apps once-x"
         );
@@ -1625,7 +1649,10 @@ mod tests {
             for session in [ContainerSession::Shell, ContainerSession::Logs] {
                 let target = target(context, namespace, pod, container, session);
                 assert!(
-                    matches!(target.host_command(), Err(KubeError::BadName { .. })),
+                    matches!(
+                        target.host_command(ShellMark::of(7)),
+                        Err(KubeError::BadName { .. })
+                    ),
                     "{target:?}"
                 );
                 assert!(target.running_command().is_err(), "{target:?}");
@@ -1648,7 +1675,8 @@ mod tests {
                 "--",
                 "sh",
                 "-c",
-                "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi",
+                SHELL_BODY,
+                "sh",
             ]
         );
         assert_eq!(

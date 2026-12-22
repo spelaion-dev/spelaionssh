@@ -40,6 +40,19 @@ For the selected container:
 When a container stops, its session says **The container stopped.** A container's tab moves to
 another window with its container, like any tab.
 
+### When you close a container's shell
+
+Closing a container's or a pod's tab, quitting the app or installing an update ends its shell
+and the program running in it, as closing an SSH session does. A program you left running on purpose (with
+`nohup` or `setsid`, or in `tmux`) goes on, and so does every other shell of the container. To
+tell its shell from the others, the app starts it with a variable, `SPELAION_SESSION`, which you
+see in `env`.
+
+The shell and its program stay in the container, until it stops or you end them there, when the
+app cannot reach it any more: the connection was lost, the app was ended by force or the
+computer went off, or the server did not do it within a second and a half of quitting (five
+seconds of closing a tab), because it did not answer or had not started the shell yet.
+
 ## This machine's containers
 
 Where this computer has Docker or Podman, the activity bar has **This machine's containers**

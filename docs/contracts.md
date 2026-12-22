@@ -521,7 +521,8 @@ Rules:
   wrapper of an `Interaction` must forward it, and only a window's prompts answer yes.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
   name, program, args, env, container }, size)` (`env`: variables set for it over this process's;
-  `container`: what it opens in a container or a pod, for an engine's client) gives a
+  `container`: a `LocalContainer`, what it opens in a container or a pod, for an engine's client:
+  `Logs`, or `Shell { ends }` with the program's arguments that end that shell) gives a
   `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting
   starts the program again.
@@ -934,9 +935,23 @@ impl Core {
 - **A container session** (`SessionKind::ContainerShell`, `ContainerLogs`) is the host's
   connection with its program made the engine's: `docker exec -it <name> sh -c '…'` (the first
   of `bash` and `sh` the image has) or `docker logs --follow --tail 500 <name>`, on an exec
-  channel with a PTY of the host's connection. It has the usual lifecycle, views, buffer,
+  channel with a PTY of the host's connection. The script puts `SPELAION_SESSION=<number>.<its
+  process id>.` in the shell's environment. It has the usual lifecycle, views, buffer,
   resize, session log and input. The host's own `[session]` options (environment, agent and
   X11 forwarding) are not used for it. Reconnecting opens the same container again.
+- **Closing a shell's session ends its shell** (SSH-349), in a container or a pod, of a host or of
+  this machine: an engine leaves it running when its client goes. `Core::close` returns at once,
+  as ever; then the core runs a fixed script in the container, `<engine> exec <name> sh -c '…' sh
+  <number>`, that sends HUP to the process whose environment carries that number and its own id,
+  and to no other. The number is the core's, new for each life of the session. When it finds no
+  shell it is run again every 250 ms: the engine of a session closed as it opens may start the
+  shell after the script looked. It is sent on the
+  connection the session has, never on a new one, and that connection stays until it is done, for
+  5 s at most; what came of it is a line of the connection log. Nothing is sent for a shell that
+  ended by itself, a connection lost, or followed logs, whose program ends with its channel.
+  `Core::end_container_shells(limit)` closes every such session and waits for all of them to
+  end, those of sessions just closed included, for `limit` in all: an adapter calls it as it
+  quits, and before it installs an update.
 - **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
   `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
   find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).
