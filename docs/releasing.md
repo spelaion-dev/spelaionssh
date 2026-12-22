@@ -122,6 +122,12 @@ workflow measured on its runners:
 | PERF-7, filtering 2,000 connections | The tree's filter in Node on the Linux runner, as its test runs it. | Yes. |
 | PERF-8, input to 50 sessions | The core's input group test (`crates/spelaionssh-core/tests/groups.rs`, SSH-182), in the release profile on the Linux runner, against testing/docker's target: 50 sessions in one input group, one line typed in one member twenty times, each round's spread from the first to the last member whose view the core handed the line's echo. No window draws anything. | Yes, the median of the twenty spreads; the worst is shown beside it. |
 
+Under the table, PERF-5 and PERF-6 again with the highlighting rules off and on (TERM-14): two
+more runs of `scripts/measure.mjs`, with `--highlight off` and `--highlight on`, in the same job.
+Both flood with a log's lines, so they compare with each other and not with the table's own run,
+whose flood is plain lines. They are shown, not held: one that fails is shown as "not measured",
+with a warning on the run, and the release goes on.
+
 A missed budget fails the `budgets` job, after the table is in the run's summary, and nothing
 is published. The exception is a miss the owner already knows about and is deciding: it is
 listed in `apps/desktop/scripts/budgets-known-misses.json` with the budget, where it is missed

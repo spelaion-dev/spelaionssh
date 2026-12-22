@@ -29,6 +29,7 @@
 //   --sessions <n>          Sessions for PERF-4. Default: 10; 0 leaves PERF-4 out.
 //   --highlight <on|off>    Floods with lines of a log, each its own, with words the highlighting
 //                           rules find (SSH-306), and the rules on or off: run both to compare.
+//                           `--out` says which, and `budgets.mjs report` shows them apart.
 //                           Default: the plain flood, with no rules.
 //   --bytes <n>             Size of the flood. Default: 104857600 (100 MB).
 //   --repeat <n>            Times the visible flood runs. Default: 3.
@@ -558,7 +559,7 @@ fs.writeFileSync(path.join(out, `${label}.md`), text + '\n');
 console.log(`\n${text}\nWritten: measurements/${label}.json and measurements/${label}.md`);
 if (options.out) {
   const { perSession: per, latencyIdle, flood, latencyDuringFlood } = report.results;
-  const figures = { system, date: report.date, perSession: per, latencyIdle, flood, latencyDuringFlood };
+  const figures = { system, date: report.date, highlight, perSession: per, latencyIdle, flood, latencyDuringFlood };
   fs.writeFileSync(options.out, `${JSON.stringify({ measure: figures }, null, 2)}\n`);
   console.log(`Written: ${options.out}`);
 }

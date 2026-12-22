@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { budgetRows, descendants, formatBudgets, KNOWN_MISSES_FILE, knownMisses, parentFromStat, pssBytes, summarize } from "./budgets.mjs";
+import { budgetRows, descendants, formatBudgets, gather, KNOWN_MISSES_FILE, knownMisses, parentFromStat, pssBytes, summarize } from "./budgets.mjs";
 
 const launch = (system, ms, mb) => ({
   system,
@@ -127,6 +127,34 @@ test("a measurement not at 120 columns says so, and keys that never arrived are 
   assert.equal(row(rows, "PERF-6").verdict, "not measured");
   assert.match(row(rows, "PERF-6").figure, /no key arrived \(the window lost the keyboard focus\)/);
   assert.ok(rows.every((r) => r.failing.length === 0));
+});
+
+test("the runs with the highlighting rules are shown under the table, and never read as the budgets' own", () => {
+  const withRules = (highlight, idle) => ({ measure: { ...measured({ idle, longestGap: 450 }), highlight } });
+  const files = [
+    { measure: { ...measured(), highlight: null } },
+    withRules("off", keys(2.9, 4, 9)),
+    withRules("on", keys(6, 9, 30)),
+  ];
+  for (const order of [files, files.toReversed()]) {
+    const { highlight, ...rest } = gather(order);
+    const rows = budgetRows(rest);
+    assert.equal(row(rows, "PERF-5").figure, "Linux median 2.80 ms, 95th 3.80 ms, 99th 11.70 ms (200 keys)");
+    assert.ok(rows.every((r) => r.failing.length === 0));
+    const plain = formatBudgets(rows);
+    const text = formatBudgets(rows, highlight);
+    assert.ok(text.startsWith(plain), "the budgets' table is the same with and without them");
+    assert.match(text, /^\| off \| Linux median 2\.90 ms, .*\(200 keys\) \| Linux longest frame gap 450\.00 ms .* \|$/m);
+    assert.match(text, /^\| on \| Linux median 6\.00 ms, 95th 9\.00 ms, 99th 30\.00 ms \(200 keys\) \| .* \|$/m);
+  }
+});
+
+test("a run with the highlighting rules that left no figures is said, not filled in by hand", () => {
+  const { highlight, ...rest } = gather([{ measure: { ...measured(), highlight: "off" } }]);
+  assert.match(row(budgetRows(rest), "PERF-5").figure, /^by hand/, "the budgets' own run is the one without the option");
+  const text = formatBudgets(budgetRows(rest), highlight);
+  assert.match(text, /^\| off \| Linux median 2\.80 ms/m);
+  assert.match(text, /^\| on \| not measured \| not measured \|$/m);
 });
 
 test("a budget missed is said, names where, and fails", () => {
