@@ -262,8 +262,9 @@ a passphrase asked, and on the key once loaded; an OpenSSH agent answers for its
 `KeyFile::Read::hybrid` tells the keys page. `auth::DEFAULT_KEYS` ends with
 `id_mldsa44_ed25519`, as OpenSSH 10.6 tries it. `tests/fixtures/mldsa44_ed25519` is a public
 key OpenSSH 10.6 made with what its `ssh-keygen -lv` prints, which the description must match;
-`ssh-keygen -y` checks a hybrid file only where it is 10.6 or later (SKIPPED otherwise: CI's is
-older), and the core's `tests/hybrid_user_key.rs` logs in with one.
+here `ssh-keygen -y` checks a hybrid file only where it is 10.6 or later (SKIPPED otherwise: CI's
+is older), and the core's `tests/hybrid_user_key.rs` has testing/docker's OpenSSH 10.6 read the
+private files, reads its own, and logs in with both.
 `change_passphrase` and `change_comment` keep the file's format and settings (a `.pub` beside
 it holding the same key gets the new comment); `save_as_openssh` and `save_as_ppk` convert into
 a new file, encrypted only if the source was; `save_public_key` writes a public line as
