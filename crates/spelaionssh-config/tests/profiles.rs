@@ -271,7 +271,7 @@ fn every_refusal_says_why_and_names_the_profile() {
         (
             "proxy-type",
             "schema_version = 1\n[proxy]\ntype = \"https\"\nhost = \"p\"\nport = 1080\n",
-            "https",
+            "unknown variant, expected",
         ),
         (
             "socks4-with-a-password",
@@ -302,6 +302,16 @@ fn every_refusal_says_why_and_names_the_profile() {
             "password-as-text",
             "schema_version = 1\n[[hops]]\nhost = \"h\"\nuser = \"u\"\npassword = \"hunter2\"\n",
             "never written in a file",
+        ),
+        (
+            "proxy-as-an-address",
+            "schema_version = 1\nproxy = \"http://me:hunter2@p:3128\"\n",
+            "invalid type: string, expected",
+        ),
+        (
+            "hop-as-an-address",
+            "schema_version = 1\nhops = [\"u:hunter2@h\"]\n",
+            "invalid type: string, expected",
         ),
     ];
     for (name, text, _) in cases {
