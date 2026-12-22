@@ -26,7 +26,13 @@ checked item as JSON, by its number in the agent's call; never changed or delete
 moved by `moved` and dropped by `forget`), and `audit_entry.proposal`. `add_proposal` counts
 the waiting items, stores the proposal and appends its call's audit entry in one transaction;
 `answer_proposal` changes the state, writes the marks and appends the answer's entry together.
-Its tests are `tests/proposals.rs`. Each adds its tables as a new migration. Retention (ADR-013: a setting)
+Its tests are `tests/proposals.rs`. A call's session and duration, migration 8 (SSH-301):
+`audit_entry.session` (one run of `spelaionssh mcp`) and `duration_ms`, both written with the
+entry and NULL in the ones from before and in what the person did in the app. `audit_page` is
+`audit_query` with how many entries the filters keep in all, one condition (`AUDIT_KEPT`) for
+both in one read transaction; `audit_sessions` groups the entries by session, its counts without
+`approve_in_app`, which is the person's answer and no call. `tests/fixtures/state-0.10.0.db` is a
+file the released 0.10.0's own store wrote, kept to see it migrated. Each adds its tables as a new migration. Retention (ADR-013: a setting)
 will need a migration that replaces the delete trigger with a rule of its own.
 
 ## How it is built

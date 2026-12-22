@@ -221,6 +221,8 @@ pub(crate) struct Shared {
     /// The servers with a call waiting for the person's approval, and how long it waits
     /// (ADR-034).
     approvals: crate::approval::Approvals,
+    /// What the audit calls this run of the MCP server (SSH-301).
+    agent_session: String,
     directory: Mutex<Directory>,
 }
 
@@ -329,6 +331,7 @@ impl Core {
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
                 agent_shells: crate::agent_shells::AgentShells::default(),
                 approvals: crate::approval::Approvals::default(),
+                agent_session: crate::agents::new_agent_session(),
                 directory: Mutex::new(Directory::default()),
             }),
         }
@@ -337,6 +340,11 @@ impl Core {
     /// Agents' shells of their own (ADR-028), apart from the person's sessions.
     pub(crate) fn agent_shells(&self) -> &crate::agent_shells::AgentShells {
         &self.shared.agent_shells
+    }
+
+    /// What the audit calls this run of the MCP server.
+    pub(crate) fn agent_session(&self) -> &str {
+        &self.shared.agent_session
     }
 
     /// The calls waiting for the person's approval (ADR-034).

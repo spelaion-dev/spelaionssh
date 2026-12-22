@@ -202,13 +202,26 @@ same **Approve** and **Refuse** as the cards) and their proposals of connections
 review. Below, **Recorded calls**: every call of an agent, allowed or refused, recorded before
 its result was returned, newest first, as a table: the time, the folder, the server or cluster,
 the container or pod, the tool, what it asked with the outcome's message, the outcome (**Done**,
-**Failed** or **Refused**) and the client, as it named itself.
+**Failed** or **Refused**), how long the call took and the client, as it named itself. For a
+call you approved, that includes the time you took to answer.
 
 **Search requests, servers and messages** finds calls by any of the three, and the three lists
 filter by **Tool**, **Outcome** and server or cluster. The latest 200 calls that match are
-shown; **Load more** adds the 200 before them. The page reads the audit when it opens and when
-you press **Refresh**; nothing is read in the background. The audit cannot be cleared or
-exported from the app.
+shown, with how many match in all; **Load more** adds the 200 before them. The page reads the
+audit when it opens and when you press **Refresh**; nothing is read in the background. The audit
+cannot be cleared from the app.
+
+**Sessions**, at the top right of the calls, lists each time a client started SpelaionSSH's
+server: the client, when its first call came and its last one ended, and how many calls it made,
+with those refused and failed. **Show calls** opens the calls of one, and **Show every call**
+goes back to all of them. Calls recorded by a version that did not keep them have no session and
+no duration.
+
+**Export CSV** and **Export JSON** write every call the filters keep, not only those loaded, to
+the file you choose; a file already there is replaced. The file has what the page shows of each
+call, the time in UTC. It holds what agents asked, so keep it as you would the audit. In the CSV,
+text that a spreadsheet would run as a formula has a `'` in front; the JSON keeps every text
+exactly as it was recorded.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-activity-dark.png">

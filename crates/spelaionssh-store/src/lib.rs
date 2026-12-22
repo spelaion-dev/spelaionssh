@@ -26,7 +26,9 @@ use std::time::SystemTime;
 
 use tokio::sync::oneshot;
 
-pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
+pub use crate::audit::{
+    AuditAction, AuditEntry, AuditOutcome, AuditPage, AuditQuery, AuditRecord, AuditSession,
+};
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
 pub use crate::proposals::{
@@ -190,6 +192,18 @@ impl Store {
     /// one outcome, or any of them.
     pub async fn audit_query(&self, query: AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
         self.call(move |db| db.audit(&query)).await
+    }
+
+    /// [`Store::audit_query`], and how many entries the filters keep in all, both read at the
+    /// same moment.
+    pub async fn audit_page(&self, query: AuditQuery) -> Result<AuditPage, StoreError> {
+        self.call(move |db| db.audit_page(&query)).await
+    }
+
+    /// The `limit` latest runs of the MCP server, the one that called last first. An entry
+    /// without a session (written before it was kept, or the person's) is in none.
+    pub async fn audit_sessions(&self, limit: usize) -> Result<Vec<AuditSession>, StoreError> {
+        self.call(move |db| db.audit_sessions(limit)).await
     }
 
     /// Records an agent's proposal of connections (ADR-035) and the call's audit entry, in one

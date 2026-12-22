@@ -318,6 +318,13 @@ none is `AgentError::NotVisible`, worded the same as a connection that does not 
 call's `Capability` off is `NotGranted`; then `Config::resolve` (trust, review, variables) and
 the resolved `agent_access` checked again. `agent_call` appends the entry to the `AuditLog`
 after the call and before returning it, refusals included; a log that fails drops the result.
+Every entry of a call starts from `Core::audit_entry(started, …)` (SSH-301), made once the call
+has ended and right before it is appended, so its duration is known then and nothing is added to
+an entry later; its session is the core's own (`new_agent_session`), since a run of
+`spelaionssh mcp` has one core. `started` is taken first thing in each `agent_*` function: before
+the person is asked, where they approve. `src/audit_export.rs` writes what an `AuditQuery` keeps
+as CSV or JSON (`Core::export_agent_audit`): `harmless` puts a `'` where a spreadsheet would
+start a formula, after a `;`, a tab or a new line too, since a spreadsheet may split there.
 The config lock is held only inside `agent_check`, never across the call.
 
 `src/agent_shells.rs` (SSH-216, ADR-028): agents' shells of their own. `AgentShells` (in

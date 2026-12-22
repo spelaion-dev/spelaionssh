@@ -19,7 +19,7 @@
 //!   is never in a server's file.
 
 use std::collections::BTreeSet;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use spelaionssh_config::{
     ConnectionKey, DestinationProblem, ImportWriteError, ItemRefusal, MAX_PROPOSED_PER_CALL,
@@ -211,18 +211,12 @@ impl Core {
         client: &str,
         items: &[serde_json::Value],
     ) -> Result<ProposalReceipt, AgentError> {
+        let started = Instant::now();
         let request = audited_items(items);
         let entry = |outcome: AuditOutcome, message: String| AuditEntry {
-            at: SystemTime::now(),
-            client: client.to_owned(),
-            connection: None,
-            cluster: None,
-            inside: None,
-            proposal: None,
-            action: AuditAction::ProposeConnections,
             request: request.clone(),
-            outcome,
             message,
+            ..self.audit_entry(started, client, AuditAction::ProposeConnections, outcome)
         };
         let refused_whole = if !self.agents_may_propose() {
             Some(AgentError::ProposingOff)
@@ -275,6 +269,8 @@ impl Core {
                     format!("{message}; refused: {refused_text}")
                 };
                 AuditEntry {
+                    at: SystemTime::now(),
+                    duration: Some(started.elapsed()),
                     outcome,
                     message,
                     ..base
@@ -478,6 +474,9 @@ impl Core {
         let entry = AuditEntry {
             at,
             client: PERSON.to_owned(),
+            // The person's, in the app: no call of an agent's.
+            session: None,
+            duration: None,
             connection: None,
             cluster: None,
             inside: None,

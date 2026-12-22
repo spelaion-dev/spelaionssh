@@ -1,17 +1,32 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentServersItem, ApprovalAnswerItem, AuditEntryItem, AuditOutcomeItem, AuditToolItem, WaitingProposalItem } from "../bindings";
+import type {
+  AgentServersItem,
+  ApprovalAnswerItem,
+  AuditEntryItem,
+  AuditFilterItem_Deserialize,
+  AuditFormatItem,
+  AuditOutcomeItem,
+  AuditSessionItem,
+  AuditToolItem,
+  WaitingProposalItem,
+} from "../bindings";
 import { commands } from "../bindings";
 import { folderName, type ServerRef, serverKey } from "../agents";
 import {
   type ActivityFilter,
+  AUDIT_PAGE,
   type AuditPage,
   auditFilter,
+  durationText,
+  NO_CALLS,
   NO_FILTER,
   nextCursor,
   OUTCOMES,
   pageOf,
   relativeTime,
+  type SessionPage,
+  sessionsOf,
   TOOLS,
   whereOfCluster,
   whereOfServer,
@@ -19,8 +34,12 @@ import {
 } from "../agentActivity";
 import { errorText } from "../errorText";
 import { ApprovalBody, approvalServer, approvalTitle, useWaitingApprovals } from "./Approvals";
+import { Dialog } from "./Dialog";
 import { PageBanner, PagePanel } from "./FullPage";
+import { Icon } from "./Icons";
+import { PathField } from "./KeyActions";
 import { ProposalReviewDialog } from "./ProposalReview";
+import { Segmented } from "./Segmented";
 
 /** The servers and cluster entries, for the filter: none yet, read, or why not. */
 type Listing =
@@ -31,6 +50,15 @@ type Listing =
 /** The calls shown: none yet, or the pages loaded so far. */
 type Calls = { readonly kind: "loading" } | { readonly kind: "loaded"; readonly page: AuditPage };
 
+/** What the panel shows: the calls, all of them or one session's, or the sessions. */
+type View = { readonly kind: "events"; readonly session: AuditSessionItem | null } | { readonly kind: "sessions" };
+
+/** The sessions shown: none yet, those loaded so far, or why not. */
+type SessionList =
+  | { readonly kind: "loading" }
+  | { readonly kind: "loaded"; readonly page: SessionPage }
+  | { readonly kind: "failed"; readonly message: string };
+
 /** How long the search waits after the last key before it asks the core. */
 const SEARCH_WAIT_MS = 200;
 
@@ -38,7 +66,8 @@ const SEARCH_WAIT_MS = 200;
  *  MCP page's: the agents' calls waiting for the person's approval and their proposals of
  *  connections waiting for review, at the top while any wait; then what agents did, as
  *  `spelaionssh mcp` recorded it in the audit: a table, newest first, filtered and searched by
- *  the core, 200 at a time with "Load more". It reads the audit when it opens and on Refresh
+ *  the core, 200 at a time with "Load more", with how many the filters keep and their export; or,
+ *  beside them, the runs of the MCP server they came to (SSH-301). It reads the audit when it opens and on Refresh
  *  only: nothing polls or watches the file. Approving, refusing and reviewing go to the core,
  *  which decides what an answer does. */
 export function McpActivity({ proposals }: { proposals: readonly WaitingProposalItem[] }) {
@@ -139,10 +168,215 @@ function WaitingProposals({ proposals }: { proposals: readonly WaitingProposalIt
   );
 }
 
-/** What agents did, as the audit recorded it. */
+/** What agents did, as the audit recorded it: its calls ("Events"), or the sessions of
+ *  `spelaionssh mcp` they came to, one of which opens its calls. */
 function RecordedCalls() {
-  const { t, i18n } = useTranslation("shell");
+  const { t } = useTranslation("shell");
   const id = useId();
+  const [view, setView] = useState<View>({ kind: "events", session: null });
+  const content = () => {
+    switch (view.kind) {
+      case "events":
+        return <Events session={view.session} onLeaveSession={() => setView({ kind: "events", session: null })} />;
+      case "sessions":
+        return <AgentSessions onOpen={(session) => setView({ kind: "events", session })} />;
+      default: {
+        const unknown: never = view;
+        return unknown;
+      }
+    }
+  };
+  return (
+    <PagePanel
+      title={t("mcpPage.activity.title")}
+      titleId={`${id}-calls`}
+      className="mcp-activity"
+      action={
+        <Segmented<View["kind"]>
+          label={t("mcpPage.activity.views")}
+          value={view.kind}
+          options={[
+            ["events", t("mcpPage.activity.events")],
+            ["sessions", t("mcpPage.activity.sessions")],
+          ]}
+          onChange={(kind) => setView(kind === "events" ? { kind, session: null } : { kind })}
+        />
+      }
+    >
+      <div className="page-panel-body">{content()}</div>
+    </PagePanel>
+  );
+}
+
+/** The runs of the MCP server (SSH-301), the one that called last first: its client, when its
+ *  first call came and its last one ended, and how many it made. */
+function AgentSessions({ onOpen }: { onOpen: (session: AuditSessionItem) => void }) {
+  const { t, i18n } = useTranslation("shell");
+  const [shown, setShown] = useState(AUDIT_PAGE);
+  const [list, setList] = useState<SessionList>({ kind: "loading" });
+  const [refreshed, setRefreshed] = useState(0);
+  const exact = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "medium" }), [i18n.language]);
+  const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
+
+  useEffect(() => {
+    let gone = false;
+    void commands.agentAuditSessions(shown + 1).then((result) => {
+      if (gone) return;
+      if (result.status === "ok") setList({ kind: "loaded", page: sessionsOf(result.data, shown) });
+      else setList({ kind: "failed", message: errorText(t, "readAudit", result.error) });
+    });
+    return () => {
+      gone = true;
+    };
+  }, [t, shown, refreshed]);
+
+  const table = () => {
+    switch (list.kind) {
+      case "loading":
+        return <p className="muted">{t("agentsView.reading")}</p>;
+      case "failed":
+        return (
+          <PageBanner tone="danger" role="alert">
+            {list.message}
+          </PageBanner>
+        );
+      case "loaded":
+        break;
+      default: {
+        const unknown: never = list;
+        return unknown;
+      }
+    }
+    if (list.page.sessions.length === 0) {
+      return (
+        <div className="mcp-empty">
+          <p>{t("mcpPage.activity.noSessions")}</p>
+        </div>
+      );
+    }
+    return (
+      <>
+        <table className="mcp-events-table" aria-label={t("mcpPage.activity.sessions")}>
+          <thead>
+            <tr>
+              <th scope="col">{t("mcpPage.activity.client")}</th>
+              <th scope="col">{t("mcpPage.activity.start")}</th>
+              <th scope="col">{t("mcpPage.activity.lastCall")}</th>
+              <th scope="col">{t("mcpPage.activity.calls")}</th>
+              <td />
+            </tr>
+          </thead>
+          <tbody>
+            {list.page.sessions.map((session) => {
+              const start = exact.format(new Date(session.startedMs ?? 0));
+              return (
+                <tr key={session.session} className="mcp-session" data-session={session.session}>
+                  <td title={t("mcpPage.activity.sessionId", { session: session.session })}>{session.client}</td>
+                  <td className="nowrap">{start}</td>
+                  <td className="nowrap">{exact.format(new Date(session.lastCallMs ?? 0))}</td>
+                  <td>
+                    {numbers.format(session.calls)}
+                    {session.refused > 0 && ` · ${t("mcpPage.activity.refusedCount", { count: numbers.format(session.refused) })}`}
+                    {session.failed > 0 && ` · ${t("mcpPage.activity.failedCount", { count: numbers.format(session.failed) })}`}
+                  </td>
+                  <td className="nowrap">
+                    <button
+                      type="button"
+                      className="button"
+                      aria-label={t("mcpPage.activity.showCallsOf", { client: session.client, start })}
+                      onClick={() => onOpen(session)}
+                    >
+                      {t("mcpPage.activity.showCalls")}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {list.page.more && (
+          <button type="button" className="button mcp-more" onClick={() => setShown((count) => count + AUDIT_PAGE)}>
+            {t("agentsView.loadMore")}
+          </button>
+        )}
+      </>
+    );
+  };
+
+  return (
+    <>
+      <div className="mcp-activity-bar">
+        <button type="button" className="button" onClick={() => setRefreshed((n) => n + 1)}>
+          {t("agents.refresh")}
+        </button>
+      </div>
+      {table()}
+    </>
+  );
+}
+
+/** Where to write the events the filters keep, and as what (SSH-301). The path is the person's:
+ *  typed, or chosen in the system's dialog. */
+function ExportEvents({
+  format,
+  filter,
+  onClose,
+  onExported,
+}: {
+  format: AuditFormatItem;
+  filter: AuditFilterItem_Deserialize;
+  onClose: () => void;
+  onExported: (count: number, file: string) => void;
+}) {
+  const { t } = useTranslation("shell");
+  const [path, setPath] = useState(`~/spelaionssh-mcp-activity.${format}`);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const write = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await commands.exportAgentAudit(filter, format, path);
+    setBusy(false);
+    if (result.status === "ok") onExported(result.data.count, result.data.file);
+    else setFailure(errorText(t, "exportAudit", result.error));
+  };
+  return (
+    <Dialog
+      title={format === "csv" ? t("mcpPage.activity.exportCsvTitle") : t("mcpPage.activity.exportJsonTitle")}
+      description={t("mcpPage.activity.exportAbout")}
+      size="md"
+      onCancel={onClose}
+    >
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void write();
+        }}
+      >
+        <PathField label={t("mcpPage.activity.exportFile")} help={t("mcpPage.activity.exportFileHelp")} path={path} save onChange={setPath} autoFocus />
+        {failure !== null && (
+          <p className="dialog-error" role="alert">
+            <Icon name="error" />
+            <span>{failure}</span>
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="button" onClick={onClose}>
+            {t("dialog.cancel")}
+          </button>
+          <button type="submit" className="button button-primary" disabled={busy || path.trim() === ""}>
+            {t("mcpPage.activity.exportAction")}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** The calls, of every session or of the one open, with the filters over them. */
+function Events({ session, onLeaveSession }: { session: AuditSessionItem | null; onLeaveSession: () => void }) {
+  const { t, i18n } = useTranslation("shell");
   const [listed, setListed] = useState<Listing>({ kind: "loading" });
   const [filter, setFilter] = useState<ActivityFilter>(NO_FILTER);
   const [search, setSearch] = useState("");
@@ -150,9 +384,14 @@ function RecordedCalls() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [refreshed, setRefreshed] = useState(0);
+  const [exporting, setExporting] = useState<AuditFormatItem | null>(null);
+  /** What the last export wrote, until something else is asked for. */
+  const [exported, setExported] = useState<string | null>(null);
   // Only the latest question's answer is shown: an older one, answered late, is dropped.
   const asked = useRef(0);
   const exact = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "medium" }), [i18n.language]);
+  const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
+  const opened = session?.session ?? null;
 
   useEffect(() => {
     const timer = window.setTimeout(() => setFilter((current) => (current.search === search ? current : { ...current, search })), SEARCH_WAIT_MS);
@@ -179,31 +418,32 @@ function RecordedCalls() {
     if (listing === null) return;
     const question = ++asked.current;
     setCalls({ kind: "loading" });
-    void commands.agentAudit(auditFilter(filter, listing, null)).then((result) => {
+    setExported(null);
+    void commands.agentAudit(auditFilter(filter, listing, null, opened)).then((result) => {
       if (question !== asked.current) return;
       if (result.status === "ok") {
         setCalls({ kind: "loaded", page: pageOf(result.data) });
         setFailure(null);
       } else {
-        setCalls({ kind: "loaded", page: { entries: [], more: false } });
+        setCalls({ kind: "loaded", page: NO_CALLS });
         setFailure(errorText(t, "readAudit", result.error));
       }
     });
-  }, [listing, filter, t]);
+  }, [listing, filter, opened, t]);
 
   const loadMore = useCallback(async () => {
     if (listing === null || calls.kind !== "loaded") return;
     const question = ++asked.current;
     setLoadingMore(true);
-    const result = await commands.agentAudit(auditFilter(filter, listing, nextCursor(calls.page.entries)));
+    const result = await commands.agentAudit(auditFilter(filter, listing, nextCursor(calls.page.entries), opened));
     setLoadingMore(false);
     if (question !== asked.current) return;
     if (result.status === "ok") {
       const next = pageOf(result.data);
-      setCalls({ kind: "loaded", page: { entries: withPage(calls.page.entries, next.entries), more: next.more } });
+      setCalls({ kind: "loaded", page: { ...next, entries: withPage(calls.page.entries, next.entries) } });
       setFailure(null);
     } else setFailure(errorText(t, "readAudit", result.error));
-  }, [listing, calls, filter, t]);
+  }, [listing, calls, filter, opened, t]);
 
   const toolName = (which: AuditToolItem): string => {
     switch (which) {
@@ -279,7 +519,7 @@ function RecordedCalls() {
       : t("agents.teamServer", { id: t("agents.clusterNamed", { id: cluster.id }), folder: folderName(cluster.folder) });
   /** The server or cluster entry a call was about, when it was about one. */
   const aboutOf = (entry: AuditEntryItem): ServerRef | null => entry.connection ?? entry.cluster ?? null;
-  const filtered = filter.search.trim() !== "" || filter.tool !== "" || filter.outcome !== "" || filter.where !== "";
+  const filtered = filter.search.trim() !== "" || filter.tool !== "" || filter.outcome !== "" || filter.where !== "" || session !== null;
 
   const table = () => {
     if (listed.kind === "failed") return null;
@@ -304,6 +544,7 @@ function RecordedCalls() {
               <th scope="col">{t("agents.filterTool")}</th>
               <th scope="col">{t("mcpPage.activity.request")}</th>
               <th scope="col">{t("agents.filterOutcome")}</th>
+              <th scope="col">{t("mcpPage.activity.duration")}</th>
               <th scope="col">{t("mcpPage.activity.client")}</th>
             </tr>
           </thead>
@@ -340,7 +581,10 @@ function RecordedCalls() {
                   <td className="nowrap">
                     <span className={outcomeTone(entry.outcome)}>{outcomeName(entry.outcome)}</span>
                   </td>
-                  <td>{entry.client}</td>
+                  <td className="nowrap">
+                    {entry.durationMs == null ? <span className="muted">—</span> : durationText(entry.durationMs, i18n.language)}
+                  </td>
+                  <td title={entry.session == null ? undefined : t("mcpPage.activity.sessionId", { session: entry.session })}>{entry.client}</td>
                 </tr>
               );
             })}
@@ -355,95 +599,127 @@ function RecordedCalls() {
     );
   };
 
-  const count = calls.kind === "loaded" ? calls.page.entries.length : 0;
+  const total = calls.kind === "loaded" ? calls.page.total : 0;
   return (
-    <PagePanel title={t("mcpPage.activity.title")} titleId={`${id}-calls`} className="mcp-activity">
-      <div className="page-panel-body">
-        <div className="mcp-activity-bar">
-          <input
-            className="input"
-            type="search"
-            aria-label={t("agentsView.search")}
-            placeholder={t("agentsView.search")}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <select
-            className="input"
-            aria-label={t("agents.filterTool")}
-            value={filter.tool}
-            onChange={(event) => {
-              const tool = TOOLS.find((which) => which === event.target.value) ?? "";
-              setFilter((current) => ({ ...current, tool }));
-            }}
-          >
-            <option value="">{t("agents.allTools")}</option>
-            {TOOLS.map((which) => (
-              <option key={which} value={which}>
-                {toolName(which)}
-              </option>
-            ))}
-          </select>
-          <select
-            className="input"
-            aria-label={t("agents.filterOutcome")}
-            value={filter.outcome}
-            onChange={(event) => {
-              const outcome = OUTCOMES.find((which) => which === event.target.value) ?? "";
-              setFilter((current) => ({ ...current, outcome }));
-            }}
-          >
-            <option value="">{t("agents.allOutcomes")}</option>
-            {OUTCOMES.map((which) => (
-              <option key={which} value={which}>
-                {outcomeName(which)}
-              </option>
-            ))}
-          </select>
-          <select
-            className="input"
-            aria-label={t("agents.filterServer")}
-            value={filter.where}
-            onChange={(event) => {
-              const where = event.target.value;
-              setFilter((current) => ({ ...current, where }));
-            }}
-          >
-            <option value="">{t("agents.allServers")}</option>
-            {(listing?.servers ?? []).map((each) => (
-              <option key={serverKey(each)} value={whereOfServer(each)}>
-                {serverName(each)}
-              </option>
-            ))}
-            {(listing?.clusters ?? []).map((each) => (
-              <option key={`cluster-${serverKey(each)}`} value={whereOfCluster(each)}>
-                {clusterName(each)}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="button" onClick={() => setRefreshed((n) => n + 1)}>
-            {t("agents.refresh")}
+    <>
+      <div className="mcp-activity-bar">
+        <input
+          className="input"
+          type="search"
+          aria-label={t("agentsView.search")}
+          placeholder={t("agentsView.search")}
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        <select
+          className="input"
+          aria-label={t("agents.filterTool")}
+          value={filter.tool}
+          onChange={(event) => {
+            const tool = TOOLS.find((which) => which === event.target.value) ?? "";
+            setFilter((current) => ({ ...current, tool }));
+          }}
+        >
+          <option value="">{t("agents.allTools")}</option>
+          {TOOLS.map((which) => (
+            <option key={which} value={which}>
+              {toolName(which)}
+            </option>
+          ))}
+        </select>
+        <select
+          className="input"
+          aria-label={t("agents.filterOutcome")}
+          value={filter.outcome}
+          onChange={(event) => {
+            const outcome = OUTCOMES.find((which) => which === event.target.value) ?? "";
+            setFilter((current) => ({ ...current, outcome }));
+          }}
+        >
+          <option value="">{t("agents.allOutcomes")}</option>
+          {OUTCOMES.map((which) => (
+            <option key={which} value={which}>
+              {outcomeName(which)}
+            </option>
+          ))}
+        </select>
+        <select
+          className="input"
+          aria-label={t("agents.filterServer")}
+          value={filter.where}
+          onChange={(event) => {
+            const where = event.target.value;
+            setFilter((current) => ({ ...current, where }));
+          }}
+        >
+          <option value="">{t("agents.allServers")}</option>
+          {(listing?.servers ?? []).map((each) => (
+            <option key={serverKey(each)} value={whereOfServer(each)}>
+              {serverName(each)}
+            </option>
+          ))}
+          {(listing?.clusters ?? []).map((each) => (
+            <option key={`cluster-${serverKey(each)}`} value={whereOfCluster(each)}>
+              {clusterName(each)}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="button" onClick={() => setRefreshed((n) => n + 1)}>
+          {t("agents.refresh")}
+        </button>
+        <span className="muted mcp-count" role="status" aria-live="polite">
+          {calls.kind === "loading"
+            ? t("agentsView.reading")
+            : total === 1
+              ? t("mcpPage.activity.eventsOne")
+              : t("mcpPage.activity.eventsMany", { count: numbers.format(total) })}
+        </span>
+        <span className="mcp-activity-actions">
+          <button type="button" className="button" aria-haspopup="dialog" disabled={total === 0} onClick={() => setExporting("csv")}>
+            {t("mcpPage.activity.exportCsv")}
           </button>
-          <span className="muted mcp-count" role="status" aria-live="polite">
-            {calls.kind === "loading"
-              ? t("agentsView.reading")
-              : calls.page.more
-                ? t("mcpPage.activity.countMore", { count: String(count) })
-                : t("mcpPage.activity.count", { count: String(count) })}
-          </span>
-        </div>
-        {listed.kind === "failed" && (
-          <PageBanner tone="danger" role="alert">
-            {listed.message}
-          </PageBanner>
-        )}
-        {failure !== null && (
-          <PageBanner tone="danger" role="alert">
-            {failure}
-          </PageBanner>
-        )}
-        {table()}
+          <button type="button" className="button" aria-haspopup="dialog" disabled={total === 0} onClick={() => setExporting("json")}>
+            {t("mcpPage.activity.exportJson")}
+          </button>
+        </span>
       </div>
-    </PagePanel>
+      {session !== null && (
+        <p className="mcp-session-filter">
+          <span>{t("mcpPage.activity.inSession", { client: session.client, start: exact.format(new Date(session.startedMs ?? 0)) })}</span>
+          <button type="button" className="button" onClick={onLeaveSession}>
+            {t("mcpPage.activity.allSessions")}
+          </button>
+        </p>
+      )}
+      {exported !== null && (
+        <p className="muted mcp-exported" role="status">
+          {exported}
+        </p>
+      )}
+      {listed.kind === "failed" && (
+        <PageBanner tone="danger" role="alert">
+          {listed.message}
+        </PageBanner>
+      )}
+      {failure !== null && (
+        <PageBanner tone="danger" role="alert">
+          {failure}
+        </PageBanner>
+      )}
+      {table()}
+      {exporting !== null && listing !== null && (
+        <ExportEvents
+          format={exporting}
+          filter={auditFilter(filter, listing, null, opened)}
+          onClose={() => setExporting(null)}
+          onExported={(count, file) => {
+            setExporting(null);
+            setExported(
+              count === 1 ? t("mcpPage.activity.exportedOne", { file }) : t("mcpPage.activity.exportedMany", { count: numbers.format(count), file }),
+            );
+          }}
+        />
+      )}
+    </>
   );
 }

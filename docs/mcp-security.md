@@ -414,6 +414,13 @@ to get around it against testing/docker's target.
   it: a link to a file reads, and a link to a device or a folder is refused before anything is
   opened, over SFTP and over commands.
   - `crates/spelaionssh-mcp/tests/files.rs: read_file_follows_a_link_to_a_file_and_refuses_one_to_a_device_or_a_folder`
+- An entry says which run of the server the call came to and how long it took. Both are known
+  when it is appended, so the entry is still written once, before the result, and never changed.
+  - `crates/spelaionssh-core/tests/audit_export.rs: every_entry_of_a_run_has_its_session_and_how_long_the_call_took`
+- The person can export what the page's filters keep. In the CSV, what an agent wrote never
+  starts a cell that a spreadsheet would run as a formula.
+  - `crates/spelaionssh-core/src/audit_export.rs: a_cell_a_spreadsheet_would_run_is_made_harmless`
+  - `crates/spelaionssh-core/tests/audit_export.rs: a_csv_has_what_the_filters_keep_and_no_cell_a_spreadsheet_runs`
 - The person reads the audit in the app, filtered by server, tool and outcome.
   - `crates/spelaionssh-store/tests/audit.rs: entries_are_filtered_by_connection_tool_and_outcome`
   - `crates/spelaionssh-core/tests/agents_access.rs: the_audit_is_read_by_connection_tool_and_outcome`

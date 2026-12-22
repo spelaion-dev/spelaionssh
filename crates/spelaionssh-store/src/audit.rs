@@ -3,7 +3,7 @@
 //! refuses it itself, whoever asks. Never a secret, never a session's output: what an entry
 //! holds is what the agent asked and how it ended, as the core describes it.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::recent::ConnectionRef;
 
@@ -40,7 +40,8 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub(crate) fn as_text(self) -> &'static str {
+    /// Its name, as the file keeps it: the same in every language and version.
+    pub fn as_text(self) -> &'static str {
         match self {
             AuditAction::ListConnections => "list_connections",
             AuditAction::RunCommand => "run_command",
@@ -96,7 +97,8 @@ pub enum AuditOutcome {
 }
 
 impl AuditOutcome {
-    pub(crate) fn as_text(self) -> &'static str {
+    /// Its name, as the file keeps it: the same in every language and version.
+    pub fn as_text(self) -> &'static str {
         match self {
             AuditOutcome::Done => "done",
             AuditOutcome::Failed => "failed",
@@ -121,6 +123,13 @@ pub struct AuditEntry {
     pub at: SystemTime,
     /// The agent's client, as it named itself (`codex-cli 0.146`).
     pub client: String,
+    /// Which run of the MCP server the call came to: an id of the core's own, the same for
+    /// every call of one process. `None` for what the person did in the app, and for an entry
+    /// written before it was kept.
+    pub session: Option<String>,
+    /// How long the call took, from when it came until this entry was written, right before its
+    /// result: kept to the millisecond. `None` as `session` is.
+    pub duration: Option<Duration>,
     /// The connection it was about, or the host of the container it ran in; none for a call
     /// about none (listing connections) or about a cluster entry.
     pub connection: Option<ConnectionRef>,
@@ -150,6 +159,33 @@ pub struct AuditRecord {
     pub entry: AuditEntry,
 }
 
+/// A page of the audit, and how many entries its filters keep in all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditPage {
+    /// The latest first.
+    pub records: Vec<AuditRecord>,
+    /// Every entry the filters keep, the ones of other pages too: neither `older_than` nor
+    /// `limit` counts. Read at the same moment as `records`.
+    pub total: u64,
+}
+
+/// One run of the MCP server, from the entries of its calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditSession {
+    pub session: String,
+    /// The agent's client, as it named itself.
+    pub client: String,
+    /// When its first call came.
+    pub started: SystemTime,
+    /// When its last call ended.
+    pub last_call: SystemTime,
+    /// Its calls: every entry but the person's answers in the app ([`AuditAction::ApproveInApp`]),
+    /// which are not calls of the agent.
+    pub calls: u64,
+    pub refused: u64,
+    pub failed: u64,
+}
+
 /// Which audit entries to read: the latest `limit` of those that match every filter given,
 /// and that were appended before `older_than`, when it is given.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +198,8 @@ pub struct AuditQuery {
     pub action: Option<AuditAction>,
     /// Only the calls that ended so.
     pub outcome: Option<AuditOutcome>,
+    /// Only the calls of this run of the MCP server ([`AuditEntry::session`]).
+    pub session: Option<String>,
     /// Only the calls whose request, message, server or cluster entry contains this text,
     /// ignoring ASCII case. `%` and `_` are only themselves.
     pub search: Option<String>,
@@ -180,6 +218,7 @@ impl AuditQuery {
             cluster: None,
             action: None,
             outcome: None,
+            session: None,
             search: None,
             older_than: None,
             limit,

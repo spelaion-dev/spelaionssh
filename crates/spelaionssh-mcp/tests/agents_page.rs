@@ -112,10 +112,10 @@ async fn a_server_turned_on_in_the_page_is_listed_and_its_calls_are_in_the_audit
         })
         .await
         .unwrap();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(calls[0].entry.action, AuditAction::RunCommand);
-    assert_eq!(calls[0].entry.outcome, AuditOutcome::Failed);
-    assert_eq!(calls[0].entry.request, "uptime");
+    assert_eq!((calls.records.len(), calls.total), (1, 1), "{calls:?}");
+    assert_eq!(calls.records[0].entry.action, AuditAction::RunCommand);
+    assert_eq!(calls.records[0].entry.outcome, AuditOutcome::Failed);
+    assert_eq!(calls.records[0].entry.request, "uptime");
     let other = app
         .agent_audit(AuditQuery {
             connection: Some(ConnectionRef::personal("other")),
@@ -124,7 +124,7 @@ async fn a_server_turned_on_in_the_page_is_listed_and_its_calls_are_in_the_audit
         })
         .await
         .unwrap();
-    assert_eq!(other.len(), 1, "{other:?}");
+    assert_eq!(other.total, 1, "{other:?}");
     // And the listings, which name no server, are there unfiltered.
     let listings = app
         .agent_audit(AuditQuery {
@@ -133,5 +133,26 @@ async fn a_server_turned_on_in_the_page_is_listed_and_its_calls_are_in_the_audit
         })
         .await
         .unwrap();
-    assert_eq!(listings.len(), 2);
+    assert_eq!(listings.total, 2);
+
+    // They are one session of the server, whose every call says how long it took.
+    let sessions = app.agent_audit_sessions(10).await.unwrap();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert_eq!(
+        (sessions[0].calls, sessions[0].refused, sessions[0].failed),
+        (4, 1, 1)
+    );
+    let session = Some(sessions[0].session.clone());
+    let opened = app
+        .agent_audit(AuditQuery {
+            session: session.clone(),
+            ..AuditQuery::latest(50)
+        })
+        .await
+        .unwrap();
+    assert_eq!(opened.total, 4);
+    for record in &opened.records {
+        assert_eq!(record.entry.session, session);
+        assert!(record.entry.duration.is_some(), "{record:?}");
+    }
 }

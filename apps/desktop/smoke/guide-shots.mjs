@@ -295,19 +295,19 @@ async function shots(theme) {
     const db = new DatabaseSync(join(dirs.personal, "ssh", "state.db"));
     db.exec("PRAGMA busy_timeout = 10000");
     const insert = db.prepare(
-      "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message) VALUES (?, 'claude-code 2.1', ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message, session, duration_ms) VALUES (?, 'claude-code 2.1', ?, ?, ?, ?, ?, ?, 'guide', ?)",
     );
     const now = Date.now();
-    for (const [ago, id, action, request, outcome, message] of [
-      [52, null, "list_connections", "", "done", "6 connections"],
-      [47, "web/web-01", "run_command", "uptime", "done", "exit 0"],
-      [41, "web/web-01", "read_file", "/etc/nginx/nginx.conf", "done", "2.4 KB"],
-      [30, "web/web-01", "run_command", "systemctl status nginx --no-pager", "done", "exit 0"],
-      [18, "databases/db-prod", "run_command", "df -h", "refused", "db-prod is not visible to agents"],
-      [9, "web/web-01", "write_file", "/etc/nginx/conf.d/cache.conf", "refused", "writing files is not turned on for web-01"],
-      [2, "web/web-01", "run_command", "nginx -t", "done", "exit 0"],
+    for (const [ago, id, action, request, outcome, message, took] of [
+      [52, null, "list_connections", "", "done", "6 connections", 4],
+      [47, "web/web-01", "run_command", "uptime", "done", "exit 0", 386],
+      [41, "web/web-01", "read_file", "/etc/nginx/nginx.conf", "done", "2.4 KB", 97],
+      [30, "web/web-01", "run_command", "systemctl status nginx --no-pager", "done", "exit 0", 142],
+      [18, "databases/db-prod", "run_command", "df -h", "refused", "db-prod is not visible to agents", 1],
+      [9, "web/web-01", "write_file", "/etc/nginx/conf.d/cache.conf", "refused", "writing files is not turned on for web-01", 1],
+      [2, "web/web-01", "run_command", "nginx -t", "done", "exit 0", 1240],
     ]) {
-      insert.run(now - ago * 60_000, id === null ? null : "", id, action, request, outcome, message);
+      insert.run(now - ago * 60_000, id === null ? null : "", id, action, request, outcome, message, took);
     }
     db.close();
     await section("Activity");

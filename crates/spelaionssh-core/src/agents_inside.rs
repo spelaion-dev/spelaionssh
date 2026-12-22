@@ -24,7 +24,7 @@
 //! goes to the agent as data, never to the audit: a failure is audited in the core's words.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spelaionssh_config::{
     ClusterKey, ConnectionKey, KubernetesSettings, ResolvedCluster, ResolvedConnection,
@@ -357,8 +357,10 @@ impl Core {
         host: ConnectionKey,
     ) -> Result<HostContainers, AgentError> {
         // Listing needs no single capability, only that agents see the containers.
+        let started = Instant::now();
         let checked = self.container_gate(&host, None);
         let record = Record {
+            started,
             client: client.to_owned(),
             connection: Some(connection_ref(&host)),
             cluster: None,
@@ -445,6 +447,7 @@ impl Core {
         T: Audited,
         Fut: std::future::Future<Output = Result<T, Failure>>,
     {
+        let started = Instant::now();
         let checked = self
             .container_gate(&host, Some(capability))
             .and_then(|connection| {
@@ -454,6 +457,7 @@ impl Core {
                 Ok((connection, name.to_owned()))
             });
         let record = Record {
+            started,
             client: client.to_owned(),
             connection: Some(connection_ref(&host)),
             cluster: None,
@@ -571,8 +575,10 @@ impl Core {
         cluster: ClusterKey,
         settings: &KubernetesSettings,
     ) -> Result<PodListing, AgentError> {
+        let started = Instant::now();
         let checked = self.pod_gate(&cluster, None, settings);
         let record = Record {
+            started,
             client: client.to_owned(),
             connection: None,
             cluster: Some(cluster_ref(&cluster)),
@@ -611,6 +617,7 @@ impl Core {
         T: Audited,
         Fut: std::future::Future<Output = Result<T, Failure>>,
     {
+        let started = Instant::now();
         let checked = self
             .pod_gate(&cluster, Some(capability), settings)
             .and_then(|gate| {
@@ -627,6 +634,7 @@ impl Core {
                 Ok((gate, args))
             });
         let record = Record {
+            started,
             client: client.to_owned(),
             connection: None,
             cluster: Some(cluster_ref(&cluster)),

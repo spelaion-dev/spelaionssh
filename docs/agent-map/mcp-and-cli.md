@@ -97,7 +97,8 @@ window. Its Activity
 (SSH-261, `McpActivity.tsx`, `docs/agent-map/desktop-and-terminal.md`): `Core::agent_audit` with
 the store's `AuditQuery`, filtered by server or cluster, tool and outcome, searched by `search`
 (a `LIKE` over the request, the message and the server's or cluster's id, its `%`, `_` and `!`
-escaped) and paged by `older_than`, the sequence of the last entry shown.
+escaped) and paged by `older_than`, the sequence of the last entry shown; its sessions are
+`Core::agent_audit_sessions` and its export `Core::export_agent_audit` (SSH-301).
 
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal

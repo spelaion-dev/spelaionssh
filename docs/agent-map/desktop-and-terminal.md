@@ -370,7 +370,10 @@ whether there is more (`src/agentActivity.ts`, `scripts/agentActivity.test.mjs`)
 latest question's answer is shown. It reads when it opens and on Refresh: no polling, no file
 watcher, no event. The smoke step appends 450 calls to the person's `ssh/state.db` with
 `node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal)
-and filters; `guide-shots.mjs` pictures the page's three sections.
+and filters. `RecordedCalls` shows `Events` or `AgentSessions` (SSH-301, `agent_audit_sessions`),
+and a session opened is `Events` with its id in the filter. The count is the page's `total`, of
+every call the filters keep. `ExportEvents` asks for the file and calls `export_agent_audit` with
+the same filter; the core ignores its page. `guide-shots.mjs` pictures the page's three sections.
 Agents' proposals of connections (SSH-276, ADR-035 §6): `src-tauri/src/proposals.rs` holds the
 core's `Proposals` (opened once, at setup) and its commands, `waiting_proposals`,
 `proposal_review`, `accept_proposal`, `refuse_proposal`, `proposal_marks` and

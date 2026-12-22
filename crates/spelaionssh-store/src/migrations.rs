@@ -146,6 +146,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (folder, id)
     ) STRICT, WITHOUT ROWID;
     ALTER TABLE audit_entry ADD COLUMN proposal INTEGER;",
+    // 8: which run of the MCP server a call came to, and how long it took (SSH-301). Both are
+    // known when the entry is appended, so no entry is changed for them; entries appended
+    // before have neither, nor has what the person does in the app.
+    "ALTER TABLE audit_entry ADD COLUMN session TEXT CHECK (session <> '');
+    ALTER TABLE audit_entry ADD COLUMN duration_ms INTEGER CHECK (duration_ms >= 0);",
 ];
 
 /// The schema version this build writes, and the newest it reads.
@@ -248,6 +253,15 @@ mod tests {
             )
             .unwrap();
         }
+        if version >= 8 {
+            conn.execute(
+                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
+                     message, session, duration_ms)
+                 VALUES (5000, 'codex', '', 'web-1', 'run_command', 'id', 'done', 'exit 0', 's-1', 40)",
+                [],
+            )
+            .unwrap();
+        }
         if version >= 4 {
             conn.execute(
                 "INSERT INTO pinned_connection (folder, id, pinned_ms)
@@ -272,7 +286,21 @@ mod tests {
     /// What `seed` wrote must still be readable at the latest version.
     fn check_seed(db: &mut Database, version: u32) {
         let audit = db.audit(&crate::AuditQuery::latest(10)).unwrap();
-        assert_eq!(audit.len(), usize::from(version >= 2), "{audit:?}");
+        assert_eq!(
+            audit.len(),
+            usize::from(version >= 2) + usize::from(version >= 8),
+            "{audit:?}"
+        );
+        if version >= 8 {
+            assert_eq!(audit[0].entry.session.as_deref(), Some("s-1"));
+            assert_eq!(audit[0].entry.duration, Some(Duration::from_millis(40)));
+        }
+        if let Some(oldest) = audit.last() {
+            assert_eq!(
+                (&oldest.entry.session, oldest.entry.duration),
+                (&None, None)
+            );
+        }
         let workspace = db.workspace().unwrap();
         if version >= 3 {
             let tab = &workspace.windows[0].tabs[0];

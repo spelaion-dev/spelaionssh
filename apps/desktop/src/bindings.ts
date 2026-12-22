@@ -123,8 +123,18 @@ export const commands = {
 	 *  without it the core refuses to turn one on.
 	 */
 	setAgentAccess: (target: AgentTargetItem_Deserialize, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { target, access, confirmedTwice })),
-	/**  The latest audit entries the filter keeps, the latest first, from before `older_than`. */
-	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
+	/**
+	 *  The latest audit entries the filter keeps, the latest first, from before `older_than`, and
+	 *  how many it keeps in all.
+	 */
+	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditPageItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
+	/**  The `limit` latest runs of the MCP server, the one that called last first. */
+	agentAuditSessions: (limit: number) => typedError<AuditSessionItem[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit_sessions", { limit })),
+	/**
+	 *  Writes every audit entry the filter keeps to `path` (`~/` is the home folder), replacing a
+	 *  file that is there: the person chose it, in the page's dialog.
+	 */
+	exportAgentAudit: (filter: AuditFilterItem_Deserialize, format: AuditFormatItem, path: string) => typedError<AuditExportedItem, CommandError_Serialize>(__TAURI_INVOKE("export_agent_audit", { filter, format, path })),
 	/**  Every AI client: its file, whether it starts our server, and its configuration to copy. */
 	mcpClients: () => typedError<McpClientsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("mcp_clients")),
 	/**  The change that sets `client` up. Nothing is written. */
@@ -1076,6 +1086,13 @@ export type AuditEntryItem_Deserialize = {
 	/**  When, in milliseconds since the Unix epoch. */
 	atMs: number | null,
 	client: string,
+	/**
+	 *  The run of the MCP server it came to; none for one recorded before it was kept and for what
+	 *  the person did in the app.
+	 */
+	session?: string | null,
+	/**  How long the call took, in milliseconds; none as `session` is. */
+	durationMs?: number | null,
 	connection?: AuditConnectionItem_Deserialize | null,
 	/**  The cluster entry it was about (its id under `clusters/`), for a call in a pod. */
 	cluster?: AuditConnectionItem_Deserialize | null,
@@ -1096,6 +1113,13 @@ export type AuditEntryItem_Serialize = {
 	/**  When, in milliseconds since the Unix epoch. */
 	atMs: number | null,
 	client: string,
+	/**
+	 *  The run of the MCP server it came to; none for one recorded before it was kept and for what
+	 *  the person did in the app.
+	 */
+	session: string | null,
+	/**  How long the call took, in milliseconds; none as `session` is. */
+	durationMs: number | null,
 	connection: AuditConnectionItem_Serialize | null,
 	/**  The cluster entry it was about (its id under `clusters/`), for a call in a pod. */
 	cluster: AuditConnectionItem_Serialize | null,
@@ -1107,6 +1131,12 @@ export type AuditEntryItem_Serialize = {
 	outcome: AuditOutcomeItem,
 	/**  The core's words for how it ended: an exit status, a size, why it was refused. */
 	message: string,
+};
+
+/**  An export that was written: how many entries, and where. */
+export type AuditExportedItem = {
+	count: number,
+	file: string,
 };
 
 /**
@@ -1125,6 +1155,8 @@ export type AuditFilterItem_Deserialize = {
 	cluster?: AuditConnectionItem_Deserialize | null,
 	tool?: AuditToolItem | null,
 	outcome?: AuditOutcomeItem | null,
+	/**  Only calls of this run of the MCP server. */
+	session?: string | null,
 	/**
 	 *  Only calls whose request, message, server or cluster entry contains this text, ignoring
 	 *  case; `%` and `_` are only themselves.
@@ -1148,6 +1180,8 @@ export type AuditFilterItem_Serialize = {
 	cluster: AuditConnectionItem_Serialize | null,
 	tool: AuditToolItem | null,
 	outcome: AuditOutcomeItem | null,
+	/**  Only calls of this run of the MCP server. */
+	session: string | null,
 	/**
 	 *  Only calls whose request, message, server or cluster entry contains this text, ignoring
 	 *  case; `%` and `_` are only themselves.
@@ -1161,7 +1195,46 @@ export type AuditFilterItem_Serialize = {
 	limit: number,
 };
 
+/**  The kind of file the audit is exported to. */
+export type AuditFormatItem = "csv" | "json";
+
 export type AuditOutcomeItem = "done" | "failed" | "refused";
+
+/**
+ *  What the audit view shows of the audit at once, and how many entries the filter keeps in
+ *  all, whatever `older_than` and `limit` say.
+ */
+export type AuditPageItem = AuditPageItem_Serialize | AuditPageItem_Deserialize;
+
+/**
+ *  What the audit view shows of the audit at once, and how many entries the filter keeps in
+ *  all, whatever `older_than` and `limit` say.
+ */
+export type AuditPageItem_Deserialize = {
+	entries: AuditEntryItem_Deserialize[],
+	total: number,
+};
+
+/**
+ *  What the audit view shows of the audit at once, and how many entries the filter keeps in
+ *  all, whatever `older_than` and `limit` say.
+ */
+export type AuditPageItem_Serialize = {
+	entries: AuditEntryItem_Serialize[],
+	total: number,
+};
+
+/**  One run of the MCP server, from its calls. */
+export type AuditSessionItem = {
+	session: string,
+	client: string,
+	/**  When its first call came and its last one ended, in milliseconds since the Unix epoch. */
+	startedMs: number | null,
+	lastCallMs: number | null,
+	calls: number,
+	refused: number,
+	failed: number,
+};
 
 export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal" | "openShell" | "sendInput" | "readScreen" | "closeShell" | 
 /**  The person's answer to an agent's call they approve in the app (ADR-034). */

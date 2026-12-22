@@ -926,11 +926,13 @@ impl Core {
             action: AuditAction::OpenShell,
             request: format!("a shell of {COLUMNS} by {ROWS}"),
         };
+        let started = std::time::Instant::now();
         let shells = self.agent_shells().clone();
         let checked = self
             .agent_check(&call)
             .and_then(|resolved| Ok((resolved, shells.reserve(&connection)?)));
         let record = Record {
+            started,
             client: call.client,
             connection: Some(connection_ref(&connection)),
             cluster: None,
@@ -979,8 +981,9 @@ impl Core {
         }
     }
 
-    /// The record of a call on `shell`, with its server when the shell is open.
+    /// The record of a call on `shell` that came now, with its server when the shell is open.
     fn shell_record(&self, call: &AgentCall, shell: &str, what: String) -> Record {
+        let started = std::time::Instant::now();
         let connection = ShellId::parse(shell).and_then(|id| {
             self.agent_shells()
                 .lock()
@@ -989,6 +992,7 @@ impl Core {
                 .map(|slot| connection_ref(slot.connection()))
         });
         Record {
+            started,
             client: call.client.clone(),
             connection,
             cluster: None,

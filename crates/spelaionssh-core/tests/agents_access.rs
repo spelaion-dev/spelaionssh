@@ -272,6 +272,8 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
     let entry = |id: &str, action, outcome| AuditEntry {
         at: SystemTime::now(),
         client: "test-client 1".into(),
+        session: None,
+        duration: None,
         connection: Some(ConnectionRef::personal(id)),
         cluster: None,
         inside: None,
@@ -294,7 +296,7 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         .await
         .unwrap();
     let all = fx.core.agent_audit(AuditQuery::latest(10)).await.unwrap();
-    assert_eq!(all.len(), 2);
+    assert_eq!((all.records.len(), all.total), (2, 2));
     let lab = fx
         .core
         .agent_audit(AuditQuery {
@@ -303,8 +305,8 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         })
         .await
         .unwrap();
-    assert_eq!(lab.len(), 1);
-    assert_eq!(lab[0].entry.action, AuditAction::RunCommand);
+    assert_eq!((lab.records.len(), lab.total), (1, 1));
+    assert_eq!(lab.records[0].entry.action, AuditAction::RunCommand);
     let refused = fx
         .core
         .agent_audit(AuditQuery {
@@ -313,9 +315,9 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
         })
         .await
         .unwrap();
-    assert_eq!(refused.len(), 1);
+    assert_eq!(refused.records.len(), 1);
     assert_eq!(
-        refused[0].entry.connection,
+        refused.records[0].entry.connection,
         Some(ConnectionRef::personal("prod-db"))
     );
     // Searched by the server's id, and paged after the latest entry (SSH-261).
@@ -331,12 +333,13 @@ async fn the_audit_is_read_by_connection_tool_and_outcome() {
     let older = fx
         .core
         .agent_audit(AuditQuery {
-            older_than: Some(all[0].sequence),
+            older_than: Some(all.records[0].sequence),
             ..AuditQuery::latest(10)
         })
         .await
         .unwrap();
-    assert_eq!(older, lab);
+    assert_eq!(older.records, lab.records);
+    assert_eq!(older.total, 2, "the total is of every page");
 }
 
 const SHELLS: AgentAccess = AgentAccess {
