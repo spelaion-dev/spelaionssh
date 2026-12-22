@@ -3111,6 +3111,22 @@ button {
 .mcp-count {
   margin-left: auto;
 }
+.mcp-activity-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+/* The session whose calls show, with the way back to every call; and what an export wrote. */
+.mcp-session-filter,
+.mcp-exported {
+  margin: 0 0 var(--space-md);
+  overflow-wrap: anywhere;
+}
+.mcp-session-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
 .mcp-activity .page-banner {
   margin-bottom: var(--space-md);
 }

@@ -3538,11 +3538,6 @@ async function leaveMcpPage(page) {
 }
 
 /** The steps, in the order a full run takes them (smoke/steps.mjs reads `needs`). */
-/** SSH-261: the MCP agents page's Activity. The audit gets 450 calls, appended to the person's
- *  `ssh/state.db` as `spelaionssh mcp` appends them (another program, the app running); the
- *  page's state shows the last call, and the table the calls 200 at a time with Load more,
- *  searched with `%` taken literally and filtered by outcome past a page, each row with its
- *  request, client and message. Pressed again, the activity bar's button leaves the page. */
 async function installInClients(page) {
   // Claude Code's file has another server with a token, and Codex's a mistake; Claude Desktop's
   // is not there. All in the test's own folder.
@@ -3621,6 +3616,15 @@ async function installInClients(page) {
   await agent.close();
 }
 
+/** SSH-261: the MCP agents page's Activity. The audit gets 450 calls, appended to the person's
+ *  `ssh/state.db` as `spelaionssh mcp` appends them (another program, the app running); the
+ *  page's state shows the last call, and the table the calls 200 at a time with Load more,
+ *  searched with `%` taken literally and filtered by outcome past a page, each row with its
+ *  request, client and message. SSH-301: the first 150 calls have neither a session nor a
+ *  duration, as calls recorded before both were kept, and the rest are of two sessions; the
+ *  count is of every call the filters keep, and the Sessions open one's calls. What the filters
+ *  keep is exported, as CSV with no cell a spreadsheet would run, and as JSON. Pressed again,
+ *  the activity bar's button leaves the page. */
 async function agentsActivity(page) {
   const { DatabaseSync } = await import("node:sqlite");
   const file = join(dirs.personal, "ssh", "state.db");
@@ -3628,13 +3632,26 @@ async function agentsActivity(page) {
   const db = new DatabaseSync(file);
   db.exec("PRAGMA busy_timeout = 10000");
   const insert = db.prepare(
-    "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message) VALUES (?, 'smoke-client 1', '', 'changed', 'run_command', ?, ?, ?)",
+    "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome, message, session, duration_ms) VALUES (?, 'smoke-client 1', '', 'changed', 'run_command', ?, ?, ?, ?, ?)",
   );
   const now = Date.now();
+  const FORMULA = '=HYPERLINK("http://smoke.invalid","open")';
+  const requests = new Map([
+    [7, "df -h | grep 100%"],
+    [9, FORMULA],
+  ]);
   db.exec("BEGIN IMMEDIATE");
   for (let n = 0; n < 450; n += 1) {
     const refused = n % 2 === 0;
-    insert.run(now - (450 - n) * 60_000, n === 7 ? "df -h | grep 100%" : `echo call-${n}`, refused ? "refused" : "done", refused ? "running commands is not turned on" : "exit 0");
+    const session = n < 150 ? null : n < 300 ? "smoke-1" : "smoke-2";
+    insert.run(
+      now - (450 - n) * 60_000,
+      requests.get(n) ?? `echo call-${n}`,
+      refused ? "refused" : "done",
+      refused ? "running commands is not turned on" : "exit 0",
+      session,
+      session === null ? null : refused ? 0 : 1234,
+    );
   }
   db.exec("COMMIT");
   db.close();
@@ -3651,7 +3668,11 @@ async function agentsActivity(page) {
   };
   await count("the latest 200 calls", 200);
   const newest = await driver.evaluate(`document.querySelector('#agents-panel .mcp-call')?.innerText ?? ''`);
-  if (!newest.includes("Run a command") || !newest.includes("changed") || !newest.includes("Done")) throw new Error(`the newest call reads "${newest}"`);
+  if (!newest.includes("Run a command") || !newest.includes("changed") || !newest.includes("Done") || !newest.includes("1.2 sec")) throw new Error(`the newest call reads "${newest}"`);
+  const counted = async (expected) => {
+    await page.waitFor(`the count "${expected}"`, `document.querySelector('#agents-panel .mcp-count')?.innerText.trim() === ${JSON.stringify(expected)}`);
+  };
+  await counted("450 events");
   await page.shot("17-agents-activity");
   await page.accessible("the MCP agents page's Activity");
   await driver.evaluate(`${more}.click()`);
@@ -3659,6 +3680,8 @@ async function agentsActivity(page) {
   await driver.evaluate(`${more}.click()`);
   await count("all 450 calls", 450);
   if (await driver.evaluate(`!!${more}`)) throw new Error("Load more is still offered with every call shown");
+  const oldest = await driver.evaluate(`[...document.querySelectorAll('#agents-panel .mcp-call')].at(-1).cells[7].innerText.trim()`);
+  if (oldest !== "—") throw new Error(`a call recorded without a duration shows "${oldest}"`);
 
   // The search goes to the core: `%` is only itself.
   const search = await page.mark("the page's search", `document.querySelector('#agents-panel input[type=search]')`);
@@ -3673,6 +3696,23 @@ async function agentsActivity(page) {
   await setSearch("call-44");
   // call-44 and call-440 to call-449.
   await count("the calls whose request has call-44", 11);
+  await counted("11 events");
+
+  // Exported to where the person says: what the filters keep, every call of it.
+  const exported = async (format, name, said) => {
+    const target = join(dirs.top, name);
+    await page.clickButton(`Export ${format}`);
+    await page.waitForDialog(`Export the events as ${format}`);
+    await page.fill("File", target);
+    await page.clickButton("Export");
+    await page.waitFor(`"${said}"`, `!document.querySelector('dialog[open]') && document.querySelector('#agents-panel .mcp-exported')?.innerText.startsWith(${JSON.stringify(said)})`);
+    return readFileSync(target, "utf8");
+  };
+  await setSearch(FORMULA);
+  await counted("1 event");
+  const csv = (await exported("CSV", "agents.csv", "1 event exported to")).split("\r\n");
+  const cell = `,"'=HYPERLINK(""http://smoke.invalid"",""open"")",`;
+  if (csv.length !== 3 || !csv[0].startsWith("time,session,client,") || !csv[1].includes(cell)) throw new Error(`the CSV reads ${JSON.stringify(csv)}`);
   await setSearch("");
   await count("the latest 200 again", 200);
 
@@ -3686,13 +3726,37 @@ async function agentsActivity(page) {
   await page.waitFor("200 refused calls", `${rows} === 200 && [...document.querySelectorAll('#agents-panel .mcp-call')].every((r) => r.innerText.includes('Refused'))`);
   await driver.evaluate(`${more}.click()`);
   await count("all 225 refused calls", 225);
+  await counted("225 events");
+  const refusedCalls = JSON.parse(await exported("JSON", "agents.json", "225 events exported to"));
+  if (refusedCalls.length !== 225 || refusedCalls.some((call) => call.outcome !== "refused") || refusedCalls[0].request !== "echo call-448" || refusedCalls.at(-1).session !== null) {
+    throw new Error(`the JSON has ${refusedCalls.length} calls, the first ${JSON.stringify(refusedCalls[0])}`);
+  }
 
   // A row says the request, the client and the outcome's message.
   await page.waitFor(
     "the newest refused call's request, client and message",
     `(() => { const t = document.querySelector('#agents-panel .mcp-call')?.innerText ?? ''; return t.includes('echo call-448') && t.includes('smoke-client 1') && t.includes('running commands is not turned on') && t; })()`,
   );
-  log("the MCP agents page shows the last call and the audit, 200 calls at a time, searched and filtered by the core");
+  log("the MCP agents page shows the last call and the audit, 200 calls at a time, searched, filtered and exported by the core");
+
+  // The sessions, the one that called last first; one opens its calls, and no other.
+  await driver.evaluate(`document.querySelector('#agents-panel [data-value="sessions"]').click()`);
+  const sessions = await page.waitFor(
+    "the two sessions",
+    `(() => { const r = [...document.querySelectorAll('#agents-panel .mcp-session')]; return r.length === 2 && r.map((e) => [e.dataset.session, e.cells[0].innerText.trim(), e.cells[3].innerText.trim()]); })()`,
+  );
+  const expected = ["smoke-2", "smoke-1"].map((session) => [session, "smoke-client 1", "150 · 75 refused"]);
+  if (JSON.stringify(sessions) !== JSON.stringify(expected)) throw new Error(`the sessions read ${JSON.stringify(sessions)}`);
+  await page.shot("17-agents-sessions");
+  await page.accessible("the MCP agents page's sessions");
+  await page.clickButton("Show calls");
+  await count("the session's 150 calls", 150);
+  await counted("150 events");
+  const ofSession = JSON.parse(await exported("JSON", "session.json", "150 events exported to"));
+  if (ofSession.length !== 150 || ofSession.some((call) => call.session !== "smoke-2")) throw new Error("the export of a session has other calls");
+  await page.clickButton("Show every call");
+  await counted("450 events");
+  log("the sessions are listed, and one shows and exports its calls alone");
 
   // Pressed again, the page leaves for the connections, as the steps after this one expect.
   await leaveMcpPage(page);

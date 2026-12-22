@@ -101,7 +101,7 @@ export function McpPage({
 async function serverState(): Promise<ServerState> {
   const audit = await commands.agentAudit({ limit: 1 });
   if (audit.status !== "ok") return { kind: "unknown" };
-  const latest = audit.data[0];
+  const latest = audit.data.entries[0];
   if (latest !== undefined) return { kind: "called", latest };
   const listed = await commands.mcpClients();
   if (listed.status !== "ok") return { kind: "unknown" };

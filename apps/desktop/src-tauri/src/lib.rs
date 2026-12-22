@@ -94,6 +94,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             agents::agent_servers,
             agents::set_agent_access,
             agents::agent_audit,
+            agents::agent_audit_sessions,
+            agents::export_agent_audit,
             mcp_clients::mcp_clients,
             mcp_clients::mcp_client_change,
             mcp_clients::set_up_mcp_client,

@@ -4,13 +4,16 @@
 use std::time::{Duration, SystemTime};
 
 use spelaionssh_store::{
-    AuditAction, AuditEntry, AuditOutcome, AuditQuery, ConnectionRef, FILE_NAME, Store,
+    AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditSession, ConnectionRef, FILE_NAME,
+    Store,
 };
 
 fn entry(request: &str, outcome: AuditOutcome) -> AuditEntry {
     AuditEntry {
         at: SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123),
         client: "codex-cli 0.146".into(),
+        session: None,
+        duration: None,
         connection: Some(ConnectionRef::in_folder("/teams/ops", "prod/web-1")),
         cluster: None,
         inside: None,
@@ -403,4 +406,192 @@ async fn search_finds_the_request_the_message_and_the_server_and_its_wildcards_a
 
     // Text written like SQL is only text.
     assert!(find("' OR '1'='1").await.is_empty());
+}
+
+/// A call of the run `session`, that took `took` milliseconds and ended at `at`, both in
+/// milliseconds.
+fn timed(session: &str, at: u64, took: u64, outcome: AuditOutcome) -> AuditEntry {
+    AuditEntry {
+        at: SystemTime::UNIX_EPOCH + Duration::from_millis(at),
+        session: Some(session.into()),
+        duration: Some(Duration::from_millis(took)),
+        ..entry("uptime", outcome)
+    }
+}
+
+#[tokio::test]
+async fn an_entry_keeps_its_session_and_its_duration() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
+    let call = timed("s-1", 5_000, 1_234, AuditOutcome::Done);
+    store.append_audit(call.clone()).await.unwrap();
+    // One without either, as the person's answer to a proposal is.
+    store
+        .append_audit(entry("x", AuditOutcome::Done))
+        .await
+        .unwrap();
+    let read = store.audit(10).await.unwrap();
+    assert_eq!(read[1].entry, call);
+    assert_eq!(
+        (&read[0].entry.session, read[0].entry.duration),
+        (&None, None)
+    );
+}
+
+#[tokio::test]
+async fn a_page_says_how_many_entries_its_filters_keep_in_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
+    let nothing = store.audit_page(AuditQuery::latest(2)).await.unwrap();
+    assert_eq!((nothing.records.len(), nothing.total), (0, 0));
+    for n in 0..7 {
+        let outcome = if n % 2 == 0 {
+            AuditOutcome::Refused
+        } else {
+            AuditOutcome::Done
+        };
+        store
+            .append_audit(timed("s-1", n, 0, outcome))
+            .await
+            .unwrap();
+    }
+    let first = store.audit_page(AuditQuery::latest(2)).await.unwrap();
+    assert_eq!((first.records.len(), first.total), (2, 7));
+    // The next page's total is the same: neither the cursor nor the limit counts.
+    let next = store
+        .audit_page(AuditQuery {
+            older_than: Some(first.records[1].sequence),
+            ..AuditQuery::latest(2)
+        })
+        .await
+        .unwrap();
+    assert_eq!((next.records.len(), next.total), (2, 7));
+    // Each filter counts.
+    let refused = AuditQuery {
+        outcome: Some(AuditOutcome::Refused),
+        ..AuditQuery::latest(1)
+    };
+    assert_eq!(store.audit_page(refused).await.unwrap().total, 4);
+    let none = AuditQuery {
+        search: Some("%".into()),
+        ..AuditQuery::latest(1)
+    };
+    assert_eq!(store.audit_page(none).await.unwrap().total, 0);
+}
+
+#[tokio::test]
+async fn sessions_say_their_client_their_first_and_last_call_and_how_the_calls_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
+    let other = |at, took, outcome| AuditEntry {
+        client: "claude-code 2.1".into(),
+        ..timed("s-2", at, took, outcome)
+    };
+    // A call of a tool that does not exist: no server, and nothing of its request.
+    let unknown = AuditEntry {
+        connection: None,
+        action: AuditAction::UnknownTool,
+        request: String::new(),
+        ..other(9_000, 0, AuditOutcome::Refused)
+    };
+    // The person's answer in the app is of the session, and is not a call.
+    let answer = AuditEntry {
+        action: AuditAction::ApproveInApp,
+        ..other(7_500, 400, AuditOutcome::Refused)
+    };
+    for each in [
+        timed("s-1", 2_000, 500, AuditOutcome::Done),
+        other(6_000, 1_000, AuditOutcome::Failed),
+        timed("s-1", 3_000, 10, AuditOutcome::Done),
+        answer,
+        other(8_000, 900, AuditOutcome::Refused),
+        unknown.clone(),
+        // From before sessions were recorded: in none.
+        entry("uptime", AuditOutcome::Done),
+    ] {
+        store.append_audit(each).await.unwrap();
+    }
+    let at = |ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms);
+    let second = AuditSession {
+        session: "s-2".into(),
+        client: "claude-code 2.1".into(),
+        started: at(5_000),
+        last_call: at(9_000),
+        calls: 3,
+        refused: 2,
+        failed: 1,
+    };
+    let first = AuditSession {
+        session: "s-1".into(),
+        client: "codex-cli 0.146".into(),
+        started: at(1_500),
+        last_call: at(3_000),
+        calls: 2,
+        refused: 0,
+        failed: 0,
+    };
+    assert_eq!(
+        store.audit_sessions(10).await.unwrap(),
+        [second.clone(), first],
+        "the one that called last first"
+    );
+    assert_eq!(store.audit_sessions(1).await.unwrap(), [second]);
+
+    // Opening one shows its entries only, the answer in the app too.
+    let page = store
+        .audit_page(AuditQuery {
+            session: Some("s-2".into()),
+            ..AuditQuery::latest(10)
+        })
+        .await
+        .unwrap();
+    assert_eq!((page.records.len(), page.total), (4, 4));
+    assert_eq!(page.records[0].entry, unknown);
+}
+
+/// A state file written by SpelaionSSH 0.10.0's own store (its tag, three calls of agents).
+#[tokio::test]
+async fn a_file_of_the_released_version_keeps_its_entries_with_no_session_and_no_duration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let released = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/state-0.10.0.db"
+    );
+    std::fs::copy(released, &path).unwrap();
+    let store = Store::open(&path).await.unwrap();
+    let page = store.audit_page(AuditQuery::latest(10)).await.unwrap();
+    assert_eq!(page.total, 3);
+    let requests: Vec<&str> = page
+        .records
+        .iter()
+        .map(|record| record.entry.request.as_str())
+        .collect();
+    assert_eq!(requests, ["/etc/motd", "uptime", ""]);
+    for record in &page.records {
+        assert_eq!(record.entry.client, "codex-cli 0.146.0");
+        assert_eq!(
+            (&record.entry.session, record.entry.duration),
+            (&None, None),
+            "{record:?}"
+        );
+    }
+    assert!(store.audit_sessions(10).await.unwrap().is_empty());
+
+    // New calls go after them, and the old ones still cannot be changed.
+    let new = store
+        .append_audit(timed("s-1", 5_000, 7, AuditOutcome::Done))
+        .await
+        .unwrap();
+    assert_eq!(new, 4);
+    assert_eq!(store.audit_sessions(10).await.unwrap().len(), 1);
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let error = raw
+        .execute(
+            "UPDATE audit_entry SET session = 's-1', duration_ms = 1",
+            [],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("audit entries are never changed"), "{error}");
 }

@@ -5,16 +5,17 @@
 //! and the page's two questions only say the person answered them.
 
 use std::path::PathBuf;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{AgentAccess, AgentTarget, ClusterKey, ConnectionId, FolderRoot};
 use spelaionssh_core::ConnectionKey;
 use spelaionssh_core::agents::{
-    AgentCluster, AgentServer, AuditAction, AuditOutcome, AuditQuery, AuditRecord, ConnectionRef,
-    GuardedConfirmation,
+    AgentCluster, AgentServer, AuditAction, AuditOutcome, AuditQuery, AuditRecord, AuditSession,
+    ConnectionRef, GuardedConfirmation,
 };
+use spelaionssh_core::audit_export::{AuditExportError, AuditFormat};
 use spelaionssh_desktop_macros::command;
 
 use tauri::State;
@@ -244,6 +245,11 @@ pub struct AuditEntryItem {
     /// When, in milliseconds since the Unix epoch.
     pub at_ms: f64,
     pub client: String,
+    /// The run of the MCP server it came to; none for one recorded before it was kept and for what
+    /// the person did in the app.
+    pub session: Option<String>,
+    /// How long the call took, in milliseconds; none as `session` is.
+    pub duration_ms: Option<u32>,
     pub connection: Option<AuditConnectionItem>,
     /// The cluster entry it was about (its id under `clusters/`), for a call in a pod.
     pub cluster: Option<AuditConnectionItem>,
@@ -262,12 +268,12 @@ impl From<AuditRecord> for AuditEntryItem {
         let entry = record.entry;
         Self {
             sequence: u32::try_from(record.sequence).unwrap_or(u32::MAX),
-            at_ms: entry
-                .at
-                .duration_since(UNIX_EPOCH)
-                .map(|since| since.as_millis() as f64)
-                .unwrap_or(0.0),
+            at_ms: milliseconds(entry.at),
             client: entry.client,
+            session: entry.session,
+            duration_ms: entry
+                .duration
+                .map(|took| u32::try_from(took.as_millis()).unwrap_or(u32::MAX)),
             connection: entry.connection.map(|connection| AuditConnectionItem {
                 folder: connection.folder.map(|folder| folder.display().to_string()),
                 id: connection.id,
@@ -285,6 +291,76 @@ impl From<AuditRecord> for AuditEntryItem {
     }
 }
 
+/// Milliseconds since the Unix epoch.
+fn milliseconds(at: SystemTime) -> f64 {
+    at.duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+/// What the audit view shows of the audit at once, and how many entries the filter keeps in
+/// all, whatever `older_than` and `limit` say.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditPageItem {
+    pub entries: Vec<AuditEntryItem>,
+    pub total: u32,
+}
+
+/// One run of the MCP server, from its calls.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditSessionItem {
+    pub session: String,
+    pub client: String,
+    /// When its first call came and its last one ended, in milliseconds since the Unix epoch.
+    pub started_ms: f64,
+    pub last_call_ms: f64,
+    pub calls: u32,
+    pub refused: u32,
+    pub failed: u32,
+}
+
+impl From<AuditSession> for AuditSessionItem {
+    fn from(session: AuditSession) -> Self {
+        let count = |calls: u64| u32::try_from(calls).unwrap_or(u32::MAX);
+        Self {
+            session: session.session,
+            client: session.client,
+            started_ms: milliseconds(session.started),
+            last_call_ms: milliseconds(session.last_call),
+            calls: count(session.calls),
+            refused: count(session.refused),
+            failed: count(session.failed),
+        }
+    }
+}
+
+/// The kind of file the audit is exported to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AuditFormatItem {
+    Csv,
+    Json,
+}
+
+impl From<AuditFormatItem> for AuditFormat {
+    fn from(format: AuditFormatItem) -> Self {
+        match format {
+            AuditFormatItem::Csv => Self::Csv,
+            AuditFormatItem::Json => Self::Json,
+        }
+    }
+}
+
+/// An export that was written: how many entries, and where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditExportedItem {
+    pub count: u32,
+    pub file: String,
+}
+
 /// Which entries the audit view shows: the latest `limit` that match every filter given, and
 /// that were recorded before `older_than`, when it is given.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
@@ -295,6 +371,8 @@ pub struct AuditFilterItem {
     pub cluster: Option<AuditConnectionItem>,
     pub tool: Option<AuditToolItem>,
     pub outcome: Option<AuditOutcomeItem>,
+    /// Only calls of this run of the MCP server.
+    pub session: Option<String>,
     /// Only calls whose request, message, server or cluster entry contains this text, ignoring
     /// case; `%` and `_` are only themselves.
     pub search: Option<String>,
@@ -302,6 +380,25 @@ pub struct AuditFilterItem {
     /// ended with it.
     pub older_than: Option<u32>,
     pub limit: u32,
+}
+
+impl From<AuditFilterItem> for AuditQuery {
+    fn from(filter: AuditFilterItem) -> Self {
+        let named = |item: AuditConnectionItem| ConnectionRef {
+            folder: item.folder.map(PathBuf::from),
+            id: item.id,
+        };
+        Self {
+            connection: filter.connection.map(named),
+            cluster: filter.cluster.map(named),
+            action: filter.tool.map(Into::into),
+            outcome: filter.outcome.map(Into::into),
+            session: filter.session,
+            search: filter.search,
+            older_than: filter.older_than.map(u64::from),
+            limit: usize::try_from(filter.limit).unwrap_or(usize::MAX),
+        }
+    }
 }
 
 /// What a change of the page is about: a server itself, its containers, or a cluster entry's
@@ -394,31 +491,63 @@ pub async fn set_propose_connections(
     result.map_err(|error| crate::reasons::not_saved(crate::reasons::agents_write(error)))
 }
 
-/// The latest audit entries the filter keeps, the latest first, from before `older_than`.
+/// The latest audit entries the filter keeps, the latest first, from before `older_than`, and
+/// how many it keeps in all.
 #[command]
 pub async fn agent_audit(
     filter: AuditFilterItem,
     state: State<'_, Option<Sessions>>,
-) -> CmdResult<Vec<AuditEntryItem>> {
-    let query = AuditQuery {
-        connection: filter.connection.map(|connection| ConnectionRef {
-            folder: connection.folder.map(PathBuf::from),
-            id: connection.id,
-        }),
-        cluster: filter.cluster.map(|cluster| ConnectionRef {
-            folder: cluster.folder.map(PathBuf::from),
-            id: cluster.id,
-        }),
-        action: filter.tool.map(Into::into),
-        outcome: filter.outcome.map(Into::into),
-        search: filter.search,
-        older_than: filter.older_than.map(u64::from),
-        limit: usize::try_from(filter.limit).unwrap_or(usize::MAX),
-    };
-    let records = sessions(&state)?
+) -> CmdResult<AuditPageItem> {
+    let page = sessions(&state)?
         .core()
-        .agent_audit(query)
+        .agent_audit(filter.into())
         .await
         .map_err(|error| crate::reasons::unreadable(crate::reasons::store(error)))?;
-    Ok(records.into_iter().map(Into::into).collect())
+    Ok(AuditPageItem {
+        entries: page.records.into_iter().map(Into::into).collect(),
+        total: u32::try_from(page.total).unwrap_or(u32::MAX),
+    })
+}
+
+/// The `limit` latest runs of the MCP server, the one that called last first.
+#[command]
+pub async fn agent_audit_sessions(
+    limit: u32,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<AuditSessionItem>> {
+    let found = sessions(&state)?
+        .core()
+        .agent_audit_sessions(usize::try_from(limit).unwrap_or(usize::MAX))
+        .await
+        .map_err(|error| crate::reasons::unreadable(crate::reasons::store(error)))?;
+    Ok(found.into_iter().map(Into::into).collect())
+}
+
+/// Writes every audit entry the filter keeps to `path` (`~/` is the home folder), replacing a
+/// file that is there: the person chose it, in the page's dialog.
+#[command]
+pub async fn export_agent_audit(
+    filter: AuditFilterItem,
+    format: AuditFormatItem,
+    path: String,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<AuditExportedItem> {
+    let file = spelaionssh_config::expand_home(path.trim());
+    let file = std::path::absolute(&file).unwrap_or(file);
+    let count = sessions(&state)?
+        .core()
+        .export_agent_audit(filter.into(), format.into(), &file)
+        .await
+        .map_err(|error| match error {
+            AuditExportError::Store(error) => {
+                crate::reasons::unreadable(crate::reasons::store(error))
+            }
+            AuditExportError::Io { file, source } => {
+                crate::reasons::not_saved(crate::reasons::io(&file, &source))
+            }
+        })?;
+    Ok(AuditExportedItem {
+        count: u32::try_from(count).unwrap_or(u32::MAX),
+        file: file.display().to_string(),
+    })
 }

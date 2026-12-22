@@ -28,6 +28,7 @@ mod agents_inside;
 mod answers;
 pub mod approval;
 pub mod at_hand;
+pub mod audit_export;
 mod before_connect;
 mod charset;
 pub mod check;

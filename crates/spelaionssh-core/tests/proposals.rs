@@ -275,6 +275,11 @@ async fn only_the_person_accepts_and_an_accepted_connection_is_invisible_to_agen
         .unwrap();
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].entry.proposal, Some(id));
+    // The person's, in the app: no call of a session of agents.
+    assert_eq!(
+        (&answers[0].entry.session, answers[0].entry.duration),
+        (&None, None)
+    );
     assert!(
         answers[0]
             .entry

@@ -1,5 +1,5 @@
 // The MCP agents page's Activity logic (SSH-261, MCP-5): which page of the audit to ask the core
-// for, how a page joins the rows already shown, and how a call's time reads. The audit itself is
+// for, how a page joins the rows already shown, and how a call's time and duration read. The audit itself is
 // read, filtered and searched by the core (`agent_audit`): this only says what to ask and shows
 // what comes back.
 import type {
@@ -9,11 +9,13 @@ import type {
   AuditEntryItem,
   AuditFilterItem_Deserialize,
   AuditOutcomeItem,
+  AuditPageItem_Serialize,
+  AuditSessionItem,
   AuditToolItem,
 } from "./bindings";
 import { serverKey } from "./agents.ts";
 
-/** How many calls a page shows: the first one, and each "Load more". */
+/** How many calls or sessions a page shows: the first one, and each "Load more". */
 export const AUDIT_PAGE = 200;
 
 export const TOOLS: readonly AuditToolItem[] = [
@@ -59,12 +61,13 @@ export function whereOfCluster(cluster: AgentClusterItem): string {
 
 /** What to ask the core for: the calls `filter` keeps, recorded before `olderThan` (the last
  *  call shown, for "Load more"), one more than a page so the view knows whether there are
- *  more. A server or cluster no longer listed filters by nothing; a search of spaces only is
+ *  more; of one `session` of the MCP server when it is open. A server or cluster no longer listed filters by nothing; a search of spaces only is
  *  no search. */
 export function auditFilter(
   filter: ActivityFilter,
   listing: Pick<AgentServersItem, "servers" | "clusters">,
   olderThan: number | null,
+  session: string | null,
 ): AuditFilterItem_Deserialize {
   const server = listing.servers.find((each) => whereOfServer(each) === filter.where) ?? null;
   const cluster = listing.clusters.find((each) => whereOfCluster(each) === filter.where) ?? null;
@@ -74,18 +77,29 @@ export function auditFilter(
     cluster: cluster === null ? null : { folder: cluster.folder ?? null, id: cluster.id },
     tool: filter.tool === "" ? null : filter.tool,
     outcome: filter.outcome === "" ? null : filter.outcome,
+    session,
     search: search === "" ? null : search,
     olderThan,
     limit: AUDIT_PAGE + 1,
   };
 }
 
-/** One page as the core answered it: at most `AUDIT_PAGE` calls, and whether there are older
- *  ones (the core gave one more than a page). */
-export type AuditPage = { readonly entries: readonly AuditEntryItem[]; readonly more: boolean };
+/** One page as the core answered it: at most `AUDIT_PAGE` calls, whether there are older ones
+ *  (the core gave one more than a page), and how many the filters keep in all. */
+export type AuditPage = { readonly entries: readonly AuditEntryItem[]; readonly more: boolean; readonly total: number };
 
-export function pageOf(answer: readonly AuditEntryItem[]): AuditPage {
-  return { entries: answer.slice(0, AUDIT_PAGE), more: answer.length > AUDIT_PAGE };
+export const NO_CALLS: AuditPage = { entries: [], more: false, total: 0 };
+
+export function pageOf(answer: AuditPageItem_Serialize): AuditPage {
+  return { entries: answer.entries.slice(0, AUDIT_PAGE), more: answer.entries.length > AUDIT_PAGE, total: answer.total };
+}
+
+/** The sessions shown of those asked for (`shown` and one more), and whether there are older
+ *  ones. */
+export type SessionPage = { readonly sessions: readonly AuditSessionItem[]; readonly more: boolean };
+
+export function sessionsOf(answer: readonly AuditSessionItem[], shown: number): SessionPage {
+  return { sessions: answer.slice(0, shown), more: answer.length > shown };
 }
 
 /** The cursor of the next page: the sequence of the last call shown, the oldest. */
@@ -119,4 +133,11 @@ export function relativeTime(atMs: number, nowMs: number, language: string): str
     if (ago >= seconds) return format.format(-Math.floor(ago / seconds), unit);
   }
   return format.format(0, "second");
+}
+
+/** How long a call took, in `language`: "80 ms", then seconds with one decimal at most ("1.2
+ *  sec", "1,2 s"). */
+export function durationText(ms: number, language: string): string {
+  const [value, unit] = ms < 1000 ? [ms, "millisecond"] : [ms / 1000, "second"];
+  return new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: 1 }).format(value);
 }

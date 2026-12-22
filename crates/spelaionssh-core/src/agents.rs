@@ -14,7 +14,8 @@
 //!   ended. Never a password, never what a server printed.
 
 use std::future::Future;
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use spelaionssh_config::{
@@ -230,6 +231,8 @@ impl AuditLog for Store {
 
 /// What an audit entry says of the call besides how it ended.
 pub(crate) struct Record {
+    /// When the call came.
+    pub(crate) started: Instant,
     pub(crate) client: String,
     pub(crate) connection: Option<ConnectionRef>,
     pub(crate) cluster: Option<ConnectionRef>,
@@ -272,33 +275,69 @@ pub(crate) fn connection_ref(key: &ConnectionKey) -> ConnectionRef {
     }
 }
 
-/// Appends the entry of a call refused before it was about anything: labels of our own only
-/// (`&'static str`), so nothing of the request can reach it.
-async fn append_refused(
-    audit: &dyn AuditLog,
-    client: &str,
-    action: AuditAction,
-    request: &'static str,
-    reason: &'static str,
-) -> Result<(), AgentError> {
-    audit
-        .append(AuditEntry {
+/// What the audit calls one run of the MCP server: when it started, its process, and which core
+/// of that process it is. It only tells runs apart, so it need not be hard to guess.
+pub(crate) fn new_agent_session() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let started = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0);
+    format!(
+        "{started:x}-{:x}-{:x}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+impl Core {
+    /// The entry of a call that came at `started` and ends now, about nothing yet: its session,
+    /// and how long it took. Every entry of an agent's call starts from this one, made when the
+    /// call has ended, right before it is appended: nothing is added to an entry afterwards.
+    pub(crate) fn audit_entry(
+        &self,
+        started: Instant,
+        client: &str,
+        action: AuditAction,
+        outcome: AuditOutcome,
+    ) -> AuditEntry {
+        AuditEntry {
             at: SystemTime::now(),
             client: client.to_owned(),
-            action,
+            session: Some(self.agent_session().to_owned()),
+            duration: Some(started.elapsed()),
             connection: None,
             cluster: None,
             inside: None,
             proposal: None,
-            request: request.to_owned(),
-            outcome: AuditOutcome::Refused,
-            message: reason.to_owned(),
-        })
-        .await
-        .map_err(|message| AgentError::NotAudited { message })
-}
+            action,
+            request: String::new(),
+            outcome,
+            message: String::new(),
+        }
+    }
 
-impl Core {
+    /// Appends the entry of a call refused before it was about anything: labels of our own only
+    /// (`&'static str`), so nothing of the request can reach it.
+    async fn append_refused(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        action: AuditAction,
+        request: &'static str,
+        reason: &'static str,
+    ) -> Result<(), AgentError> {
+        let started = Instant::now();
+        audit
+            .append(AuditEntry {
+                request: request.to_owned(),
+                message: reason.to_owned(),
+                ..self.audit_entry(started, client, action, AuditOutcome::Refused)
+            })
+            .await
+            .map_err(|message| AgentError::NotAudited { message })
+    }
+
     /// The connections agents may see, with what each allows, audited as a call of `client`.
     /// The rest are not listed.
     pub async fn agent_connections(
@@ -306,18 +345,16 @@ impl Core {
         audit: &dyn AuditLog,
         client: &str,
     ) -> Result<Vec<(ConnectionKey, AgentAccess)>, AgentError> {
+        let started = Instant::now();
         let visible = self.agent_access_list();
         let entry = AuditEntry {
-            at: SystemTime::now(),
-            client: client.to_owned(),
-            connection: None,
-            cluster: None,
-            inside: None,
-            proposal: None,
-            action: AuditAction::ListConnections,
-            request: String::new(),
-            outcome: AuditOutcome::Done,
             message: format!("{} connections", visible.len()),
+            ..self.audit_entry(
+                started,
+                client,
+                AuditAction::ListConnections,
+                AuditOutcome::Done,
+            )
         };
         audit
             .append(entry)
@@ -334,6 +371,7 @@ impl Core {
         audit: &dyn AuditLog,
         client: &str,
     ) -> Result<AgentVisible, AgentError> {
+        let started = Instant::now();
         let visible = self.with_config(|config| {
             let containers = config.agent_container_hosts();
             let mut servers: Vec<VisibleServer> = config
@@ -361,20 +399,17 @@ impl Core {
             }
         });
         let entry = AuditEntry {
-            at: SystemTime::now(),
-            client: client.to_owned(),
-            connection: None,
-            cluster: None,
-            inside: None,
-            proposal: None,
-            action: AuditAction::ListConnections,
-            request: String::new(),
-            outcome: AuditOutcome::Done,
             message: format!(
                 "{} connections, {} clusters",
                 visible.servers.len(),
                 visible.clusters.len()
             ),
+            ..self.audit_entry(
+                started,
+                client,
+                AuditAction::ListConnections,
+                AuditOutcome::Done,
+            )
         };
         audit
             .append(entry)
@@ -393,7 +428,8 @@ impl Core {
         tool: &'static str,
         reason: &'static str,
     ) -> Result<(), AgentError> {
-        append_refused(audit, client, action, tool, reason).await
+        self.append_refused(audit, client, action, tool, reason)
+            .await
     }
 
     /// Records a call of a tool that does not exist (ADR-036). It takes no name: the one the
@@ -403,7 +439,7 @@ impl Core {
         audit: &dyn AuditLog,
         client: &str,
     ) -> Result<(), AgentError> {
-        append_refused(
+        self.append_refused(
             audit,
             client,
             AuditAction::UnknownTool,
@@ -427,8 +463,10 @@ impl Core {
         T: Audited,
         Fut: Future<Output = Result<T, String>>,
     {
+        let started = Instant::now();
         let checked = self.agent_check(&call);
         let record = Record {
+            started,
             client: call.client,
             connection: Some(connection_ref(&call.connection)),
             cluster: None,
@@ -459,6 +497,8 @@ impl Core {
         T: Audited,
         Fut: Future<Output = Result<T, String>>,
     {
+        // Before the person is asked: the call takes as long as they do.
+        let started = Instant::now();
         let checked = match self.agent_check(&call) {
             Ok(resolved) if resolved.agent_access.approve_in_app => {
                 let asking = crate::approval::Asking {
@@ -478,6 +518,7 @@ impl Core {
             other => other,
         };
         let record = Record {
+            started,
             client: call.client,
             connection: Some(connection_ref(&call.connection)),
             cluster: None,
@@ -523,16 +564,12 @@ impl Core {
             Err((kind, audited, _)) => (*kind, audited.clone()),
         };
         let entry = AuditEntry {
-            at: SystemTime::now(),
-            client: record.client,
             connection: record.connection,
             cluster: record.cluster,
             inside: record.inside,
-            proposal: None,
-            action: record.action,
             request: record.request,
-            outcome: audit_outcome,
             message,
+            ..self.audit_entry(record.started, &record.client, record.action, audit_outcome)
         };
         audit
             .append(entry)
@@ -1099,7 +1136,8 @@ impl Core {
 pub use crate::agents_inside::PodListing;
 pub use spelaionssh_config::{AgentCluster, AgentServer, AgentTarget, AgentsWriteError};
 pub use spelaionssh_store::{
-    AuditAction, AuditOutcome, AuditQuery, AuditRecord, ConnectionRef, StoreError,
+    AuditAction, AuditOutcome, AuditPage, AuditQuery, AuditRecord, AuditSession, ConnectionRef,
+    StoreError,
 };
 
 /// Whether the person confirmed, twice, turning agents on for a guarded server (MCP-8). The
@@ -1266,15 +1304,29 @@ impl Core {
     }
 
     /// The audit's latest entries `query` keeps, the latest first, from the person's local
-    /// store: what agents asked, and how each call ended (MCP-5).
-    pub async fn agent_audit(&self, query: AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
+    /// store, and how many its filters keep in all: what agents asked, and how each call ended
+    /// (MCP-5).
+    pub async fn agent_audit(&self, query: AuditQuery) -> Result<AuditPage, StoreError> {
+        self.audit_store().await?.audit_page(query).await
+    }
+
+    /// The `limit` latest runs of the MCP server, the one that called last first.
+    pub async fn agent_audit_sessions(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<AuditSession>, StoreError> {
+        self.audit_store().await?.audit_sessions(limit).await
+    }
+
+    /// The person's local store, whose audit the page reads.
+    pub(crate) async fn audit_store(&self) -> Result<Store, StoreError> {
         let file = self.with_config(|config| {
             config
                 .personal_folder()
                 .join("ssh")
                 .join(spelaionssh_store::FILE_NAME)
         });
-        Store::open(file).await?.audit_query(query).await
+        Store::open(file).await
     }
 }
 

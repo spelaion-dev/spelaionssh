@@ -236,17 +236,20 @@ function BrowseButton({ path, save, onChosen }: { path: string; save: boolean; o
 }
 
 /** A path field with "Browse…" beside it. */
-function PathField({
+export function PathField({
   label,
   path,
   save,
   onChange,
+  help,
   autoFocus = false,
 }: {
   label: string;
   path: string;
   save: boolean;
   onChange: (path: string) => void;
+  /** The help text under it. */
+  help?: string;
   autoFocus?: boolean;
 }) {
   const id = useId();
@@ -259,11 +262,17 @@ function PathField({
           className="input input-code field-grow"
           data-autofocus={autoFocus ? true : undefined}
           spellCheck={false}
+          aria-describedby={help === undefined ? undefined : `${id}-help`}
           value={path}
           onChange={(event) => onChange(event.target.value)}
         />
         <BrowseButton path={path} save={save} onChosen={onChange} />
       </div>
+      {help !== undefined && (
+        <p id={`${id}-help`} className="field-help">
+          {help}
+        </p>
+      )}
     </div>
   );
 }

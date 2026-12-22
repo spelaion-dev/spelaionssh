@@ -14,6 +14,8 @@ fn call_entry(added: &ProposalAdded) -> AuditEntry {
     AuditEntry {
         at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000),
         client: "codex-cli 0.146".into(),
+        session: None,
+        duration: None,
         connection: None,
         cluster: None,
         inside: None,

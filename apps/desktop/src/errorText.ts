@@ -49,6 +49,7 @@ export type Action =
   | "readClients"
   | "setUpClient"
   | "readAudit"
+  | "exportAudit"
   | "openFiles"
   | "listFiles"
   | "findPath"
@@ -172,6 +173,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.setUpClient");
     case "readAudit":
       return t("shell:errors.actions.readAudit");
+    case "exportAudit":
+      return t("shell:errors.actions.exportAudit");
     case "openFiles":
       return t("shell:errors.actions.openFiles");
     case "listFiles":

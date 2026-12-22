@@ -1128,7 +1128,8 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
-`AuditEntry` (with the `proposal` it is about, ADR-035), `AuditRecord`, `AuditAction`,
+`AuditEntry` (with the `proposal` it is about, ADR-035, and the `session` and `duration` of an
+agent's call, SSH-301), `AuditRecord`, `AuditAction`,
 `AuditOutcome`; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
 `Store::proposal`, `Store::answer_proposal`, `Store::proposal_origin`,
 `Store::proposal_origins` (every mark, for the tree, SSH-276) and
@@ -1136,8 +1137,10 @@ SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Sto
 `ProposalAdded`, `ProposalAnswer`, `ProposalAnswered`, `StoredProposal`, `ProposalOrigin`;
 `Store::audit_query(AuditQuery)`
 reads the latest entries of one connection, tool or outcome (SSH-64), or whose text holds
-`search` (its wildcards literal), older than the entry `older_than` names (SSH-261: a page's
-cursor, stable while another process appends). The workspace to restore (SSH-46):
+`search` (its wildcards literal), or that are of one `session`, older than the entry
+`older_than` names (SSH-261: a page's cursor, stable while another process appends);
+`Store::audit_page` gives with them how many the filters keep in all (`AuditPage`), and
+`Store::audit_sessions` the runs of the MCP server (`AuditSession`, SSH-301). The workspace to restore (SSH-46):
 `Store::save_workspace` (whole, every time), `Store::workspace`, `Store::begin_run` (how the
 previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`, with
 `Workspace`, `SavedWindow` (with `FilesPanel`, the sizes of the window's files panel, SSH-266),
@@ -1263,7 +1266,10 @@ both while a cluster that cannot follow is reached through it.
   server or cluster unless
   the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
   turning one off never asks, but turning `approve_in_app` off asks as turning one on does.
-  The app's page asks the two questions and says so; it decides nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
+  The app's page asks the two questions and says so; it decides nothing. `Core::agent_servers`, `Core::agent_audit(AuditQuery)`
+  and `Core::agent_audit_sessions` are what the page reads, and
+  `Core::export_agent_audit(AuditQuery, AuditFormat, file)` (`audit_export`) writes the entries
+  the filters keep where the person chose;
   the core re-exports the audit's types so the app never depends on the store.
 
 ## Errors

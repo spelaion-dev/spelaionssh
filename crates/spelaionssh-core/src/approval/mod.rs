@@ -22,7 +22,7 @@ mod wire;
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use spelaionssh_config::ConnectionKey;
@@ -299,6 +299,7 @@ impl Core {
         asking: Asking,
         withdrawal: &mut Withdrawal,
     ) -> Result<(), AgentError> {
+        let started = Instant::now();
         let limits = self.approvals().limits();
         let personal = self.with_config(|config| config.personal_folder().to_path_buf());
         let answer = match self.approvals().hold(&asking.connection) {
@@ -327,7 +328,7 @@ impl Core {
                 answer
             }
         };
-        self.audit_approval(audit, &asking, answer.map_err(|why| (why, limits)))
+        self.audit_approval(audit, started, &asking, answer.map_err(|why| (why, limits)))
             .await?;
         answer.map_err(|why| AgentError::NotApproved {
             id: asking.connection.id.to_string(),
@@ -335,10 +336,12 @@ impl Core {
         })
     }
 
-    /// Records the approval's answer: approved, or why not, with the call it was for.
+    /// Records the approval's answer: approved, or why not, with the call it was for, and how
+    /// long it was asked for, since `started`.
     pub(crate) async fn audit_approval(
         &self,
         audit: &dyn AuditLog,
+        started: Instant,
         asking: &Asking,
         answer: Result<(), (NotApproved, ApprovalLimits)>,
     ) -> Result<(), AgentError> {
@@ -351,16 +354,10 @@ impl Core {
         };
         audit
             .append(AuditEntry {
-                at: SystemTime::now(),
-                client: asking.client.clone(),
                 connection: Some(connection_ref(&asking.connection)),
-                cluster: None,
-                inside: None,
-                proposal: None,
-                action: AuditAction::ApproveInApp,
                 request: format!("{}: {}", tool_of(asking.action), asking.request),
-                outcome,
                 message,
+                ..self.audit_entry(started, &asking.client, AuditAction::ApproveInApp, outcome)
             })
             .await
             .map_err(|message| AgentError::NotAudited { message })

@@ -287,8 +287,9 @@ into several of them, and move files between their machines and the servers.
   person turned approval on, in the app (ADR-034). A host key it does not know, or an
   authentication that needs the user, is a refusal that says what to do in the app.
 - **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
-  log the app shows: time, connection, tool, command or path, exit status, bytes, or the
-  connections proposed and the person's answer.
+  log the app shows: time, how long it took, connection, tool, command or path, exit status,
+  bytes, or the connections proposed and the person's answer. The app also shows it by run of
+  the MCP server, and exports what its filters keep as CSV or JSON.
 - **MCP-6** The server's own permissions are the boundary: the guidance and the editor
   recommend a dedicated, restricted account for agent access. An optional list of allowed
   commands is a convenience and is described as one, not as a security barrier.

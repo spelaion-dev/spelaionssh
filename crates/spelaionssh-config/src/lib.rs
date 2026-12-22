@@ -85,6 +85,7 @@ pub use agents::{
     AGENTS_FILE, AgentTarget, AgentsWriteError, set_agent_access, set_agent_target_access,
     set_propose_connections,
 };
+pub use atomic::replace as replace_file;
 pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
 };

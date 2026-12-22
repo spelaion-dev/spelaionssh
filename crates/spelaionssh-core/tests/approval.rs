@@ -277,6 +277,8 @@ async fn only_the_persons_approval_lets_a_call_reach_the_server() {
         async move { fx.run("asks", Withdrawal::never()).await }
     });
     let question = asked(&mut notices).await;
+    let thought = Duration::from_millis(200);
+    tokio::time::sleep(thought).await;
     endpoint
         .answer(&question.id, ApprovalAnswer::Approve)
         .unwrap();
@@ -288,6 +290,14 @@ async fn only_the_persons_approval_lets_a_call_reach_the_server() {
     assert!(fx.reached().await, "an approved call goes on to its server");
 
     let records = fx.audit().await;
+    // Both entries say how long it took, the person's time to answer included.
+    for record in &records[2..] {
+        assert!(record.entry.duration >= Some(thought), "{record:?}");
+    }
+    assert!(
+        records.iter().all(|record| record.entry.session.is_some()
+            && record.entry.session == records[0].entry.session)
+    );
     assert_eq!(
         outcomes(&records),
         [

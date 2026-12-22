@@ -6,7 +6,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 
-use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
+use crate::audit::{
+    AuditAction, AuditEntry, AuditOutcome, AuditPage, AuditQuery, AuditRecord, AuditSession,
+};
 use crate::error::{DatabaseError, StoreError};
 use crate::migrations;
 use crate::proposals::{
@@ -274,99 +276,66 @@ impl Database {
 
     /// The latest audit entries `query` keeps, the latest first.
     pub(crate) fn audit(&mut self, query: &AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
-        let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
-        let (folder, id) = match &query.connection {
-            Some(connection) => (
-                Some(folder_text(connection)?.to_owned()),
-                Some(connection.id.clone()),
-            ),
-            None => (None, None),
+        let filter = AuditFilter::of(query)?;
+        read_audit(&self.conn, &filter, query).map_err(|source| self.database_error(source))
+    }
+
+    /// The latest audit entries `query` keeps, and how many its filters keep in all, in one read
+    /// transaction: what another process appends in between is in neither.
+    pub(crate) fn audit_page(&mut self, query: &AuditQuery) -> Result<AuditPage, StoreError> {
+        let filter = AuditFilter::of(query)?;
+        let page = self.conn.transaction().and_then(|tx| {
+            let records = read_audit(&tx, &filter, query)?;
+            let total: i64 = tx.query_row(
+                &format!("SELECT count(*) FROM audit_entry WHERE {AUDIT_KEPT}"),
+                filter.params().as_slice(),
+                |row| row.get(0),
+            )?;
+            tx.commit()?;
+            Ok(AuditPage {
+                records,
+                total: u64::try_from(total).unwrap_or(0),
+            })
+        });
+        page.map_err(|source| self.database_error(source))
+    }
+
+    /// The `limit` latest runs of the MCP server, the one that called last first.
+    pub(crate) fn audit_sessions(&mut self, limit: usize) -> Result<Vec<AuditSession>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let count = |row: &rusqlite::Row<'_>, column: usize| -> rusqlite::Result<u64> {
+            Ok(u64::try_from(row.get::<_, i64>(column)?).unwrap_or(0))
         };
-        let (cluster_folder, cluster_id) = match &query.cluster {
-            Some(cluster) => (
-                Some(folder_text(cluster)?.to_owned()),
-                Some(cluster.id.clone()),
-            ),
-            None => (None, None),
-        };
-        let action = query.action.map(AuditAction::as_text);
-        let outcome = query.outcome.map(AuditOutcome::as_text);
-        let search = query.search.as_deref().map(like_pattern);
-        let older_than = query
-            .older_than
-            .map(|sequence| i64::try_from(sequence).unwrap_or(i64::MAX));
         let rows = self
             .conn
             .prepare(
-                "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message,
-                     cluster_folder, cluster_id, inside, proposal
+                "SELECT session, min(client), min(at_ms - coalesce(duration_ms, 0)), max(at_ms),
+                     count(*) FILTER (WHERE action <> ?2),
+                     count(*) FILTER (WHERE action <> ?2 AND outcome = ?3),
+                     count(*) FILTER (WHERE action <> ?2 AND outcome = ?4)
                  FROM audit_entry
-                 WHERE (?1 IS NULL OR (folder = ?1 AND id = ?2))
-                   AND (?3 IS NULL OR action = ?3)
-                   AND (?4 IS NULL OR outcome = ?4)
-                   AND (?6 IS NULL OR (cluster_folder = ?6 AND cluster_id = ?7))
-                   AND (?8 IS NULL OR request LIKE ?8 ESCAPE '!' OR message LIKE ?8 ESCAPE '!'
-                        OR id LIKE ?8 ESCAPE '!' OR cluster_id LIKE ?8 ESCAPE '!')
-                   AND (?9 IS NULL OR sequence < ?9)
-                 ORDER BY sequence DESC LIMIT ?5",
+                 WHERE session IS NOT NULL
+                 GROUP BY session
+                 ORDER BY max(sequence) DESC LIMIT ?1",
             )
             .and_then(|mut statement| {
                 statement
                     .query_map(
                         params![
-                            folder,
-                            id,
-                            action,
-                            outcome,
                             limit,
-                            cluster_folder,
-                            cluster_id,
-                            search,
-                            older_than
+                            AuditAction::ApproveInApp.as_text(),
+                            AuditOutcome::Refused.as_text(),
+                            AuditOutcome::Failed.as_text()
                         ],
                         |row| {
-                            let folder: Option<String> = row.get(3)?;
-                            let id: Option<String> = row.get(4)?;
-                            let cluster_folder: Option<String> = row.get(9)?;
-                            let cluster_id: Option<String> = row.get(10)?;
-                            let action: String = row.get(5)?;
-                            let outcome: String = row.get(7)?;
-                            let unknown = |column: usize, text: String| {
-                                rusqlite::Error::FromSqlConversionFailure(
-                                    column,
-                                    rusqlite::types::Type::Text,
-                                    format!("unknown value `{text}`").into(),
-                                )
-                            };
-                            Ok(AuditRecord {
-                                sequence: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
-                                entry: AuditEntry {
-                                    at: from_millis(row.get(1)?),
-                                    client: row.get(2)?,
-                                    connection: id.map(|id| ConnectionRef {
-                                        folder: folder
-                                            .filter(|folder| !folder.is_empty())
-                                            .map(PathBuf::from),
-                                        id,
-                                    }),
-                                    action: AuditAction::from_text(&action)
-                                        .ok_or_else(|| unknown(5, action.clone()))?,
-                                    request: row.get(6)?,
-                                    outcome: AuditOutcome::from_text(&outcome)
-                                        .ok_or_else(|| unknown(7, outcome.clone()))?,
-                                    message: row.get(8)?,
-                                    cluster: cluster_id.map(|id| ConnectionRef {
-                                        folder: cluster_folder
-                                            .filter(|folder| !folder.is_empty())
-                                            .map(PathBuf::from),
-                                        id,
-                                    }),
-                                    inside: row.get(11)?,
-                                    proposal: row
-                                        .get::<_, Option<i64>>(12)?
-                                        .and_then(|id| u64::try_from(id).ok())
-                                        .map(ProposalId),
-                                },
+                            Ok(AuditSession {
+                                session: row.get(0)?,
+                                client: row.get(1)?,
+                                started: from_millis(row.get(2)?),
+                                last_call: from_millis(row.get(3)?),
+                                calls: count(row, 4)?,
+                                refused: count(row, 5)?,
+                                failed: count(row, 6)?,
                             })
                         },
                     )?
@@ -893,6 +862,144 @@ pub(crate) fn retry_while_busy<T>(
     }
 }
 
+/// What the filters of an [`AuditQuery`] keep: the condition whose parameters are
+/// [`AuditFilter::params`]. The page and the count of its entries both use it.
+const AUDIT_KEPT: &str = "(?1 IS NULL OR (folder = ?1 AND id = ?2))
+    AND (?3 IS NULL OR action = ?3)
+    AND (?4 IS NULL OR outcome = ?4)
+    AND (?5 IS NULL OR (cluster_folder = ?5 AND cluster_id = ?6))
+    AND (?7 IS NULL OR request LIKE ?7 ESCAPE '!' OR message LIKE ?7 ESCAPE '!'
+         OR id LIKE ?7 ESCAPE '!' OR cluster_id LIKE ?7 ESCAPE '!')
+    AND (?8 IS NULL OR session = ?8)";
+
+/// The filters of an [`AuditQuery`], as [`AUDIT_KEPT`] takes them.
+struct AuditFilter {
+    folder: Option<String>,
+    id: Option<String>,
+    action: Option<&'static str>,
+    outcome: Option<&'static str>,
+    cluster_folder: Option<String>,
+    cluster_id: Option<String>,
+    search: Option<String>,
+    session: Option<String>,
+}
+
+impl AuditFilter {
+    fn of(query: &AuditQuery) -> Result<Self, StoreError> {
+        let (folder, id) = match &query.connection {
+            Some(connection) => (
+                Some(folder_text(connection)?.to_owned()),
+                Some(connection.id.clone()),
+            ),
+            None => (None, None),
+        };
+        let (cluster_folder, cluster_id) = match &query.cluster {
+            Some(cluster) => (
+                Some(folder_text(cluster)?.to_owned()),
+                Some(cluster.id.clone()),
+            ),
+            None => (None, None),
+        };
+        Ok(Self {
+            folder,
+            id,
+            action: query.action.map(AuditAction::as_text),
+            outcome: query.outcome.map(AuditOutcome::as_text),
+            cluster_folder,
+            cluster_id,
+            search: query.search.as_deref().map(like_pattern),
+            session: query.session.clone(),
+        })
+    }
+
+    fn params(&self) -> [&dyn rusqlite::ToSql; 8] {
+        [
+            &self.folder,
+            &self.id,
+            &self.action,
+            &self.outcome,
+            &self.cluster_folder,
+            &self.cluster_id,
+            &self.search,
+            &self.session,
+        ]
+    }
+}
+
+/// The latest entries `filter` keeps, within `query`'s cursor and limit, the latest first.
+fn read_audit(
+    conn: &Connection,
+    filter: &AuditFilter,
+    query: &AuditQuery,
+) -> rusqlite::Result<Vec<AuditRecord>> {
+    let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
+    let older_than = query
+        .older_than
+        .map(|sequence| i64::try_from(sequence).unwrap_or(i64::MAX));
+    let mut params = filter.params().to_vec();
+    params.push(&older_than);
+    params.push(&limit);
+    conn.prepare(&format!(
+        "SELECT sequence, at_ms, client, folder, id, action, request, outcome, message,
+             cluster_folder, cluster_id, inside, proposal, session, duration_ms
+         FROM audit_entry
+         WHERE {AUDIT_KEPT} AND (?9 IS NULL OR sequence < ?9)
+         ORDER BY sequence DESC LIMIT ?10"
+    ))?
+    .query_map(params.as_slice(), audit_record)?
+    .collect()
+}
+
+/// A row of [`read_audit`].
+fn audit_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditRecord> {
+    let folder: Option<String> = row.get(3)?;
+    let id: Option<String> = row.get(4)?;
+    let cluster_folder: Option<String> = row.get(9)?;
+    let cluster_id: Option<String> = row.get(10)?;
+    let action: String = row.get(5)?;
+    let outcome: String = row.get(7)?;
+    let unknown = |column: usize, text: String| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            format!("unknown value `{text}`").into(),
+        )
+    };
+    Ok(AuditRecord {
+        sequence: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+        entry: AuditEntry {
+            at: from_millis(row.get(1)?),
+            client: row.get(2)?,
+            session: row.get(13)?,
+            duration: row
+                .get::<_, Option<i64>>(14)?
+                .map(|ms| Duration::from_millis(u64::try_from(ms).unwrap_or(0))),
+            connection: id.map(|id| ConnectionRef {
+                folder: folder
+                    .filter(|folder| !folder.is_empty())
+                    .map(PathBuf::from),
+                id,
+            }),
+            action: AuditAction::from_text(&action).ok_or_else(|| unknown(5, action.clone()))?,
+            request: row.get(6)?,
+            outcome: AuditOutcome::from_text(&outcome)
+                .ok_or_else(|| unknown(7, outcome.clone()))?,
+            message: row.get(8)?,
+            cluster: cluster_id.map(|id| ConnectionRef {
+                folder: cluster_folder
+                    .filter(|folder| !folder.is_empty())
+                    .map(PathBuf::from),
+                id,
+            }),
+            inside: row.get(11)?,
+            proposal: row
+                .get::<_, Option<i64>>(12)?
+                .and_then(|id| u64::try_from(id).ok())
+                .map(ProposalId),
+        },
+    })
+}
+
 /// An audit entry as its row is written.
 struct AuditRow {
     at: i64,
@@ -907,6 +1014,8 @@ struct AuditRow {
     cluster_id: Option<String>,
     inside: Option<String>,
     proposal: Option<i64>,
+    session: Option<String>,
+    duration_ms: Option<i64>,
 }
 
 impl AuditRow {
@@ -940,6 +1049,10 @@ impl AuditRow {
             proposal: entry
                 .proposal
                 .map(|proposal| i64::try_from(proposal.0).unwrap_or(i64::MAX)),
+            session: entry.session.clone(),
+            duration_ms: entry
+                .duration
+                .map(|took| i64::try_from(took.as_millis()).unwrap_or(i64::MAX)),
         })
     }
 
@@ -947,8 +1060,9 @@ impl AuditRow {
     fn insert(&self, tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<u64> {
         tx.execute(
             "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
-                 message, cluster_folder, cluster_id, inside, proposal)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 message, cluster_folder, cluster_id, inside, proposal,
+                 session, duration_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 self.at,
                 self.client,
@@ -961,7 +1075,9 @@ impl AuditRow {
                 self.cluster_folder,
                 self.cluster_id,
                 self.inside,
-                self.proposal
+                self.proposal,
+                self.session,
+                self.duration_ms
             ],
         )?;
         Ok(u64::try_from(tx.last_insert_rowid()).unwrap_or(0))
