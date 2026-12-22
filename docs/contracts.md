@@ -227,7 +227,8 @@ pub async fn connect_logged(
 ) -> Result<Connection, TransportError>;
 
 /// A byte stream to `target`: from the route's last hop; with no hops, through the proxy;
-/// with neither, a plain TCP connection.
+/// with neither, a plain TCP connection. Each way, `target` has the route's `connect_timeout`
+/// to answer.
 pub async fn open_stream(
     route: &RouteSpec,
     known_hosts: &KnownHosts,
@@ -251,7 +252,8 @@ impl Connection {
     pub fn sessions_open(&self) -> usize;
     /// What to ask before a second connection of this route: its last hop and `limit`.
     pub fn another_connection(&self, limit: usize) -> AnotherConnection;
-    /// A `direct-tcpip` channel from the server: a forward, or a stream to another host.
+    /// A `direct-tcpip` channel from the server: a forward, or a stream to another host. It has
+    /// no time limit.
     pub async fn open_direct_tcpip(&self, target: &Target) -> Result<ByteStream, TransportError>;
     pub async fn close(&self);
 }
@@ -285,6 +287,14 @@ Rules:
   working. It is not a refusal, so nobody is asked for a second connection, and nothing opens
   one or asks for the channel again. A channel the server confirms once nobody waits for it
   (after the limit, or when whoever asked is gone) is closed, never used.
+- **Nor what is asked of it afterwards** (SSH-337). What is asked on a session channel (a
+  terminal, a variable, the agent's or X11's forwarding, a shell, SFTP) and a remote forward have
+  the same limit and end the same way; the session channel is closed, and a remote forward the
+  server starts late is stopped. Two have no limit in the transport:
+  - **a command's start** (`exec`): once asked for, it may be running, so its caller's own limit
+    ends it, and says that it timed out, never that it did not start (SSH-333);
+  - **a forward's `direct-tcpip` channel**: the server answers once it has reached the target or
+    given up, and OpenSSH waits for it. It is closed if whoever asked is gone by then.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
 - **Prompts go through `Interaction` and nowhere else.** The transport never reads a
   terminal or an environment variable for a secret.

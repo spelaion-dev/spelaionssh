@@ -458,10 +458,14 @@ impl Opener {
         let opened = self.session(route, asker).await?;
         let ended = self.ended(&opened.connection);
         let mut channel = opened.channel;
-        channel
-            .subsystem("sftp")
-            .await
-            .map_err(|error: TransportError| FilesError::NoSftp(error.to_string()))?;
+        channel.subsystem("sftp").await.map_err(|error| {
+            // One that did not answer may have it: that is not to be without SFTP.
+            if matches!(error, TransportError::Timeout { .. }) {
+                FilesError::Unavailable(crate::Unreached::transport(&error))
+            } else {
+                FilesError::NoSftp(error.to_string())
+            }
+        })?;
         let stream = channel
             .into_stream()
             .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;

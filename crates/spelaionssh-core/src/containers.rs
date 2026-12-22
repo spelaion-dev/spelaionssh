@@ -614,14 +614,15 @@ pub(crate) async fn exec_within(
     limit: std::time::Duration,
 ) -> Option<Ran> {
     let mut channel = connection.open_session().await.ok()?;
-    channel.exec(command).await.ok()?;
-    let _ = channel.eof().await;
     let mut ran = Ran {
         stdout: Vec::new(),
         stderr: Vec::new(),
         status: None,
     };
+    // The server's answer to the start counts too: it may never come.
     let done = tokio::time::timeout(limit, async {
+        channel.exec(command).await.ok()?;
+        let _ = channel.eof().await;
         while let Some(event) = channel.next().await {
             match event {
                 ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
@@ -630,10 +631,11 @@ pub(crate) async fn exec_within(
                 ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
             }
         }
+        Some(())
     })
     .await;
     channel.close().await;
-    done.ok().map(|()| ran)
+    done.ok().flatten().map(|()| ran)
 }
 
 /// The container a saved container names (SSH-96, CONT-6), found among its host's with the
