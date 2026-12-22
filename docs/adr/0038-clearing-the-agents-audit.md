@@ -1,11 +1,13 @@
 # ADR-038: The person may clear the agents' audit from the app, and a record of it stays
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
+- **Accepted by the owner:** 2026-12-22, in chat ("Accept all five", for ADR-038 to ADR-042: the
+  four answers below, as recommended)
 - **Amends:** ADR-013 ("audit entries are appended, never edited"), `docs/contracts.md`,
   `docs/mcp-security.md` and `docs/agent-map/store.md`. The exact texts are under "What changes
-  in other documents"; they come with the implementation (SSH-317), as every claim of the threat
-  model names a test.
+  in other documents"; all but ADR-013's line come with the implementation (SSH-317), as every
+  claim of the threat model names a test.
 
 ## Context
 Every call of an agent is recorded, and the MCP agents page shows the record under Activity. It
@@ -99,9 +101,9 @@ that it was cleared.
 | The delete trigger | dropped and created again | a rule that asks for the record | no program can delete with a plain `DELETE` and leave no record |
 
 ## What changes in other documents
-With the implementation, once accepted:
-- **ADR-013**: a line under its status: "Amended by ADR-038: the person may clear the audit from
-  the app, and a record of the clearing stays."
+With this acceptance: ADR-013 and its row in the index say that this ADR amends it.
+
+With the implementation:
 - **`docs/mcp-security.md`**: the claim becomes "No program can change an entry, nor delete one
   without leaving a record of the clearing, short of dropping the store's own rules. An agent
   has no way to clear it", with the tests that prove it.
@@ -109,7 +111,7 @@ With the implementation, once accepted:
   deleted".
 - **`docs/product-spec.md`**, MCP-5: "The person may clear it from the app; a record of the
   clearing stays."
-- **The guide**, in English and Spanish: how to clear it and what stays.
+- **The guide**: how to clear it and what stays.
 
 ## Alternatives considered
 - **Typing a word to confirm.** Kept for what cannot be recovered and hurts someone. Here the
@@ -131,6 +133,8 @@ A team needs an audit that its members cannot clear, which a file on their own c
 give; or the record grows enough to slow the app, which would bring D forward.
 
 ## What the owner decides
+Decided on 2026-12-22: all four, as recommended.
+
 1. May the person clear the agents' activity from the app? **Yes, leaving a record of when and
    how many calls went** (recommended) / no, it stays as it is.
 2. All at once, or also single calls? **All at once only** (recommended) / also the ones picked.
@@ -139,5 +143,5 @@ give; or the record grows enough to slow the app, which would bring D forward.
 4. Should old calls also be deleted automatically after some time? **Not now** (recommended) /
    yes, as another setting.
 
-## Items that follow (in Backlog, "Needs: SSH-302")
-- SSH-317, the implementation, adjusted to the answers.
+## Items that follow ("Needs: SSH-302")
+- SSH-317, the implementation, as decided.

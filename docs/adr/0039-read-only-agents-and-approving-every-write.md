@@ -1,11 +1,13 @@
 # ADR-039: One switch makes every agent read-only, another asks before every write, and the person sets the wait
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
+- **Accepted by the owner:** 2026-12-22, in chat ("Accept all five", for ADR-038 to ADR-042: the
+  six answers below, as recommended)
 - **Amends:** ADR-011 (what gives an agent access) and ADR-034 (which calls are asked about, how
   long they wait and how the person is told). MCP-4 and MCP-8 of `docs/product-spec.md` change.
-  The exact texts are under "What changes in other documents"; they come with the
-  implementation (SSH-318).
+  The exact texts are under "What changes in other documents"; all but the lines of the two
+  ADRs come with the implementation (SSH-318, and SSH-320 for the check after an approval).
 
 ## Context
 Agent access is given server by server, with a box per capability. Three things are missing:
@@ -118,7 +120,7 @@ still needs its own click.
 Before an approved call runs, access, read-only, the trust of its folder and where the
 connection leads are read again. If something is not as it was when the card was shown, the call
 is refused and the agent is told to ask again. This closes the hole above. It holds for the
-approvals of today too, whatever else is decided here.
+approvals of today too, so it is an item of its own (SSH-320), built before the rest.
 
 ### 4. The wait
 - **"Wait for an answer": from 10 seconds to 10 minutes, 2 minutes by default,** the same for
@@ -155,16 +157,18 @@ refuses this one and stops the rest. It only tightens, so it asks nothing.
 | `mcp --read-only` for one client | yes | not now | the switch covers the need; it can come later without changing anything here |
 
 ## What changes in other documents
-With the implementation, once accepted:
-- **ADR-011** and **ADR-034**: a line under their status saying that ADR-039 amends them.
+With this acceptance: ADR-011, ADR-034 and their rows in the index say that this ADR amends
+them.
+
+With the implementation:
 - **`docs/product-spec.md`**, MCP-4: the approval of a call "on a server where the person turned
   approval on, or on every write when they ask for it". MCP-8 adds the two switches: turning one
   off is confirmed again when a guarded connection is affected.
-- **`docs/mcp-security.md`**: what read-only refuses, that access is checked again after an
-  approval, and what a notification says, each with its test.
+- **`docs/mcp-security.md`**: what read-only refuses and what a notification says, each with
+  its test. That access is checked again after an approval comes with SSH-320.
 - **`docs/contracts.md`** and **`docs/agent-map/mcp-and-cli.md`**: the four fields of
   `agents.toml`, and the container, pod or cluster in an approval request.
-- **The guide**, in English and Spanish: the table above, the wait and the notice.
+- **The guide**: the table above, the wait and the notice.
 
 ## Alternatives considered
 - **Turning agents off altogether** with one switch. Read-only leaves reading, which is what
@@ -193,6 +197,8 @@ clients settle on a way to say how long they wait; or people ask for a read-only
 one that writes, which is what `mcp --read-only` would give.
 
 ## What the owner decides
+Decided on 2026-12-22: all six, as recommended.
+
 1. Add "Every agent is read-only", which refuses **every** command, every written file and every
    agent shell, and leaves reading as it is? **Yes** (recommended) / no.
 2. Add "Ask me before every agent's write", off by default, for servers, containers and pods?
@@ -206,6 +212,7 @@ one that writes, which is what `mcp --read-only` would give.
 6. Add the button "Refuse and make every agent read-only" to each card? **Yes** (recommended) /
    no.
 
-## Items that follow (in Backlog, "Needs: SSH-303")
-- SSH-318, the implementation, adjusted to the answers. It can be split: read-only and the check
-  after an approval first, then asking about every write, then the wait and the notice.
+## Items that follow
+- SSH-320, the check after an approval (point 3), for the approvals there are today. It does not
+  wait for the rest.
+- SSH-318, everything else, as decided ("Needs: SSH-303, SSH-320").
