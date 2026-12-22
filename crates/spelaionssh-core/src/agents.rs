@@ -263,6 +263,32 @@ pub(crate) fn connection_ref(key: &ConnectionKey) -> ConnectionRef {
     }
 }
 
+/// Appends the entry of a call refused before it was about anything: labels of our own only
+/// (`&'static str`), so nothing of the request can reach it.
+async fn append_refused(
+    audit: &dyn AuditLog,
+    client: &str,
+    action: AuditAction,
+    request: &'static str,
+    reason: &'static str,
+) -> Result<(), AgentError> {
+    audit
+        .append(AuditEntry {
+            at: SystemTime::now(),
+            client: client.to_owned(),
+            action,
+            connection: None,
+            cluster: None,
+            inside: None,
+            proposal: None,
+            request: request.to_owned(),
+            outcome: AuditOutcome::Refused,
+            message: reason.to_owned(),
+        })
+        .await
+        .map_err(|message| AgentError::NotAudited { message })
+}
+
 impl Core {
     /// The connections agents may see, with what each allows, audited as a call of `client`.
     /// The rest are not listed.
@@ -358,21 +384,24 @@ impl Core {
         tool: &'static str,
         reason: &'static str,
     ) -> Result<(), AgentError> {
-        audit
-            .append(AuditEntry {
-                at: SystemTime::now(),
-                client: client.to_owned(),
-                action,
-                connection: None,
-                cluster: None,
-                inside: None,
-                proposal: None,
-                request: tool.to_owned(),
-                outcome: AuditOutcome::Refused,
-                message: reason.to_owned(),
-            })
-            .await
-            .map_err(|message| AgentError::NotAudited { message })
+        append_refused(audit, client, action, tool, reason).await
+    }
+
+    /// Records a call of a tool that does not exist (ADR-036). It takes no name: the one the
+    /// agent used is its own text, and never enters the audit.
+    pub async fn agent_unknown_tool(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+    ) -> Result<(), AgentError> {
+        append_refused(
+            audit,
+            client,
+            AuditAction::UnknownTool,
+            "",
+            "a tool that does not exist",
+        )
+        .await
     }
 
     /// Runs one call of an agent: checks that agents see the server and that the call's

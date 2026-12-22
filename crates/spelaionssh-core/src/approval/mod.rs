@@ -391,7 +391,8 @@ fn tool_of(action: AuditAction) -> &'static str {
         | AuditAction::OpenShell
         | AuditAction::ReadScreen
         | AuditAction::CloseShell
-        | AuditAction::ApproveInApp => "a call",
+        | AuditAction::ApproveInApp
+        | AuditAction::UnknownTool => "a call",
     }
 }
 

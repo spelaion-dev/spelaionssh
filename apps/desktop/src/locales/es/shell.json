@@ -1721,6 +1721,7 @@
     "toolReadScreen": "Leer la pantalla de un terminal",
     "toolCloseShell": "Cerrar un terminal",
     "toolApproveInApp": "Aprobar en la app",
+    "toolUnknownTool": "Una herramienta que no existe",
     "clusterNamed": "clúster {{id}}",
     "outcomeDone": "Hecho",
     "outcomeFailed": "Falló",

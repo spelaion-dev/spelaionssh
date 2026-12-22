@@ -151,6 +151,8 @@ pub enum AuditToolItem {
     CloseShell,
     /// The person's answer to an agent's call they approve in the app (ADR-034).
     ApproveInApp,
+    /// A call of a tool that does not exist (ADR-036).
+    UnknownTool,
 }
 
 impl From<AuditAction> for AuditToolItem {
@@ -170,6 +172,7 @@ impl From<AuditAction> for AuditToolItem {
             AuditAction::ReadScreen => Self::ReadScreen,
             AuditAction::CloseShell => Self::CloseShell,
             AuditAction::ApproveInApp => Self::ApproveInApp,
+            AuditAction::UnknownTool => Self::UnknownTool,
         }
     }
 }
@@ -191,6 +194,7 @@ impl From<AuditToolItem> for AuditAction {
             AuditToolItem::ReadScreen => Self::ReadScreen,
             AuditToolItem::CloseShell => Self::CloseShell,
             AuditToolItem::ApproveInApp => Self::ApproveInApp,
+            AuditToolItem::UnknownTool => Self::UnknownTool,
         }
     }
 }
