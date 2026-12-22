@@ -111,7 +111,8 @@ into several of them, and move files between their machines and the servers.
 - **AUTH-4** A host key seen for the first time is shown with its fingerprint and must be
   accepted. A host key that changed is a blocking error with the file and line that hold the
   old one; it cannot be accepted with one click. So is a server that does not present the
-  post-quantum hybrid key pinned for it (ADR-029).
+  post-quantum hybrid key pinned for it. A new host that has such a key is confirmed with it
+  and pinned by it (ADR-029).
 - **AUTH-5** The user's `known_hosts` is read; keys accepted in the app go to the app's own
   file.
 - **AUTH-6** A server that offers only legacy algorithms is reachable when its file says so,

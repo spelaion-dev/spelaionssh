@@ -1,8 +1,7 @@
 # ADR-029: Post-quantum hybrid keys (ML-DSA) for hosts and users
 
-- **Status:** Accepted, conditional on SpelaionDB's change (point 2: nothing hybrid is
-  written to a shared `known_hosts` until a SpelaionDB release verifies such a line by point
-  1's rule)
+- **Status:** Accepted (point 2's condition was met by SpelaionDB 0.21.0, released on
+  2026-12-10: see "Evidence")
 - **Date:** 2026-12-09
 - **Accepted by the owner:** 2026-12-09, in chat
 - **Amends:** ADR-007 (which host key types are asked, how a known host gains a new one, and
@@ -249,6 +248,22 @@ AUTH-10 becomes:
     trusted for the host, which must not be either;
   - a hybrid user key.
 - The installer grows by what `ml-dsa` and the composite code add.
+
+## Evidence
+**Point 2's condition is met** (SSH-283, checked on 2026-12-22 in SpelaionDB's source at its
+release tags): SpelaionDB verifies hybrid lines by point 1's rule since **0.21.0** (2026-12-10,
+its commit `c33b6ee7`). `crates/spelaion-ssh/src/hostkeys.rs` is the same file in 0.21.0 and in
+0.23.0, the latest release. Where the file that decides pins an `ssh-mldsa44-ed25519` key, it
+asks for that type alone, a classical line beside it no longer authenticates the host, and a
+server without the hybrid key is a blocking changed key at the hybrid line.
+- The app's line is the one every key gets, `host key-type key`, with no other field. The file
+  this app writes for a new host was given to SpelaionDB 0.23.0's own `spelaion-ssh`: it read
+  the line whole, connected with it asking nothing, and refused the server that showed only its
+  classical key.
+- A new host is now asked for the hybrid type first, confirmed with its hybrid key and pinned
+  by it. A SpelaionDB older than 0.21.0 refuses a host pinned that way.
+- SpelaionDB still writes no hybrid line of its own: a host it sees first is pinned by its
+  classical key.
 
 ## Revisit if
 - An OpenSSH release has `ssh-mldsa87-p384`.

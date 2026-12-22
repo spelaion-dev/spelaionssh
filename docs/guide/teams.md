@@ -85,9 +85,11 @@ connection that names it.
 A team folder's `known_hosts`, reviewed by the team, is checked before your own, so a newcomer's
 first connection to a bastion is already verified. **A key that differs from it is a blocking
 error**, even when your own file has the right one ([Routes and
-authentication](routes.md#host-keys)). The app never writes that file, and an entry added or
-changed by a pull is not used until you review it. **Settings → Known hosts** shows it, read
-only.
+authentication](routes.md#host-keys)). It may pin a server's post-quantum hybrid key
+(`ssh-mldsa44-ed25519`), and then only that key proves the server; teammates who open the folder
+in SpelaionDB need its version 0.21.0 or later. The app never writes that file, and an entry
+added or changed by a pull is not used until you review it. **Settings → Known hosts** shows
+it, read only.
 
 ## What a team folder can never do
 
