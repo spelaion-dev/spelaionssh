@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use spelaionssh_config::{
-    AgentAccess, ConnectionKey, EnvironmentName, ResolveError, ResolvedConnection,
+    AgentAccess, Config, ConnectionKey, EnvironmentName, ResolveError, ResolvedConnection,
 };
 use spelaionssh_store::{AuditEntry, Store};
 
@@ -170,6 +170,15 @@ pub enum AgentError {
     /// approved (ADR-034): `why` says how it ended and what to do.
     #[error("calls on {id} wait for the person's approval in SpelaionSSH, and {why}. Nothing ran")]
     NotApproved { id: String, why: String },
+    /// The person approved the call, and when they answered it was no longer the one they were
+    /// asked about (ADR-039): nothing ran. A fixed text, which the audit keeps too: calling
+    /// again says what is wrong now, or asks anew.
+    #[error(
+        "the person approved this call, and it was not run: while they were being asked, what \
+         agents may use there, its settings or the trust of its team folder changed. Nothing \
+         ran; call again to ask anew"
+    )]
+    ChangedSinceAsked,
     /// Allowed, and it failed: the core's own words.
     #[error("{message}")]
     Failed { message: String },
@@ -435,8 +444,9 @@ impl Core {
 
     /// [`Core::agent_call`] for a call the person may have to approve first (ADR-034): on a
     /// server with `approve_in_app`, once the call passes the gate, the person is asked in the
-    /// running app with `asked`, and the call runs only when they approved it. The approval's
-    /// answer is audited before the call's own entry, and both before the result.
+    /// running app with `asked`, and the call runs only when they approved it and it passes the
+    /// gate again ([`Core::agent_check_again`]). The approval's answer is audited before the
+    /// call's own entry, and both before the result.
     pub(crate) async fn agent_call_approved<T, Fut>(
         &self,
         audit: &dyn AuditLog,
@@ -461,7 +471,9 @@ impl Core {
                 };
                 self.agent_approval(audit, asking, &mut withdrawal)
                     .await
-                    .map(|()| resolved)
+                    .and_then(|()| {
+                        self.agent_check_again(&resolved, |now| gate(now, &call), same_server)
+                    })
             }
             other => other,
         };
@@ -529,39 +541,72 @@ impl Core {
         outcome.map_err(|(_, _, error)| error)
     }
 
-    /// Whether the call may run, and the connection it runs on.
+    /// Whether the call may run, and the connection it runs on, by the files as last loaded.
     pub(crate) fn agent_check(&self, call: &AgentCall) -> Result<ResolvedConnection, AgentError> {
-        let id = call.connection.id.to_string();
-        let access = self.with_config(|config| config.agent_access(&call.connection));
-        if !access.any() {
-            return Err(AgentError::NotVisible { id });
-        }
-        if !call.capability.granted(access) {
-            return Err(AgentError::NotGranted {
-                id,
-                capability: call.capability.name(),
-            });
-        }
-        let connection = self
-            .with_config(|config| config.resolve(&call.connection))
-            .map_err(AgentError::NotResolved)?;
-        // The resolved connection carries the same access, read from the same file; checked
-        // again, so nothing between the two reads can widen it.
-        if !call.capability.granted(connection.agent_access) {
-            return Err(AgentError::NotGranted {
-                id,
-                capability: call.capability.name(),
-            });
-        }
-        // A tool of the person's runs only for a connection they asked for (ADR-018).
-        if let Some(before) = &connection.before_connect {
-            return Err(AgentError::RunsBeforeConnecting {
-                id,
-                tool: before.name.clone(),
-            });
-        }
-        Ok(connection)
+        self.with_config(|config| gate(config, call))
     }
+
+    /// After the person's yes, everything is checked again (ADR-039): `gate`, which let the call
+    /// through before they were asked, over the files as they are at this moment, which another
+    /// process may have changed. The call goes on, with what the gate gives now, only when that
+    /// is the `same` as what they were `asked` about. Whatever else, it is
+    /// [`AgentError::ChangedSinceAsked`], and nothing runs. It never asks again.
+    ///
+    /// Every approved call passes here right before it runs, whatever its gate is about.
+    pub(crate) fn agent_check_again<C>(
+        &self,
+        asked: &C,
+        gate: impl FnOnce(&Config) -> Result<C, AgentError>,
+        same: impl FnOnce(&C, &C) -> bool,
+    ) -> Result<C, AgentError> {
+        let personal = self.with_config(|config| config.personal_folder().to_path_buf());
+        // Why the gate refuses now is not said: the audit keeps a fixed text, and the agent's
+        // next call reads it from the same gate.
+        let now = gate(&Config::load_now(&personal)).map_err(|_| AgentError::ChangedSinceAsked)?;
+        if same(asked, &now) {
+            Ok(now)
+        } else {
+            Err(AgentError::ChangedSinceAsked)
+        }
+    }
+}
+
+/// Whether `config` lets the call run, and the connection it runs on.
+pub(crate) fn gate(config: &Config, call: &AgentCall) -> Result<ResolvedConnection, AgentError> {
+    let id = call.connection.id.to_string();
+    let access = config.agent_access(&call.connection);
+    if !access.any() {
+        return Err(AgentError::NotVisible { id });
+    }
+    if !call.capability.granted(access) {
+        return Err(AgentError::NotGranted {
+            id,
+            capability: call.capability.name(),
+        });
+    }
+    let connection = config
+        .resolve(&call.connection)
+        .map_err(AgentError::NotResolved)?;
+    // A tool of the person's runs only for a connection they asked for (ADR-018).
+    if let Some(before) = &connection.before_connect {
+        return Err(AgentError::RunsBeforeConnecting {
+            id,
+            tool: before.name.clone(),
+        });
+    }
+    Ok(connection)
+}
+
+/// Whether `now` is the server the person was `asked` about: everything it resolves to, so a
+/// field added later counts too. Only what agents may do on it is left out: the gate has checked
+/// what the call needs, and approval turned on or off meanwhile changes nothing for a call
+/// already approved.
+pub(crate) fn same_server(asked: &ResolvedConnection, now: &ResolvedConnection) -> bool {
+    let asked = ResolvedConnection {
+        agent_access: now.agent_access,
+        ..asked.clone()
+    };
+    asked == *now
 }
 
 /// How much a command may say and how long it may run before its result is returned anyway
