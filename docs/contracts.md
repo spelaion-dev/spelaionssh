@@ -34,6 +34,7 @@ Several agents build these crates at the same time; this is what lets their work
 | `spelaionssh-mcp` | core, config, store | the transport directly |
 | `apps/desktop` | core, config; mcp, for its executable started as `<app> mcp` alone | the transport or the store directly |
 | `apps/cli` | mcp, config | the core for `check` |
+| `apps/cli` | mcp, config, core | the core for `check` |
 | `spelaionssh-testing` (`testing/support`) | nothing | being a normal dependency: it is only a dev-dependency |
 
 - A type two crates share lives in the lower one. The configuration and the transport do not
@@ -96,6 +97,18 @@ Rules:
   `Config::agent_servers` lists every server with its access and whether it is guarded (one
   whose type cannot be told counts as guarded); `Config::agents_problem` says why the file
   does not load.
+- **Nothing new starts with what was left at its path** (ADR-040). Whatever puts a server or a
+  cluster where there was none first removes the agent access given at that path and the password
+  saved for it, and answers what it removed (`Cleared`). An adapter asks the core:
+  `Core::{create_server, create_cluster, import_connections, import_personal, accept_proposal,
+  duplicate_folder, trust_folder, accept_items}`, or `spelaionssh_core::import_connections` with no
+  `Core`. `Config::save_server` and `save_cluster` only edit: they refuse a path with no file
+  (`LayerError::NotThere`). If the access cannot be removed, nothing is written; if the keychain
+  does not answer, it is written and `LeftPassword::MayRemain` says so. The configuration asks for
+  passwords to be removed through `SavedPasswords`, and never sees one.
+  `Core::access_left` lists the access given where there is no server (`LeftPlace::NoServer`), or
+  in a team folder that cannot be read now (`Unavailable`); only `Core::remove_left_access` removes
+  it, exactly as the person was shown it.
 - **A team's `known_hosts` comes as the person trusted it**: `ResolvedConnection::
   team_known_hosts` holds each trusted folder's file as text, every entry not trusted left
   out (ADR-014, SSH-86). The core hands it to the transport as it is, and nothing reads a
@@ -150,8 +163,8 @@ Rules:
   for a program, a kubeconfig or a credential, so none can come from one; `server` is a
   `ConnectionKey` of the entry's own folder, resolved by `resolve` when it is used. A team
   folder's review has a `ReviewItem::Cluster(id)` per entry that changed, is new or is gone.
-  `Config::save_cluster(key, file)` writes one in its layer under `save_server`'s gates and
-  records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
+  `Config::save_cluster(key, file)` edits one in its layer under `save_server`'s gates
+  (`create_cluster` writes a new one) and records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
 - **Team snippets** (ADR-031): `Config::team_snippets()` gives the `TeamSnippet { key:
   TeamSnippetKey { folder, id }, name, description, line, file }`s that may be offered (their
   folder open, reachable and trusted; each as it was trusted) and a `FileProblem` per snippet
@@ -1163,7 +1176,9 @@ create_folder}` read and write one; renaming, moving, duplicating and deleting o
 adapter, because the core refuses while a server in it is in use and takes the saved passwords
 along. They answer `FolderChanged`: each server's old and new key, the servers agents no longer
 reach, those whose password did not move, and the paths where the keychain may still hold one that
-is not of the server there. A refusal changes nothing.
+is not of the server there. `duplicate_folder` answers the copy and what was removed from its
+servers' paths, and `delete_folder` its servers and those whose password the keychain may still
+hold. A refusal changes nothing.
 
 **One server** (SSH-314) is moved and deleted by the same rules, asked of
 `Core::{move_server, delete_server}`, never of `Config` by an adapter. `move_server` answers

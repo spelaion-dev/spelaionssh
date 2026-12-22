@@ -4,6 +4,9 @@
 //! it was skipped, and skipped is not tested. That nothing but a proof makes an offer is the
 //! transport's `tests/gained_host_keys.rs`.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +21,8 @@ use spelaionssh_core::{
 };
 use spelaionssh_store::{FILE_NAME, Store};
 use spelaionssh_testing as env;
+
+use passwords::Saved;
 
 const LIMIT: Duration = Duration::from_secs(20);
 const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
@@ -262,7 +267,7 @@ async fn a_teams_host_gives_the_line_to_pin() {
     write(team.path(), ".spelaion/known_hosts", &classical);
     let root = FolderRoot::new(team.path());
     Config::load(fixture.dir.path(), std::slice::from_ref(&root))
-        .trust_folder(&root)
+        .trust_folder(&root, &mut Saved::default())
         .expect("trusted");
     let core = fixture.core(std::slice::from_ref(&root));
     let key = ConnectionKey::in_folder(root, ConnectionId::new("web"));

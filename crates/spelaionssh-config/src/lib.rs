@@ -13,7 +13,8 @@
 //! folder ([`personal_folder`]); folder files ([`FolderFile`], `_folder.toml`), whose defaults
 //! a server inherits ([`Config::inherited`], which also says which file each value came
 //! from); [`Config::load`], [`Config::list`], [`Config::folders`] and [`Config::resolve`] for a
-//! personal server with its folders' defaults; [`save_personal_server`]; and the files' JSON
+//! personal server with its folders' defaults; [`Config::create_server`], the one way a new
+//! one is saved; and the files' JSON
 //! Schemas ([`server_schema`], [`folder_schema`]). Per-person variables are replaced by
 //! `resolve`, from the `[vars]` of `user.toml`, which [`set_user_variables`] edits; a
 //! server's `env` is resolved from the built-in types and the personal
@@ -55,6 +56,7 @@ mod import_putty;
 mod import_winsshterm;
 mod inherit;
 mod invalid;
+mod left;
 mod log;
 mod mcp_clients;
 mod model;
@@ -125,6 +127,10 @@ pub use invalid::{
     SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem,
     VariableError, VariableLabel, VariableProblem, WebPathProblem,
 };
+pub use left::{
+    Accepted, Cleared, ClearedAt, Created, ItemPath, LeftAccess, LeftAccessError, LeftPassword,
+    LeftPlace, SavedPasswords,
+};
 pub use log::{
     DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,
     SessionLogSettings,
@@ -159,7 +165,7 @@ pub use proposals::{
 };
 pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};
-pub use save::{SaveError, save_personal_server};
+pub use save::SaveError;
 pub use schema::{folder_schema, server_schema};
 pub use schemes::{
     AnsiColors, SCHEMES_DIR, SYSTEM_SCHEME, Scheme, SchemeChoice, SchemeError, SchemeFile,
@@ -195,7 +201,7 @@ pub use tools::{
 };
 pub use transfer::{
     CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
-    personal_item_exists, personal_item_path, used_item, write_item,
+    create_server_item, personal_item_exists, personal_item_path, used_item, write_item,
 };
 pub use tree::EnvironmentBadge;
 pub use trust::{TRUST_FILE, TrustError};

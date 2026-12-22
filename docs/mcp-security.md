@@ -72,6 +72,57 @@ with `SPELAION_TEST_REQUIRE=1`.
   when the keychain does not remove it, the person is told the path, never the value.
   - `crates/spelaionssh-core/tests/folders.rs: a_servers_password_goes_with_it_and_none_is_left_for_another`
   - `crates/spelaionssh-core/tests/folders.rs: a_password_the_keychain_keeps_is_said_with_its_place_and_never_its_value`
+- **A server or a cluster that is new at a path starts without the access, its containers' access
+  and the saved password an earlier one left there** (ADR-040), whichever way it is created, and
+  the person is told what was removed. Everything that creates one goes through one function of the
+  configuration, which removes and writes under the same lock; saving an edit refuses a path with
+  no file.
+  - Saved from the form, or a duplicate:
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_server_saved_as_new_finds_no_access_and_no_password`
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: a_server_saved_as_new_starts_with_nothing`
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: saving_an_edit_never_makes_a_new_server_nor_loses_access`
+  - A cluster entry:
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_cluster_saved_as_new_finds_no_access`
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: a_cluster_saved_as_new_starts_with_nothing`
+  - An import from another program, in the app and from the command line:
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: an_imported_server_finds_no_access_and_no_password`
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: an_import_from_another_program_starts_with_nothing`
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: the_command_lines_import_starts_with_nothing_too`
+    - `apps/cli/src/main.rs: what_is_written_kept_and_left_by_an_earlier_server_is_said`
+  - An agent's proposal the person accepts:
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: an_agents_proposal_accepted_starts_with_nothing`
+  - An encrypted import, which keeps only the password it brings:
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_server_brought_whole_finds_no_access_and_no_password`
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: an_encrypted_import_starts_with_the_password_it_brings_and_no_other`
+  - A folder copied:
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: a_folder_deleted_or_copied_says_whose_password_the_keychain_did_not_remove`
+  - A team folder just trusted, and an item new in its review:
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: every_server_and_cluster_of_a_folder_starts_with_nothing_when_it_is_trusted`
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_server_new_in_the_review_starts_with_nothing_once_accepted`
+    - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_server_reviewed_alone_starts_with_nothing_too`
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: a_folder_just_trusted_starts_with_nothing`
+    - `crates/spelaionssh-core/tests/left_at_a_path.rs: a_server_new_in_the_review_starts_with_nothing_and_one_that_is_back_keeps_all`
+- While the file of agent access does not load, nothing new is written or accepted. A keychain that
+  does not answer stops nothing: the server is there without access, and the person is told an old
+  password may remain.
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: nothing_is_created_while_the_access_file_does_not_load`
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: nothing_new_is_accepted_while_the_access_file_does_not_load`
+  - `crates/spelaionssh-core/tests/left_at_a_path.rs: nothing_is_created_nor_its_password_lost_while_the_access_file_does_not_load`
+  - `crates/spelaionssh-core/tests/left_at_a_path.rs: with_a_keychain_that_does_not_answer_the_server_is_there_and_it_is_said`
+- A server that exists loses nothing by this, nor one that could not be written; one of a team
+  folder that comes back as it was trusted keeps its access; and a folder that is closed, out of
+  reach or on another branch is never taken for one with no servers.
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: creating_where_something_is_loses_nothing`
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_server_that_could_not_be_written_leaves_what_was_there`
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_server_that_comes_back_as_it_was_keeps_everything`
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: trusting_again_a_folder_keeps_what_its_servers_had`
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_folder_closed_or_out_of_reach_is_never_one_with_no_servers`
+- Access given where there is no server is listed in the app and removed only when the person says
+  so. It is looked for again then, under the lock: a server put there meanwhile loses nothing.
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: the_list_has_the_paths_with_access_and_no_server`
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: removing_takes_the_entries_and_the_password_of_that_path_only`
+  - `crates/spelaionssh-config/tests/left_at_a_path.rs: a_server_put_there_since_the_list_was_shown_loses_nothing`
+  - `crates/spelaionssh-core/tests/left_at_a_path.rs: the_person_removes_what_is_left_and_the_password_with_it`
 - A file of agent access that does not load gives nothing to anyone, and the app never
   overwrites it.
   - `crates/spelaionssh-config/tests/agents.rs: a_file_that_does_not_load_gives_nothing_to_anyone`
@@ -456,6 +507,10 @@ hold other servers' tokens.
   runs, and nothing is returned but the error.
   - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_whose_meta_rmcp_refuses_runs_no_tool_and_is_not_audited`
 - **What the account can do.** Restricting it is the person's, on the server.
+- **A server's file written by hand, or by another program, in the person's own folder.** The app
+  does not create it, so it gets the access given at its path, if any. Until then the path is in the
+  Security page's list of access with no server, where the person can remove it. A team folder's
+  file is different: a new one waits for the person's review, which removes what was left.
 - **What the agent does with what it reads.** SpelaionSSH marks output as data and bounds it;
   it cannot make a model ignore it.
 - **The machine the MCP server runs on.** It runs as the person, reads their personal folder

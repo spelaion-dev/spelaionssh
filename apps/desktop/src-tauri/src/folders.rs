@@ -22,6 +22,7 @@ use crate::connections::{
     inherited_items, load, root_text,
 };
 use crate::error::{CmdResult, CommandError};
+use crate::left::{ClearedItem, cleared_items};
 use crate::refusals::{count, folder_change_error, folder_error, ids};
 use crate::sessions::Sessions;
 
@@ -188,30 +189,41 @@ pub async fn move_folder(
     Ok(folder_moved(&app, changed.map_err(folder_change_error)?).await)
 }
 
-/// Copies a folder beside it, under `name` or the first free name after it; where the copy is.
+/// A folder copied: where the copy is, and what was removed from its servers' paths first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FolderCopiedItem {
+    pub folder: TreeFolderItem,
+    pub cleared: Vec<ClearedItem>,
+}
+
+/// Copies a folder beside it, under `name` or the first free name after it.
 #[command]
 pub async fn duplicate_folder(
     folder: TreeFolderItem,
     name: String,
     app: AppHandle,
     state: State<'_, Option<Sessions>>,
-) -> CmdResult<TreeFolderItem> {
+) -> CmdResult<FolderCopiedItem> {
     let copy = sessions(&state)?
         .reloaded_core()?
         .duplicate_folder(&folder.into(), &name)
         .map_err(folder_change_error)?;
     changed_here(&app);
-    Ok(TreeFolderItem::from(&copy))
+    Ok(FolderCopiedItem {
+        folder: TreeFolderItem::from(&copy.folder),
+        cleared: cleared_items(&copy.cleared),
+    })
 }
 
-/// Deletes a folder and what is in it, which must still be what the person was `shown`.
+/// Deletes a folder and what is in it, which must still be what the person was `shown`; the ids of
+/// its servers whose saved password the keychain may still hold.
 #[command]
 pub async fn delete_folder(
     folder: TreeFolderItem,
     shown: FolderContentsItem,
     app: AppHandle,
     state: State<'_, Option<Sessions>>,
-) -> CmdResult<()> {
+) -> CmdResult<Vec<String>> {
     let sessions = sessions(&state)?;
     let shown = FolderContents {
         servers: shown.servers as usize,
@@ -221,9 +233,10 @@ pub async fn delete_folder(
         .reloaded_core()?
         .delete_folder(&folder.into(), shown);
     sessions.reloaded_core()?;
-    crate::at_hand::record(&app, Change::Deleted(gone.map_err(folder_change_error)?)).await;
+    let gone = gone.map_err(folder_change_error)?;
+    crate::at_hand::record(&app, Change::Deleted(gone.servers)).await;
     changed_here(&app);
-    Ok(())
+    Ok(ids(&gone.passwords_left))
 }
 
 async fn folder_moved(app: &AppHandle, changed: FolderChanged) -> FolderMovedItem {

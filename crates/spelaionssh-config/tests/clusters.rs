@@ -5,6 +5,9 @@
 //! to become an option, names a shell or `kubectl` would read as something else, a change that
 //! a forged review tries to accept, a file new since the folder was trusted.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,6 +17,8 @@ use spelaionssh_config::{
     ConnectionKey, FieldChange, FolderRoot, FolderTrust, InvalidCluster, ItemReview,
     ResolvedCluster, ReviewItem, TrustError, WorkloadKindName, check_team_folder,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -82,7 +87,9 @@ impl Team {
     }
 
     fn trust(&self, person: &Path) {
-        self.config(person).trust_folder(&self.root()).unwrap();
+        self.config(person)
+            .trust_folder(&self.root(), &mut Saved::default())
+            .unwrap();
     }
 
     fn review(&self, person: &Path) -> Vec<ItemReview> {
@@ -201,7 +208,7 @@ fn a_pulled_change_to_its_namespace_waits_for_review() {
         )],
     };
     assert!(matches!(
-        team.config(ana).accept_items(&team.root(), &[forged]),
+        team.config(ana).accept_items(&team.root(), &[forged], &mut Saved::default()),
         Err(TrustError::ChangedSinceShown { item }) if item == "clusters/payments.toml"
     ));
     assert_eq!(fs::read(&trust_file).unwrap(), before);
@@ -212,7 +219,7 @@ fn a_pulled_change_to_its_namespace_waits_for_review() {
 
     // Accepted as shown: used, with the new namespace. The other person still reviews it.
     team.config(ana)
-        .accept_items(&team.root(), &review)
+        .accept_items(&team.root(), &review, &mut Saved::default())
         .unwrap();
     assert_eq!(
         team.resolve(ana, "payments").unwrap().namespace,
@@ -295,7 +302,7 @@ fn an_entry_new_since_the_folder_was_trusted_waits_and_a_gone_one_is_shown() {
     // Accepting both: the new one is used; the gone one is no longer in the trust file.
     let review = team.review(ana);
     team.config(ana)
-        .accept_items(&team.root(), &review)
+        .accept_items(&team.root(), &review, &mut Saved::default())
         .unwrap();
     assert!(team.review(ana).is_empty());
     let resolved = team.resolve(ana, "eu/search").unwrap();

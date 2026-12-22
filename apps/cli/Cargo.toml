@@ -16,6 +16,9 @@ workspace = true
 
 [dependencies]
 spelaionssh-config.workspace = true
+# `import --write`: a new server never starts with a password left at its path (ADR-040), so it
+# needs the keychain, which is the core's.
+spelaionssh-core.workspace = true
 # `spelaionssh mcp` (SSH-61): the MCP server, on a runtime of its own.
 spelaionssh-mcp.workspace = true
 

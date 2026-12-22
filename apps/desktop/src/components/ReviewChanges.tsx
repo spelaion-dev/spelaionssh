@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
+import { clearedAtPaths } from "../left";
+import { sayText, type StateText } from "../sessionState";
 import { fieldName, type ItemState, itemState, type ReviewItem } from "../teams";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -31,7 +33,8 @@ type ReviewState =
  *  all together. What is accepted is sent back exactly as shown: if the files changed again
  *  meanwhile, the configuration accepts nothing and the review is read again. A change that
  *  turns on a field weakening the connection (`legacy_algorithms`, ADR-019) carries a mark,
- *  as the configuration says, never from a list here. */
+ *  as the configuration says, never from a list here. A new server or cluster at whose path
+ *  agents still have access says so, since accepting it removes that (ADR-040). */
 export function ReviewChanges({
   root,
   name,
@@ -47,6 +50,8 @@ export function ReviewChanges({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState(false);
+  // What was removed from the paths of the new items just accepted (ADR-040).
+  const [cleared, setCleared] = useState<readonly StateText[]>([]);
 
   const load = useCallback(async () => {
     const result = await commands.teamFolderReview(root);
@@ -60,10 +65,13 @@ export function ReviewChanges({
   const accept = async (items: readonly ReviewItem[]) => {
     setBusy(true);
     setNotice(null);
+    setCleared([]);
     const result = await commands.acceptTeamChanges(root, [...items]);
     setBusy(false);
-    if (result.status === "ok") setAccepted(true);
-    else setNotice(errorText(t, "accept", result.error));
+    if (result.status === "ok") {
+      setAccepted(true);
+      setCleared(clearedAtPaths(result.data));
+    } else setNotice(errorText(t, "accept", result.error));
     // Read again either way: what is left, or what changed meanwhile.
     await load();
   };
@@ -86,6 +94,11 @@ export function ReviewChanges({
             <span>{notice}</span>
           </p>
         )}
+        {cleared.length > 0 && (
+          <p className="dialog-text" role="status">
+            {cleared.map((line) => sayText(t, line)).join(" ")}
+          </p>
+        )}
         {state.kind === "loaded" && items.length === 0 && <p className="dialog-text">{t("review.nothing")}</p>}
         {items.map((item) => (
           <section key={item.file} className="review-item" aria-label={item.file}>
@@ -96,6 +109,7 @@ export function ReviewChanges({
                 {t("review.accept")}
               </button>
             </div>
+            {item.removesAgentAccess && <p className="dialog-note">{t("review.removesAccess")}</p>}
             <table className="review-table">
               <thead>
                 <tr>

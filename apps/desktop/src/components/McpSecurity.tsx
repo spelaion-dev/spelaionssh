@@ -8,6 +8,7 @@ import type {
   AgentTargetItem,
   ApprovalEndpointItem,
   EnvironmentNameItem,
+  LeftAccessItem,
 } from "../bindings";
 import { commands } from "../bindings";
 import {
@@ -28,6 +29,8 @@ import {
 } from "../agents";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
+import { couldDo, removeQuestion } from "../left";
+import { sayText } from "../sessionState";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { PageBanner, PagePanel } from "./FullPage";
@@ -74,13 +77,16 @@ function groupsOf<T extends ServerRef>(items: readonly T[]): Group<T>[] {
  *  folder, written to the person's `ssh/agents.toml` by the core. Agents get nothing by default.
  *  A guarded server or cluster is asked about twice before a capability is turned on, or before
  *  the approval of each call in the app (ADR-034) is turned off, and the core refuses it
- *  otherwise. */
+ *  otherwise. Under them, the access given where there is no server (ADR-040), and apart that of
+ *  folders that cannot be read now: each removed only when the person says so, asked once. */
 export function McpSecurity() {
   const { t } = useTranslation("shell");
   const [state, setState] = useState<State>({ kind: "loading" });
   const [query, setQuery] = useState("");
   const [confirming, setConfirming] = useState<Confirming | null>(null);
+  const [removing, setRemoving] = useState<LeftAccessItem | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [passwordLeft, setPasswordLeft] = useState<string | null>(null);
   const [endpoint, setEndpoint] = useState<ApprovalEndpointItem | null>(null);
   const id = useId();
   useEffect(() => {
@@ -127,6 +133,14 @@ export function McpSecurity() {
     const result = await commands.setAgentAccess(target, next, confirmedTwice);
     if (result.status === "ok") setFailure(null);
     else setFailure(errorText(t, "saveAgents", result.error));
+    await reload();
+  };
+
+  const removeLeft = async (left: LeftAccessItem) => {
+    setRemoving(null);
+    const result = await commands.removeLeftAccess(left);
+    setFailure(result.status === "ok" ? null : errorText(t, "saveAgents", result.error));
+    setPasswordLeft(result.status === "ok" && result.data === "mayRemain" ? t("folders.passwordsLeft", { servers: left.id }) : null);
     await reload();
   };
 
@@ -272,6 +286,50 @@ export function McpSecurity() {
       </th>
     </tr>
   );
+  /** The access given where there is no server, or whose folder cannot be read now; no panel when
+   *  there is none. */
+  const leftPanel = (title: string, name: string, items: readonly LeftAccessItem[]) =>
+    items.length > 0 && (
+      <PagePanel title={title} titleId={`${id}-${name}`}>
+        <table className="mcp-access" aria-labelledby={`${id}-${name}`}>
+          <thead>
+            <tr>
+              <th scope="col">{t("left.path")}</th>
+              <th scope="col">{t("left.couldDo")}</th>
+              <th scope="col" aria-label={t("left.remove")} />
+            </tr>
+          </thead>
+          {groupsOf(items).map((group) => (
+            <tbody key={group.folder ?? ""} data-folder={group.folder ?? ""}>
+              {folderRow(group.folder, 3)}
+              {group.items.map((left) => {
+                const path = left.kind === "cluster" ? t("agents.clusterNamed", { id: left.id }) : left.id;
+                const could = couldDo(left);
+                return (
+                  <tr key={`${left.kind}-${serverKey(left)}`} className="agents-row" data-left={left.id}>
+                    <td>
+                      <div className="mcp-access-name">{path}</div>
+                    </td>
+                    <td>
+                      {could.length === 0 ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        could.map((line) => <div key={line.key}>{sayText(t, line)}</div>)
+                      )}
+                    </td>
+                    <td>
+                      <button type="button" className="button" aria-label={t("left.removeAt", { path })} onClick={() => setRemoving(left)}>
+                        {t("left.remove")}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          ))}
+        </table>
+      </PagePanel>
+    );
   const search = (
     <div className="tree-filter mcp-access-filter">
       <Icon name="search" />
@@ -296,6 +354,11 @@ export function McpSecurity() {
       {failure !== null && (
         <PageBanner tone="danger" role="alert">
           {failure}
+        </PageBanner>
+      )}
+      {passwordLeft !== null && (
+        <PageBanner tone="warning" role="status">
+          {passwordLeft}
         </PageBanner>
       )}
       {endpointProblem !== null && (
@@ -398,6 +461,35 @@ export function McpSecurity() {
           )}
         </table>
       </PagePanel>
+
+      {leftPanel(
+        t("left.noServerTitle"),
+        "left",
+        listing.left.filter((left) => left.place === "noServer"),
+      )}
+      {leftPanel(
+        t("left.unavailableTitle"),
+        "unavailable",
+        listing.left.filter((left) => left.place === "unavailable"),
+      )}
+
+      {removing !== null && (
+        <Dialog title={t("left.removeTitle")} size="md" onCancel={() => setRemoving(null)}>
+          {removeQuestion(removing).map((line) => (
+            <p key={line.key} className="dialog-text">
+              {sayText(t, line)}
+            </p>
+          ))}
+          <div className="dialog-actions">
+            <button type="button" className="button" data-autofocus onClick={() => setRemoving(null)}>
+              {t("dialog.cancel")}
+            </button>
+            <button type="button" className="button button-danger" onClick={() => void removeLeft(removing)}>
+              {t("left.removeConfirm")}
+            </button>
+          </div>
+        </Dialog>
+      )}
 
       {confirming !== null && (
         <Dialog

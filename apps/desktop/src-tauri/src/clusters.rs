@@ -23,8 +23,10 @@ use crate::connections::{
     ConnectionKeyItem, EnvironmentItem, EnvironmentNameItem, load, root_text, said,
 };
 use crate::error::{CmdResult, CommandError};
+use crate::folders::sessions;
 use crate::invalid::InvalidClusterItem;
 use crate::kube::WorkloadKindItem;
+use crate::left::{ClearedItem, cleared_for};
 use crate::onboarding::reloaded;
 use crate::refusals::layer_error;
 use crate::sessions::Sessions;
@@ -285,10 +287,22 @@ pub async fn cluster_fields(key: ClusterKeyItem) -> CmdResult<ClusterFields> {
         .ok_or(CommandError::NotFound)
 }
 
+/// A cluster entry that was added, and what was removed from its path first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AddedClusterItem {
+    pub key: ClusterKeyItem,
+    pub cleared: Vec<ClearedItem>,
+}
+
 /// Saves the editor's values as a new cluster entry in `team` (`null`: the personal folder),
-/// with a free id made from its name (its namespace when it has none); its key.
+/// with a free id made from its name (its namespace when it has none).
 #[command]
-pub async fn add_cluster(fields: ClusterFields, team: Option<String>) -> CmdResult<ClusterKeyItem> {
+pub async fn add_cluster(
+    fields: ClusterFields,
+    team: Option<String>,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<AddedClusterItem> {
+    let sessions = sessions(&state)?;
     let config = load()?;
     let folder = team.map(|root| FolderRoot::new(PathBuf::from(root)));
     let name =
@@ -309,8 +323,12 @@ pub async fn add_cluster(fields: ClusterFields, team: Option<String>) -> CmdResu
         workload: None,
     };
     fields.apply_to(&mut cluster);
-    config.save_cluster(&key, &cluster).map_err(layer_error)?;
-    Ok(ClusterKeyItem::from(&key))
+    let created = sessions.reloaded_core()?.create_cluster(&key, &cluster);
+    sessions.reloaded_core()?;
+    Ok(AddedClusterItem {
+        key: ClusterKeyItem::from(&key),
+        cleared: cleared_for(&key.id, created.map_err(layer_error)?.cleared),
+    })
 }
 
 /// Saves the editor's values into a cluster entry's file, in its layer, keeping its comments.

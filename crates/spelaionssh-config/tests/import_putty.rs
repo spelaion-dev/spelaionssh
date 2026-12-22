@@ -6,11 +6,16 @@
 //! as files of `~/.putty/sessions` give the same servers. No test reads this computer's
 //! registry or anyone's real sessions.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, ForwardKind, ProfileProxy, ProfileProxyKind,
     Protocol, PuttySessionsError, ResolvedEndpoint, USER_FILE, import_putty,
     putty_sessions_from_dir, putty_sessions_from_reg, save_import,
 };
+
+use passwords::Saved;
 
 const REG: &str = include_str!("fixtures/putty/sessions.reg");
 const PROXY_PASSWORD: &str = "made-up-proxy-password";
@@ -259,7 +264,7 @@ fn a_putty_import_written_to_the_personal_folder_resolves_and_holds_no_password(
     .unwrap();
     let sessions = putty_sessions_from_reg(REG.as_bytes(), &mut Vec::new()).unwrap();
     let import = import_putty(&sessions, "putty");
-    let written = save_import(root, &import);
+    let written = save_import(root, &import, &mut Saved::default());
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     assert_eq!(written.written.len(), 9, "{:?}", written.written);
 
@@ -361,7 +366,7 @@ fn a_dollar_of_a_session_reads_back_as_putty_has_it() {
 
     let import = import_putty(&putty_sessions_from_dir(dir.path()).unwrap(), "putty");
     let root = tempfile::tempdir().unwrap();
-    let written = save_import(root.path(), &import);
+    let written = save_import(root.path(), &import, &mut Saved::default());
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     let config = Config::load(root.path(), &[]);
     let resolve = |id: &str| {

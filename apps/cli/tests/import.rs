@@ -1,6 +1,7 @@
 //! `spelaionssh import` over the fixtures of `spelaionssh-config` (`tests/fixtures/openssh`,
-//! `putty` and `winsshterm`): without `--write` it writes nothing, with it the servers and
-//! profiles land in the personal folder, and a second run keeps them.
+//! `putty` and `winsshterm`): without `--write` it writes nothing. With it, the binary goes to
+//! the system's real keychain for each new server's path (ADR-040), so the fixtures are written
+//! by the unit tests, over one in memory, and here only a server of a name nobody has.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -34,7 +35,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn import_openssh_says_what_it_finds_and_writes_only_when_asked() {
+fn import_openssh_says_what_it_finds_and_writes_nothing() {
     let personal = tempfile::tempdir().unwrap();
     let config = fixture();
     let config = config.to_str().unwrap();
@@ -61,24 +62,35 @@ fn import_openssh_says_what_it_finds_and_writes_only_when_asked() {
     assert!(out.contains("nothing written"), "{out}");
     assert!(!personal.path().join("servers").exists());
 
-    let wrote = run(personal.path(), &["import", "openssh", "--write", config]);
-    assert_eq!(wrote.status.code(), Some(0), "{}", text(&wrote.stderr));
-    assert_eq!(text(&wrote.stdout).matches("written: ").count(), 9);
-    assert!(personal.path().join("servers/openssh/db.toml").is_file());
-
-    let again = run(personal.path(), &["import", "openssh", "--write", config]);
-    assert_eq!(again.status.code(), Some(0));
-    assert_eq!(
-        text(&again.stdout).matches("kept, already there: ").count(),
-        9
-    );
-
     let missing = run(personal.path(), &["import", "openssh", "no-such-file"]);
     assert_eq!(missing.status.code(), Some(2));
 }
 
 #[test]
-fn import_putty_and_winsshterm_say_what_they_find_and_write_only_when_asked() {
+fn import_writes_into_the_personal_folder_when_asked_and_keeps_what_is_there() {
+    let personal = tempfile::tempdir().unwrap();
+    // The temporary folder's name is of this run alone, and so is the server's path.
+    let unique = personal.path().file_name().unwrap().to_string_lossy();
+    let unique: String = unique.chars().filter(char::is_ascii_alphanumeric).collect();
+    let name = format!("spelaionssh-test-{}-{unique}", std::process::id()).to_lowercase();
+    let config = personal.path().join("config");
+    std::fs::write(&config, format!("Host {name}\n  HostName {name}.test\n")).unwrap();
+    let config = config.to_str().unwrap();
+
+    let wrote = run(personal.path(), &["import", "openssh", "--write", config]);
+    assert_eq!(wrote.status.code(), Some(0), "{}", text(&wrote.stderr));
+    assert_eq!(text(&wrote.stdout).matches("written: ").count(), 1);
+    let file = personal.path().join(format!("servers/openssh/{name}.toml"));
+    assert!(file.is_file(), "{}", text(&wrote.stdout));
+
+    let again = run(personal.path(), &["import", "openssh", "--write", config]);
+    assert_eq!(again.status.code(), Some(0));
+    let kept = text(&again.stdout).matches("kept, already there: ").count();
+    assert_eq!(kept, 1);
+}
+
+#[test]
+fn import_putty_and_winsshterm_say_what_they_find_and_write_nothing() {
     let personal = tempfile::tempdir().unwrap();
     let reg = fixture_of("putty", "sessions.reg");
     let reg = reg.to_str().unwrap();
@@ -98,9 +110,6 @@ fn import_putty_and_winsshterm_say_what_they_find_and_write_only_when_asked() {
     assert!(out.contains("6 servers, 3 network profiles"), "{out}");
     assert!(!out.contains("made-up-proxy-password"), "{out}");
     assert!(!personal.path().join("servers").exists());
-    let wrote = run(personal.path(), &["import", "putty", "--write", reg]);
-    assert_eq!(wrote.status.code(), Some(0), "{}", text(&wrote.stderr));
-    assert!(personal.path().join("servers/putty/web-1.toml").is_file());
 
     let xml = fixture_of("winsshterm", "connections.xml");
     let xml = xml.to_str().unwrap();
@@ -111,14 +120,7 @@ fn import_putty_and_winsshterm_say_what_they_find_and_write_only_when_asked() {
         out.contains("server winsshterm/Production/EU/web-eu-1 (web-eu-1.example.test) via winsshterm/via-jump.example.test"),
         "{out}"
     );
-    let wrote = run(personal.path(), &["import", "winsshterm", "--write", xml]);
-    assert_eq!(wrote.status.code(), Some(0), "{}", text(&wrote.stderr));
-    assert!(
-        personal
-            .path()
-            .join("servers/winsshterm/Production/db.toml")
-            .is_file()
-    );
+    assert!(!personal.path().join("servers").exists());
 
     // What is not the program's file is refused, and nothing is written.
     let wrong = run(personal.path(), &["import", "winsshterm", reg]);

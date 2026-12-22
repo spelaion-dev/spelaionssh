@@ -13,13 +13,17 @@ use spelaionssh_config::{
     ConnectionImport, ForwardProblem, ImportWriteError, JumpProblem, LayerError, NoteReason,
     OpensshBlock, PathProblem, ProxyProblem, PuttySessionsError, PuttySetting,
     RegistryExportProblem, WinSshTermError, import_openssh, import_putty, import_winsshterm,
-    personal_folder, putty_sessions_from_dir, putty_sessions_from_reg, save_import,
+    putty_sessions_from_dir, putty_sessions_from_reg,
 };
 use spelaionssh_desktop_macros::command;
+use tauri::State;
 
 use crate::error::{CmdResult, CommandError};
+use crate::folders::sessions;
+use crate::left::{ClearedItem, cleared_items};
 use crate::reasons::ReasonItem;
 use crate::refusals::IdProblemItem;
+use crate::sessions::Sessions;
 
 /// The program whose connections are imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
@@ -499,6 +503,8 @@ pub struct ImportWrittenItem {
     /// Already there: kept, never replaced.
     pub kept: Vec<String>,
     pub failed: Vec<ImportFailedItem>,
+    /// What earlier servers left at the paths of those written, removed before writing them.
+    pub cleared: Vec<ClearedItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -517,6 +523,10 @@ pub(crate) fn not_written(error: ImportWriteError) -> CommandError {
         ImportWriteError::Server(error) => crate::refusals::layer_error(LayerError::Save(error)),
         ImportWriteError::ProfileNotWritten { profile } => {
             crate::reasons::not_saved(ReasonItem::ImportProfileNotWritten { profile })
+        }
+        ImportWriteError::Agents(error) => crate::refusals::layer_error(LayerError::Agents(error)),
+        ImportWriteError::Io { file, source } => {
+            crate::refusals::layer_error(LayerError::Io { file, source })
         }
     }
 }
@@ -716,16 +726,22 @@ pub async fn import_preview(
 /// under `servers/<source>/`, the profiles under `tunnels/<source>/`. A file already there is
 /// kept.
 #[command]
-pub async fn import_write(source: ImportSourceItem, path: String) -> CmdResult<ImportWrittenItem> {
+pub async fn import_write(
+    source: ImportSourceItem,
+    path: String,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ImportWrittenItem> {
     let file = chosen(source, &path)?;
     let found = read(source, &file)?;
-    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    let done = save_import(&personal, &found);
+    let sessions = sessions(&state)?;
+    let done = sessions.reloaded_core()?.import_connections(&found);
+    sessions.reloaded_core()?;
     let shown = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
     Ok(ImportWrittenItem {
         folder: source.folder().to_owned(),
         written: shown(done.written),
         kept: shown(done.kept),
+        cleared: cleared_items(&done.cleared),
         failed: done
             .failed
             .into_iter()

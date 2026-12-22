@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
-use crate::{AgentAccess, ClusterKey, ConnectionId, ConnectionKey, FolderRoot};
+use crate::{AgentAccess, ClusterKey, ConnectionId, ConnectionKey, FolderRoot, ItemPath};
 
 /// The file of agent access, under the personal folder.
 pub const AGENTS_FILE: &str = "ssh/agents.toml";
@@ -304,6 +304,13 @@ pub(crate) struct TakenAccess {
     before: String,
 }
 
+impl TakenAccess {
+    /// Writes the whole file back as it was: nothing the entries were taken out for was done.
+    pub(crate) fn put_back(&self, personal: &Path) -> Result<(), AgentsWriteError> {
+        write_text(&personal.join(AGENTS_FILE), &self.before)
+    }
+}
+
 /// Takes out of the person's `ssh/agents.toml` every entry of a server that is one of `theirs`,
 /// or of its containers, before the servers' files change: whatever fails afterwards, no entry is
 /// left naming a path where another server could be. `None` when it says nothing of them, and
@@ -314,12 +321,24 @@ pub(crate) fn take_access(
     personal: &Path,
     theirs: &dyn Fn(&ConnectionKey) -> bool,
 ) -> Result<Option<TakenAccess>, AgentsWriteError> {
+    take_access_at(personal, &|path| match path {
+        ItemPath::Server(key) => theirs(key),
+        ItemPath::Cluster(_) => false,
+    })
+}
+
+/// [`take_access`], of a server's path or a cluster's: every entry of agent access goes through
+/// here to be taken out.
+pub(crate) fn take_access_at(
+    personal: &Path,
+    theirs: &dyn Fn(&ItemPath) -> bool,
+) -> Result<Option<TakenAccess>, AgentsWriteError> {
     let file = personal.join(AGENTS_FILE);
     let mut document = editable(personal, &file)?;
     let before = document.to_string();
     let mut taken = false;
     each_access(&mut document, &mut |entry| {
-        let named = server_named(entry).is_some_and(|key| theirs(&key));
+        let named = path_named(entry).is_some_and(|path| theirs(&path));
         taken |= named;
         !named
     });
@@ -401,12 +420,27 @@ fn server_named(entry: &dyn toml_edit::TableLike) -> Option<ConnectionKey> {
     })
 }
 
+/// The path an access entry is about: a server's, for itself or its containers, or a cluster's.
+fn path_named(entry: &dyn toml_edit::TableLike) -> Option<ItemPath> {
+    let text = |name: &str| entry.get(name).and_then(|item| item.as_str());
+    match (server_named(entry), text("cluster")) {
+        (Some(key), _) => Some(ItemPath::Server(key)),
+        (None, Some(cluster)) => Some(ItemPath::Cluster(ClusterKey {
+            folder: text("folder").map(folder_root),
+            id: cluster.trim().to_owned(),
+        })),
+        (None, None) => None,
+    }
+}
+
 fn write_document(file: &Path, document: &toml_edit::DocumentMut) -> Result<(), AgentsWriteError> {
-    crate::atomic::replace(file, document.to_string().as_bytes()).map_err(|source| {
-        AgentsWriteError::Io {
-            file: file.to_path_buf(),
-            source,
-        }
+    write_text(file, &document.to_string())
+}
+
+fn write_text(file: &Path, text: &str) -> Result<(), AgentsWriteError> {
+    crate::atomic::replace(file, text.as_bytes()).map_err(|source| AgentsWriteError::Io {
+        file: file.to_path_buf(),
+        source,
     })
 }
 

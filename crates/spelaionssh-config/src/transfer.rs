@@ -10,9 +10,13 @@ use std::path::{Path, PathBuf};
 use crate::config::folders_above;
 use crate::folder::{SERVERS_DIR, invalid_id, server_path};
 use crate::inherit::{Field, inherit};
+use crate::left::{NotFree, create, is_free};
 use crate::model::{FOLDER_FILE, parse_folder, parse_server};
 use crate::profiles::{parse_profile, profile_file};
-use crate::{Config, ConnectionId, ConnectionKey, FolderFile, ProfileFile, ServerFile, atomic};
+use crate::{
+    AgentsWriteError, Cleared, Config, ConnectionId, ConnectionKey, FolderFile, ItemPath,
+    ProfileFile, SavedPasswords, ServerFile, atomic,
+};
 
 /// One personal file, as its text on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +51,29 @@ pub enum TransferFileError {
     Unserializable { detail: String },
     #[error("{}: {source}", file.display())]
     Io { file: PathBuf, source: io::Error },
+    #[error("{}: a server is already there", file.display())]
+    Taken { file: PathBuf },
+    /// A new server is [`create_server_item`]'s, never [`write_item`]'s.
+    #[error("{}: nothing is there any more", file.display())]
+    NotThere { file: PathBuf },
+    /// A new server would start with agent access left at its path, which was not removed.
+    #[error(
+        "agent access left by an earlier server at this path could not be removed, so it was not \
+         written: {0}"
+    )]
+    Agents(#[from] AgentsWriteError),
+    /// A step of whoever writes the item failed, in its words.
+    #[error("{detail}")]
+    Step { detail: String },
+}
+
+impl From<NotFree> for TransferFileError {
+    fn from(why: NotFree) -> Self {
+        match why {
+            NotFree::Taken { file } => Self::Taken { file },
+            NotFree::Io { file, source } => Self::Io { file, source },
+        }
+    }
 }
 
 /// Which kind of personal file.
@@ -199,7 +226,28 @@ pub fn used_item(
     })
 }
 
-/// Writes an imported item's text to its personal file, atomically, after checking it loads.
+/// Writes an imported server that is new, which starts with none of what an earlier one left at
+/// its path (ADR-040). `whole` is given what writes the file, once the path is clear, and does it
+/// with the rest of what the server brings: its secrets. When it fails it leaves nothing.
+pub fn create_server_item(
+    personal: &Path,
+    item: &ItemText,
+    passwords: &mut dyn SavedPasswords,
+    whole: impl FnOnce(&dyn Fn() -> Result<PathBuf, TransferFileError>) -> Result<(), TransferFileError>,
+) -> Result<Cleared, TransferFileError> {
+    check_item(personal, ItemKind::Server, item)?;
+    let file = personal_item_path(personal, ItemKind::Server, &item.name)?;
+    let path = ItemPath::Server(ConnectionKey::personal(ConnectionId::new(
+        item.name.as_str(),
+    )));
+    let ((), cleared) = create(personal, &path, &file, passwords, || {
+        whole(&|| write_text(&file, &item.text))
+    })?;
+    Ok(cleared)
+}
+
+/// Writes an imported item's text to its personal file, atomically, after checking it loads. A
+/// server is replaced, never new: that is [`create_server_item`].
 pub fn write_item(
     personal: &Path,
     kind: ItemKind,
@@ -207,15 +255,25 @@ pub fn write_item(
 ) -> Result<PathBuf, TransferFileError> {
     check_item(personal, kind, item)?;
     let file = personal_item_path(personal, kind, &item.name)?;
+    match kind {
+        ItemKind::Server if is_free(&file).unwrap_or(false) => {
+            return Err(TransferFileError::NotThere { file });
+        }
+        ItemKind::Server | ItemKind::Folder | ItemKind::Profile => {}
+    }
+    write_text(&file, &item.text)
+}
+
+fn write_text(file: &Path, text: &str) -> Result<PathBuf, TransferFileError> {
     let io_error = |source| TransferFileError::Io {
-        file: file.clone(),
+        file: file.to_path_buf(),
         source,
     };
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(io_error)?;
     }
-    atomic::replace(&file, item.text.as_bytes()).map_err(io_error)?;
-    Ok(file)
+    atomic::replace(file, text.as_bytes()).map_err(io_error)?;
+    Ok(file.to_path_buf())
 }
 
 /// Whether a personal item of that name is there now.

@@ -37,6 +37,28 @@ can. Give agents a dedicated account restricted to what they need.
 
 A local shell of this computer is never offered to agents.
 
+### Access with no server
+
+What you give at a server's path is for that server. A new server never starts with the access an
+earlier one had at the same path, nor with its saved password: they are removed when you add it,
+import it, accept it from an agent or from a team folder, and SpelaionSSH says so. The same goes for
+a cluster entry's access.
+
+Until something new is there, access can be left for a server that is gone: one whose file you
+deleted by hand, or one that a team folder does not have in the branch it is on. When there is any,
+**Security** lists it under the servers and clusters:
+
+- **Access with no server:** the path, its folder and what agents could do there. A server whose
+  file is there and does not load is not in this list: it still exists.
+- **Folders not available now:** the same, in team folders that are closed or cannot be reached.
+  Their servers may be there; SpelaionSSH cannot tell.
+
+Nothing here is removed on its own. **Remove** asks once, then removes what agents could do at that
+path, on the server and in its containers, and the password saved for it in the system keychain. If
+the server was only on another branch, or in a folder you open again later, it will be there without
+agent access, and its password is asked for again. If a server is at that path by the time you
+answer, nothing is removed.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-page-dark.png">
   <img src="images/agents-page-light.png" alt="The MCP agents page's Security" width="1280">

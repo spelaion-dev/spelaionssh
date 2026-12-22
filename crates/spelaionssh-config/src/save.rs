@@ -10,7 +10,7 @@ use toml_edit::{DocumentMut, Item, TableLike, Value};
 use crate::ConnectionId;
 use crate::atomic;
 use crate::clusters::{CLUSTER_SCHEMA_URL, ClusterFile, parse_cluster};
-use crate::folder::{IdProblem, SERVERS_DIR, invalid_id, server_path};
+use crate::folder::{IdProblem, invalid_id, server_path};
 use crate::model::{
     FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile,
     parse_folder, parse_server,
@@ -40,18 +40,10 @@ pub enum SaveError {
     WouldNotReadBack { file: PathBuf, detail: String },
 }
 
-/// Saves `server` as `id` in the personal folder: `servers/<id>.toml`, with its folders. A
-/// new file starts with its `#:schema` comment. An existing one keeps its comments, its order
-/// and the way each unchanged value is written: only the lines of what changed change. Returns
-/// the file.
-pub fn save_personal_server(
-    personal: &Path,
-    id: &ConnectionId,
-    server: &ServerFile,
-) -> Result<PathBuf, SaveError> {
-    save_server(&personal.join(SERVERS_DIR), id, server)
-}
-
+/// Saves `server` as `id` under `servers`: `<id>.toml`, with its folders. A new file starts with
+/// its `#:schema` comment. An existing one keeps its comments, its order and the way each
+/// unchanged value is written: only the lines of what changed change. Returns the file. A new one
+/// comes only from [`crate::left`], which clears its path first.
 pub(crate) fn save_server(
     servers: &Path,
     id: &ConnectionId,
@@ -336,6 +328,7 @@ mod tests {
 
     use super::*;
     use crate::ProblemKind;
+    use crate::folder::SERVERS_DIR;
     use crate::model::{PasswordRef, SessionSection, TerminalSection};
 
     fn id(id: &str) -> ConnectionId {
@@ -450,7 +443,7 @@ env = { LANG = "C.UTF-8" }
             env: Some([("LANG".to_owned(), "C".to_owned())].into_iter().collect()),
             ..SessionSection::default()
         });
-        let path = save_personal_server(dir.path(), &id("lab/web-1"), &server).unwrap();
+        let path = save_server(&dir.path().join(SERVERS_DIR), &id("lab/web-1"), &server).unwrap();
         assert_eq!(
             path,
             dir.path().join("servers").join("lab").join("web-1.toml")
@@ -479,7 +472,7 @@ env = { LANG = "C.UTF-8" }
 
         // A changed value: one line, its comment kept.
         server.port = Some(2223);
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert_eq!(
             changed_lines(COMMENTED, &after),
@@ -492,7 +485,7 @@ env = { LANG = "C.UTF-8" }
         // A new value: one line added.
         let before = after;
         server.tags = Some(vec!["web".into()]);
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert_eq!(
             changed_lines(&before, &after),
@@ -502,7 +495,7 @@ env = { LANG = "C.UTF-8" }
         // A removed value: one line removed.
         let before = after;
         server.identity_file = None;
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert_eq!(
             changed_lines(&before, &after),
@@ -520,7 +513,7 @@ env = { LANG = "C.UTF-8" }
             .as_mut()
             .unwrap()
             .insert("TZ".into(), "UTC".into());
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         let (removed, added) = changed_lines(&before, &after);
         assert_eq!(removed, ["env = { LANG = \"C.UTF-8\" }"]);
@@ -547,7 +540,7 @@ env = { LANG = "C.UTF-8" }
     fn saving_what_is_there_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (path, server) = commented(dir.path());
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         assert_eq!(read(&path), COMMENTED);
     }
 
@@ -562,7 +555,7 @@ env = { LANG = "C.UTF-8" }
             scheme: None,
             highlight: None,
         });
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert!(
             !after.contains("[session]") && !after.contains("sudo"),
@@ -579,8 +572,12 @@ env = { LANG = "C.UTF-8" }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let newer = "schema_version = 2\nhost = \"h\"\nsomething_new = true\n";
         fs::write(&path, newer).unwrap();
-        let error =
-            save_personal_server(dir.path(), &id("web"), &ServerFile::new("other")).unwrap_err();
+        let error = save_server(
+            &dir.path().join(SERVERS_DIR),
+            &id("web"),
+            &ServerFile::new("other"),
+        )
+        .unwrap_err();
         match error {
             SaveError::Refused(problem) => {
                 assert_eq!(problem.kind, ProblemKind::NewerVersion { found: 2 });
@@ -597,8 +594,12 @@ env = { LANG = "C.UTF-8" }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let broken = "schema_version = 1\nhost = \"h\"\nhots = \"typo\"\n";
         fs::write(&path, broken).unwrap();
-        let error =
-            save_personal_server(dir.path(), &id("web"), &ServerFile::new("h")).unwrap_err();
+        let error = save_server(
+            &dir.path().join(SERVERS_DIR),
+            &id("web"),
+            &ServerFile::new("h"),
+        )
+        .unwrap_err();
         assert!(matches!(error, SaveError::Refused(_)), "{error}");
         assert_eq!(read(&path), broken);
     }
@@ -607,8 +608,12 @@ env = { LANG = "C.UTF-8" }
     fn only_a_valid_id_and_the_current_version_are_saved() {
         let dir = tempfile::tempdir().unwrap();
         for bad in ["../outside", "_folder", "prod/_folder", "", "a//b"] {
-            let error =
-                save_personal_server(dir.path(), &id(bad), &ServerFile::new("h")).unwrap_err();
+            let error = save_server(
+                &dir.path().join(SERVERS_DIR),
+                &id(bad),
+                &ServerFile::new("h"),
+            )
+            .unwrap_err();
             assert!(
                 matches!(error, SaveError::InvalidId { .. }),
                 "{bad}: {error}"
@@ -616,7 +621,7 @@ env = { LANG = "C.UTF-8" }
         }
         let mut server = ServerFile::new("h");
         server.schema_version = 2;
-        let error = save_personal_server(dir.path(), &id("web"), &server).unwrap_err();
+        let error = save_server(&dir.path().join(SERVERS_DIR), &id("web"), &server).unwrap_err();
         assert!(
             matches!(error, SaveError::WrongVersion { found: 2 }),
             "{error}"
@@ -630,7 +635,7 @@ env = { LANG = "C.UTF-8" }
         let (path, mut server) = commented(dir.path());
         for port in 1..=5 {
             server.port = Some(port);
-            save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+            save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         }
         let names: Vec<_> = fs::read_dir(path.parent().unwrap())
             .unwrap()

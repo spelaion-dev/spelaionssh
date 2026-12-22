@@ -15,12 +15,13 @@
 use std::collections::BTreeSet;
 
 use spelaionssh_config::{
-    ConnectionKey, FolderContents, FolderError, FolderMoved, ServersMoved, TreeFolder,
-    server_password_entry,
+    ClearedAt, ConnectionKey, FolderContents, FolderError, FolderMoved, LeftPassword, ServersMoved,
+    TreeFolder, server_password_entry,
 };
 
 use crate::Core;
 use crate::forwards::ForwardOwner;
+use crate::left::{KeychainPasswords, forget};
 use crate::secrets::{Keychain, remember};
 use crate::transfers::TransferState;
 
@@ -60,6 +61,21 @@ pub struct ServerChanged {
     pub moved: ServersMoved,
     /// As [`FolderChanged::passwords_lost`].
     pub passwords_lost: Vec<ConnectionKey>,
+    /// As [`FolderChanged::passwords_left`].
+    pub passwords_left: Vec<ConnectionKey>,
+}
+
+/// A folder that was copied, and what was cleared at its copies' paths (ADR-040).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderCopied {
+    pub folder: TreeFolder,
+    pub cleared: Vec<ClearedAt>,
+}
+
+/// A folder that was deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderDeleted {
+    pub servers: Vec<ConnectionKey>,
     /// As [`FolderChanged::passwords_left`].
     pub passwords_left: Vec<ConnectionKey>,
 }
@@ -126,21 +142,26 @@ impl Core {
         &self,
         folder: &TreeFolder,
         name: &str,
-    ) -> Result<TreeFolder, FolderChangeError> {
-        let (copy, servers) = self.with_config(|config| config.duplicate_folder(folder, name))?;
-        self.forget_passwords(&servers);
-        Ok(copy)
+    ) -> Result<FolderCopied, FolderChangeError> {
+        let mut passwords = KeychainPasswords::new(self.keychain());
+        let (folder, cleared) =
+            self.with_config(|config| config.duplicate_folder(folder, name, &mut passwords))?;
+        Ok(FolderCopied { folder, cleared })
     }
 
-    /// Deletes `folder` and what the person was `shown` goes with it; the servers deleted.
+    /// Deletes `folder` and what the person was `shown` goes with it; the servers deleted, and
+    /// those whose saved password the keychain did not remove.
     pub fn delete_folder(
         &self,
         folder: &TreeFolder,
         shown: FolderContents,
-    ) -> Result<Vec<ConnectionKey>, FolderChangeError> {
-        let gone = self.with_config(|config| config.delete_folder(folder, shown))?;
-        self.forget_passwords(&gone);
-        Ok(gone)
+    ) -> Result<FolderDeleted, FolderChangeError> {
+        let servers = self.with_config(|config| config.delete_folder(folder, shown))?;
+        let passwords_left = self.forget_passwords(&servers);
+        Ok(FolderDeleted {
+            servers,
+            passwords_left,
+        })
     }
 
     /// Nothing is open of the servers `theirs` says are about to move.
@@ -219,7 +240,7 @@ impl Core {
         }
         servers
             .iter()
-            .filter(|key| keychain.delete(&server_password_entry(key)).is_err())
+            .filter(|key| forget(keychain, key) == LeftPassword::MayRemain)
             .cloned()
             .collect()
     }
@@ -253,7 +274,7 @@ fn move_password(
         }
     };
     for key in to_remove {
-        if keychain.delete(&entry(key)).is_err() {
+        if forget(keychain, key) == LeftPassword::MayRemain {
             passwords.left.push((*key).clone());
         }
     }

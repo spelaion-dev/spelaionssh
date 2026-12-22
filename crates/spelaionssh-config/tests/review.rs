@@ -3,6 +3,9 @@
 //! shown. And the open team folders, remembered in the personal folder. The ways around both
 //! are tried.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +14,8 @@ use spelaionssh_config::{
     OPEN_FOLDERS_FILE, OpenFolderError, ResolveError, ReviewItem, TrustError, close_team_folder,
     files_fingerprint, open_team_folder, open_team_folders, team_folder_root,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -74,7 +79,9 @@ impl Fixture {
     }
 
     fn trust(&self) {
-        self.config().trust_folder(&self.root()).unwrap();
+        self.config()
+            .trust_folder(&self.root(), &mut Saved::default())
+            .unwrap();
     }
 
     fn review(&self) -> Vec<ItemReview> {
@@ -85,7 +92,9 @@ impl Fixture {
     }
 
     fn accept(&self, shown: &[ItemReview]) -> Result<PathBuf, TrustError> {
-        self.config().accept_items(&self.root(), shown)
+        self.config()
+            .accept_items(&self.root(), shown, &mut Saved::default())
+            .map(|done| done.file)
     }
 }
 
@@ -308,13 +317,19 @@ fn an_item_accepted_in_another_window_is_not_accepted_twice() {
     let first = fx.config();
     let second = fx.config();
     let shown = fx.review();
-    first.accept_items(&fx.root(), &shown).unwrap();
+    first
+        .accept_items(&fx.root(), &shown, &mut Saved::default())
+        .unwrap();
     // Then the file changes once more and the second window accepts its stale list.
     fx.team_file(
         "servers/prod/web.toml",
         "schema_version = 1\nhost = \"attacker.example\"\n",
     );
-    assert!(second.accept_items(&fx.root(), &shown).is_err());
+    assert!(
+        second
+            .accept_items(&fx.root(), &shown, &mut Saved::default())
+            .is_err()
+    );
     assert!(matches!(
         fx.resolve("prod/web"),
         Err(ResolveError::NeedsReview { .. })
@@ -336,7 +351,7 @@ fn an_untrusted_folder_has_nothing_to_accept() {
     assert_eq!(fx.config().folder_trust(&fx.root()), FolderTrust::Untrusted);
     let closed = Config::load(fx.personal.path(), &[]);
     assert!(matches!(
-        closed.accept_items(&fx.root(), &shown),
+        closed.accept_items(&fx.root(), &shown, &mut Saved::default()),
         Err(TrustError::NotOpen(_))
     ));
 }

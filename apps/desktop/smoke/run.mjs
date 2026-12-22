@@ -43,7 +43,9 @@
 // focus and has no default button; one approved runs and returns its output, one refused runs
 // nothing. And the tree's folders (SSH-304): made, given defaults, renamed, copied, moved and
 // deleted, with agent access following a server and never given to a copy; and one server moved
-// and deleted by the same rules (SSH-314).
+// and deleted by the same rules (SSH-314). And what an earlier server left (SSH-319, ADR-040): a
+// server added where agents had access starts without it and the tree says so, and what is left
+// where there is no server is removed from the MCP agents page's Security.
 //
 //   node smoke/run.mjs [--list] [--from <step>] [--only <step>]... [--skip <step>]...
 //
@@ -3092,6 +3094,45 @@ async function oneServer(page, agentsFile) {
   if (agents().includes("smoke-alone")) throw new Error("agent access was left at a deleted server's path");
 }
 
+/** SSH-319 (ADR-040): a server added where agents had access before starts without it, and the tree
+ *  says so; what is left at another path with no server is listed in the MCP agents page's Security
+ *  and removed there, after one question. Only `ssh/agents.toml` has something left: a password
+ *  would be in the system's real keychain, and the core's tests do that with one in memory. */
+async function leftAtPaths(page) {
+  const agentsFile = join(dirs.personal, "ssh", "agents.toml");
+  const agents = () => (existsSync(agentsFile) ? readFileSync(agentsFile, "utf8") : "schema_version = 1\n");
+  const entry = (id, more = "") => `\n\n[[access]]\nserver = "${id}"\n${more}run_commands = true`;
+  writeFileSync(agentsFile, `${agents().trimEnd()}${entry("smoke-left-new")}${entry("smoke-left-gone")}${entry("smoke-left-gone", "containers = true\n")}\n`);
+
+  await page.clickButton("New connection…", { label: true });
+  await page.waitFor("the connection dialog", `!!document.querySelector('dialog[open]')`);
+  await page.fill("Name", "smoke-left-new");
+  await page.fill("Host", "left.example.test");
+  await page.clickButton("Add connection");
+  await page.waitFor(
+    "the tree says the access left at its path was removed",
+    `[...document.querySelectorAll('aside.sidebar .sidebar-banner')].some((e) => e.innerText.includes('Agent access left by an earlier server at this path was removed.'))`,
+  );
+  await page.shot("59-left-access-removed");
+  if (!existsSync(join(dirs.personal, "servers", "smoke-left-new.toml"))) throw new Error("the server was not saved at the path where access was left");
+  if (agents().includes("smoke-left-new")) throw new Error(`a new server started with the access left at its path: ${agents()}`);
+  if (!agents().includes("smoke-left-gone")) throw new Error("the access left at another path was removed without asking");
+
+  await openMcpPage(page, "Security");
+  const row = `document.querySelector('#agents-panel tr[data-left="smoke-left-gone"]')`;
+  await page.waitFor("the access with no server, on the server and in its containers", `${row}?.innerText.includes('On the server: Run commands') && ${row}.innerText.includes('In its containers: Run commands')`);
+  if (await driver.evaluate(`!!document.querySelector('#agents-panel tr[data-left="smoke-left-new"]')`)) throw new Error("the new server is listed as access with no server");
+  await page.shot("60-access-with-no-server");
+  await page.accessible("the MCP agents page's access with no server");
+  await page.clickButton("Remove the access at smoke-left-gone", { label: true });
+  await page.waitForDialog("Remove this access?");
+  await page.accessible("the question before removing access with no server");
+  await page.clickButton("Remove access");
+  await page.waitFor("the row gone", `!(${row})`);
+  if (agents().includes("smoke-left-gone")) throw new Error(`the access with no server was not removed: ${agents()}`);
+  await leaveMcpPage(page);
+}
+
 /** SSH-262: the Kubernetes tree's row in `panel` at `level` (1 a context, 2 a namespace, 3 a pod,
  *  4 a container) named `name`, as a script that finds it. */
 function kubeRow(panel, level, name) {
@@ -5015,9 +5056,19 @@ function steps() {
       run: async (page) => {
         // The fixtures are made up: no test reads this computer's registry or a real WinSSHTerm file.
         const fixtures = join(root, "crates", "spelaionssh-config", "tests", "fixtures");
+        // Importing a server removes a password left at its path in the system's keychain (ADR-040),
+        // which is the real one: each is imported under a name of the smoke's, never one the person
+        // running it may have.
+        const renamed = (folder, name, change) => {
+          const file = join(dirs.personal, `smoke-${name}`);
+          writeFileSync(file, change(readFileSync(join(fixtures, folder, name), "utf8")));
+          return file;
+        };
+        const reg = renamed("putty", "sessions.reg", (text) => text.replace(/\\Sessions\\(?!Default%20Settings)/g, "\\Sessions\\smoke-").replaceAll('"ProxyHost"="bastion"', '"ProxyHost"="smoke-bastion"'));
+        const xml = renamed("winsshterm", "connections.xml", (text) => text.replace(/<Node Name=(['"])/g, "<Node Name=$1smoke-"));
         const imports = [
-          { menu: "Import from PuTTY…", field: "PuTTY's saved sessions", file: join(fixtures, "putty", "sessions.reg"), count: 6, folder: "putty", said: "the proxy's stored password is not imported", secret: "made-up-proxy-password" },
-          { menu: "Import from WinSSHTerm…", field: "WinSSHTerm's connections file", file: join(fixtures, "winsshterm", "connections.xml"), count: 8, folder: "winsshterm", said: "its stored password is not imported", secret: "bWFkZS11cC1lbmNyeXB0ZWQ=" },
+          { menu: "Import from PuTTY…", field: "PuTTY's saved sessions", file: reg, count: 6, folder: "putty", said: "the proxy's stored password is not imported", secret: "made-up-proxy-password" },
+          { menu: "Import from WinSSHTerm…", field: "WinSSHTerm's connections file", file: xml, count: 8, folder: "winsshterm", said: "its stored password is not imported", secret: "bWFkZS11cC1lbmNyeXB0ZWQ=" },
         ];
         for (const [index, source] of imports.entries()) {
           await page.clickButton("More ways to add a connection", { label: true });
@@ -5039,9 +5090,9 @@ function steps() {
           await page.noSecretInPage(source.secret);
           await page.clickButton("Close");
           await page.waitFor(`the ${source.folder} import closed`, `!document.querySelector('dialog[open]')`);
-          if (index === 0 && !existsSync(join(dirs.personal, "servers", "putty", "web-1.toml"))) throw new Error("PuTTY's session web 1 was not written");
+          if (index === 0 && !existsSync(join(dirs.personal, "servers", "putty", "smoke-web-1.toml"))) throw new Error("PuTTY's session web 1 was not written");
         }
-        const written = join(dirs.personal, "servers", "winsshterm", "Production", "EU", "web-eu-1.toml");
+        const written = join(dirs.personal, "servers", "winsshterm", "smoke-Production", "smoke-EU", "smoke-web-eu-1.toml");
         if (!existsSync(written)) throw new Error("WinSSHTerm's web-eu-1 was not written in its folders");
         for (const file of [written, join(dirs.personal, "tunnels", "putty", "via-http-proxy.example.test.toml")]) {
           const text = readFileSync(file, "utf8");
@@ -5061,6 +5112,12 @@ function steps() {
       name: "a folder is made, given defaults, renamed, copied, moved and deleted from the tree (SSH-304)",
       run: async (page) => {
         await treeFolders(page);
+      },
+    },
+    {
+      name: "a server added where access was left starts without it, and what is left elsewhere is removed from Security (SSH-319)",
+      run: async (page) => {
+        await leftAtPaths(page);
       },
     },
     {

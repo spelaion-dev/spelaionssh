@@ -1,13 +1,18 @@
 //! The personal folder loaded, listed and resolved: `Config` as the core and the window use it.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
     AgentAccess, AuthMethod, Config, ConnectionId, ConnectionKey, FolderRoot, Listing,
     NetworkOptions, ProblemKind, Protocol, ResolveError, ResolvedEndpoint, ResolvedHop,
-    ResolvedRoute, ServerFile, SessionOptions, TerminalOptions, save_personal_server,
+    ResolvedRoute, ServerFile, SessionOptions, TerminalOptions,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = root.join(relative);
@@ -429,9 +434,11 @@ fn a_saved_server_loads_and_resolves_as_saved() {
     server.user = Some("admin".into());
     server.port = Some(2200);
     let id = ConnectionId::new("lab/router");
-    save_personal_server(dir.path(), &id, &server).unwrap();
-    let config = Config::load(dir.path(), &[]);
     let key = ConnectionKey::personal(id);
+    Config::load(dir.path(), &[])
+        .create_server(&key, &server, &mut Saved::default())
+        .unwrap();
+    let config = Config::load(dir.path(), &[]);
     assert_eq!(config.server(&key), Some(&server));
     let resolved = config.resolve(&key).unwrap();
     assert_eq!(resolved.name, "Router");

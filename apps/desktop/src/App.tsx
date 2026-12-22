@@ -94,6 +94,7 @@ import { savePlaces } from "./teams";
 import { rulesInUse } from "./highlight";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
+import { clearedHere } from "./left";
 import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
@@ -708,6 +709,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [savingQuick, setSavingQuick] = useState<{ readonly tab: number; readonly target: QuickItem } | null>(null);
   /** The connection the tree shows next, after one was saved here: it reloads and selects it. */
   const [treeReload, setTreeReload] = useState<{ readonly key: Connection["key"]; readonly n: number } | null>(null);
+  /** What was removed from the path of the connection just saved here (ADR-040), for the tree to say. */
+  const [treeSaid, setTreeSaid] = useState<string | null>(null);
   const showInTree = (key: Connection["key"]) => setTreeReload((current) => ({ key, n: (current?.n ?? 0) + 1 }));
 
   /** Opens the session of tab `id`, and gives the tab its session or the refusal. */
@@ -1564,6 +1567,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           followActiveTab={settings?.followActiveTab ?? false}
           onQuick={openQuick}
           reloadTo={treeReload}
+          said={treeSaid}
+          onSaid={() => setTreeSaid(null)}
           request={sidebarRequest}
           onRequestTaken={() => setSidebarRequest(null)}
           connected={connected}
@@ -1867,6 +1872,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           said={SAVE_QUICK_SECTIONS}
           onCancel={() => setSavingQuick(null)}
           onChanged={showInTree}
+          onCleared={(cleared) => {
+            const said = clearedHere(cleared, "server").map((line) => sayText(t, line));
+            if (said.length > 0) setTreeSaid(said.join(" "));
+          }}
           onSaved={(key) => {
             const saving = savingQuick;
             setSavingQuick(null);

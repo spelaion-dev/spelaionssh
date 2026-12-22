@@ -8,6 +8,8 @@ import {
   type PreviewItemView,
 } from "../bindings";
 import { errorText } from "../errorText";
+import { clearedHere } from "../left";
+import { sayText } from "../sessionState";
 import { itemKey, itemLabelKey, outcomeText, previewText } from "../transfer";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
@@ -223,6 +225,11 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
               <li key={itemKey(item.item)} className="transfer-item">
                 <span className="transfer-name">{t(itemLabelKey(item.item.kind), { name: item.item.name })}</span>
                 <span className="transfer-state">{outcomeText(t, item.outcome)}</span>
+                {clearedHere(item.cleared, "server").map((line) => (
+                  <span key={line.key} className="transfer-host">
+                    {sayText(t, line)}
+                  </span>
+                ))}
               </li>
             ))}
           </ul>

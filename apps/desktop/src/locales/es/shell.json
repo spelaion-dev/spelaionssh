@@ -244,7 +244,8 @@
       "folderChanged": "ya no es lo que se te mostró, así que no se eliminó nada. Servidores que contiene ahora: {{servers}}. Carpetas: {{folders}}.",
       "folderInUse": "hay algo abierto en estos servidores que contiene (una sesión, una transferencia, un reenvío o un fichero en edición): {{servers}}. Ciérralo antes.",
       "usedByClusters": "a estos clústeres se llega a través de él: {{clusters}}. Edítalos antes.",
-      "inUse": "tiene algo abierto (una sesión, una transferencia, un reenvío o un fichero en edición). Ciérralo antes."
+      "inUse": "tiene algo abierto (una sesión, una transferencia, un reenvío o un fichero en edición). Ciérralo antes.",
+      "leftAccessChanged": "ya no es lo que se te mostró, así que no se quitó nada. Vuelve a mirar la lista."
     },
     "idProblem": {
       "empty": "está vacío",
@@ -1580,6 +1581,30 @@
     "unreachableShort": "Inaccesible",
     "unreachable": "No se puede acceder a {{name}}: sus conexiones se listan como confiaste en ellas por última vez, y ninguna se abre hasta que vuelva."
   },
+  "left": {
+    "serverAccess": "Se quitó el acceso de agentes que dejó un servidor anterior en esta ruta.",
+    "clusterAccess": "Se quitó el acceso de agentes que dejó un clúster anterior en esta ruta.",
+    "serverPassword": "Se quitó una contraseña que dejó un servidor anterior en esta ruta.",
+    "serverPasswordMayRemain": "El llavero del sistema no respondió, así que puede quedar una contraseña que dejó un servidor anterior en esta ruta.",
+    "accessAt": "Se quitó el acceso de agentes que quedaba de antes en estas rutas: {{paths}}.",
+    "passwordAt": "Se quitaron las contraseñas que dejaron servidores anteriores en estas rutas: {{paths}}.",
+    "passwordMayRemainAt": "El llavero del sistema no respondió, así que pueden quedar contraseñas que dejaron servidores anteriores en estas rutas: {{paths}}.",
+    "noServerTitle": "Acceso sin servidor",
+    "unavailableTitle": "Carpetas no disponibles ahora",
+    "path": "Ruta",
+    "couldDo": "Lo que podían hacer los agentes",
+    "onTheServer": "En el servidor: {{capabilities}}",
+    "inItsContainers": "En sus contenedores: {{capabilities}}",
+    "inItsPods": "En sus pods: {{capabilities}}",
+    "remove": "Quitar",
+    "removeAt": "Quitar el acceso en {{path}}",
+    "removeTitle": "¿Quitar este acceso?",
+    "removeServer": "Se quita lo que podían hacer los agentes en {{path}}, y también la contraseña que haya guardada ahí en el llavero del sistema.",
+    "removeCluster": "Se quita lo que podían hacer los agentes en los pods de {{path}}.",
+    "removeOtherBranch": "{{folder}} es una carpeta de equipo: aquello para lo que era puede estar en otra rama de su repositorio.",
+    "removeUnavailable": "{{folder}} no se puede leer ahora, así que aquello para lo que era puede seguir existiendo ahí.",
+    "removeConfirm": "Quitar el acceso"
+  },
   "review": {
     "title": "Cambios en {{name}}",
     "intro": "Cada elemento de abajo no está como estaba cuando confiaste en esta carpeta. No se usa nada de un elemento, ni se envía ninguno de tus secretos para él, hasta que lo aceptes.",
@@ -1596,7 +1621,8 @@
     "gone": "Eliminado",
     "changed": "Cambiado",
     "weakens": "Debilita la conexión",
-    "weakensDetail": "Permite a este servidor usar los intercambios de claves y cifrados heredados, que ya no se consideran seguros. Acéptalo solo para un dispositivo que no ofrezca otra cosa."
+    "weakensDetail": "Permite a este servidor usar los intercambios de claves y cifrados heredados, que ya no se consideran seguros. Acéptalo solo para un dispositivo que no ofrezca otra cosa.",
+    "removesAccess": "Los agentes aún tienen acceso en esta ruta de antes. Al aceptar esto, se quita."
   },
   "values": {
     "title": "Valores para {{name}}",

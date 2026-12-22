@@ -4,6 +4,9 @@
 //! read, a server's file cannot name a program, and a team server that gains a tool is shown in
 //! its folder's review before it is used.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +15,8 @@ use spelaionssh_config::{
     ToolScheme, ToolsWriteError, built_in_tools, read_own_tools, save_own_tools, team_folder_root,
     web_path_problem,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -186,7 +191,7 @@ fn a_team_folder_names_tools_and_never_defines_one() {
     );
     let root = team_folder_root(team.path()).unwrap();
     let config = || Config::load(personal_dir.path(), std::slice::from_ref(&root));
-    config().trust_folder(&root).unwrap();
+    config().trust_folder(&root, &mut Saved::default()).unwrap();
 
     // The server gains a tool: shown before it is used.
     write(
@@ -212,7 +217,9 @@ fn a_team_folder_names_tools_and_never_defines_one() {
         panic!("trusted");
     };
     assert_eq!(review[0].item, ReviewItem::Server(ConnectionId::new("web")));
-    config().accept_items(&root, &review).unwrap();
+    config()
+        .accept_items(&root, &review, &mut Saved::default())
+        .unwrap();
 
     // Accepted: it resolves, and `probe` is not set up: the repository's files never define it.
     let resolved = config().resolve_with(&key, &|_| None).unwrap();
@@ -418,7 +425,7 @@ fn a_team_servers_page_path_is_reviewed_before_it_opens() {
     );
     let root = team_folder_root(team.path()).unwrap();
     let config = || Config::load(personal_dir.path(), std::slice::from_ref(&root));
-    config().trust_folder(&root).unwrap();
+    config().trust_folder(&root, &mut Saved::default()).unwrap();
     write(
         team.path(),
         ".spelaion/servers/ui.toml",

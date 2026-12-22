@@ -5,6 +5,9 @@
 //! people's kubeconfigs are the test's own, never the person's. Without testing/docker's
 //! variables a test says it was skipped, and skipped is not tested.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +16,8 @@ use spelaionssh_config::{ClusterError, ClusterKey, FolderRoot, KubernetesSetting
 use spelaionssh_core::kube::{KubeError, Kubectl, PodPhase};
 use spelaionssh_core::{Config, Core, KnownHosts, NonInteractive};
 use spelaionssh_testing as env;
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = root.join(relative);
@@ -82,7 +87,7 @@ impl Person {
 
     fn trust(&self, team: &FolderRoot) {
         Config::load(self.dir.path(), std::slice::from_ref(team))
-            .trust_folder(team)
+            .trust_folder(team, &mut Saved::default())
             .unwrap();
     }
 

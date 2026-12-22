@@ -12,6 +12,7 @@ import type {
   ReviewEnvironmentItem,
   ReviewFlagItem_Serialize as ReviewFlag,
 } from "./bindings";
+import { clearedAtPaths } from "./left.ts";
 import type { StateText } from "./sessionState.ts";
 
 /** A command's error, as the caller words it (`errorDetail`). */
@@ -206,9 +207,14 @@ export function notAddedText(entry: NotAddedEntry, error: ErrorSaid): StateText 
   }
 }
 
-/** What adding did, as sentences: how many were added and where, then each not added, why. */
+/** What adding did, as sentences: how many were added and where, then each not added, why, and
+ *  what earlier servers had left at the paths of those added. */
 export function acceptedTexts(accepted: ProposalAccepted, destination: string, error: ErrorSaid): StateText[] {
-  return [text("added", { count: String(accepted.added.length), destination }), ...accepted.notAdded.map((entry) => notAddedText(entry, error))];
+  return [
+    text("added", { count: String(accepted.added.length), destination }),
+    ...accepted.notAdded.map((entry) => notAddedText(entry, error)),
+    ...clearedAtPaths(accepted.cleared),
+  ];
 }
 
 /** The items left out of a review because they no longer pass the rules. */

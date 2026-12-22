@@ -244,7 +244,8 @@
       "folderChanged": "it is not what you were shown any more, so nothing was deleted. Servers in it now: {{servers}}. Folders: {{folders}}.",
       "folderInUse": "something is open on these servers in it (a session, a transfer, a forward or an edited file): {{servers}}. Close it first.",
       "usedByClusters": "these clusters are reached through it: {{clusters}}. Edit them first.",
-      "inUse": "something is open on it (a session, a transfer, a forward or an edited file). Close it first."
+      "inUse": "something is open on it (a session, a transfer, a forward or an edited file). Close it first.",
+      "leftAccessChanged": "it is not what you were shown any more, so nothing was removed. Look at the list again."
     },
     "idProblem": {
       "empty": "it is empty",
@@ -1580,6 +1581,30 @@
     "unreachableShort": "Unreachable",
     "unreachable": "{{name}} cannot be reached: its connections are listed as you last trusted them, and none opens until it is back."
   },
+  "left": {
+    "serverAccess": "Agent access left by an earlier server at this path was removed.",
+    "clusterAccess": "Agent access left by an earlier cluster at this path was removed.",
+    "serverPassword": "A password left by an earlier server at this path was removed.",
+    "serverPasswordMayRemain": "The system keychain did not answer, so a password left by an earlier server at this path may still be there.",
+    "accessAt": "Agent access left from before at these paths was removed: {{paths}}.",
+    "passwordAt": "The passwords left by earlier servers at these paths were removed: {{paths}}.",
+    "passwordMayRemainAt": "The system keychain did not answer, so passwords left by earlier servers at these paths may still be there: {{paths}}.",
+    "noServerTitle": "Access with no server",
+    "unavailableTitle": "Folders not available now",
+    "path": "Path",
+    "couldDo": "What agents could do",
+    "onTheServer": "On the server: {{capabilities}}",
+    "inItsContainers": "In its containers: {{capabilities}}",
+    "inItsPods": "In its pods: {{capabilities}}",
+    "remove": "Remove",
+    "removeAt": "Remove the access at {{path}}",
+    "removeTitle": "Remove this access?",
+    "removeServer": "What agents could do at {{path}} is removed, and so is any password saved there in the system keychain.",
+    "removeCluster": "What agents could do in the pods of {{path}} is removed.",
+    "removeOtherBranch": "{{folder}} is a team folder: what this was for may be on another branch of its repository.",
+    "removeUnavailable": "{{folder}} cannot be read now, so what this was for may still exist there.",
+    "removeConfirm": "Remove access"
+  },
   "review": {
     "title": "Changes in {{name}}",
     "intro": "Each item below is not as it was when you trusted this folder. Nothing of an item is used, and none of your secrets is sent for it, until you accept it.",
@@ -1596,7 +1621,8 @@
     "gone": "Removed",
     "changed": "Changed",
     "weakens": "Weakens the connection",
-    "weakensDetail": "It lets this server use the legacy key exchanges and ciphers, which are no longer considered safe. Accept it only for a device that offers nothing else."
+    "weakensDetail": "It lets this server use the legacy key exchanges and ciphers, which are no longer considered safe. Accept it only for a device that offers nothing else.",
+    "removesAccess": "Agents still have access at this path from before. Accepting this removes it."
   },
   "values": {
     "title": "Values for {{name}}",

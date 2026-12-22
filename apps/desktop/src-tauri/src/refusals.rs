@@ -5,8 +5,8 @@
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    ClusterKey, ConnectionKey, FolderError, FolderRoot, IdProblem, LayerError, SaveError,
-    TrustError,
+    ClusterKey, ConnectionKey, FolderError, FolderRoot, IdProblem, LayerError, LeftAccessError,
+    SaveError, TrustError,
 };
 
 use spelaionssh_core::folders::FolderChangeError;
@@ -92,6 +92,8 @@ pub enum RefusalItem {
     UsedByClusters { clusters: Vec<String> },
     /// Something is open of the connection to move.
     InUse,
+    /// What is at the path of agent access with no server is not as it was shown (ADR-040).
+    LeftAccessChanged,
 }
 
 fn root_text(root: &FolderRoot) -> String {
@@ -141,7 +143,10 @@ pub fn layer_error(error: LayerError) -> CommandError {
         LayerError::Taken { file } => refused(RefusalItem::Taken {
             file: file_text(&file),
         }),
-        LayerError::NotFound(_) => CommandError::NotFound,
+        LayerError::NotFound(_) | LayerError::NotThere { .. } => CommandError::NotFound,
+        LayerError::Agents(error) | LayerError::Trust(TrustError::Agents(error)) => {
+            crate::reasons::not_saved(crate::reasons::agents_write(error))
+        }
         LayerError::Save(SaveError::InvalidId { id, reason }) => refused(RefusalItem::InvalidId {
             id,
             problem: reason.into(),
@@ -216,6 +221,16 @@ pub fn server_change_error(error: FolderChangeError) -> CommandError {
         }
         FolderChangeError::InUse { .. } => refused(RefusalItem::InUse),
         FolderChangeError::Folder(error) => folder_error(error),
+    }
+}
+
+/// What the Security page answers when access left where there is no server was not removed.
+pub fn left_access_error(error: LeftAccessError) -> CommandError {
+    match error {
+        LeftAccessError::ChangedSinceShown => refused(RefusalItem::LeftAccessChanged),
+        LeftAccessError::Agents(error) => {
+            crate::reasons::not_saved(crate::reasons::agents_write(error))
+        }
     }
 }
 

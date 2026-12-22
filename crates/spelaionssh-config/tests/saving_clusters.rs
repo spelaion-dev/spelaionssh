@@ -4,6 +4,9 @@
 //! tried: saving over a change nobody reviewed, into an untrusted, read-only or closed folder,
 //! over a file that does not load, a new entry over one already there.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +16,8 @@ use spelaionssh_config::{
     WorkloadKindName, WorkloadSection, open_team_folder, open_team_folders,
     set_team_folder_read_only,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -44,7 +49,9 @@ impl Fixture {
             root,
         };
         open_team_folder(fx.personal.path(), fx.team.path()).unwrap();
-        fx.config().trust_folder(&fx.root).unwrap();
+        fx.config()
+            .trust_folder(&fx.root, &mut Saved::default())
+            .unwrap();
         fx
     }
 
@@ -101,7 +108,7 @@ fn a_personal_cluster_is_one_new_file_that_reads_back_as_saved() {
     let mut saved = cluster("payments");
     saved.selector = Some(BTreeMap::from([("app".into(), "web".into())]));
     let key = ClusterKey::personal(id.clone());
-    let file = config.save_cluster(&key, &saved).unwrap();
+    let file = config.create_cluster(&key, &saved).unwrap().file;
     assert_eq!(
         file,
         fx.personal
@@ -150,7 +157,7 @@ fn a_cluster_saved_in_a_team_folder_needs_no_review_and_keeps_its_comments() {
     // A new entry saved there is the person's own too: no review.
     let new = fx.key(&fx.config().new_cluster_id_in(Some(&fx.root), "Payments"));
     fx.config()
-        .save_cluster(&new, &cluster("payments"))
+        .create_cluster(&new, &cluster("payments"))
         .unwrap();
     assert_eq!(fx.review(), 0);
     assert!(fx.trust_text().contains("payments"), "{}", fx.trust_text());
@@ -198,7 +205,7 @@ fn nothing_is_saved_in_an_untrusted_read_only_or_closed_folder() {
     let key = fx.key("new");
     set_team_folder_read_only(fx.personal.path(), &fx.root, true).unwrap();
     assert!(matches!(
-        fx.config().save_cluster(&key, &cluster("x")),
+        fx.config().create_cluster(&key, &cluster("x")),
         Err(LayerError::ReadOnly(_))
     ));
     set_team_folder_read_only(fx.personal.path(), &fx.root, false).unwrap();
@@ -210,7 +217,7 @@ fn nothing_is_saved_in_an_untrusted_read_only_or_closed_folder() {
         "new",
     );
     assert!(matches!(
-        fx.config().save_cluster(&closed, &cluster("x")),
+        fx.config().create_cluster(&closed, &cluster("x")),
         Err(LayerError::NotOpen(_))
     ));
 
@@ -222,7 +229,7 @@ fn nothing_is_saved_in_an_untrusted_read_only_or_closed_folder() {
         "new",
     );
     assert!(matches!(
-        fx.config().save_cluster(&untrusted_key, &cluster("x")),
+        fx.config().create_cluster(&untrusted_key, &cluster("x")),
         Err(LayerError::Trust(_))
     ));
     assert!(!fx.file("new").exists());

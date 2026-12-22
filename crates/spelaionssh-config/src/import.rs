@@ -9,11 +9,14 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::folder::server_path;
+use crate::left::{NotFree, create};
 use crate::profiles::ProfileError;
 use crate::profiles::{ProfileFile, profile_path, save_personal_profile};
-use crate::save::SaveError;
-use crate::save::save_personal_server;
-use crate::{ConnectionId, IdProblem, SERVERS_DIR, ServerFile};
+use crate::save::{SaveError, save_server};
+use crate::{
+    AgentsWriteError, ClearedAt, ConnectionId, ConnectionKey, IdProblem, ItemPath, SERVERS_DIR,
+    SavedPasswords, ServerFile,
+};
 
 /// The user an imported server logs in as when the source names none: the person's own name in
 /// `user.toml`, asked for once if it is not there (OpenSSH would take the local account's).
@@ -668,6 +671,8 @@ pub struct ImportWritten {
     pub kept: Vec<PathBuf>,
     /// Not written, with why.
     pub failed: Vec<(PathBuf, ImportWriteError)>,
+    /// What an earlier server left at the path of one written, removed before writing it.
+    pub cleared: Vec<ClearedAt>,
 }
 
 /// Why a file of an import was not written.
@@ -682,12 +687,49 @@ pub enum ImportWriteError {
     /// The server goes through the network profile `profile`, which was not written.
     #[error("its network profile `{profile}` was not written")]
     ProfileNotWritten { profile: String },
+    /// The server would start with agent access left at its path, which was not removed.
+    #[error(
+        "agent access left by an earlier server at this path could not be removed, so it was not \
+         written: {0}"
+    )]
+    Agents(#[from] AgentsWriteError),
+    #[error("{}: {source}", file.display())]
+    Io {
+        file: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+/// Why a new server's file was not written.
+enum NotWritten {
+    Kept,
+    Failed(ImportWriteError),
+}
+
+impl From<NotFree> for NotWritten {
+    fn from(why: NotFree) -> Self {
+        match why {
+            NotFree::Taken { .. } => Self::Kept,
+            NotFree::Io { file, source } => Self::Failed(ImportWriteError::Io { file, source }),
+        }
+    }
+}
+
+impl From<AgentsWriteError> for NotWritten {
+    fn from(error: AgentsWriteError) -> Self {
+        Self::Failed(error.into())
+    }
 }
 
 /// Writes `import` into the personal folder `personal`: its profiles in `tunnels/`, its servers
 /// in `servers/`. A file that is already there is kept and listed, never replaced; a server
-/// whose profile could not be written is not written either.
-pub fn save_import(personal: &Path, import: &ConnectionImport) -> ImportWritten {
+/// whose profile could not be written is not written either. Each server starts with none of what
+/// an earlier one left at its path (ADR-040), or is not written; the others go on.
+pub fn save_import(
+    personal: &Path,
+    import: &ConnectionImport,
+    passwords: &mut dyn SavedPasswords,
+) -> ImportWritten {
     let mut done = ImportWritten::default();
     let mut missing_profiles: HashSet<&str> = HashSet::new();
     for imported in &import.profiles {
@@ -729,9 +771,20 @@ pub fn save_import(personal: &Path, import: &ConnectionImport) -> ImportWritten 
             ));
             continue;
         }
-        match save_personal_server(personal, &imported.id, &imported.server) {
-            Ok(file) => done.written.push(file),
-            Err(error) => done.failed.push((file, error.into())),
+        let path = ItemPath::Server(ConnectionKey::personal(imported.id.clone()));
+        let written = create(personal, &path, &file, passwords, || {
+            save_server(&personal.join(SERVERS_DIR), &imported.id, &imported.server)
+                .map_err(|error| NotWritten::Failed(error.into()))
+        });
+        match written {
+            Ok((file, cleared)) => {
+                done.written.push(file);
+                if !cleared.is_nothing() {
+                    done.cleared.push(ClearedAt { path, cleared });
+                }
+            }
+            Err(NotWritten::Kept) => done.kept.push(file),
+            Err(NotWritten::Failed(error)) => done.failed.push((file, error)),
         }
     }
     done

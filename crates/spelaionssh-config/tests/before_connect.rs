@@ -4,6 +4,9 @@
 //! folder's review before it is used; the person's yes to a team folder is kept in their own
 //! folder.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +14,8 @@ use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, DEFAULT_TIME_LIMIT, ResolveError, allow_before_connect,
     before_connect_allowed, team_folder_root,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -136,7 +141,7 @@ fn a_team_server_that_gains_one_is_reviewed_and_the_yes_is_the_persons() {
     );
     let root = team_folder_root(team.path()).unwrap();
     let config = || Config::load(personal_dir.path(), std::slice::from_ref(&root));
-    config().trust_folder(&root).unwrap();
+    config().trust_folder(&root, &mut Saved::default()).unwrap();
 
     write(
         team.path(),
@@ -159,7 +164,9 @@ fn a_team_server_that_gains_one_is_reviewed_and_the_yes_is_the_persons() {
     let spelaionssh_config::FolderTrust::Trusted { review } = config().folder_trust(&root) else {
         panic!("trusted");
     };
-    config().accept_items(&root, &review).unwrap();
+    config()
+        .accept_items(&root, &review, &mut Saved::default())
+        .unwrap();
     let resolved = config().resolve_with(&key, &|_| None).unwrap();
     let before = resolved.before_connect.unwrap();
     assert_eq!(before.name, "vpn");

@@ -48,6 +48,7 @@ pub mod groups;
 mod held;
 pub mod keys;
 pub mod kube;
+mod left;
 pub mod local;
 pub mod local_files;
 mod login_commands;
@@ -87,6 +88,7 @@ pub use event::{CoreEvent, SessionNotice, StartDirectoryProblem};
 pub use failures::{Unreached, key_failure};
 pub use groups::{GroupError, InputGroup, Joining};
 pub use held::HereFile;
+pub use left::import_connections;
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
 pub use session::{
     AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,

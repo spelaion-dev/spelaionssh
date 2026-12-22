@@ -6,6 +6,9 @@
 //! trusted is sent to no session. Without testing/docker's variables those say they were
 //! skipped, and skipped is not tested.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,6 +22,8 @@ use spelaionssh_core::{
     SessionId, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use spelaionssh_testing as env;
+
+use passwords::Saved;
 
 const SIZE: TerminalSize = TerminalSize {
     cols: 120,
@@ -107,7 +112,9 @@ fn an_untrusted_or_changed_team_snippet_is_neither_previewed_nor_sent() {
             .map(|_| ())
     ));
 
-    team.load().trust_folder(&team.root).unwrap();
+    team.load()
+        .trust_folder(&team.root, &mut Saved::default())
+        .unwrap();
     core.reload(team.load());
     assert_eq!(
         core.preview_team_snippet(&[], &team.key("where")),
@@ -220,7 +227,9 @@ async fn a_trusted_team_snippet_reaches_a_team_server_and_a_changed_one_reaches_
         "snippets/named.toml",
         "schema_version = 1\nline = \"echo named-${server.name}\"\n",
     );
-    team.load().trust_folder(&team.root).unwrap();
+    team.load()
+        .trust_folder(&team.root, &mut Saved::default())
+        .unwrap();
     let host_key = std::fs::read_to_string(keys.join("hostkeys/target/ssh_host_ed25519_key.pub"))
         .expect("target's host key");
     let mut fields = host_key.split_whitespace();

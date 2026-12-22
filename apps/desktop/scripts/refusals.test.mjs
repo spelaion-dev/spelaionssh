@@ -55,6 +55,7 @@ const refusals = [
   [{ kind: "folderInUse", servers: ["prod/web", "prod/db"] }, ["prod/web, prod/db"]],
   [{ kind: "usedByClusters", clusters: ["shop", "lab/k3s"] }, ["shop, lab/k3s"]],
   [{ kind: "inUse" }, []],
+  [{ kind: "leftAccessChanged" }, []],
 ];
 
 /** English words that must not be left in a Spanish sentence (values aside). */

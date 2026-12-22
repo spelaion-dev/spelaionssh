@@ -5,6 +5,9 @@
 //! that sends or runs something, every duplicate and everything the person lacks, before
 //! anything is written, and an accepted connection to have no agent access.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +18,8 @@ use spelaionssh_config::{
     ProposalRule, ResolvedEndpoint, ReviewEnvironment, ReviewFlag, USER_FILE, check_proposal,
     check_proposed, save_import, set_propose_connections, team_folder_root,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -674,7 +679,11 @@ fn ids_are_the_cores_and_accepting_writes_only_new_files_with_no_agent_access() 
         ]
     );
     let ticked: BTreeSet<usize> = [1, 2, 3].into();
-    let written = save_import(personal.path(), &review.import(&ticked));
+    let written = save_import(
+        personal.path(),
+        &review.import(&ticked),
+        &mut Saved::default(),
+    );
     assert_eq!(written.written.len(), 3, "{written:?}");
     assert!(
         written.failed.is_empty() && written.kept.is_empty(),
