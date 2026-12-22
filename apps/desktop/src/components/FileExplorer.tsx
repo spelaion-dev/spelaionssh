@@ -13,6 +13,7 @@ import type {
 import { commands, events } from "../bindings";
 import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
+import { downloadExists, uploadExists } from "../existsText";
 import { type OwnKind, OwnTransfers } from "../transfers";
 import { shownKeys } from "../keymap";
 import {
@@ -68,7 +69,7 @@ type Ask =
   | { readonly kind: "permissions"; readonly entry: Entry }
   /** Something is already where a transfer goes: replace it, continue it, or skip. Asked once
    *  for what one drop or one choice queues. */
-  | { readonly kind: "exists"; readonly text: string; readonly go: (exists: WhenExistsItem) => void };
+  | { readonly kind: "exists"; readonly title: string; readonly text: string; readonly go: (exists: WhenExistsItem) => void };
 
 /** What the terminal beside an explorer tells it (SSH-58, FILE-7). */
 export type BesideTerminal = {
@@ -406,7 +407,7 @@ export function FileExplorer({
     }
     const local = place.data.local;
     const go = (exists: WhenExistsItem) => void queueDownload(remote, name, exists, local, folder);
-    if (place.data.exists) setAsk({ kind: "exists", text: t("files.existsBody", { name, local }), go });
+    if (place.data.exists) setAsk({ kind: "exists", ...downloadExists(t, name, local), go });
     else go("replace");
   };
   const queueDownload = async (remote: string, name: string, exists: WhenExistsItem, local: string, folder: string | null) => {
@@ -473,12 +474,10 @@ export function FileExplorer({
       }
       places.push({ local, ...place.data });
     }
-    const there = places.filter((place) => place.exists);
+    const there = uploadExists(t, places, folder);
     const go = (exists: WhenExistsItem) => void queueUploads(places, folder, exists);
-    if (there.length === 0) go("replace");
-    else if (places.length === 1)
-      setAsk({ kind: "exists", text: t("files.existsBodyUpload", { remote: there[0]?.remote ?? "", name: there[0]?.remote.split("/").pop() ?? "" }), go });
-    else setAsk({ kind: "exists", text: t("files.existsBodyUploadMany", { count: String(there.length), folder }), go });
+    if (there === null) go("replace");
+    else setAsk({ kind: "exists", ...there, go });
   };
   const queueUploads = async (places: readonly { readonly local: string; readonly remote: string }[], folder: string, exists: WhenExistsItem) => {
     if (handle === null) return;
@@ -1067,7 +1066,7 @@ export function FileExplorer({
           }}
         />
       )}
-      {ask && handle !== null && ask.kind === "exists" && <ExistsDialog text={ask.text} onCancel={() => setAsk(null)} onChoose={ask.go} />}
+      {ask && handle !== null && ask.kind === "exists" && <ExistsDialog title={ask.title} text={ask.text} onCancel={() => setAsk(null)} onChoose={ask.go} />}
       {ask && handle !== null && ask.kind !== "exists" && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
     </section>
   );
@@ -1320,17 +1319,19 @@ function canDownload(entry: Entry): boolean {
  *  newer, save the new one under another name, continue it from what is there, or skip what
  *  exists. Cancel, which has the focus, queues nothing. */
 export function ExistsDialog({
+  title,
   text,
   onCancel,
   onChoose,
 }: {
+  title: string;
   text: string;
   onCancel: () => void;
   onChoose: (exists: WhenExistsItem) => void;
 }) {
   const { t } = useTranslation("shell");
   return (
-    <Dialog title={t("files.existsTitle")} size="lg" onCancel={onCancel}>
+    <Dialog title={title} size="lg" onCancel={onCancel}>
       <p className="dialog-text">{text}</p>
       <div className="dialog-actions">
         <button type="button" className="button" data-autofocus onClick={onCancel}>

@@ -148,16 +148,17 @@ the server.
 
 ### When a file already exists
 
-When something is already where a download or an upload goes, the app asks:
+When something is already where a download or an upload goes, the app asks what to do, once for
+everything copied together:
 
-- **Replace** it;
-- **Newer only**: replace it only if the file being copied was modified later;
-- **Rename**: keep it, and save the new one beside it, as `report (2).pdf`;
-- **Continue it**, from what is already there;
-- **Skip what exists**.
+- **Skip what exists**;
+- **Continue the partial file**, from what is already there;
+- **Keep both**: the new one is saved beside it, as `report (2).pdf`;
+- **Replace if newer**: only if the file being copied was modified later;
+- **Replace** it.
 
-For a folder, the answer goes for each file in it. "Newer only" leaves a file alone when either
-side has no usable time.
+For a folder, the answer goes for each file in it. "Replace if newer" leaves a file alone when
+either side has no usable time.
 
 Downloads and uploads run in a queue, shown in **Transfers** on the activity bar, which counts the ones in
 progress. Each says where it goes, its progress and speed when they are known, and has **Pause**,

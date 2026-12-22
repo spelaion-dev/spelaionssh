@@ -1085,6 +1085,7 @@ button {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-md);
   margin-top: var(--space-2xl);
