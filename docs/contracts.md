@@ -496,6 +496,16 @@ Rules:
   `HopKeyExchange::post_quantum_throughout` says whether every part of every hop is. An
   adapter shows it; it never refuses, and never calls a connection safe against quantum
   computers.
+- **A server's CPU, memory and disk are read only while they are seen** (ADR-041, TERM-13).
+  `Config::shows_server_figures(FiguresTarget)` says whether the person turned them on, from
+  their own `ssh/server-figures.toml`; `set_server_figures` writes it, and `Core::reload` makes
+  the open sessions follow. `CoreEvent::ServerFigures { session, figures }` gives what an SSH
+  terminal shows, `None` when it shows none, and `SessionSummary::server_figures` keeps it: a
+  `ServerFigures`, the one enum of the reader's lifecycle (`Starting`, `Reading`, `Paused`,
+  `NotAvailable` and why). They are numbers only: no text of the server's is in them. An adapter
+  says which sessions each of its windows shows, each time that changes, with
+  `Core::window_shows(window, sessions)`: none for a window minimised or gone. Until it does,
+  nothing is read. No MCP tool returns them.
 - **A known host's session offers the hybrid key its server proves** (ADR-029, SSH-219):
   `CoreEvent::HostKeyOffers` gives every `HostKeyOffer` that stands now (its hop from 1, host,
   port, fingerprint and `HostKeyOfferPlace`), none once each is added or the connection ends,
@@ -721,6 +731,9 @@ Rules:
   `CoreEvent::SessionOnConnection` and `SessionSummary::connection_number` say which
   connection of its route a session is on (1 the first). The core's own work (container
   lists, following the folder, checks, when they arrive) never asks: it gets the refusal.
+  The channel a server's figures are read on (ADR-041) is lent, never held: when the server
+  refuses a session to anything else the person or a waiting transfer started, the core takes
+  that channel back and tries again before it asks, or fails. It keeps no connection open.
 - **A session belongs to no window.** `close` ends it; closing a window only detaches its
   views. Asking the person before closing the last view of a live session is the window's
   job, not the core's.
