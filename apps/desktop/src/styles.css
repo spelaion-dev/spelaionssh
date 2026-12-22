@@ -847,6 +847,9 @@ button {
   flex: none;
   width: var(--field-port-w);
 }
+.field-port > .field-help {
+  overflow-wrap: anywhere;
+}
 .input {
   width: 100%;
   height: var(--control-md);
@@ -858,7 +861,7 @@ button {
   font: inherit;
 }
 .input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
 }
 .input[aria-invalid="true"] {
   border-color: var(--danger);
@@ -1286,7 +1289,7 @@ button {
   font: inherit;
 }
 .tree-filter-input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
 }
 .tree-count {
   flex: none;
@@ -4384,7 +4387,7 @@ button {
   color: var(--muted);
 }
 .command-bar-none {
-  color: var(--faint);
+  color: var(--muted);
 }
 .command-bar-target {
   display: inline-flex;
