@@ -22,12 +22,13 @@ use sha2::Sha256;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use zeroize::Zeroizing;
 
-use super::ApprovalCall;
+use super::{ApprovalCall, ApprovalTarget};
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// The protocol both sides speak; another is refused.
-pub(crate) const PROTOCOL: u32 = 1;
+/// The protocol both sides speak; another is refused. 2 names a container or a pod and the wait
+/// (ADR-039): an app that speaks 1 would show a container's call as its server's.
+pub(crate) const PROTOCOL: u32 = 2;
 /// The longest frame read: a shell's screen and an input fit well within it.
 pub(crate) const MAX_FRAME: usize = 1024 * 1024;
 
@@ -221,7 +222,7 @@ struct McpProof {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum ToApp {
     /// May this call run?
-    Request(WireRequest),
+    Request(Box<WireRequest>),
     /// The call was withdrawn (its client cancelled it, or went away): nothing will run.
     Withdraw { id: String },
 }
@@ -230,14 +231,13 @@ pub(crate) enum ToApp {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WireRequest {
     pub(crate) id: String,
-    /// The server's id, and its team folder.
-    pub(crate) connection: String,
-    pub(crate) folder: Option<String>,
-    /// The server's name as the person sees it.
-    pub(crate) server_name: String,
+    /// Where it would run or write.
+    pub(crate) target: ApprovalTarget,
     /// The agent's client, as it named itself.
     pub(crate) client: String,
     pub(crate) call: ApprovalCall,
+    /// How long it waits for the answer, in milliseconds.
+    pub(crate) wait_ms: u64,
 }
 
 /// What the app answers.
@@ -248,8 +248,12 @@ pub(crate) enum ToMcp {
         id: String,
         approved: bool,
     },
-    /// Another call on the same server is waiting for the person: one at a time.
+    /// Another call on the same server or cluster entry is waiting for the person: one at a time.
     Busy {
+        id: String,
+    },
+    /// As many calls as may wait at once are waiting already.
+    TooMany {
         id: String,
     },
 }

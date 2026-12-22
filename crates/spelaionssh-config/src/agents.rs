@@ -15,8 +15,13 @@
 //! the file give nothing to anyone. `approve_in_app` (ADR-034) goes beside a server itself only
 //! too: it is the person's second look at what an agent runs on that server, and an entry that
 //! sets it for containers or pods names nothing it may, so the file gives nothing to anyone.
+//!
+//! Three fields at the top hold for every agent, wherever it calls (ADR-039, [`AgentRules`]):
+//! `read_only`, `approve_every_write` and `approval_wait_seconds`. None of
+//! them gives an agent anything. A wait out of its range makes the file give nothing to anyone.
 
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -29,15 +34,45 @@ use crate::{AgentAccess, ClusterKey, ConnectionId, ConnectionKey, FolderRoot, It
 /// The file of agent access, under the personal folder.
 pub const AGENTS_FILE: &str = "ssh/agents.toml";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgentsFile {
     schema_version: u32,
     /// Agents may propose new connections, which the person reviews in the app (ADR-035).
     #[serde(default)]
     propose_connections: bool,
+    /// Every agent may only read, wherever it calls (ADR-039).
+    #[serde(default)]
+    read_only: bool,
+    /// Every call that runs or writes something waits for the person's approval in the app, on
+    /// every server and in every container and pod (ADR-039).
+    #[serde(default)]
+    approve_every_write: bool,
+    /// How long such a call waits for the answer, in seconds.
+    #[serde(default = "default_wait", deserialize_with = "wait_in_range")]
+    approval_wait_seconds: u32,
     #[serde(default)]
     access: Vec<AccessEntry>,
+}
+
+fn default_wait() -> u32 {
+    AgentRules::default().approval_wait_seconds
+}
+
+/// `approval_wait_seconds`, refused out of its range where the file says it, so the problem
+/// names its line.
+fn wait_in_range<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let seconds = i64::deserialize(deserializer)?;
+    u32::try_from(seconds)
+        .ok()
+        .filter(|seconds| APPROVAL_WAIT_SECONDS.contains(seconds))
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "approval_wait_seconds goes from {} to {}, not {seconds}",
+                APPROVAL_WAIT_SECONDS.start(),
+                APPROVAL_WAIT_SECONDS.end()
+            ))
+        })
 }
 
 /// One server, one server's containers or one cluster, and what agents may do there.
@@ -82,6 +117,41 @@ pub enum AgentTarget {
     Cluster(ClusterKey),
 }
 
+/// How long a call may wait for the person's answer (`approval_wait_seconds`): from 10 seconds
+/// to 10 minutes.
+pub const APPROVAL_WAIT_SECONDS: RangeInclusive<u32> = 10..=600;
+
+/// What the person's `ssh/agents.toml` says of every agent, wherever it calls (ADR-039). It
+/// only takes away or asks: it gives no agent access to anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRules {
+    /// Every agent may only read: whatever runs, writes or types is refused.
+    pub read_only: bool,
+    /// Whatever runs, writes or types waits for the person's approval in the app, on every
+    /// server and in every container and pod.
+    pub approve_every_write: bool,
+    /// How long it waits, within [`APPROVAL_WAIT_SECONDS`].
+    pub approval_wait_seconds: u32,
+}
+
+impl Default for AgentRules {
+    fn default() -> Self {
+        Self {
+            read_only: false,
+            approve_every_write: false,
+            approval_wait_seconds: 120,
+        }
+    }
+}
+
+/// One of [`AgentRules`], as the person sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRule {
+    ReadOnly(bool),
+    ApproveEveryWrite(bool),
+    ApprovalWaitSeconds(u32),
+}
+
 /// `ssh/agents.toml` as loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AgentsState {
@@ -90,6 +160,7 @@ pub(crate) enum AgentsState {
         entries: Vec<(AgentTarget, AgentAccess)>,
         /// `propose_connections` (ADR-035): off when the file does not say it.
         propose: bool,
+        rules: AgentRules,
     },
     /// It does not load: no agent gets anything until it does.
     Broken(FileProblem),
@@ -123,6 +194,15 @@ impl AgentsState {
             AgentsState::Broken(_) => false,
         }
     }
+
+    /// What holds for every agent (ADR-039). While the file does not load no agent gets
+    /// anything, so there is nothing for a rule to take away.
+    pub(crate) fn rules(&self) -> AgentRules {
+        match self {
+            AgentsState::Loaded { rules, .. } => *rules,
+            AgentsState::Broken(_) => AgentRules::default(),
+        }
+    }
 }
 
 pub(crate) fn load_agents(personal: &Path) -> AgentsState {
@@ -133,6 +213,7 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
             return AgentsState::Loaded {
                 entries: Vec::new(),
                 propose: false,
+                rules: AgentRules::default(),
             };
         }
         Err(error) => {
@@ -171,6 +252,11 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
     AgentsState::Loaded {
         entries,
         propose: parsed.propose_connections,
+        rules: AgentRules {
+            read_only: parsed.read_only,
+            approve_every_write: parsed.approve_every_write,
+            approval_wait_seconds: parsed.approval_wait_seconds,
+        },
     }
 }
 
@@ -233,6 +319,13 @@ pub enum AgentsWriteError {
         #[source]
         source: io::Error,
     },
+    /// A wait the file could not hold: nothing is written.
+    #[error(
+        "agents' calls wait from {} to {} seconds for an answer, not {seconds}",
+        APPROVAL_WAIT_SECONDS.start(),
+        APPROVAL_WAIT_SECONDS.end()
+    )]
+    WaitOutOfRange { seconds: u32 },
 }
 
 /// Held by whoever changes `ssh/agents.toml`, from reading it to its last write: a move takes
@@ -265,6 +358,45 @@ pub fn set_propose_connections(personal: &Path, on: bool) -> Result<(), AgentsWr
         std::fs::create_dir_all(parent).map_err(io_error)?;
     }
     crate::atomic::replace(&file, document.to_string().as_bytes()).map_err(io_error)
+}
+
+/// Sets what holds for every agent (ADR-039) at the top of the person's `ssh/agents.toml`,
+/// created if missing, under the lock every change of it takes. Every entry and every comment is
+/// kept as written; a file that does not load is refused, never overwritten. This writes and
+/// decides nothing else: what must be confirmed first is the core's to ask (MCP-8).
+pub fn set_agent_rule(personal: &Path, rule: AgentRule) -> Result<(), AgentsWriteError> {
+    if let AgentRule::ApprovalWaitSeconds(seconds) = rule
+        && !APPROVAL_WAIT_SECONDS.contains(&seconds)
+    {
+        return Err(AgentsWriteError::WaitOutOfRange { seconds });
+    }
+    let _changing = changing_access();
+    let file = personal.join(AGENTS_FILE);
+    let mut document = editable(personal, &file)?;
+    let (name, value) = match rule {
+        AgentRule::ReadOnly(on) => ("read_only", toml_edit::Value::from(on)),
+        AgentRule::ApproveEveryWrite(on) => ("approve_every_write", toml_edit::Value::from(on)),
+        AgentRule::ApprovalWaitSeconds(seconds) => (
+            "approval_wait_seconds",
+            toml_edit::Value::from(i64::from(seconds)),
+        ),
+    };
+    match document.get_mut(name).and_then(|item| item.as_value_mut()) {
+        // In place, with the comment beside it.
+        Some(written) => {
+            let decor = written.decor().clone();
+            *written = value;
+            *written.decor_mut() = decor;
+        }
+        None => document[name] = toml_edit::value(value),
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|source| AgentsWriteError::Io {
+            file: file.clone(),
+            source,
+        })?;
+    }
+    write_document(&file, &document)
 }
 
 /// The person's file as a document to edit, with its `schema_version`: refused when it does not

@@ -85,8 +85,8 @@ pub use added_keys::{
     AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
 };
 pub use agents::{
-    AGENTS_FILE, AgentTarget, AgentsWriteError, set_agent_access, set_agent_target_access,
-    set_propose_connections,
+    AGENTS_FILE, APPROVAL_WAIT_SECONDS, AgentRule, AgentRules, AgentTarget, AgentsWriteError,
+    set_agent_access, set_agent_rule, set_agent_target_access, set_propose_connections,
 };
 pub use atomic::replace as replace_file;
 pub use before_connect::{

@@ -358,20 +358,28 @@ needs the target (its own `Relay` cuts a connection); a test that waits for outp
 text the typed line does not hold (`$((6*7))` and its result).
 
 `src/approval/` (SSH-217, ADR-034): the person's approval of an agent's call in the app.
-`mod.rs` holds the types, `Core::agent_approval` (one question per server, `Approvals::hold`,
-then `ask`, then `audit_approval`, the `AuditAction::ApproveInApp` entry, before the call's own)
+`mod.rs` holds the types, `Core::agent_approval` (one question per `ApprovalTarget::one_at_a_time`,
+a server with its containers or a cluster entry, `Approvals::hold`, whose `Held` lets go of the
+place when dropped, so it is made only when the place was free; then `ask`, then `audit_approval`, the `AuditAction::ApproveInApp` entry, before the call's own)
 and `NotApproved` with its words for the agent (`said`) and the audit (`audited`). `agents.rs`'s
-`agent_call_approved` asks only when `resolved.agent_access.approve_in_app`, after `agent_check`
-and before `agent_audited`; `agent_send_input` snapshots the screen (`Seen`), sends it with the
+`every_agent` is the one place of what holds for every agent (ADR-039, SSH-318): each gate
+(`gate`, and `container_gate` and `pod_gate` of `agents_inside.rs`) starts with it, it refuses
+with `AgentError::ReadOnly` before what the call names is looked at, and `admit` says whether
+the call is approved first and for how long it waits (`Admitted::approval`). A new call of an
+agent goes through a gate that starts with it; `spelaionssh-mcp`'s `tests/approval.rs` fails for
+a tool that does not. `agent_approved` is the whole flow for the calls that ask, wherever they
+run: the question after the gate and before `agent_audited`; `agent_send_input` snapshots the screen (`Seen`), sends it with the
 request, and compares it after the answer and again before typing. Both pass
 `Core::agent_check_again` between the approval and the run (ADR-039): it loads the files again
 (`Config::load_now`, since another process changes them), runs the call's own gate on them
 (`gate` for a server) and compares what it gives with what the person was asked about
-(`same_server`: every field but `agent_access`); anything else is
+(`same_server`: every field but `agent_access`; `same_pods` for a cluster entry); read-only
+turned on meanwhile is `ReadOnly`, and anything else is
 `AgentError::ChangedSinceAsked`, whose text is fixed because the audit keeps it, and an input's
-shell is closed, so a second card never names the changed server for a shell on the old one. It
-takes any gate and comparison, so a call in a container or a pod that comes to be approved
-passes it too. `tests/approval_recheck.rs` tries it for each call, on an SSH server of its own.
+shell is closed, so a second card never names the changed server for a shell on the old one.
+`tests/approval_recheck.rs` tries it for each call, on the server, in a container and in a pod,
+on an SSH server of its own; the pods are a cluster entry's with `server =`, so its `kubectl` is
+a command that server hears.
 `ask.rs` is the MCP side:
 no key file is no app; it connects (`connect_within`), proves (`wire::prove_as_mcp`, before any
 byte of the call), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
@@ -379,12 +387,13 @@ deadline, then the answer; `Ok` only if the answer names the request, approves i
 withdrawal has not fired meanwhile (`Withdrawal::now`); a withdrawn or timed-out request sends
 `Withdraw`. `app.rs` is the app's: `ApprovalEndpoint::open` binds first (a taken name is
 `EndpointError::Taken`, and the key file is left alone), then writes the key; each connection
-gets 10 s to prove and send its request, a busy server answers `Busy`, and the question ends on
-the answer, a `Withdraw` with its id, the connection's end or 5 minutes; dropping the endpoint
+gets 10 s to prove and send its request, a busy place answers `Busy`, a sixth question `TooMany`, and the question ends on
+the answer, a `Withdraw` with its id, the connection's end or `LONGEST_OPEN`, 11 minutes, above the longest wait the file may say; dropping the endpoint
 ends every connection (`closed`) and removes the key file only if it still holds its key.
 `wire.rs`: the key (`Zeroizing`, `***`), the per-connection key from both challenges (so a frame
 from another connection or sent back fails its seal), lines of at most 1 MiB, ids of 128 random
-bits. `endpoint.rs`: the pipe's name from a hash of the personal folder (`first_pipe_instance`,
+bits; `PROTOCOL` goes up when the frames change, and then a client started before the update has
+to be started again. `endpoint.rs`: the pipe's name from a hash of the personal folder (`first_pipe_instance`,
 `reject_remote_clients`), or `ssh/approval.sock` (0600, a stale one replaced, a live one
 `Taken`). `src/approval/tests.rs` drives both ends in one process; `tests/approval.rs` counts
 knocks on a port to show an unapproved call never connects; the shell's screen rule is in

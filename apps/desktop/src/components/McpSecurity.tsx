@@ -2,16 +2,16 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   AgentAccessItem,
-  AgentClusterItem,
-  AgentServerItem,
+  AgentRuleItem,
   AgentServersItem,
   AgentTargetItem,
   ApprovalEndpointItem,
   EnvironmentNameItem,
   LeftAccessItem,
 } from "../bindings";
-import { commands } from "../bindings";
+import { commands, events } from "../bindings";
 import {
+  type About,
   accessAt,
   asksTwice,
   capabilitiesOf,
@@ -29,23 +29,18 @@ import {
 } from "../agents";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
+import { inOrder, onceListening } from "../follow";
 import { couldDo, removeQuestion } from "../left";
 import { sayText } from "../sessionState";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { PageBanner, PagePanel } from "./FullPage";
+import { McpEveryAgent } from "./McpEveryAgent";
 
 type State =
   | { readonly kind: "loading" }
   | { readonly kind: "loaded"; readonly listing: AgentServersItem }
   | { readonly kind: "failed"; readonly message: string };
-
-/** What a switch is about, as the page words it: a server itself, its containers, or a
- *  cluster entry's pods. */
-type About =
-  | { readonly kind: "server"; readonly server: AgentServerItem }
-  | { readonly kind: "containers"; readonly server: AgentServerItem }
-  | { readonly kind: "cluster"; readonly cluster: AgentClusterItem };
 
 /** A change to something guarded waiting for the person's two answers (MCP-8). */
 type Confirming = {
@@ -72,7 +67,7 @@ function groupsOf<T extends ServerRef>(items: readonly T[]): Group<T>[] {
 }
 
 /** The MCP agents page's Security (SSH-64, SSH-232, MCP-2, MCP-6, MCP-8, CONT-12, ADR-035 §3),
- *  laid out as SpelaionDB's MCP page's: whether agents may propose new connections, and what
+ *  laid out as SpelaionDB's MCP page's: what holds for every agent (ADR-039), whether agents may propose new connections, and what
  *  agents may do on each server, in its containers and in each cluster entry's pods, grouped by
  *  folder, written to the person's `ssh/agents.toml` by the core. Agents get nothing by default.
  *  A guarded server or cluster is asked about twice before a capability is turned on, or before
@@ -111,14 +106,19 @@ export function McpSecurity() {
     }
   })();
 
+  // A save here is read twice, for itself and for the change it announces: the older answer, which
+  // may come last, never shows a switch as it was.
+  const [asked] = useState(inOrder);
   const reload = useCallback(async () => {
+    const newest = asked();
     const result = await commands.agentServers();
+    if (!newest()) return;
     if (result.status === "ok") setState({ kind: "loaded", listing: result.data });
     else setState({ kind: "failed", message: errorText(t, "readAgents", result.error) });
-  }, [t]);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+  }, [t, asked]);
+  // Read again when another window, or a waiting call's third button, changed what holds for every
+  // agent, and first once this one listens, so that read-only is never shown off when it is on.
+  useEffect(() => onceListening((changed) => events.agentRulesChanged.listen(changed), () => void reload()), [reload]);
 
   // ADR-035 §3: saved at once through the core, asking nothing, since every proposal is
   // reviewed before anything is written.
@@ -141,6 +141,13 @@ export function McpSecurity() {
     const result = await commands.removeLeftAccess(left);
     setFailure(result.status === "ok" ? null : errorText(t, "saveAgents", result.error));
     setPasswordLeft(result.status === "ok" && result.data === "mayRemain" ? t("folders.passwordsLeft", { servers: left.id }) : null);
+    await reload();
+  };
+
+  const saveRule = async (rule: AgentRuleItem, confirmedTwice: boolean) => {
+    const result = await commands.setAgentRule(rule, confirmedTwice);
+    if (result.status === "ok") setFailure(null);
+    else setFailure(errorText(t, "saveAgents", result.error));
     await reload();
   };
 
@@ -216,6 +223,10 @@ export function McpSecurity() {
         return unknown;
       }
     }
+  };
+  const typeOf = (about: About): string => {
+    const environment = environmentOf(about);
+    return environment === null ? t("agents.unknownType") : environmentName(t, environment);
   };
   /** The type column: the environment type, and whether turning agents on asks twice. */
   const typeCell = (guarded: boolean, environment: EnvironmentNameItem | null | undefined) => {
@@ -367,6 +378,8 @@ export function McpSecurity() {
         </PageBanner>
       )}
 
+      <McpEveryAgent listing={listing} save={saveRule} nameOf={aboutName} capabilityName={capabilityName} environmentNameOf={typeOf} />
+
       <PagePanel title={t("mcpPage.security.proposeTitle")} titleId={`${id}-propose`}>
         <div className="page-panel-body">
           <label className="check-field agents-propose">
@@ -506,10 +519,7 @@ export function McpSecurity() {
           <p className="dialog-text">
             {t(confirming.step === "first" ? "agents.confirmBody" : "agents.confirmAgainBody", {
               server: aboutName(confirming.about),
-              environment: (() => {
-                const environment = environmentOf(confirming.about);
-                return environment == null ? t("agents.unknownType") : environmentName(t, environment);
-              })(),
+              environment: typeOf(confirming.about),
               capabilities: capabilitiesOf(confirming.next).map(capabilityName).join(", "),
             })}
           </p>

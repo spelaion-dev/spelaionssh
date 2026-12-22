@@ -1268,25 +1268,40 @@ both while a cluster that cannot follow is reached through it.
   when it came back on the screen where it was typed. `AgentAccess::interactive_shells` is a
   server's alone: `Core::set_agent_target_access` refuses it for containers and clusters
   (`AgentAccessError::ShellsOnAServerOnly`), and the config's writer never writes it there.
+- **What holds for every agent** (SSH-318, ADR-039): `AgentRules` (`read_only`,
+  `approve_every_write`, `approval_wait_seconds` within `APPROVAL_WAIT_SECONDS`) is `Config::agent_rules`, at the top of the person's `ssh/agents.toml`, and
+  `AgentServers::rules`. Every call of an agent, on a server, in a container or in a pod, passes
+  one function of `agents.rs`, `every_agent`, before what it names is looked at: with `read_only`
+  one that runs, writes, opens a shell or uses one is `AgentError::ReadOnly`, and otherwise it
+  says whether the person approves it first and how long it waits. `Core::set_agent_rule(AgentRule,
+  GuardedConfirmation)` writes one, and needs `GivenTwice` when turning one off loosens a guarded
+  server, its containers or a guarded cluster; no tool of the MCP server calls it.
+  `Core::agent_visible` gives the rules with what is left of each access, and the listings say
+  them in a second text block, the rows staying alone in the first.
 - **Approval in the app** (SSH-217, ADR-034, `spelaionssh_core::approval`): on a server whose
   `AgentAccess::approve_in_app` is on (a server's alone: `Core::set_agent_target_access`
   refuses it elsewhere with `AgentAccessError::ApprovalOnAServerOnly`, and turning it off on a
-  guarded server needs `GivenTwice`), `agent_run_command`, `agent_write_file` and
-  `agent_send_input` ask before they run, in the core: one question at a time per server, an
-  `ApprovalRequest` (its random `ApprovalId`, the `ConnectionKey`, the server's name, the
+  guarded server needs `GivenTwice`), or everywhere with `AgentRules::approve_every_write`,
+  `agent_run_command`, `agent_write_file`, `agent_send_input` and their like in containers and
+  pods (`agent_run_in_container`, `agent_write_container_file`, `agent_run_in_pod`,
+  `agent_write_pod_file`) ask before they run, in the core: one question at a time per server,
+  its containers included, and per cluster entry, and `MOST_WAITING` (5) in all, counted by the
+  endpoint. An `ApprovalRequest` (its random `ApprovalId`, the `ApprovalTarget`: a server, a
+  container of one or a pod of a cluster entry, each with its name; the
   client, and the `ApprovalCall`: the command, the path and size, or the text, keys and the
-  shell's screen) sent to the app's endpoint, waiting `ApprovalLimits::answer_within` (2
-  minutes; `Core::set_approval_limits` for tests). The adapter passes a `Withdrawal`
+  shell's screen) is sent to the app's endpoint with how long it waits, the file's
+  `approval_wait_seconds` (`Core::set_approval_limits` for tests); `time_left()` is what is left. The adapter passes a `Withdrawal`
   (`Withdrawal::when(future)` ends when the client gives the call up; `Withdrawal::never()`
   for a caller with no client), and a call withdrawn, refused, unanswered or with no app is
   `AgentError::NotApproved { id, why }`, nothing run. Once approved, the call passes its gate
   again over the files as they are then (`Core::agent_check_again`, with `Config::load_now`),
   and is `AgentError::ChangedSinceAsked`, nothing run, when the gate refuses it or gives another
-  server than the one asked about (ADR-039). The request and the answer are one
+  server, container or cluster entry than the one asked about (ADR-039). The request and the answer are one
   `AuditAction::ApproveInApp` entry, written before the call's own. The app's side is
   `ApprovalEndpoint::open(personal)` (with its `ApprovalNotices`: `ApprovalNotice::Asked` and
   `Ended` with `ApprovalEnded`), `waiting()` and `answer(id, ApprovalAnswer)` (`NotWaiting`
-  when the question ended); `EndpointError::Taken` when another program holds the address
+  when the question ended), and `Core::refuse_and_make_read_only(endpoint, id)`, which refuses
+  first and then writes `read_only`; `EndpointError::Taken` when another program holds the address
   (`EndpointAddress::of(personal)`: a named pipe on Windows, `ssh/approval.sock` elsewhere).
   The wire, the key in `ssh/approval.key` and the proofs are the core's alone: the app shows
   the request and passes the answer, and decides nothing.

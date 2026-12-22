@@ -8,8 +8,11 @@ import {
   capabilitiesOf,
   INSIDE_CAPABILITIES,
   SERVER_SWITCHES,
+  clock,
   clusterTarget,
   folderName,
+  isGuarded,
+  loosened,
   matching,
   serverKey,
   serverTarget,
@@ -101,4 +104,48 @@ test("servers are told apart by folder and id, and found by id, folder or type",
   assert.deepEqual(matching([personal, team, prod], "producción", typeNameIn("es")).map((s) => s.id), ["db"]);
   const live = server("live", true, none, null, { kind: "written", text: "Live EU" });
   assert.deepEqual(matching([prod, live], "live eu", typeNameIn("es")).map((s) => s.id), ["live"]);
+});
+
+test("turning read-only off, or the asking, names each place where agents could change something again", () => {
+  const run = { ...none, runCommands: true };
+  const listing = {
+    servers: [
+      server("reads", true, { ...none, readFiles: true }),
+      server("runs", true, run, null, PROD_NAME, { ...none, writeFiles: true }),
+      server("asks", true, { ...run, approveInApp: true }),
+      server("lab", false, { ...none, interactiveShells: true }),
+      // Approving each call gives nothing by itself.
+      server("nothing", true, { ...none, approveInApp: true }),
+    ],
+    clusters: [
+      { folder: null, id: "shop", access: run, guarded: true, environment: PROD_NAME },
+      { folder: null, id: "quiet", access: { ...none, readFiles: true }, guarded: true, environment: PROD_NAME },
+    ],
+  };
+  const named = (places) => places.map((about) => `${about.kind} ${about.kind === "cluster" ? about.cluster.id : about.server.id}`);
+  const readOnly = loosened(listing, { kind: "readOnly", on: false });
+  assert.deepEqual(named(readOnly), ["server runs", "containers runs", "server asks", "server lab", "cluster shop"]);
+  assert.deepEqual(named(readOnly.filter(isGuarded)), ["server runs", "containers runs", "server asks", "cluster shop"]);
+  // Where each call is approved anyway, nothing stops being asked about.
+  assert.deepEqual(named(loosened(listing, { kind: "approveEveryWrite", on: false })), [
+    "server runs",
+    "containers runs",
+    "server lab",
+    "cluster shop",
+  ]);
+  for (const rule of [
+    { kind: "readOnly", on: true },
+    { kind: "approveEveryWrite", on: true },
+    { kind: "approvalWaitSeconds", seconds: 10 },
+  ]) {
+    assert.deepEqual(loosened(listing, rule), [], `${rule.kind} loosens nothing`);
+  }
+});
+
+test("the time left is a clock that never goes under zero", () => {
+  assert.equal(clock(120_000), "2:00");
+  assert.equal(clock(117_001), "1:58");
+  assert.equal(clock(9_000), "0:09");
+  assert.equal(clock(600_000), "10:00");
+  assert.equal(clock(-5), "0:00");
 });

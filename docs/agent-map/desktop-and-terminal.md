@@ -461,11 +461,17 @@ window not in front for attention (`request_user_attention`, informational), nev
 (`scripts/approvals.test.mjs`).
 `components/Approvals.tsx`, beside `Prompts` in `App.tsx`, draws one card per question at the
 bottom right, above every layer (`--z-toast`), with exactly what would run or be sent and, for
-input, the shell's screen as the server sent it; it is not a dialog, takes no focus, and its
-Approve and Refuse are both plain buttons, so no key typed elsewhere answers it. The agents
+input, the shell's screen as the server sent it, and the time left, counted down from the
+question's `leftMs` on the page's own clock; it is not a dialog, takes no focus, and its three
+answers (`ApprovalButtons`, the Activity's too) are plain buttons, so no key typed elsewhere
+answers it. The third, `refuse_and_make_agents_read_only`, refuses in the core first and then
+writes the file; when that fails the card says so. The agents
 page's server place has the box "Approve each in the app" (`SERVER_SWITCHES`, `Switch` in
 `agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, with a
-line saying calls will run unapproved. The smoke step turns it on for a server, approves one
+line saying calls will run unapproved. What holds for every agent is `McpEveryAgent.tsx`, at the
+top of the Security: `loosened` in `agents.ts` finds where turning one off loosens something, as
+the core's `first_loosened`, for the question that says what comes back and the second one for
+guarded places; `AgentRulesChanged` makes every open page read them again. The smoke step turns it on for a server, approves one
 command sent through the built `spelaionssh mcp` (`startAgent` in `smoke/agent.mjs`) and
 refuses another. `spelaionssh mcp` asks nothing, so the server's login must be kept: the
 follow login's key where testing/docker gives it, else (CI's Windows runner, its own OpenSSH
@@ -988,11 +994,11 @@ only for the personal folder and hides host, route, session, files and forwards 
   itself a question to the core, and a change made in between is announced to nobody there: an
   approval card would never show (SSH-334). `followChanges` is for what is announced only as
   "changed" (the approvals, the proposals, the servers at hand, the other windows);
-  `onceListening` for a read asked for elsewhere too, or whose every answer counts (the tree, the
-  tabs moved to a window); `followQueue` in `src/transfers.ts` for the transfers, forwards and
-  tools; `followPrompts` in `src/prompts.ts` for the questions. Reads that overlap can answer in
-  another order: `inOrder` drops the older answer, for `followChanges` and for the tree and its
-  marks (`Sidebar.tsx`). A transfer's end can come before the reply with its number:
+  `onceListening` for a read asked for elsewhere too, or whose every answer counts (the tree, what
+  agents may do, the tabs moved to a window); `followQueue` in `src/transfers.ts` for the
+  transfers, forwards and tools; `followPrompts` in `src/prompts.ts` for the questions. Reads that overlap can answer in
+  another order: `inOrder` drops the older answer, for `followChanges`, for the tree and its
+  marks (`Sidebar.tsx`) and for what agents may do (`McpSecurity.tsx`). A transfer's end can come before the reply with its number:
   `OwnTransfers` in `src/transfers.ts` remembers it for the file explorer (SSH-339).
 - `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
   `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other

@@ -240,17 +240,54 @@ nothing is written until the person accepts them in the app.
 
 - What needs the person is refused with what to do in SpelaionSSH, at once: an unknown host
   key, a key whose passphrase is kept nowhere, a missing variable, a changed team server
-  (MCP-4). The one question there is, the approval of a call on a server where the person
-  turned it on, is asked in the app (below), and carries nothing else.
+  (MCP-4). The one question there is, the approval of a call where the person asked for it, is
+  asked in the app (below), and carries nothing else.
   - `crates/spelaionssh-mcp/tests/policy.rs: what_needs_a_person_is_refused_with_what_to_do_never_asked`
 - It never asks the person through the agent's client (MCP elicitation), even a client that
   offers to: accepting a host key or typing a passphrase there is not the person checking it in
   the app.
   - `apps/cli/tests/mcp.rs: no_password_reaches_the_agent_and_nothing_is_asked_through_its_client`
 
-## Approval in the app, where the person turns it on (ADR-034)
+## What holds for every agent (ADR-039)
 
-On a server with `approve_in_app`, every `run_command`, `write_file` and `send_input` waits for
+At the top of the person's `ssh/agents.toml`: `read_only`, `approve_every_write` and
+`approval_wait_seconds`. The first takes away what the boxes give; the
+second asks about it; none of them gives anything.
+
+- With `read_only`, nothing an agent asks runs a command, writes a file, opens a shell, types
+  into one or reads its screen, on any server, container or pod, whatever the command is. One
+  place of the core refuses it, before what the call names is looked at and without asking the
+  person; a tool added later without it fails the second test. Reading files, listing and
+  proposing stay as they were given.
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: with_every_agent_read_only_nothing_runs_and_nobody_is_asked`
+  - `crates/spelaionssh-mcp/tests/approval.rs: with_every_agent_read_only_every_tool_that_does_not_read_is_refused`
+- It applies from the next call. A shell already open is refused and closed then, and a call
+  that waits for the person runs nothing even if they approve it afterwards. A command already
+  running is not stopped.
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: read_only_leaves_reading_and_closes_an_open_shell_at_its_next_call`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_approved_after_every_agent_was_made_read_only_runs_nothing`
+- With `approve_every_write`, each of those calls but opening a shell and reading its screen
+  waits for the person, on every server and in every container and pod, once, and the question
+  names the place. It adds to a server's own `approve_in_app`.
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: every_write_is_asked_once_wherever_it_is_and_names_the_place`
+- Only the person sets them. No tool reaches them and nothing of a team folder is read for them.
+  A file that does not load, a wait out of its range included, gives agents nothing and is not
+  written over.
+  - `crates/spelaionssh-config/tests/agents.rs: a_repository_cannot_say_what_holds_for_every_agent`
+  - `crates/spelaionssh-config/tests/agents.rs: a_wait_out_of_its_range_makes_the_file_give_nothing_and_names_its_line`
+  - `crates/spelaionssh-config/tests/agents.rs: setting_what_holds_for_every_agent_keeps_the_rest_as_written`
+- Turning one off where a guarded server, its containers or a guarded cluster lets agents change
+  something again, or unasked, asks twice, and the core refuses it otherwise (MCP-8).
+  - `crates/spelaionssh-core/tests/agents_access.rs: turning_read_only_or_every_approval_off_asks_twice_where_a_guarded_place_is_loosened`
+  - `apps/desktop/scripts/agents.test.mjs: turning read-only off, or the asking, names each place where agents could change something again`
+- A card's third button refuses the call and makes every agent read-only. The refusal goes
+  first: when the file cannot be written, the call stays refused and the person is told.
+  - `crates/spelaionssh-core/tests/approval.rs: refusing_and_making_every_agent_read_only_refuses_even_when_the_file_is_not_written`
+
+## Approval in the app, where the person turns it on (ADR-034, ADR-039)
+
+On a server with `approve_in_app`, or everywhere with `approve_every_write`, every call that
+runs a command, writes a file or types into a shell waits for
 the person to approve it in a running SpelaionSSH. The app opens a local endpoint (a named pipe
 on Windows that refuses remote clients, a Unix socket in the personal folder elsewhere, never a
 network listener) and writes a new random key to `ssh/approval.key`, readable only by the
@@ -258,7 +295,7 @@ person; `spelaionssh mcp` connects to it for each call that needs approval. The 
 answer is the whole barrier, so each rule below has a test that tries to get a call through
 without it.
 
-- It is off by default and a server's alone: never for its containers or a cluster's pods,
+- `approve_in_app` is off by default and a server's alone: never for its containers or a cluster's pods,
   where the file gives nothing and the core refuses to write it. It is not a capability and
   gives agents nothing alone. Turning it off on a guarded server lets calls through unapproved,
   so it asks twice, as turning a capability on does (MCP-8).
@@ -280,19 +317,24 @@ without it.
   yes, the files are read again, whichever process changed them, and the call passes the same
   checks: it is refused, and nothing reaches any server, when agents may no longer do it
   there, when the server resolves to anything else (its host, port, user, way to log in,
-  route or any other setting), or when its team folder is closed, no longer trusted or
-  changed. The same holds for a command, a file written and input typed into an agent's
-  shell, which is closed then: it is a shell on the server as it was. The refusal is audited
+  route or any other setting), when a pod's cluster entry leads anywhere else, or when its team
+  folder is closed, no longer trusted or changed. The same holds for a command and a file
+  written, on the server, in a container or in a pod, and for input typed into an agent's shell, which is closed then: it is a shell on the server as it was. The refusal is audited
   before the reply, in a fixed text with nothing of the request. Approval turned off
   meanwhile neither lets a refused call through nor asks twice (ADR-039).
   - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_approved_after_its_access_was_taken_away_runs_nothing`
   - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_approved_after_its_server_changed_runs_nowhere`
   - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_approved_after_its_folder_lost_its_trust_runs_nothing`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_in_a_pod_approved_after_its_cluster_entry_changed_runs_nowhere`
   - `crates/spelaionssh-core/tests/approval_recheck.rs: a_call_runs_once_approved_when_only_what_it_is_not_about_changed`
   - `crates/spelaionssh-core/tests/approval_recheck.rs: a_shell_that_changed_while_its_input_waited_is_closed`
   - `crates/spelaionssh-mcp/tests/approval.rs: an_approval_after_the_access_was_taken_away_runs_nothing`
-- No answer within two minutes is a refusal, and an approval that comes afterwards runs
-  nothing.
+- No answer within the person's wait (`approval_wait_seconds`: two minutes unless they say
+  another, from 10 seconds to 10 minutes) is a refusal, and an approval that comes afterwards
+  runs nothing. The app keeps the question open for the longest wait, and no longer than 11
+  minutes.
+  - `crates/spelaionssh-core/tests/approval.rs: a_call_waits_as_long_as_the_persons_file_says`
+  - `crates/spelaionssh-core/src/approval/tests.rs: the_app_keeps_the_longest_wait_open`
   - `crates/spelaionssh-core/src/approval/tests.rs: no_answer_in_time_is_refused_and_a_late_approval_runs_nothing`
   - `crates/spelaionssh-core/tests/approval.rs: no_answer_within_the_time_runs_nothing`
 - A call the client withdraws (it cancels the call, or closes the server's input) closes its
@@ -305,8 +347,11 @@ without it.
   - `crates/spelaionssh-mcp/tests/approval.rs: a_client_that_goes_away_withdraws_its_call_at_once`
 - An app that closes while a call waits approves nothing, and takes its key with it.
   - `crates/spelaionssh-core/src/approval/tests.rs: an_app_that_closes_mid_request_approves_nothing_and_takes_its_key`
-- One question at a time per server: a second call while one waits is refused at once, and
-  never asked.
+- One question at a time per server, its containers included, and per cluster entry: a second
+  call while one waits is refused at once, and never asked. At most five wait in all, counted by
+  the app across every `spelaionssh mcp`: a sixth is refused, saying so.
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_servers_containers_wait_with_it_and_a_cluster_entrys_pods_with_each_other`
+  - `crates/spelaionssh-core/src/approval/tests.rs: a_sixth_call_is_refused_whichever_mcp_asks_until_one_is_answered`
   - `crates/spelaionssh-core/src/approval/tests.rs: a_second_request_on_a_server_while_one_is_open_is_refused_at_once`
   - `crates/spelaionssh-core/tests/approval.rs: a_second_call_on_the_server_while_one_waits_is_refused_and_not_asked`
 - Both sides prove they hold the key before anything of the call crosses, and the key never
@@ -337,7 +382,7 @@ without it.
 - The card shows exactly what would run, takes no focus and has no default button, so a key
   typed into a terminal never answers it; approved, the command runs and the agent gets its
   output; refused, it runs nothing.
-  - `apps/desktop/smoke/run.mjs: an agent's command waits for the person's approval in the app: one approved, one refused (SSH-217)`
+  - `apps/desktop/smoke/run.mjs: an agent's command waits for the person's approval in the app: one approved, one refused; and every agent read-only or asked about (SSH-217, SSH-318)`
 
 ## Secrets never reach the agent or the audit
 

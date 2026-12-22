@@ -1,6 +1,7 @@
-//! Approval in the app (ADR-034): on a server where the person turned `approve_in_app` on,
-//! every `run_command`, `write_file` and `send_input` of an agent waits for the person to
-//! approve it in a running SpelaionSSH. Reading, opening and closing a shell are not asked.
+//! Approval in the app (ADR-034, ADR-039): on a server where the person turned `approve_in_app`
+//! on, and everywhere when they turned `approve_every_write` on, in containers and pods too,
+//! every call of an agent that runs, writes or types waits for the person to approve it in a
+//! running SpelaionSSH. Reading, opening and closing a shell are not asked.
 //!
 //! - **The core of `spelaionssh mcp` decides and records.** It asks through the app's local
 //!   endpoint ([`ask`]), audits the request and the answer before the result, and runs the call
@@ -10,9 +11,10 @@
 //!   a passphrase or any other question of `Interaction`: the MCP server's `Interaction` still
 //!   refuses every one.
 //! - **No app, no approval.** No key, no endpoint, an endpoint that does not prove the key, no
-//!   answer within [`ApprovalLimits::answer_within`] (two minutes), the app closing, the call
-//!   withdrawn, a second request on the same server, an answer not sealed on this connection or
-//!   bound to another request: each refuses the call, and nothing runs.
+//!   answer within the person's `approval_wait_seconds`, the app closing, the call withdrawn, a
+//!   second request on the same server or cluster entry, more than [`MOST_WAITING`] at once, an
+//!   answer not sealed on this connection or bound to another request: each refuses the call,
+//!   and nothing runs.
 //! - **Nothing is approved for a while or for a pattern.** Each call asks again.
 
 mod app;
@@ -25,11 +27,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use spelaionssh_config::ConnectionKey;
+use spelaionssh_config::{AgentRule, AgentsWriteError, ClusterKey, ConnectionKey};
 use spelaionssh_store::{AuditAction, AuditEntry, AuditOutcome};
 
 use crate::Core;
-use crate::agents::{AgentError, AuditLog, connection_ref};
+use crate::agents::{AgentError, AuditLog, ConnectionRef, connection_ref};
+use crate::agents_inside::{cluster_ref, container_place, containers_of, pod_place, pods_of};
+use crate::containers::ContainerEngine;
 
 pub use app::{ApprovalEnded, ApprovalEndpoint, ApprovalNotice, ApprovalNotices, NotWaiting};
 pub use ask::Withdrawal;
@@ -75,17 +79,122 @@ pub enum ApprovalCall {
     },
 }
 
+/// Where the call would run or write, as the person is told it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum ApprovalTarget {
+    /// A server itself.
+    Server {
+        connection: ConnectionKey,
+        /// The server's name as the person sees it.
+        name: String,
+    },
+    /// A container of a server's Docker or Podman.
+    Container {
+        connection: ConnectionKey,
+        /// The server's name as the person sees it.
+        name: String,
+        /// The engine the agent named; `None`: the server's first, Docker then Podman.
+        engine: Option<ContainerEngine>,
+        container: String,
+    },
+    /// A pod of a cluster entry.
+    Pod {
+        cluster: ClusterKey,
+        /// The cluster entry's name as the person sees it.
+        name: String,
+        pod: String,
+        /// Which of the pod's containers; `None`: its default one.
+        container: Option<String>,
+    },
+}
+
+/// What one call at a time waits on: a server, its containers with it, or a cluster entry.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OneAtATime {
+    Server(ConnectionKey),
+    Cluster(ClusterKey),
+}
+
+impl ApprovalTarget {
+    pub(crate) fn one_at_a_time(&self) -> OneAtATime {
+        match self {
+            ApprovalTarget::Server { connection, .. }
+            | ApprovalTarget::Container { connection, .. } => {
+                OneAtATime::Server(connection.clone())
+            }
+            ApprovalTarget::Pod { cluster, .. } => OneAtATime::Cluster(cluster.clone()),
+        }
+    }
+
+    /// The name of the server or the cluster entry, as the person sees it.
+    pub fn name(&self) -> &str {
+        match self {
+            ApprovalTarget::Server { name, .. }
+            | ApprovalTarget::Container { name, .. }
+            | ApprovalTarget::Pod { name, .. } => name,
+        }
+    }
+
+    /// How a refusal names it.
+    fn said(&self) -> String {
+        match self {
+            ApprovalTarget::Server { connection, .. } => connection.id.to_string(),
+            ApprovalTarget::Container { connection, .. } => containers_of(connection),
+            ApprovalTarget::Pod { cluster, .. } => pods_of(cluster),
+        }
+    }
+
+    /// The connection, the cluster entry and the place inside, as the audit names them.
+    fn audited(&self) -> (Option<ConnectionRef>, Option<ConnectionRef>, Option<String>) {
+        match self {
+            ApprovalTarget::Server { connection, .. } => {
+                (Some(connection_ref(connection)), None, None)
+            }
+            ApprovalTarget::Container {
+                connection,
+                container,
+                ..
+            } => (
+                Some(connection_ref(connection)),
+                None,
+                Some(container_place(container)),
+            ),
+            ApprovalTarget::Pod {
+                cluster,
+                pod,
+                container,
+                ..
+            } => (
+                None,
+                Some(cluster_ref(cluster)),
+                Some(pod_place(pod, container.as_deref())),
+            ),
+        }
+    }
+}
+
 /// A call that waits for the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalRequest {
     pub id: ApprovalId,
-    pub connection: ConnectionKey,
-    /// The server's name as the person sees it.
-    pub server_name: String,
+    pub target: ApprovalTarget,
     /// The agent's client, as it named itself.
     pub client: String,
     pub call: ApprovalCall,
+    /// When it stops waiting.
+    until: Instant,
 }
+
+impl ApprovalRequest {
+    /// How long the person still has to answer.
+    pub fn time_left(&self) -> Duration {
+        self.until.saturating_duration_since(Instant::now())
+    }
+}
+
+/// The most calls that wait for the person at once, across every `spelaionssh mcp`.
+pub const MOST_WAITING: usize = 5;
 
 /// The person's answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +206,7 @@ pub enum ApprovalAnswer {
 /// How long `spelaionssh mcp` waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApprovalLimits {
-    /// For the person's answer (two minutes, ADR-034); then the call is refused.
+    /// For the person's answer (their `approval_wait_seconds`); then the call is refused.
     pub answer_within: Duration,
     /// For the app to take the connection and prove the key.
     pub connect_within: Duration,
@@ -125,8 +234,10 @@ pub enum NotApproved {
     Withdrawn,
     /// The app closed, or its connection broke, before the person answered.
     AppClosed,
-    /// Another call on the same server is waiting for the person.
+    /// Another call on the same server or cluster entry is waiting for the person.
     Waiting,
+    /// [`MOST_WAITING`] calls are waiting for the person already.
+    TooManyWaiting,
     /// Whatever answered at the endpoint did not prove it holds the app's key: nothing of the
     /// call was sent to it.
     Unproven,
@@ -139,12 +250,24 @@ pub enum NotApproved {
 }
 
 impl NotApproved {
-    /// What the agent reads, after "the person's approval in SpelaionSSH is needed for … on
-    /// {server}".
+    /// This end of an approval on `target`, for a call with no limit to name.
+    pub(crate) fn refusal(self, target: &ApprovalTarget) -> AgentError {
+        self.refusal_within(target, ApprovalLimits::default())
+    }
+
+    fn refusal_within(self, target: &ApprovalTarget, limits: ApprovalLimits) -> AgentError {
+        AgentError::NotApproved {
+            id: target.said(),
+            why: self.said(limits),
+        }
+    }
+
+    /// What the agent reads, after "calls on … wait for the person's approval in SpelaionSSH,
+    /// and".
     fn said(self, limits: ApprovalLimits) -> String {
         match self {
             NotApproved::NoApp => "no SpelaionSSH is running to ask: open SpelaionSSH to approve \
-                                   agents' commands on this server, then call again"
+                                   agents' commands there, then call again"
                 .to_owned(),
             NotApproved::Refused => "the person refused it in SpelaionSSH".to_owned(),
             NotApproved::TimedOut => format!(
@@ -157,9 +280,13 @@ impl NotApproved {
             NotApproved::AppClosed => "SpelaionSSH closed before the person answered: open it and \
                                        call again"
                 .to_owned(),
-            NotApproved::Waiting => "another call on this server is waiting for the person's \
-                                     answer: call again once it is answered"
+            NotApproved::Waiting => "another call there is waiting for the person's answer: call \
+                                     again once it is answered"
                 .to_owned(),
+            NotApproved::TooManyWaiting => format!(
+                "{MOST_WAITING} other calls are waiting for the person's answer already, the most \
+                 there may be: call again once one is answered"
+            ),
             NotApproved::Unproven => {
                 "the program at SpelaionSSH's approval endpoint did not prove \
                                       it is SpelaionSSH, so nothing was sent to it: the person \
@@ -193,7 +320,10 @@ impl NotApproved {
                 "not approved: SpelaionSSH closed before the person answered".to_owned()
             }
             NotApproved::Waiting => {
-                "not asked: another call on this server was waiting for the person".to_owned()
+                "not asked: another call there was waiting for the person".to_owned()
+            }
+            NotApproved::TooManyWaiting => {
+                format!("not asked: {MOST_WAITING} other calls were waiting for the person")
             }
             NotApproved::Unproven => {
                 "not asked: the approval endpoint did not prove it holds the key".to_owned()
@@ -225,37 +355,44 @@ fn spoken(duration: Duration) -> String {
     }
 }
 
-/// The servers with a call waiting for the person in this core, and how long a call waits.
+/// The servers and cluster entries with a call waiting for the person in this core, and how long
+/// a call waits when a test says it.
 #[derive(Debug, Default)]
 pub(crate) struct Approvals {
-    waiting: Mutex<BTreeSet<ConnectionKey>>,
+    waiting: Mutex<BTreeSet<OneAtATime>>,
     limits: Mutex<Option<ApprovalLimits>>,
 }
 
 impl Approvals {
-    fn limits(&self) -> ApprovalLimits {
+    /// The limits of a call that waits `wait` for its answer.
+    fn limits(&self, wait: Duration) -> ApprovalLimits {
         self.limits
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .unwrap_or_default()
+            .unwrap_or(ApprovalLimits {
+                answer_within: wait,
+                ..ApprovalLimits::default()
+            })
     }
 
-    /// Holds `connection` while its call waits, or `None` when another call holds it.
-    fn hold(&self, connection: &ConnectionKey) -> Option<Held<'_>> {
+    /// Holds `place` while its call waits, or `None` when another call holds it.
+    fn hold(&self, place: OneAtATime) -> Option<Held<'_>> {
         let mut waiting = self
             .waiting
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        waiting.insert(connection.clone()).then(|| Held {
+        // Made only when held: dropping one made for nothing would let go of the other call's place,
+        // and lock again what is locked here.
+        waiting.insert(place.clone()).then(|| Held {
             approvals: self,
-            connection: connection.clone(),
+            place,
         })
     }
 }
 
 struct Held<'a> {
     approvals: &'a Approvals,
-    connection: ConnectionKey,
+    place: OneAtATime,
 }
 
 impl Drop for Held<'_> {
@@ -264,15 +401,14 @@ impl Drop for Held<'_> {
             .waiting
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.connection);
+            .remove(&self.place);
     }
 }
 
 /// One call to ask about, with what its audit entry says of it.
 pub(crate) struct Asking {
     pub(crate) client: String,
-    pub(crate) connection: ConnectionKey,
-    pub(crate) server_name: String,
+    pub(crate) target: ApprovalTarget,
     pub(crate) action: AuditAction,
     /// The call's request, as its own audit entry says it.
     pub(crate) request: String,
@@ -280,7 +416,8 @@ pub(crate) struct Asking {
 }
 
 impl Core {
-    /// How long a call waits for the person's approval (tests set short ones).
+    /// How long every call waits for the person's approval, whatever their file says (tests set
+    /// short ones).
     pub fn set_approval_limits(&self, limits: ApprovalLimits) {
         *self
             .approvals()
@@ -289,20 +426,22 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(limits);
     }
 
-    /// Asks the person, through the running app, whether `asking` may run, and audits the
-    /// request and its answer before returning. `Ok` only for the person's approval of this
-    /// call, while it is still open; every other end is [`AgentError::NotApproved`]. One call
-    /// at a time per server: a second one is refused at once.
+    /// Asks the person, through the running app, whether `asking` may run, waiting `wait` for
+    /// them, and audits the request and its answer before returning. `Ok` only for the person's
+    /// approval of this call, while it is still open; every other end is
+    /// [`AgentError::NotApproved`]. One call at a time per server and per cluster entry: a second
+    /// one is refused at once.
     pub(crate) async fn agent_approval(
         &self,
         audit: &dyn AuditLog,
         asking: Asking,
+        wait: Duration,
         withdrawal: &mut Withdrawal,
     ) -> Result<(), AgentError> {
         let started = Instant::now();
-        let limits = self.approvals().limits();
+        let limits = self.approvals().limits(wait);
         let personal = self.with_config(|config| config.personal_folder().to_path_buf());
-        let answer = match self.approvals().hold(&asking.connection) {
+        let answer = match self.approvals().hold(asking.target.one_at_a_time()) {
             None => Err(NotApproved::Waiting),
             Some(held) => {
                 let request =
@@ -310,15 +449,11 @@ impl Core {
                         .map_err(|_| NotApproved::NoApp)
                         .map(|id| wire::WireRequest {
                             id,
-                            connection: asking.connection.id.to_string(),
-                            folder: asking
-                                .connection
-                                .folder
-                                .as_ref()
-                                .map(|root| root.as_path().display().to_string()),
-                            server_name: asking.server_name.clone(),
+                            target: asking.target.clone(),
                             client: asking.client.clone(),
                             call: asking.call.clone(),
+                            wait_ms: u64::try_from(limits.answer_within.as_millis())
+                                .unwrap_or(u64::MAX),
                         });
                 let answer = match request {
                     Ok(request) => ask::ask(&personal, request, limits, withdrawal).await,
@@ -330,10 +465,7 @@ impl Core {
         };
         self.audit_approval(audit, started, &asking, answer.map_err(|why| (why, limits)))
             .await?;
-        answer.map_err(|why| AgentError::NotApproved {
-            id: asking.connection.id.to_string(),
-            why: why.said(limits),
-        })
+        answer.map_err(|why| why.refusal_within(&asking.target, limits))
     }
 
     /// Records the approval's answer: approved, or why not, with the call it was for, and how
@@ -352,10 +484,17 @@ impl Core {
             ),
             Err((why, limits)) => (AuditOutcome::Refused, why.audited(limits)),
         };
+        let (connection, cluster, inside) = asking.target.audited();
         audit
             .append(AuditEntry {
-                connection: Some(connection_ref(&asking.connection)),
-                request: format!("{}: {}", tool_of(asking.action), asking.request),
+                connection,
+                cluster,
+                inside,
+                request: format!(
+                    "{}: {}",
+                    tool_of(asking.action, &asking.target),
+                    asking.request
+                ),
                 message,
                 ..self.audit_entry(started, &asking.client, AuditAction::ApproveInApp, outcome)
             })
@@ -363,20 +502,39 @@ impl Core {
             .map_err(|message| AgentError::NotAudited { message })
     }
 
-    /// Refuses a call whose approval no longer holds (its shell's screen changed): audited as
-    /// the approval's end.
-    pub(crate) fn not_approved(&self, connection: &ConnectionKey, why: NotApproved) -> AgentError {
-        AgentError::NotApproved {
-            id: connection.id.to_string(),
-            why: why.said(self.approvals().limits()),
-        }
+    /// Refuses the call `id` and makes every agent read-only, the person's one press for both
+    /// (ADR-039): the refusal goes first, so whatever happens to the file that call does not run,
+    /// and one that stopped waiting meanwhile still leaves every agent read-only. The caller
+    /// reloads the configuration afterwards.
+    pub fn refuse_and_make_read_only(
+        &self,
+        endpoint: &ApprovalEndpoint,
+        id: &ApprovalId,
+    ) -> Result<(), AgentsWriteError> {
+        let _ = endpoint.answer(id, ApprovalAnswer::Refuse);
+        self.make_agents_read_only()
+    }
+
+    /// Makes every agent read-only (ADR-039). The caller reloads the configuration afterwards.
+    pub fn make_agents_read_only(&self) -> Result<(), AgentsWriteError> {
+        let personal = self.with_config(|config| config.personal_folder().to_path_buf());
+        spelaionssh_config::set_agent_rule(&personal, AgentRule::ReadOnly(true))
     }
 }
 
-fn tool_of(action: AuditAction) -> &'static str {
+/// The tool an agent called to do `action` on `target`.
+fn tool_of(action: AuditAction, target: &ApprovalTarget) -> &'static str {
     match action {
-        AuditAction::RunCommand => "run_command",
-        AuditAction::WriteFile => "write_file",
+        AuditAction::RunCommand => match target {
+            ApprovalTarget::Server { .. } => "run_command",
+            ApprovalTarget::Container { .. } => "run_in_container",
+            ApprovalTarget::Pod { .. } => "run_in_pod",
+        },
+        AuditAction::WriteFile => match target {
+            ApprovalTarget::Server { .. } => "write_file",
+            ApprovalTarget::Container { .. } => "write_container_file",
+            ApprovalTarget::Pod { .. } => "write_pod_file",
+        },
         AuditAction::SendInput => "send_input",
         AuditAction::ListConnections
         | AuditAction::ListDirectory

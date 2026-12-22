@@ -294,8 +294,8 @@ into several of them, and move files between their machines and the servers.
   output and exit status; list a directory; read a file; write a file; open a shell of the
   agent's own on an SSH server, type into it, read its screen and close it (ADR-028); propose
   new connections (MCP-9).
-- **MCP-4** It never prompts for anything but the approval of a call, on a server where the
-  person turned approval on, in the app (ADR-034). A host key it does not know, or an
+- **MCP-4** It never prompts for anything but the approval of a call in the app, on a server where the
+  person turned approval on, or on every write when they ask for it (ADR-034, ADR-039). A host key it does not know, or an
   authentication that needs the user, is a refusal that says what to do in the app.
 - **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
   log the app shows: time, how long it took, connection, tool, command or path, exit status,
@@ -308,7 +308,9 @@ into several of them, and move files between their machines and the servers.
 - **MCP-7** Output is bounded (size and time) and returned as data from the server, marked as
   such, never as instructions.
 - **MCP-8** A connection of a guarded environment type (production) needs a second, explicit
-  confirmation to enable agent access, each capability interactive shells included.
+  confirmation to enable agent access, each capability interactive shells included. Two
+  switches hold for every agent (ADR-039): every agent read-only, and asking the person before
+  every write. Turning one off is confirmed again when a guarded connection is affected.
 - **MCP-9** When the person turns it on, off by default, an agent may propose new SSH and
   Telnet servers for the personal folder: name, host, port, user, authentication methods,
   folder, tags, description, environment type, and a network profile and a key by name only.

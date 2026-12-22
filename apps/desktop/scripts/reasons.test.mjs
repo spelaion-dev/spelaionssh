@@ -285,6 +285,7 @@ const reasons = [
   [{ kind: "needsSecondConfirmation", server: "db", environment: { kind: "builtIn", id: "prod" } }, ["db"]],
   [{ kind: "shellsOnAServerOnly", target: "web" }, ["web"]],
   [{ kind: "approvalOnAServerOnly", target: "web" }, ["web"]],
+  [{ kind: "waitOutOfRange", seconds: 9, shortest: 10, longest: 600 }, ["9", "10", "600"]],
   [{ kind: "notAsked", what: "user.name" }, ["user.name"]],
   [{ kind: "notNamedSecret", entry: "spelaionssh/x" }, ["spelaionssh/x"]],
   [{ kind: "invalidVariableName", name: "a b" }, ["a b"]],

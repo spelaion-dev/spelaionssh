@@ -496,6 +496,8 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "shellsOnAServerOnly":
     case "approvalOnAServerOnly":
       return { key, values: { target: reason.target } };
+    case "waitOutOfRange":
+      return { key, values: { seconds: String(reason.seconds), shortest: String(reason.shortest), longest: String(reason.longest) } };
     case "notAsked":
       return { key, values: { what: reason.what } };
     case "invalidContainerName":

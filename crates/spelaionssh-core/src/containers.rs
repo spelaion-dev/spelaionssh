@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use spelaion_transport::{ChannelEvent, Interaction, SessionChannel};
 use spelaionssh_config::ConnectionKey;
 
@@ -19,7 +19,8 @@ use crate::routes::{Asker, Lease};
 use crate::session::{SavedContainerBy, SavedContainerProblem};
 
 /// The container engines a host may have, tried in this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ContainerEngine {
     Docker,
     Podman,

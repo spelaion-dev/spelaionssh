@@ -553,6 +553,12 @@ pub enum ReasonItem {
     ApprovalOnAServerOnly {
         target: String,
     },
+    /// A wait for the person's answer out of the range `ssh/agents.toml` takes (ADR-039).
+    WaitOutOfRange {
+        seconds: u32,
+        shortest: u32,
+        longest: u32,
+    },
 
     // Values a connection asks for.
     NotAsked {
@@ -1416,6 +1422,13 @@ pub fn agents_write(error: spelaionssh_config::AgentsWriteError) -> ReasonItem {
     match error {
         spelaionssh_config::AgentsWriteError::Broken(problem) => file_does_not_load(&problem),
         spelaionssh_config::AgentsWriteError::Io { file, source } => io(&file, &source),
+        spelaionssh_config::AgentsWriteError::WaitOutOfRange { seconds } => {
+            ReasonItem::WaitOutOfRange {
+                seconds,
+                shortest: *spelaionssh_config::APPROVAL_WAIT_SECONDS.start(),
+                longest: *spelaionssh_config::APPROVAL_WAIT_SECONDS.end(),
+            }
+        }
     }
 }
 

@@ -13,7 +13,7 @@ use spelaionssh_config::{AGENTS_FILE, ConnectionId};
 use spelaionssh_core::agents::{AgentError, CommandLimits, FileLimits};
 use spelaionssh_core::approval::{
     ApprovalAnswer, ApprovalCall, ApprovalEnded, ApprovalEndpoint, ApprovalLimits, ApprovalNotice,
-    ApprovalNotices, ApprovalRequest, NotWaiting, Withdrawal,
+    ApprovalNotices, ApprovalRequest, ApprovalTarget, NotWaiting, Withdrawal,
 };
 use spelaionssh_core::secrets::{Keychain, KeychainError};
 use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts, Secret};
@@ -161,7 +161,7 @@ async fn asked(notices: &mut ApprovalNotices) -> ApprovalRequest {
             .expect("a question within 10 s")
             .expect("the endpoint is open")
         {
-            ApprovalNotice::Asked(request) => return request,
+            ApprovalNotice::Asked(request) => return *request,
             ApprovalNotice::Ended { .. } => {}
         }
     }
@@ -253,8 +253,13 @@ async fn only_the_persons_approval_lets_a_call_reach_the_server() {
         async move { fx.run("asks", Withdrawal::never()).await }
     });
     let question = asked(&mut notices).await;
-    assert_eq!(question.connection, key("asks"));
-    assert_eq!(question.server_name, "asks");
+    assert_eq!(
+        question.target,
+        ApprovalTarget::Server {
+            connection: key("asks"),
+            name: "asks".to_owned()
+        }
+    );
     assert_eq!(question.client, "test-agent 1.0");
     assert_eq!(
         question.call,
@@ -332,10 +337,7 @@ async fn a_second_call_on_the_server_while_one_waits_is_refused_and_not_asked() 
     });
     let question = asked(&mut notices).await;
     let said = not_approved(fx.run("asks", Withdrawal::never()).await);
-    assert!(
-        said.contains("another call on this server is waiting"),
-        "{said}"
-    );
+    assert!(said.contains("another call there is waiting"), "{said}");
     assert!(
         tokio::time::timeout(Duration::from_millis(300), notices.recv())
             .await
@@ -452,4 +454,101 @@ async fn approval_alone_gives_agents_nothing() {
         matches!(refused, Err(AgentError::NotVisible { .. })),
         "{refused:?}"
     );
+}
+
+/// The person's own wait is read when the call asks, and goes with the question (ADR-039).
+#[tokio::test]
+async fn a_call_waits_as_long_as_the_persons_file_says() {
+    let personal = tempfile::tempdir().unwrap();
+    write(
+        personal.path(),
+        "servers/web.toml",
+        "schema_version = 1\nhost = \"127.0.0.1\"\nport = 1\nuser = \"u\"\n",
+    );
+    let core = Arc::new(Core::new(
+        Config::load(personal.path(), &[]),
+        KnownHosts::for_user(personal.path()),
+    ));
+    let store = Arc::new(
+        Store::open(personal.path().join("ssh").join(FILE_NAME))
+            .await
+            .unwrap(),
+    );
+    let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
+    for (line, seconds) in [("", 120), ("approval_wait_seconds = 600\n", 600)] {
+        write(
+            personal.path(),
+            AGENTS_FILE,
+            &format!(
+                "schema_version = 1\n{line}\n[[access]]\nserver = \"web\"\nrun_commands = true\n\
+                 approve_in_app = true\n"
+            ),
+        );
+        core.reload(Config::load(personal.path(), &[]));
+        let call = tokio::spawn({
+            let (core, store) = (core.clone(), store.clone());
+            async move {
+                core.agent_run_command(
+                    &*store,
+                    "test-agent 1.0",
+                    key("web"),
+                    "id",
+                    CommandLimits::default(),
+                    Withdrawal::never(),
+                )
+                .await
+            }
+        });
+        let question = asked(&mut notices).await;
+        let left = question.time_left();
+        assert!(
+            left <= Duration::from_secs(seconds) && left > Duration::from_secs(seconds - 5),
+            "{line}: {left:?}"
+        );
+        endpoint
+            .answer(&question.id, ApprovalAnswer::Refuse)
+            .unwrap();
+        call.await.unwrap().unwrap_err();
+    }
+}
+
+/// The third button (ADR-039): the call is refused first, whatever happens to the file, and then
+/// every agent is read-only.
+#[tokio::test]
+async fn refusing_and_making_every_agent_read_only_refuses_even_when_the_file_is_not_written() {
+    let fx = Arc::new(Fixture::new().await);
+    let (endpoint, mut notices) = ApprovalEndpoint::open(fx.personal.path()).unwrap();
+    let file = fx.personal.path().join("ssh").join("agents.toml");
+    let good = std::fs::read_to_string(&file).unwrap();
+    for (text, written) in [("schema_version = ", false), (good.as_str(), true)] {
+        std::fs::write(&file, &good).unwrap();
+        fx.core.reload(Config::load(fx.personal.path(), &[]));
+        let call = tokio::spawn({
+            let fx = fx.clone();
+            async move { fx.run("asks", Withdrawal::never()).await }
+        });
+        let question = asked(&mut notices).await;
+        std::fs::write(&file, text).unwrap();
+        let set = fx.core.refuse_and_make_read_only(&endpoint, &question.id);
+        assert_eq!(set.is_ok(), written, "{set:?}");
+        let said = not_approved(call.await.unwrap());
+        assert!(said.contains("the person refused it"), "{said}");
+        assert_eq!(
+            Config::load(fx.personal.path(), &[])
+                .agent_rules()
+                .read_only,
+            written
+        );
+        // A call that waits no more: every agent is made read-only all the same.
+        std::fs::write(&file, &good).unwrap();
+        fx.core
+            .refuse_and_make_read_only(&endpoint, &question.id)
+            .unwrap();
+        assert!(
+            Config::load(fx.personal.path(), &[])
+                .agent_rules()
+                .read_only
+        );
+    }
+    assert!(!fx.reached().await);
 }

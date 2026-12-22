@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import type {
   AgentServersItem,
-  ApprovalAnswerItem,
   AuditClearableItem,
   AuditClearedItem,
   AuditEntryItem,
@@ -36,7 +35,7 @@ import {
   withPage,
 } from "../agentActivity";
 import { errorText } from "../errorText";
-import { ApprovalBody, approvalServer, approvalTitle, useWaitingApprovals } from "./Approvals";
+import { ApprovalBody, ApprovalButtons, approvalTitle, ApprovalTimeLeft, useWaitingApprovals } from "./Approvals";
 import { Dialog } from "./Dialog";
 import { PageBanner, PagePanel } from "./FullPage";
 import { Icon } from "./Icons";
@@ -85,45 +84,47 @@ export function McpActivity({ proposals, onCleared }: { proposals: readonly Wait
 }
 
 /** Agents' calls waiting for the person's approval (ADR-034), from the core's own list: the
- *  same Approve and Refuse as the cards. Nothing is drawn while none waits. */
+ *  same answers as the cards. Nothing is drawn while none waits, but why every agent was not
+ *  made read-only when that failed. */
 function WaitingApprovals() {
   const { t } = useTranslation("shell");
   const id = useId();
-  const [waiting, setWaiting] = useWaitingApprovals();
-  if (waiting.length === 0) return null;
-  const answer = (request: string, given: ApprovalAnswerItem) => {
-    // The list is read again when the core says the question ended, answered or not.
-    setWaiting((current) => current.filter((each) => each.id !== request));
-    void commands.answerApproval(request, given);
-  };
+  const { waiting, answer, refuseAndMakeReadOnly, failure } = useWaitingApprovals();
+  const notReadOnly = failure !== null && (
+    <PageBanner tone="danger" role="alert">
+      {t("approvals.notReadOnly")} {failure}
+    </PageBanner>
+  );
+  if (waiting.length === 0) return notReadOnly || null;
   return (
-    <PagePanel title={t("mcpPage.activity.approvalsTitle", { count: String(waiting.length) })} titleId={`${id}-approvals`} className="mcp-pending">
-      <ul className="page-list mcp-pending-list" aria-labelledby={`${id}-approvals`}>
-        {waiting.map((request) => {
-          const title = approvalTitle(t, request.call, approvalServer(t, request));
-          return (
-            <li key={request.id} className="mcp-pending-row" data-approval={request.id} aria-label={title}>
-              <div className="mcp-pending-text">
-                <div className="mcp-pending-head">
-                  <strong>{title}</strong>
-                  <span className="muted">{t("approvals.client", { client: request.client })}</span>
+    <>
+      {notReadOnly}
+      <PagePanel title={t("mcpPage.activity.approvalsTitle", { count: String(waiting.length) })} titleId={`${id}-approvals`} className="mcp-pending">
+        <ul className="page-list mcp-pending-list" aria-labelledby={`${id}-approvals`}>
+          {waiting.map((request) => {
+            const title = approvalTitle(t, request);
+            return (
+              <li key={request.id} className="mcp-pending-row mcp-pending-approval" data-approval={request.id} aria-label={title}>
+                <div className="mcp-pending-text">
+                  <div className="mcp-pending-head">
+                    <strong>{title}</strong>
+                    <span className="muted">{t("approvals.client", { client: request.client })}</span>
+                  </div>
+                  <ApprovalBody call={request.call} />
+                  <ApprovalTimeLeft className="muted mcp-pending-note" until={request.until} />
                 </div>
-                <ApprovalBody call={request.call} />
-                <p className="muted mcp-pending-note">{t("approvals.note")}</p>
-              </div>
-              <div className="mcp-pending-actions">
-                <button type="button" className="button" onClick={() => answer(request.id, "refuse")}>
-                  {t("approvals.refuse")}
-                </button>
-                <button type="button" className="button" onClick={() => answer(request.id, "approve")}>
-                  {t("approvals.approve")}
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </PagePanel>
+                <div className="mcp-pending-actions">
+                  <ApprovalButtons
+                    onAnswer={(given) => answer(request.id, given)}
+                    onRefuseAndMakeReadOnly={() => refuseAndMakeReadOnly(request.id)}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </PagePanel>
+    </>
   );
 }
 
