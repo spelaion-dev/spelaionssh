@@ -26,8 +26,6 @@ part, so no page describes them:
 
 - **CONN-7**, in part: importing PuTTY sessions and WinSSHTerm's connections file. Importing
   from an OpenSSH `config` is there.
-- **ROUTE-8**: SOCKS4 and SOCKS4a proxies. A network profile's format, shared with
-  SpelaionDB, does not have them yet, so a profile that names one is refused.
 - **TERM-11**: login commands.
 - **WORK-4**, in part: joining and leaving an input group in the window. A Kubernetes workload's
   pods open in one ([Containers](containers.md#a-hosts-kubernetes)).

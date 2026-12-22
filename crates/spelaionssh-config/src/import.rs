@@ -164,6 +164,8 @@ pub enum NoteReason {
     OtherProtocol { protocol: String },
     /// The proxy's stored password: asked the first time, and the keychain can keep it then.
     ProxyPassword,
+    /// A SOCKS4 proxy's stored password: SOCKS4 has none, so it is never sent nor asked.
+    Socks4ProxyPassword,
     /// The SSH proxy's stored password: asked when connecting.
     SshProxyPassword,
     /// A Telnet session's user: the device asks.
@@ -313,6 +315,9 @@ impl fmt::Display for NoteReason {
                 "the proxy's stored password is not imported: it is asked the first time, and \
                  the keychain can keep it then",
             ),
+            Self::Socks4ProxyPassword => f.write_str(
+                "the proxy's stored password is not imported: SOCKS4 has none, only a user id",
+            ),
             Self::SshProxyPassword => f.write_str(
                 "the SSH proxy's stored password is not imported: it is asked when connecting",
             ),
@@ -450,8 +455,6 @@ impl fmt::Display for JumpProblem {
 /// imported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyProblem {
-    /// A SOCKS 4 proxy, which the app does not have yet.
-    Socks4,
     /// A Telnet proxy, which the app does not have.
     Telnet,
     /// A local command, as written: an imported file never chooses a program to run.
@@ -475,9 +478,6 @@ pub enum ProxyProblem {
 impl fmt::Display for ProxyProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Socks4 => {
-                f.write_str("it goes through a SOCKS 4 proxy, which the app does not have yet")
-            }
             Self::Telnet => {
                 f.write_str("it goes through a Telnet proxy, which the app does not have")
             }

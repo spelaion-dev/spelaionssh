@@ -255,7 +255,7 @@ As with OpenSSH, **Read** shows what it found and a report of everything **Not i
 nothing is written until **Import N servers**: into `servers/putty/` or `servers/winsshterm/`,
 and each proxy or jump server becomes a network profile. No stored password is imported: a
 server or proxy that had one asks the first time, and the keychain keeps it if you want. A
-connection reached through a local command, a Telnet proxy or SOCKS 4 is not imported at all.
+connection reached through a local command or a Telnet proxy is not imported at all.
 The command line does the same: `spelaionssh import putty|winsshterm [--write] [<file>]`.
 [`../configuration.md`](../configuration.md#importing-from-putty) says what each one reads.
 

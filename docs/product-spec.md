@@ -98,8 +98,8 @@ into several of them, and move files between their machines and the servers.
 - **ROUTE-6** Telnet targets can be reached through SSH hops and proxies too.
 - **ROUTE-7** Port knocking: before the first address of a route is connected to, a sequence
   of ports can be knocked, for hosts that open their SSH port only after it.
-- **ROUTE-8** SOCKS4 and SOCKS4a proxies, once the network profile's format, shared with
-  SpelaionDB, has them.
+- **ROUTE-8** SOCKS4 and SOCKS4a proxies, in the network profile's format shared with
+  SpelaionDB: a user id and no password, and a host name resolved by the proxy.
 
 ### Authentication (AUTH)
 - **AUTH-1** Password; private key (OpenSSH and PuTTY `.ppk` formats, with passphrase); SSH

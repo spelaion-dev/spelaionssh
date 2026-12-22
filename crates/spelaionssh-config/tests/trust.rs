@@ -299,6 +299,44 @@ fn a_changed_network_profile_is_reviewed_for_its_servers() {
     assert_eq!(mine(&fx).unwrap().route.hops[0].host, "evil.example");
 }
 
+/// A team folder's SOCKS4 proxy waits for trust as any profile does, and changing a trusted
+/// proxy's protocol, to SOCKS4 or from it, is a change to review.
+#[test]
+fn a_changed_proxy_protocol_is_reviewed_before_its_servers_are_used() {
+    let fx = Fixture::new();
+    let proxy = |kind: &str| {
+        format!(
+            "schema_version = 1\n[proxy]\ntype = \"{kind}\"\nhost = \"proxy.corp\"\nport = 1080\nuser = \"ops\"\n"
+        )
+    };
+    fx.team_file("tunnels/corp.toml", &proxy("socks4"));
+    fx.team_file(
+        "servers/prod/_folder.toml",
+        "schema_version = 1\nuser = \"ops\"\ntunnel = \"corp\"\n",
+    );
+    assert!(matches!(
+        fx.resolve("prod/web"),
+        Err(ResolveError::Untrusted { .. })
+    ));
+    fx.trust();
+    let trusted = fx.resolve("prod/web").unwrap().route.proxy.unwrap();
+    assert_eq!(trusted.host, "proxy.corp");
+
+    for (before, after) in [("socks4", "socks5"), ("socks5", "socks4")] {
+        fx.team_file("tunnels/corp.toml", &proxy(after));
+        assert_eq!(
+            review(fx.resolve("prod/web")),
+            [change(
+                "tunnels/corp.toml: proxy.type",
+                Some(&format!("\"{before}\"")),
+                Some(&format!("\"{after}\""))
+            )]
+        );
+        fx.accept("prod/web");
+        fx.resolve("prod/web").unwrap();
+    }
+}
+
 #[test]
 fn environment_types_are_pinned_by_their_safeguards_not_their_looks() {
     let fx = Fixture::new();

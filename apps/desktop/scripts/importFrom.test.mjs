@@ -71,7 +71,6 @@ function namesOf(type) {
 }
 
 const PROXIES = [
-  { kind: "socks4" },
   { kind: "telnet" },
   { kind: "localCommand", command: "plink -nc %host:%port gw" },
   { kind: "sshCommand" },
@@ -129,6 +128,7 @@ const REASONS = [
   [{ kind: "defaultSettings" }, []],
   [{ kind: "otherProtocol", protocol: "serial" }, ["serial"]],
   [{ kind: "proxyPassword" }, []],
+  [{ kind: "socks4ProxyPassword" }, ["SOCKS4"]],
   [{ kind: "sshProxyPassword" }, []],
   [{ kind: "telnetUser" }, []],
   [{ kind: "codePage", page: "ISO-8859-1:1998 (Latin-1, West Europe)" }, ["ISO-8859-1:1998 (Latin-1, West Europe)"]],

@@ -8,7 +8,7 @@
 <Node Name="web-eu-2" Type="Connection" Descr="" Username="deploy" Password="bWFkZS11cC1lbmNyeXB0ZWQ=" PrivateKey="" Hostname="web-eu-2.example.test" Port="2222" Certificate="" LaunchToolInt="" sX11="" cfProt="scp" pSshProxy="enabled" pType="Jump Server" pHost="jump.example.test" pPort="22" pUser="ops" pTelnetCmd="" />
 </Node>
 <Node Name="db" Type="Connection" Descr="" Username="" Password="" PrivateKey="" Hostname="db.example.test" Port="22" Certificate="" LaunchToolInt="" sX11="" cfProt="" pSshProxy="enabled" pType="SOCKS5" pHost="socks.example.test" pPort="1080" pUser="" pTelnetCmd="" />
-<Node Name="legacy" Type="Connection" Descr="" Username="root" Password="" PrivateKey="" Hostname="legacy.example.test" Port="22" Certificate="" LaunchToolInt="" sX11="" cfProt="" pSshProxy="enabled" pType="SOCKS4" pHost="socks4.example.test" pPort="1080" pUser="" pTelnetCmd="" />
+<Node Name="legacy" Type="Connection" Descr="" Username="root" Password="" PrivateKey="" Hostname="legacy.example.test" Port="22" Certificate="" LaunchToolInt="" sX11="" cfProt="" pSshProxy="enabled" pType="SOCKS4" pHost="socks4.example.test" pPort="1081" pUser="ops" pTelnetCmd="" />
 </Node>
 <Node Name='Desktops' Type='Container' Expanded='True'>
 <Node Name="win desk" Type="Connection" Descr="" Username="ana" Password="" PrivateKey="" Hostname="desk.example.test" Port="3389" Certificate="" LaunchToolInt="RDP client" sX11="" cfProt="" pSshProxy="disabled" pType="" pHost="" pPort="" pUser="" pTelnetCmd="" />

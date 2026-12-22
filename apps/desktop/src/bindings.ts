@@ -2816,7 +2816,7 @@ export type ImportProfileItem = {
  *  Why the way through a PuTTY session's or a WinSSHTerm connection's proxy cannot be
  *  imported.
  */
-export type ImportProxyProblemItem = { kind: "socks4" } | { kind: "telnet" } | { kind: "localCommand"; command: string } | { kind: "sshCommand" } | { kind: "unknownMethod"; number: number } | 
+export type ImportProxyProblemItem = { kind: "telnet" } | { kind: "localCommand"; command: string } | { kind: "sshCommand" } | { kind: "unknownMethod"; number: number } | 
 /**  WinSSHTerm's proxy type, as written (`kind` is the tag). */
 { kind: "unknownType"; written: string } | { kind: "noHost" } | { kind: "sshProxyNoHost" } | { kind: "sessionNoHost"; session: string } | { kind: "jumpServerNoHost" };
 
@@ -3463,7 +3463,7 @@ export type NoteReasonItem = { kind: "quoteNotClosed" } | { kind: "matchBlock" }
 /**  A second `IdentityFile` or `CertificateFile` (`keyword`). */
 { kind: "onlyFirst"; keyword: string; value: string } | { kind: "path"; keyword: string; value: string; problem: ImportPathProblemItem } | { kind: "noHostMatched"; patterns: string } | 
 /**  A keyword, with its values as written. */
-{ kind: "runsAProgram"; written: string; block: OpensshBlockItem } | { kind: "noField"; written: string; block: OpensshBlockItem } | { kind: "proxyCommand"; command: string } | { kind: "notANumber"; keyword: string; value: string } | { kind: "notYesOrNo"; keyword: string; value: string } | { kind: "proxyJump"; value: string; problem: JumpProblemItem } | { kind: "notAPort"; value: string } | { kind: "invalidId"; id: string; problem: IdProblemItem } | { kind: "hostIdTaken"; id: string } | { kind: "sessionIdTaken"; id: string } | { kind: "connectionIdTaken"; id: string } | { kind: "renamed"; id: string } | { kind: "noHost" } | { kind: "proxy"; problem: ImportProxyProblemItem } | { kind: "deletesKey"; key: string } | { kind: "insideSession"; key: string } | { kind: "notASession"; key: string } | { kind: "defaultSettings" } | { kind: "otherProtocol"; protocol: string } | { kind: "proxyPassword" } | { kind: "sshProxyPassword" } | { kind: "telnetUser" } | { kind: "codePage"; page: string } | { kind: "sessionLog"; file: string } | { kind: "packetLog" } | { kind: "forward"; key: string; value: string; problem: ImportForwardProblemItem } | { kind: "setting"; setting: PuttySettingItem } | { kind: "otherSettings"; count: number } | { kind: "notANode"; tag: string } | 
+{ kind: "runsAProgram"; written: string; block: OpensshBlockItem } | { kind: "noField"; written: string; block: OpensshBlockItem } | { kind: "proxyCommand"; command: string } | { kind: "notANumber"; keyword: string; value: string } | { kind: "notYesOrNo"; keyword: string; value: string } | { kind: "proxyJump"; value: string; problem: JumpProblemItem } | { kind: "notAPort"; value: string } | { kind: "invalidId"; id: string; problem: IdProblemItem } | { kind: "hostIdTaken"; id: string } | { kind: "sessionIdTaken"; id: string } | { kind: "connectionIdTaken"; id: string } | { kind: "renamed"; id: string } | { kind: "noHost" } | { kind: "proxy"; problem: ImportProxyProblemItem } | { kind: "deletesKey"; key: string } | { kind: "insideSession"; key: string } | { kind: "notASession"; key: string } | { kind: "defaultSettings" } | { kind: "otherProtocol"; protocol: string } | { kind: "proxyPassword" } | { kind: "socks4ProxyPassword" } | { kind: "sshProxyPassword" } | { kind: "telnetUser" } | { kind: "codePage"; page: string } | { kind: "sessionLog"; file: string } | { kind: "packetLog" } | { kind: "forward"; key: string; value: string; problem: ImportForwardProblemItem } | { kind: "setting"; setting: PuttySettingItem } | { kind: "otherSettings"; count: number } | { kind: "notANode"; tag: string } | 
 /**  A node's `Type`, as written (`kind` is the tag). */
 { kind: "nodeType"; written: string } | { kind: "launchTool"; tool: string } | { kind: "storedPassword" } | { kind: "x11"; value: string } | { kind: "filesProtocol"; protocol: string } | { kind: "unknownAttributes"; names: string[] } | { kind: "nodeContents" } | { kind: "version"; version: string };
 
@@ -3779,7 +3779,7 @@ export type ProfileItem_Serialize = {
 };
 
 /**  Why a network profile is not one its file can hold. */
-export type ProfileProblemItem = { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
+export type ProfileProblemItem = { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "socks4Password" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
 
 /**  A text value of a network profile. A hop counts from 1. */
 export type ProfileTextItem = { kind: "proxyHost" } | { kind: "proxyUser" } | { kind: "hopHost"; hop: number } | { kind: "hopUser"; hop: number } | { kind: "hopIdentityFile"; hop: number };
@@ -3908,7 +3908,9 @@ export type ProxyFields_Serialize = {
 	password: string | null,
 };
 
-export type ProxyKindItem = "socks5" | "http";
+export type ProxyKindItem = "socks5" | 
+/**  A user id and no password. */
+"socks4" | "http";
 
 export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout" | "protocol";
 

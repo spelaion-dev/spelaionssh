@@ -172,6 +172,10 @@ A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
   server looks in your personal one, else in the one open team folder that has it; if several
   have it, the server is refused rather than one picked. A team folder's profile is used only
   once you trust the folder.
+- The proxy's `type` is `socks5`, `socks4` or `http` (`CONNECT`), each with an optional `user`.
+  The proxy resolves the name of the host it is asked for. `socks4` (SOCKS4a for a name) sends
+  `user` as its user id and has no password: a profile that gives it a `password` does not
+  load, here or in SpelaionDB. It cannot reach an IPv6 address.
 - The profile's `keepalive_interval`, `keepalive_count` and `connect_timeout` apply to the
   whole route; a server's own apply only when it has no profile.
 - A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
@@ -773,10 +777,11 @@ when no file is named. Servers go to `servers/putty/`, their routes to `tunnels/
   `-L`, `-R` and `-D` forwards. A session log is turned on; its file name is reported.
 - **A proxy becomes a network profile**, shared by the sessions that use the same one: an SSH
   jump (`ProxyMethod` 6) is a hop, taken from the saved session of that name when there is
-  one; SOCKS 5 and HTTP are a proxy. A stored proxy password is never imported: the profile
-  asks for it and the keychain keeps it. SOCKS 4, Telnet, a local command and SSH's exec and
-  subsystem proxies are not imported: the session is refused, so it is never reached around
-  the way its file says.
+  one; SOCKS 4, SOCKS 5 and HTTP are a proxy, which is given the server's name to resolve
+  (PuTTY's own setting for that, `ProxyDNS`, is not read). A stored proxy password is never
+  imported: the profile asks for it and the keychain keeps it, except for SOCKS 4, which has
+  none. Telnet, a local command and SSH's exec and subsystem proxies are not imported: the
+  session is refused, so it is never reached around the way its file says.
 - **A report** names each session it skipped and why, each setting the app has no field for
   that is not PuTTY's default (a remote command, compression, host keys typed by hand, GSSAPI,
   a code page that is not UTF-8), and how many of PuTTY's other settings it did not read.
@@ -794,9 +799,8 @@ profiles under `tunnels/winsshterm/`.
 - **Imported:** the name, host, port, user and description, the private key (a `.ppk` as it
   is), the certificate, X11 forwarding, the files' protocol (SFTP or SCP), and the launch tool
   (an RDP or VNC client, a browser) as one of the server's tools, with its port.
-- **A proxy becomes a network profile**, one per distinct one: a jump server is a hop, SOCKS 5
-  and HTTP are a proxy. SOCKS 4 and a local command are not imported, and the connection is
-  refused.
+- **A proxy becomes a network profile**, one per distinct one: a jump server is a hop, SOCKS 4,
+  SOCKS 5 and HTTP are a proxy. A local command is not imported, and the connection is refused.
 - **No stored password is imported.** WinSSHTerm encrypts them with a key file of its own;
   each is reported, and the server asks the first time.
 - **A report** names each connection refused and why (no host, a name used twice, a proxy

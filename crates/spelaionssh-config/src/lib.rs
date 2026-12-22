@@ -611,6 +611,8 @@ impl PortKnock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProxyKind {
     Socks5,
+    /// SOCKS4, and SOCKS4a for a name: a user id and never a password.
+    Socks4,
     Http,
 }
 

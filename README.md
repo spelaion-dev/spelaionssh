@@ -43,7 +43,7 @@
   each person. Nothing of a team folder is used until you trust it, and a folder someone else
   changed waits until you have reviewed what changed. A trusted folder's snippets are sent like
   your own.
-- **Any server, any route:** SSH through any number of jump hosts, a SOCKS5 or HTTP CONNECT
+- **Any server, any route:** SSH through any number of jump hosts, a SOCKS or HTTP CONNECT
   proxy, a command that reaches a hop, and port knocking; keys, SSH agents, passwords kept in
   the system's keychain and wiped from memory once used; Telnet for the devices that need it. A
   changed host key is always a blocking error.

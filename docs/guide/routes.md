@@ -17,9 +17,10 @@ palette) lists the profiles, each with how many servers go through it. **New pro
 
 - **Name:** its file under `tunnels/`, without `.toml`; `/` makes folders. A profile that
   exists keeps its name, since servers name it.
-- **Proxy:** **Start the route through a proxy**, then its **Type** (**SOCKS5** or **HTTP
-  CONNECT**), host, port, and optionally a **Proxy user** and a **Password reference**. With no
-  hops, the proxy reaches the server directly.
+- **Proxy:** **Start the route through a proxy**, then its **Type** (**SOCKS5**,
+  **SOCKS4** or **HTTP CONNECT**), host, port, and optionally a **Proxy user** and a **Password
+  reference**. SOCKS4 has no password, only a **Proxy user ID**, and cannot reach an IPv6
+  address. With no hops, the proxy reaches the server directly.
 - **Hops:** each **Hop N** with its host, port, user, the methods to log in with, tried in
   order, a private key file and a password reference: every hop logs in on its own. **Add
   hop** adds one at the end. A route needs a proxy or a hop.

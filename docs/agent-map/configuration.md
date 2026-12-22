@@ -103,6 +103,8 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `personal_profiles` lists the personal folder's, read or not; `personal_profile` is one as
   its file says it; `resolve_personal_profile` makes one a route on its own (its variables
   replaced, all the missing ones together, then `route_of`), for its connection test.
+  `ProfileProxyKind::Socks4` (SSH-316, SpelaionDB's `socks4` since its v0.23.0) has a `user`,
+  sent as its user id, and refuses a `password` when the file loads, as `validate_tunnel` does.
 
 - `references.rs` (SSH-83): `secret_reference(text, &SecretOwner)` turns a reference's text
   into a `SecretRef` and names its entry: the owner's own (`SecretOwner::own_entry`: a
@@ -312,9 +314,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   Unix folder, both into `PuttySession`s with PuTTY's name escaping undone; `import_putty`
   maps them. The live registry is never read: no crate that calls the system's registry API
   (the proposed rule of ADR-030/032 on crates whose work is unsafe calls). A proxy that is a
-  program (Telnet, a local command, exec, subsystem) or SOCKS 4 refuses the session; a stored
-  `ProxyPassword` becomes `PasswordRef "keychain"` and a note. Tested over
-  `tests/fixtures/putty/sessions.reg`, made up.
+  program (Telnet, a local command, exec, subsystem) refuses the session; a stored
+  `ProxyPassword` becomes `PasswordRef "keychain"` and a note, or only a note for SOCKS4, which
+  has none. Tested over `tests/fixtures/putty/sessions.reg`, made up.
 - `import_winsshterm.rs` (SSH-70, CONN-7): `import_winsshterm(text, folder)` reads
   `connections.xml` with `roxmltree` (no unsafe; a DTD is refused), its `Container`s as
   folders. `KNOWN` lists the attributes read; any other is named in the report, never its

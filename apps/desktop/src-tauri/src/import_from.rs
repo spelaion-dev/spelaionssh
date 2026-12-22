@@ -185,6 +185,7 @@ pub enum NoteReasonItem {
         protocol: String,
     },
     ProxyPassword,
+    Socks4ProxyPassword,
     SshProxyPassword,
     TelnetUser,
     CodePage {
@@ -285,6 +286,7 @@ impl From<NoteReason> for NoteReasonItem {
             NoteReason::DefaultSettings => Self::DefaultSettings,
             NoteReason::OtherProtocol { protocol } => Self::OtherProtocol { protocol },
             NoteReason::ProxyPassword => Self::ProxyPassword,
+            NoteReason::Socks4ProxyPassword => Self::Socks4ProxyPassword,
             NoteReason::SshProxyPassword => Self::SshProxyPassword,
             NoteReason::TelnetUser => Self::TelnetUser,
             NoteReason::CodePage { page } => Self::CodePage { page },
@@ -378,7 +380,6 @@ impl From<JumpProblem> for JumpProblemItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ImportProxyProblemItem {
-    Socks4,
     Telnet,
     LocalCommand {
         command: String,
@@ -402,7 +403,6 @@ pub enum ImportProxyProblemItem {
 impl From<ProxyProblem> for ImportProxyProblemItem {
     fn from(problem: ProxyProblem) -> Self {
         match problem {
-            ProxyProblem::Socks4 => Self::Socks4,
             ProxyProblem::Telnet => Self::Telnet,
             ProxyProblem::LocalCommand { command } => Self::LocalCommand { command },
             ProxyProblem::SshCommand => Self::SshCommand,

@@ -89,7 +89,13 @@ fn import_putty_and_winsshterm_say_what_they_find_and_write_only_when_asked() {
         out.contains("server putty/web-1 (web1.example.test) via putty/via-bastion"),
         "{out}"
     );
-    assert!(out.contains("5 servers, 2 network profiles"), "{out}");
+    assert!(
+        out.contains(
+            "server putty/old-socks (old.example.test) via putty/via-socks4-socks.example.test"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("6 servers, 3 network profiles"), "{out}");
     assert!(!out.contains("made-up-proxy-password"), "{out}");
     assert!(!personal.path().join("servers").exists());
     let wrote = run(personal.path(), &["import", "putty", "--write", reg]);

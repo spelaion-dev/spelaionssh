@@ -14,9 +14,8 @@
 //! What is never imported, and why the report says so:
 //! - a stored password: WinSSHTerm keeps it encrypted with its own key file, which this import
 //!   never reads; the server asks for it the first time, and the keychain can keep it then;
-//! - a connection reached through a proxy the app cannot take (SOCKS 4, a local command):
-//!   reaching it directly would go around the way its file says to reach it, so it is not
-//!   imported at all;
+//! - a connection reached through a proxy the app cannot take (a local command): reaching it
+//!   directly would go around the way its file says to reach it, so it is not imported at all;
 //! - a launch tool that is a script of the person's: an imported file never chooses something
 //!   to run.
 
@@ -136,8 +135,8 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
     };
     match lower.as_str() {
         "socks5" => proxy(ProfileProxyKind::Socks5, 1080, "socks"),
+        "socks4" => proxy(ProfileProxyKind::Socks4, 1080, "socks4"),
         "http" => proxy(ProfileProxyKind::Http, 80, "http"),
-        "socks4" => Route::Refused(ProxyProblem::Socks4),
         "local" => Route::Refused(ProxyProblem::LocalCommand {
             command: said(node, "pTelnetCmd").unwrap_or_default().to_owned(),
         }),

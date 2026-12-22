@@ -69,6 +69,8 @@ Windows Registry Editor Version 5.00
 "Protocol"="ssh"
 "ProxyMethod"=dword:00000001
 "ProxyHost"="socks.example.test"
+"ProxyUsername"="ana"
+"ProxyPassword"="made-up-proxy-password"
 
 [HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\through%20a%20command]
 "HostName"="inner.example.test"
