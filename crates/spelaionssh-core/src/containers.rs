@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use spelaion_transport::{ChannelEvent, Interaction, SessionChannel};
 use spelaionssh_config::ConnectionKey;
 
+use crate::container_shell::{self, END_BODY, SHELL_BODY, ShellMark};
 use crate::core::Core;
 use crate::routes::{Asker, Lease};
 use crate::session::{SavedContainerBy, SavedContainerProblem};
@@ -78,11 +79,6 @@ impl LocalEngines {
         })
     }
 }
-
-/// The script a shell session runs in the container: the first of `bash` and `sh` it has. On
-/// this machine it is one argument of `sh -c` (SSH-98); on a host, inside [`SHELL_SCRIPT`].
-pub(crate) const SHELL_BODY: &str =
-    "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
 /// What a container is doing, as its engine says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,12 +180,6 @@ pub struct ContainerTarget {
 /// How many lines of a container's logs a logs session starts with.
 pub const LOG_TAIL_LINES: u32 = 500;
 
-/// What a shell session runs in its container or pod: the first of `bash` and `sh` the image
-/// has, a fixed script in single quotes with no backslash and no `!`, which every shell reads
-/// alike (ADR-022).
-pub(crate) const SHELL_SCRIPT: &str =
-    "sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'";
-
 /// What a session on an exec channel of a host's connection runs in (SSH-94, SSH-104): a
 /// container of the host's engine, or a pod's container through the host's `kubectl`. Kept with
 /// the session to open it again, and to ask, when its program ends, whether it still runs.
@@ -218,11 +208,25 @@ impl InContainer {
         }
     }
 
-    /// The command the session runs, or why there is none.
-    pub(crate) fn command(&self) -> Result<String, InContainerError> {
+    /// The command the session runs, its shell marked with `mark`, or why there is none.
+    pub(crate) fn command(&self, mark: ShellMark) -> Result<String, InContainerError> {
         match self {
-            InContainer::Engine(target) => target.command().map_err(InContainerError::Container),
-            InContainer::Pod(target) => target.host_command().map_err(InContainerError::Kube),
+            InContainer::Engine(target) => {
+                target.command(mark).map_err(InContainerError::Container)
+            }
+            InContainer::Pod(target) => target.host_command(mark).map_err(InContainerError::Kube),
+        }
+    }
+
+    /// The command that ends the shell marked with `mark` (SSH-349). None for followed logs,
+    /// whose program ends with the session's channel.
+    pub(crate) fn end_command(&self, mark: ShellMark) -> Option<String> {
+        match self.session() {
+            ContainerSession::Logs => None,
+            ContainerSession::Shell => match self {
+                InContainer::Engine(target) => target.end_command(mark).ok(),
+                InContainer::Pod(target) => target.host_end_command(mark).ok(),
+            },
         }
     }
 
@@ -241,31 +245,43 @@ impl InContainer {
 impl ContainerTarget {
     /// The command its session runs on an exec channel with a PTY, built as ADR-022 says: the
     /// engine and fixed options, the checked name written bare, and for a shell a fixed script
-    /// in single quotes with no backslash and no `!`, which every shell reads alike.
-    pub(crate) fn command(&self) -> Result<String, ContainerError> {
+    /// in single quotes with no backslash and no `!`, which every shell reads alike, and the
+    /// core's number for it.
+    pub(crate) fn command(&self, mark: ShellMark) -> Result<String, ContainerError> {
         let name = container_name(&self.name)?;
         let program = self.engine.program();
         Ok(match self.session {
-            ContainerSession::Shell => format!("{program} exec -it {name} {SHELL_SCRIPT}"),
+            ContainerSession::Shell => format!(
+                "{program} exec -it {name} {}",
+                container_shell::on_host(SHELL_BODY, mark)
+            ),
             ContainerSession::Logs => {
                 format!("{program} logs --follow --tail {LOG_TAIL_LINES} {name}")
             }
         })
     }
 
+    /// The command that ends the shell marked with `mark`, built the same way.
+    fn end_command(&self, mark: ShellMark) -> Result<String, ContainerError> {
+        Ok(format!(
+            "{} exec {} {}",
+            self.engine.program(),
+            container_name(&self.name)?,
+            container_shell::on_host(END_BODY, mark)
+        ))
+    }
+
     /// The arguments of its session for this machine's engine (SSH-98): the same as
-    /// [`ContainerTarget::command`], as a list that no shell reads.
+    /// [`ContainerTarget::command`], as a list that no shell reads. A shell's mark goes after
+    /// them, one for each life of the session.
     pub(crate) fn arguments(&self) -> Result<Vec<String>, ContainerError> {
         let name = container_name(&self.name)?.to_owned();
         Ok(match self.session {
-            ContainerSession::Shell => vec![
-                "exec".into(),
-                "-it".into(),
-                name,
-                "sh".into(),
-                "-c".into(),
-                SHELL_BODY.into(),
-            ],
+            ContainerSession::Shell => {
+                let mut args = vec!["exec".into(), "-it".into(), name];
+                args.extend(container_shell::as_arguments(SHELL_BODY));
+                args
+            }
             ContainerSession::Logs => vec![
                 "logs".into(),
                 "--follow".into(),
@@ -273,6 +289,19 @@ impl ContainerTarget {
                 LOG_TAIL_LINES.to_string(),
                 name,
             ],
+        })
+    }
+
+    /// What its session opens on this machine, with what ends its shell.
+    pub(crate) fn local(&self) -> Result<crate::local::LocalContainer, ContainerError> {
+        let name = container_name(&self.name)?.to_owned();
+        Ok(match self.session {
+            ContainerSession::Shell => {
+                let mut ends = vec!["exec".into(), name];
+                ends.extend(container_shell::as_arguments(END_BODY));
+                crate::local::LocalContainer::Shell { ends }
+            }
+            ContainerSession::Logs => crate::local::LocalContainer::Logs,
         })
     }
 
@@ -514,7 +543,7 @@ impl Core {
                 program: program.display().to_string(),
                 args,
                 env: engines.env.clone(),
-                container: Some(target.session),
+                container: Some(target.local()?),
             },
             size,
         )
@@ -856,7 +885,7 @@ async fn run_locally(
 }
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(crate) fn first_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
@@ -1101,10 +1130,13 @@ mod tests {
         };
         assert_eq!(
             shell.arguments().unwrap(),
-            ["exec", "-it", "app", "sh", "-c", SHELL_BODY]
+            ["exec", "-it", "app", "sh", "-c", SHELL_BODY, "sh"]
         );
-        // The same script a host's session runs, as one argument here.
-        assert_eq!(SHELL_SCRIPT, format!("sh -c '{SHELL_BODY}'"));
+        // The shell's mark goes after each list, when a life of the session starts.
+        let crate::local::LocalContainer::Shell { ends } = shell.local().unwrap() else {
+            panic!("a shell has to be ended");
+        };
+        assert_eq!(ends, ["exec", "app", "sh", "-c", END_BODY, "sh"]);
         let logs = ContainerTarget {
             session: ContainerSession::Logs,
             ..shell.clone()
@@ -1132,11 +1164,12 @@ mod tests {
             session,
         };
         assert_eq!(
-            target(ContainerEngine::Docker, "web", ContainerSession::Shell).command(),
-            Ok("docker exec -it web sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'".into())
+            target(ContainerEngine::Docker, "web", ContainerSession::Shell).command(ShellMark::of(7)),
+            Ok("docker exec -it web sh -c 'export SPELAION_SESSION=$1.$$.; if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi' sh 7".into())
         );
         assert_eq!(
-            target(ContainerEngine::Podman, "web", ContainerSession::Logs).command(),
+            target(ContainerEngine::Podman, "web", ContainerSession::Logs)
+                .command(ShellMark::of(7)),
             Ok("podman logs --follow --tail 500 web".into())
         );
         assert_eq!(
@@ -1145,13 +1178,13 @@ mod tests {
         );
         // The script holds no backslash and no `!`: every shell reads it alike (ADR-022).
         let shell = target(ContainerEngine::Docker, "web", ContainerSession::Shell)
-            .command()
+            .command(ShellMark::of(7))
             .unwrap();
         assert!(!shell.contains('\\') && !shell.contains('!'), "{shell}");
         for hostile in ["web; id", "-it", "$(id)"] {
             assert!(
                 target(ContainerEngine::Docker, hostile, ContainerSession::Shell)
-                    .command()
+                    .command(ShellMark::of(7))
                     .is_err()
             );
         }

@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use crate::actor::{self, Again, Command, Start};
 use crate::command_bar::{self, History, LineError, LineSent, Sending};
 use crate::connection_log::{Lines, LogLine};
+use crate::container_shell::ShellMark;
 use crate::containers::InContainer;
 use crate::event::CoreEvent;
 use crate::groups::{GroupError, Groups, InputGroup, Joining};
@@ -227,6 +228,8 @@ pub(crate) struct Shared {
     /// Whose CPU, memory and disk are read for the status line (ADR-041). Its lock is taken before
     /// `directory`'s.
     panes: crate::server_figures::panes::Panes,
+    /// The shells open in containers and pods, which quitting the app ends (SSH-349).
+    container_shells: crate::container_shell::ContainerShells,
     directory: Mutex<Directory>,
 }
 
@@ -337,6 +340,7 @@ impl Core {
                 approvals: crate::approval::Approvals::default(),
                 agent_session: crate::agents::new_agent_session(),
                 panes: crate::server_figures::panes::Panes::default(),
+                container_shells: crate::container_shell::ContainerShells::default(),
                 directory: Mutex::new(Directory::default()),
             }),
         }
@@ -575,15 +579,16 @@ impl Core {
             .resolve(key)
             .map_err(ContainerError::Unresolved)?;
         // The name, checked before anything else.
-        target.command()?;
+        target.command(ShellMark::new())?;
         let target = InContainer::Engine(target);
-        let connection = in_container(connection, &target).map_err(|error| match error {
-            crate::containers::InContainerError::NotSsh => ContainerError::NotSsh,
-            crate::containers::InContainerError::Container(error) => error,
-            crate::containers::InContainerError::Kube(error) => {
-                ContainerError::Kube(Box::new(error))
-            }
-        })?;
+        let connection =
+            in_container(connection, &target, ShellMark::new()).map_err(|error| match error {
+                crate::containers::InContainerError::NotSsh => ContainerError::NotSsh,
+                crate::containers::InContainerError::Container(error) => error,
+                crate::containers::InContainerError::Kube(error) => {
+                    ContainerError::Kube(Box::new(error))
+                }
+            })?;
         Ok(self.start(
             connection,
             Some(key.clone()),
@@ -622,7 +627,7 @@ impl Core {
         interaction: Arc<dyn Interaction>,
     ) -> Result<SessionId, crate::kube::KubeError> {
         use crate::kube::KubeError;
-        target.host_command()?;
+        target.host_command(ShellMark::new())?;
         let connection = self
             .shared
             .config
@@ -631,13 +636,14 @@ impl Core {
             .resolve(key)
             .map_err(KubeError::Unresolved)?;
         let target = InContainer::Pod(target);
-        let connection = in_container(connection, &target).map_err(|error| match error {
-            crate::containers::InContainerError::NotSsh => KubeError::NotSsh,
-            crate::containers::InContainerError::Kube(error) => error,
-            crate::containers::InContainerError::Container(error) => {
-                KubeError::Container(Box::new(error))
-            }
-        })?;
+        let connection =
+            in_container(connection, &target, ShellMark::new()).map_err(|error| match error {
+                crate::containers::InContainerError::NotSsh => KubeError::NotSsh,
+                crate::containers::InContainerError::Kube(error) => error,
+                crate::containers::InContainerError::Container(error) => {
+                    KubeError::Container(Box::new(error))
+                }
+            })?;
         Ok(self.start(
             connection,
             Some(key.clone()),
@@ -668,7 +674,7 @@ impl Core {
         }
         // Every name is checked, and a production host asked about, before any session opens.
         for target in &targets {
-            target.host_command()?;
+            target.host_command(ShellMark::new())?;
         }
         let connection = self
             .shared
@@ -1230,7 +1236,7 @@ impl Core {
         };
         // A container session opens the same container again, on its host's connection.
         let connection = match &container {
-            Some(target) => match in_container(connection, target) {
+            Some(target) => match in_container(connection, target, ShellMark::new()) {
                 Ok(connection) => connection,
                 Err(_) => return Ok(()),
             },
@@ -2003,6 +2009,13 @@ impl Core {
         self.shared.config()
     }
 
+    /// Closes every session with a shell in a container or a pod and waits for those shells to
+    /// end there, for at most `limit` in all (SSH-349): the app is quitting, and a shell not
+    /// ended by then goes on in its container. With none open it returns at once.
+    pub async fn end_container_shells(&self, limit: std::time::Duration) {
+        self.shared.container_shells.end_all(self, limit).await;
+    }
+
     /// Ends the session, whatever its state, and removes it. Its views are detached.
     pub fn close(&self, session: SessionId) {
         self.shared.send(session, Command::Close);
@@ -2380,6 +2393,11 @@ impl Shared {
         None
     }
 
+    /// The shells open in containers and pods.
+    pub(crate) fn container_shells(&self) -> &crate::container_shell::ContainerShells {
+        &self.container_shells
+    }
+
     pub(crate) fn panes(&self) -> &crate::server_figures::panes::Panes {
         &self.panes
     }
@@ -2580,15 +2598,17 @@ pub(crate) type CoreRef = Weak<Shared>;
 /// `connection`, its host's, made a container or pod session's (SSH-94, SSH-104): its program
 /// is the command for `target`, with nothing of the host's own session options (no environment
 /// variables, no agent or X11 forwarding: they are for the host's shell). Or why it cannot be.
+/// The session makes it again as it starts, with the mark of that life of its shell.
 pub(crate) fn in_container(
     mut connection: ResolvedConnection,
     target: &InContainer,
+    mark: ShellMark,
 ) -> Result<ResolvedConnection, crate::containers::InContainerError> {
     if !matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. }) {
         return Err(crate::containers::InContainerError::NotSsh);
     }
     connection.session = spelaionssh_config::SessionOptions {
-        command: Some(target.command()?),
+        command: Some(target.command(mark)?),
         ..spelaionssh_config::SessionOptions::default()
     };
     connection.name = target.name();
@@ -2609,7 +2629,7 @@ struct LocalStart {
     args: Vec<String>,
     env: Vec<(String, String)>,
     /// What it opens in a container or a pod, when it is an engine's client.
-    container: Option<crate::containers::ContainerSession>,
+    container: Option<crate::local::LocalContainer>,
     directory: Option<std::path::PathBuf>,
     size: TerminalSize,
 }

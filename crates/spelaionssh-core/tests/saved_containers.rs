@@ -194,6 +194,7 @@ async fn a_saved_container_opens_with_one_action_by_its_name() {
     assert_eq!(summary.name, "talker-shell");
     assert_eq!(summary.kind, SessionKind::Ssh);
     core.close(session);
+    core.end_container_shells(LIMIT).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -249,6 +250,7 @@ async fn a_renamed_container_is_still_found_by_its_label() {
     host.until("the name back", |view| view.text().contains("back-4"))
         .await;
     core.close(shell);
+    core.end_container_shells(LIMIT).await;
     assert!(
         opened.is_ok() && answered,
         "the renamed container's shell did not answer: {state:?}, {:?}",

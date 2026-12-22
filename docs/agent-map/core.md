@@ -1115,11 +1115,37 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   - `kubectl` on this machine, on Windows, lost none of 192. At the rate it has on a host that could
     still be chance, and on Linux and macOS it is the same client behind the same kind of
     terminal: it is told again too.
-  - `podman` was not measured: there is none on this machine nor in testing/docker. It is
-    treated as `docker`.
+  - `podman` 5.3.2, rootless on a host over SSH, lost none of 49 without it (`docker`, in the same
+    runs, 33 of 49), and takes the repeat well (28 of 28). It is told again too, as `docker` is:
+    that says nothing of its other versions, nor of a daemon behind it.
   - `tests/container_first_size.rs` has an SSH server of its own that keeps every size it is
     sent; `tests/container_sessions.rs` and `tests/local_containers.rs` resize the real engine's
     as it opens. All of them fail without it.
+- **A container's shell is ended when its session is closed** (`src/container_shell.rs`, SSH-349).
+  When the client of `docker exec -it`, `podman exec -it` or `kubectl exec -it` goes, what it
+  started goes on in the container, holding a pseudo-terminal of the host. The shell is told from
+  the others by a mark in its environment: a number of the core's and the shell's own process id,
+  which stays through `exec`. What it starts inherits the mark but has another id, so a `tmux`
+  server or a `setsid` program is never taken for it.
+  - HUP, not KILL: the shell does with its jobs what it does when a terminal closes, and the
+    kernel hangs up the program in front. BusyBox's `sh` leaves a job started with `&` running;
+    `bash` ends it. Both do so over SSH too.
+  - The end script uses only what `sh` has built in: testing/docker's `app` has no `grep`, `tr` nor
+    `ps`. It reads an environment line by line, since a variable may hold several.
+  - Measured on Windows 11 against testing/docker: a shell ends 0.1 to 0.4 s after its session is
+    closed, and five at once in 0.1 to 0.15 s.
+  - None found is no answer. Closed as it opens, the engine has the shell's command and may start it
+    after the script has looked: one shell was left in CI, and one of 30 here. So the script is run
+    again until it ends one or 5 s are up. With `runc` made to wait 0.7 s before it starts a process
+    with a terminal, 53 of 60 were left before that and none of 180 after, nor of 120 with 3 s, nor
+    of 960 with the host held to 0.4 and 0.2 of a CPU, five closed at once.
+  - What remains: a host so loaded that it does not run the script once in those 5 s. Thirty closed
+    at once with this machine's `docker` and the host at 0.2 of a CPU left 9 of 240.
+  - `docker`, `podman` and `kubectl logs --follow` run on the host and end with their channel, so
+    logs are left out.
+  - `tests/container_shell_ends.rs` has every real engine, rootless Podman included, and looks for
+    the processes in the container by another way than the session; `tests/container_shell_closed.rs`
+    has an SSH server of its own that keeps every command, for what is sent and when nothing is.
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.
