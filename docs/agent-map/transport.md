@@ -129,7 +129,7 @@ what was changed.
   for the connection alone); a Telnet stream and `probe` do (`Route::stream_within`). What a
   `SessionChannel` asks is answered in order and carries no name, so at the limit the channel is
   closed: a late answer would be taken for the next request's. `exec` has no limit there: its
-  callers put one around it. `tests/unanswered.rs` has a server that answers when the test says.
+  callers put one around it, or use `exec_answered`, which has it (SSH-341). `tests/unanswered.rs` has a server that answers when the test says.
 - The `legacy_algorithms` switch (ADR-019) offers the route's **last hop alone** the legacy
   key exchanges and ciphers (`route.rs`, `LEGACY_KEX`, `LEGACY_CIPHERS`), after every modern
   one; a jump server never gets them. All seven work on `ring` (SSH-130, ADR-019's evidence;

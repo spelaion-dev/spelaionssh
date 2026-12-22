@@ -800,27 +800,36 @@ async fn run_on_host(
         });
     }
     let command = format!("{HOST_KUBECTL} {}", args.join(" "));
-    let ran = tokio::time::timeout(LIMIT, core.run_on_host(key, interaction, &command))
-        .await
-        .map_err(|_| KubeError::TimedOut)?
-        .map_err(|error| match error {
-            crate::containers::ContainerError::Unavailable(unreached) => {
-                KubeError::HostUnavailable { unreached }
-            }
-            crate::containers::ContainerError::NoFreeSession(message) => {
-                KubeError::HostFull { message }
-            }
-            crate::containers::ContainerError::NotSsh => KubeError::NotSsh,
-            crate::containers::ContainerError::Unresolved(error) => KubeError::Unresolved(error),
-            crate::containers::ContainerError::Kube(error) => *error,
-            other @ (crate::containers::ContainerError::InvalidName { .. }
-            | crate::containers::ContainerError::NotHere { .. }
-            | crate::containers::ContainerError::NoAnswer { .. }
-            | crate::containers::ContainerError::EngineDidNotStart { .. }
-            | crate::containers::ContainerError::Failed { .. }) => KubeError::Failed {
-                message: other.to_string(),
-            },
-        })?;
+    let ran = tokio::time::timeout(
+        LIMIT,
+        core.run_on_host(
+            key,
+            interaction,
+            &command,
+            crate::containers::HostCommand::Limited,
+        ),
+    )
+    .await
+    .map_err(|_| KubeError::TimedOut)?
+    .map_err(|error| match error {
+        crate::containers::ContainerError::Unavailable(unreached) => {
+            KubeError::HostUnavailable { unreached }
+        }
+        crate::containers::ContainerError::NoFreeSession(message) => {
+            KubeError::HostFull { message }
+        }
+        crate::containers::ContainerError::NotSsh => KubeError::NotSsh,
+        crate::containers::ContainerError::Unresolved(error) => KubeError::Unresolved(error),
+        crate::containers::ContainerError::Kube(error) => *error,
+        other @ (crate::containers::ContainerError::InvalidName { .. }
+        | crate::containers::ContainerError::NotHere { .. }
+        | crate::containers::ContainerError::NoAnswer { .. }
+        | crate::containers::ContainerError::MayHaveRun { .. }
+        | crate::containers::ContainerError::EngineDidNotStart { .. }
+        | crate::containers::ContainerError::Failed { .. }) => KubeError::Failed {
+            message: other.to_string(),
+        },
+    })?;
     match ran.status {
         Some(0) => Ok(ran.stdout),
         Some(NOT_FOUND) => Err(KubeError::NotInstalled {

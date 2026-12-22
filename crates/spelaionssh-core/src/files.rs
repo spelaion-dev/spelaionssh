@@ -233,6 +233,10 @@ pub enum FilesError {
     /// was not sent again.
     #[error("{path}: the server did not answer in time")]
     TimedOut { path: String },
+    /// The server did not answer the command that changes `path` in time. Once asked for, it may
+    /// be running, so it is not said to have failed; it is not sent again.
+    #[error("{path}: the server did not answer in time, and what was asked may have been done")]
+    MayHaveRun { path: String },
     #[error("{path}: {message}")]
     Local { path: String, message: String },
     /// The connection to the server ended while `path` was being worked on; its SFTP channel
@@ -653,17 +657,9 @@ impl Opener {
         for program in SFTP_SERVERS {
             let opened = self.session(route.clone(), asker).await?;
             let mut channel = opened.channel;
-            channel
-                .exec(&format!("test -x {program}"))
-                .await
-                .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
-            let mut status = None;
-            while let Some(event) = channel.next().await {
-                if let spelaion_transport::ChannelEvent::ExitStatus(code) = event {
-                    status = Some(code);
-                }
-            }
-            if status == Some(0) {
+            let test = format!("test -x {program}");
+            let (status, _, _) = answer_to(&mut channel, &test, Effect::ReadsShort).await?;
+            if status == 0 {
                 return Ok(program);
             }
         }
@@ -719,9 +715,9 @@ async fn start_sudo(
     password: Option<&Secret>,
 ) -> Result<Started, FilesError> {
     channel
-        .exec(command)
+        .exec_answered(command)
         .await
-        .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
+        .map_err(|error| Effect::Reads.failed(&error))?;
     if let Some(password) = password {
         // Wiped once written; sized first, so growing it leaves no copy behind.
         let text = password.expose().as_bytes();
@@ -1001,14 +997,14 @@ impl Files {
     ) -> Result<Files, FilesError> {
         // Every command after this one carries a quoted path or is a script in POSIX `sh`:
         // none is sent to a shell that reads them otherwise (ADR-022).
-        let (status, out, _, _) = run_on(&opener, SHELL_PROBE).await?;
+        let (status, out, _, _) = run_on(&opener, SHELL_PROBE, Effect::ReadsShort).await?;
         if !reads_quotes_as_posix(status, &out) {
             return Err(FilesError::NoSftp(format!(
                 "{why}; and its login shell does not read commands as a POSIX shell does, so \
                  its files are not reached by commands either"
             )));
         }
-        let (status, _, _, number) = run_on(&opener, "command -v scp").await?;
+        let (status, _, _, number) = run_on(&opener, "command -v scp", Effect::ReadsShort).await?;
         if status != 0 {
             return Err(FilesError::NoSftp(format!(
                 "{why}; and it has no scp either"
@@ -1213,7 +1209,7 @@ impl Files {
                 let opener = self.opener.clone_handle();
                 tokio::spawn(async move {
                     let result = match command {
-                        Ok(command) => match run_on(&opener, &command).await {
+                        Ok(command) => match run_on(&opener, &command, Effect::Reads).await {
                             Ok((0, out, _, _)) => Ok(parse_listing(&out)),
                             Ok((_, _, err, _)) => Err(shell_failure(&path, &err)),
                             Err(error) => Err(error),
@@ -1273,7 +1269,7 @@ impl Files {
         }
         self.needs("stat")?;
         let out = self
-            .run_checked(path, &Script::new(LIST_WHOLE).path(path)?)
+            .run_checked(path, &Script::new(LIST_WHOLE).path(path)?, Effect::Reads)
             .await?;
         parse_whole_listing(&out).ok_or_else(|| FilesError::Failed {
             path: path.display(),
@@ -1408,7 +1404,7 @@ impl Files {
                 MOVE_KEEPING
             };
             let script = Script::new(body).path(from)?.path(to)?;
-            return match run_on(&self.opener, &self.opener.command(&script, false)).await? {
+            return match self.run(&script, Effect::Changes(from)).await? {
                 (0, _, _, _) => Ok(()),
                 (EXISTS, _, _, _) if !replace => Err(FilesError::Failed {
                     path: to.display(),
@@ -1434,7 +1430,7 @@ impl Files {
         if self.explorer.is_none() {
             self.needs("chmod")?;
             let script = Script::new(CHANGE_MODE).number(mode & 0o7777).path(path)?;
-            return self.run_checked(path, &script).await.map(|_| ());
+            return self.change(path, &script).await;
         }
         let attrs = FileAttributes {
             permissions: Some(mode & 0o7777),
@@ -1496,7 +1492,7 @@ impl Files {
         if self.explorer.is_none() {
             self.needs("ln")?;
             let script = Script::new(MAKE_SYMLINK).path(target)?.path(link)?;
-            return self.run_checked(link, &script).await.map(|_| ());
+            return self.change(link, &script).await;
         }
         let raw = self.raw()?;
         // OpenSSH's server reads the request's arguments the other way round.
@@ -1520,7 +1516,7 @@ impl Files {
         if self.explorer.is_none() {
             self.needs("ln")?;
             let script = Script::new(MAKE_HARDLINK).path(existing)?.path(link)?;
-            return self.run_checked(link, &script).await.map(|_| ());
+            return self.change(link, &script).await;
         }
         if !self.features.hardlink {
             return Err(FilesError::Failed {
@@ -2195,6 +2191,7 @@ impl FilesError {
             | FilesError::NoFreeSession(_)
             | FilesError::NoSftp(_)
             | FilesError::TimedOut { .. }
+            | FilesError::MayHaveRun { .. }
             | FilesError::ConnectionLost { .. }
             | FilesError::ChannelClosed { .. }
             | FilesError::StartLost { .. }
@@ -2232,33 +2229,14 @@ fn shell_failure(path: &RemotePath, stderr: &str) -> FilesError {
 
 /// Runs `command` on a channel of its own: its exit status, output, error output, and which
 /// connection of the route it ran on.
-async fn run_on(opener: &Opener, command: &str) -> Result<(u32, Vec<u8>, String, u32), FilesError> {
-    run_on_route(opener, opener.route()?, command).await
-}
-
-/// [`run_on`] with `route`: the one with its secrets read, for a first command that may have
-/// to connect.
-async fn run_on_route(
+async fn run_on(
     opener: &Opener,
-    route: RouteSpec,
     command: &str,
+    effect: Effect<'_>,
 ) -> Result<(u32, Vec<u8>, String, u32), FilesError> {
-    let opened = opener.session(route, opener.asker).await?;
+    let opened = opener.session(opener.route()?, opener.asker).await?;
     let mut channel = opened.channel;
-    channel
-        .exec(command)
-        .await
-        .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
-    let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
-    while let Some(event) = channel.next().await {
-        match event {
-            spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
-            spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
-            spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
-            spelaion_transport::ChannelEvent::Eof
-            | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
-        }
-    }
+    let (status, out, err) = answer_to(&mut channel, command, effect).await?;
     drop(channel);
     drop(opened.lease);
     Ok((
@@ -2267,6 +2245,75 @@ async fn run_on_route(
         String::from_utf8_lossy(&err).into_owned(),
         opened.number,
     ))
+}
+
+/// What a command does on the server: how long it is waited for, and what is said when the
+/// server does not answer (SSH-341). The start of each has the server's `connect_timeout`.
+#[derive(Clone, Copy)]
+pub(crate) enum Effect<'a> {
+    /// It only reads, and is short by nature: its silence has the same limit.
+    ReadsShort,
+    /// It only reads, for as long as it takes: a slow one cannot be told from a stuck one.
+    Reads,
+    /// It changes this path: once asked for, it may have been done, and it is never cut.
+    Changes(&'a RemotePath),
+}
+
+impl Effect<'_> {
+    /// The error for a command that could not start, or was not answered.
+    pub(crate) fn failed(self, error: &TransportError) -> FilesError {
+        match self {
+            Effect::Changes(path) if matches!(error, TransportError::Timeout { .. }) => {
+                FilesError::MayHaveRun {
+                    path: path.display(),
+                }
+            }
+            Effect::Changes(_) | Effect::Reads | Effect::ReadsShort => {
+                FilesError::Unavailable(crate::Unreached::transport(error))
+            }
+        }
+    }
+}
+
+/// Runs `command` on `channel` to its end: what [`output_of`] gives.
+async fn answer_to(
+    channel: &mut spelaion_transport::SessionChannel,
+    command: &str,
+    effect: Effect<'_>,
+) -> Result<(u32, Vec<u8>, Vec<u8>), FilesError> {
+    channel
+        .exec_answered(command)
+        .await
+        .map_err(|error| effect.failed(&error))?;
+    output_of(channel, effect).await
+}
+
+/// What the command started on `channel` says until it ends: its exit status (255 when it gave
+/// none), its output and its error output.
+pub(crate) async fn output_of(
+    channel: &mut spelaion_transport::SessionChannel,
+    effect: Effect<'_>,
+) -> Result<(u32, Vec<u8>, Vec<u8>), FilesError> {
+    let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
+    loop {
+        let event = match effect {
+            Effect::ReadsShort => channel
+                .next_answered()
+                .await
+                .map_err(|error| effect.failed(&error))?,
+            Effect::Reads | Effect::Changes(_) => channel.next().await,
+        };
+        match event {
+            Some(spelaion_transport::ChannelEvent::Data(bytes)) => out.extend(bytes),
+            Some(spelaion_transport::ChannelEvent::Stderr(bytes)) => err.extend(bytes),
+            Some(spelaion_transport::ChannelEvent::ExitStatus(code)) => status = code,
+            Some(
+                spelaion_transport::ChannelEvent::Eof
+                | spelaion_transport::ChannelEvent::ExitSignal { .. },
+            ) => {}
+            None => return Ok((status, out, err)),
+        }
+    }
 }
 
 impl Opener {
@@ -2415,18 +2462,39 @@ impl ScpReader {
 }
 
 impl Files {
+    /// Runs `script` on a channel of its own, as [`run_on`] does.
+    async fn run(
+        &self,
+        script: &Script,
+        effect: Effect<'_>,
+    ) -> Result<(u32, Vec<u8>, String, u32), FilesError> {
+        run_on(&self.opener, &self.opener.command(script, false), effect).await
+    }
+
     /// Runs `script` and checks it succeeded: its output.
-    async fn run_checked(&self, path: &RemotePath, script: &Script) -> Result<Vec<u8>, FilesError> {
-        match run_on(&self.opener, &self.opener.command(script, false)).await? {
+    async fn run_checked(
+        &self,
+        path: &RemotePath,
+        script: &Script,
+        effect: Effect<'_>,
+    ) -> Result<Vec<u8>, FilesError> {
+        match self.run(script, effect).await? {
             (0, out, _, _) => Ok(out),
             (_, _, err, _) => Err(shell_failure(path, &err)),
         }
     }
 
-    /// Runs `body` on `path` (`"$1"`) and checks it succeeded.
+    /// Runs `script`, which changes `path`, and checks it succeeded.
+    async fn change(&self, path: &RemotePath, script: &Script) -> Result<(), FilesError> {
+        self.run_checked(path, script, Effect::Changes(path))
+            .await
+            .map(drop)
+    }
+
+    /// Runs `body`, which changes `path` (`"$1"`), and checks it succeeded.
     async fn run_on_path(&self, path: &RemotePath, body: &'static str) -> Result<(), FilesError> {
         let script = Script::new(body).path(path)?;
-        self.run_checked(path, &script).await.map(|_| ())
+        self.change(path, &script).await
     }
 
     /// Runs `body` on `path` and gives its output as a path.
@@ -2436,7 +2504,7 @@ impl Files {
         body: &'static str,
     ) -> Result<RemotePath, FilesError> {
         let out = self
-            .run_checked(path, &Script::new(body).path(path)?)
+            .run_checked(path, &Script::new(body).path(path)?, Effect::Reads)
             .await?;
         let trimmed = out.strip_suffix(b"\n").unwrap_or(&out);
         Ok(RemotePath::new(trimmed.to_vec()))
@@ -2446,7 +2514,7 @@ impl Files {
         self.needs("stat")?;
         let body = if follow { STAT_FOLLOWED } else { STAT };
         let out = self
-            .run_checked(path, &Script::new(body).path(path)?)
+            .run_checked(path, &Script::new(body).path(path)?, Effect::Reads)
             .await?;
         parse_stat(out.strip_suffix(b"\n").unwrap_or(&out))
             .map(|(metadata, _)| metadata)
@@ -2494,9 +2562,9 @@ impl Files {
         let opened = self.opener.session(self.opener.route()?, asker).await?;
         let mut channel = opened.channel;
         channel
-            .exec(&format!("scp -f -- {}", quote(remote)?))
+            .exec_answered(&format!("scp -f -- {}", quote(remote)?))
             .await
-            .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
+            .map_err(|error| Effect::Reads.failed(&error))?;
         channel
             .write(&[0])
             .await
@@ -2575,9 +2643,9 @@ impl Files {
             let opened = self.opener.session(self.opener.route()?, asker).await?;
             let mut channel = opened.channel;
             channel
-                .exec(&command)
+                .exec_answered(&command)
                 .await
-                .map_err(|error| FilesError::Unavailable(crate::Unreached::transport(&error)))?;
+                .map_err(|error| Effect::Changes(remote).failed(&error))?;
             let mut reader = ScpReader {
                 channel,
                 buffer: std::collections::VecDeque::new(),

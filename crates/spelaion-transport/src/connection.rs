@@ -495,7 +495,7 @@ impl Drop for RemoteForward {
 /// dropped `russh` channel is not, and keeps its session on the server). It keeps its
 /// connection alive while it is open.
 ///
-/// What is asked on it, except a command ([`SessionChannel::exec`]), is answered within the
+/// What is asked on it, except by [`SessionChannel::exec`], is answered within the
 /// route's [`crate::ConnectOptions::connect_timeout`] or is [`TransportError::Timeout`], and the
 /// channel is closed: its answers carry no name, so a late one would be taken for the next
 /// request's. Nothing of it waits for the person, who logged in before.
@@ -618,8 +618,25 @@ impl SessionChannel {
     /// here: once asked for, it may be running, so only its caller, who knows how long it may
     /// take and what to say of it, ends the wait.
     pub async fn exec(&mut self, command: &str) -> Result<(), TransportError> {
+        self.start(None, command).await
+    }
+
+    /// [`SessionChannel::exec`], its start answered within the time limit. It does not cut a
+    /// command that is slow: a server says that it started one before the command does anything.
+    /// But one asked for and not answered ([`TransportError::Timeout`]) may be running all the
+    /// same: where it changes something, whoever asked says so.
+    pub async fn exec_answered(&mut self, command: &str) -> Result<(), TransportError> {
+        self.start(Some(self._connection.answer_limit), command)
+            .await
+    }
+
+    async fn start(
+        &mut self,
+        limit: Option<Duration>,
+        command: &str,
+    ) -> Result<(), TransportError> {
         let sent = self.channel()?.exec(true, command).await;
-        let started = self.answer_in(None, ChannelRequest::Command, sent).await?;
+        let started = self.answer_in(limit, ChannelRequest::Command, sent).await?;
         self.agreed(ChannelRequest::Command, started)?;
         self.nudge().await;
         Ok(())
@@ -770,6 +787,24 @@ impl SessionChannel {
         }
     }
 
+    /// [`SessionChannel::next`], for a command that only reads something and is short by nature:
+    /// silence as long as the time limit is [`TransportError::Timeout`], and the channel is
+    /// closed. Never for one that changes something, or that may take its time.
+    pub async fn next_answered(&mut self) -> Result<Option<ChannelEvent>, TransportError> {
+        let limit = self._connection.answer_limit;
+        match tokio::time::timeout(limit, self.next()).await {
+            Ok(event) => Ok(event),
+            Err(_) => Err(self.unanswered()),
+        }
+    }
+
+    /// Closes the channel, which did not answer in time.
+    fn unanswered(&mut self) -> TransportError {
+        self.mark_closed();
+        self.let_go();
+        self._connection.no_answer()
+    }
+
     /// Closes the channel on the server, which frees its session there.
     pub async fn close(mut self) {
         if let Some(channel) = self.channel.take() {
@@ -868,11 +903,7 @@ impl SessionChannel {
         };
         match tokio::time::timeout(limit, self.answered()).await {
             Ok(answer) => answer,
-            Err(_) => {
-                self.mark_closed();
-                self.let_go();
-                Err(self._connection.no_answer())
-            }
+            Err(_) => Err(self.unanswered()),
         }
     }
 

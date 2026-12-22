@@ -292,7 +292,9 @@ Rules:
   the same limit and end the same way; the session channel is closed, and a remote forward the
   server starts late is stopped. Two have no limit in the transport:
   - **a command's start** (`exec`): once asked for, it may be running, so its caller's own limit
-    ends it, and says that it timed out, never that it did not start (SSH-333);
+    ends it, and says that it timed out, never that it did not start (SSH-333). A caller with no
+    limit of its own asks with `exec_answered`, whose start has the same limit as the rest
+    (SSH-341);
   - **a forward's `direct-tcpip` channel**: the server answers once it has reached the target or
     given up, and OpenSSH waits for it. It is closed if whoever asked is gone by then.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
@@ -773,6 +775,12 @@ impl Files {
   the channel without an answer while its connection stays up. A connection lost while SFTP
   starts is `FilesError::StartLost`, and a channel closed once the server agreed is
   `StartClosed`: neither tries SCP, connects again or asks again.
+- **A command the server does not answer** ends at the server's `connect_timeout` (SSH-341): files
+  by commands and SCP, installing a key, a host's containers. It is `Unavailable` when the command
+  only reads, and `MayHaveRun` (of `FilesError` and of `ContainerError`) when it changes something:
+  it may have been done, and it is not sent again. Once started, a command is waited for as long as
+  it takes, except the short ones that only read (the questions asked to open the files, the
+  search for the SFTP program, the list of containers), whose silence has the same limit.
 - **Nothing of a file's contents reaches an adapter's page**: they go between the disk and the
   server in the core. An upload is written beside its name and renamed over it once whole.
 - **Editing locally** (SSH-56, FILE-5): `Core::edits()` gives the core's `Edits`, shared by

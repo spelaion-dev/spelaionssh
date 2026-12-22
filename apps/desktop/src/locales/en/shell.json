@@ -401,6 +401,7 @@
       "startupFileNotLogin": "{{file}} is written only as the server's login user, and these files are a container's or another account's.",
       "unsafeName": "{{folder}}: the server lists “{{name}}”, which cannot be a file's name here, so the folder is not downloaded.",
       "fileTimedOut": "{{path}}: the server did not answer in time.",
+      "mayHaveRun": "{{path}}: the server did not answer in time, and what was asked may have been done.",
       "connectionLost": "{{path}}: the connection to {{server}} was lost.",
       "channelClosed": "{{path}}: {{server}} closed the file channel.",
       "unknownNameEncoding": "files.name_encoding names an unknown character encoding, “{{encoding}}”.",

@@ -14,8 +14,8 @@ use russh_sftp::client::fs::File as SftpFile;
 use tokio::io::AsyncSeekExt;
 
 use super::{
-    EXISTS, EntryKind, FileAttributes, Files, FilesError, Metadata, OpenFlags, RemotePath, Script,
-    TransferSession, local_error, run_on, shell_failure,
+    EXISTS, Effect, EntryKind, FileAttributes, Files, FilesError, Metadata, OpenFlags, RemotePath,
+    Script, TransferSession, local_error, shell_failure,
 };
 
 const PRIVATE_DIRECTORY: u32 = 0o700;
@@ -395,7 +395,11 @@ impl ShellUpload {
         let folder = directory.join(temporary_name(remote, ".spelaion-upload-")?.as_bytes());
         let name = temporary_name(remote, "part-")?;
         let metadata = files
-            .run_checked(remote, &Script::new(MAKE_PRIVATE).path(&folder)?)
+            .run_checked(
+                remote,
+                &Script::new(MAKE_PRIVATE).path(&folder)?,
+                Effect::Changes(remote),
+            )
             .await?;
         let identity = metadata.strip_suffix(b"\n").unwrap_or(&metadata);
         let numeric = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
@@ -444,7 +448,7 @@ impl ShellUpload {
             .path(&RemotePath::from(self.name.as_str()))?
             .path(&self.directory.join(name))?
             .seconds(modified.unwrap_or(0));
-        match run_on(&files.opener, &files.opener.command(&script, false)).await? {
+        match files.run(&script, Effect::Changes(target)).await? {
             (0, _, _, _) => {
                 let _ = files.remove_folder(&self.folder).await;
                 Ok(true)
@@ -480,7 +484,7 @@ impl ShellUpload {
             .command(REMOVE_PAYLOAD)
             .and_then(|script| script.path(&RemotePath::from(self.name.as_str())))
         {
-            let _ = files.run_checked(&self.folder, &script).await;
+            let _ = files.change(&self.folder, &script).await;
         }
         let _ = files.remove_folder(&self.folder).await;
     }

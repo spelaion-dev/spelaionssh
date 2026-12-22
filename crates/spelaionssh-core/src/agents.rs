@@ -1155,6 +1155,7 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         | FilesError::UnsafeName { .. }
         | FilesError::NotARegularFile { .. }
         | FilesError::TimedOut { .. }
+        | FilesError::MayHaveRun { .. }
         | FilesError::Local { .. }
         | FilesError::UnknownNameEncoding(_)
         | FilesError::NotInNameEncoding { .. }
