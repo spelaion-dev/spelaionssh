@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { actions, activeCount, baseName, followQueue, hasProblems, isFinished, OwnTransfers, problemText, progress, QueueKeeper, speedText, stateText, withChange } from "../src/transfers.ts";
+import { actions, activeCount, baseName, followQueue, hasProblems, isFinished, OwnTransfers, problemText, progress, QueueKeeper, routeText, speedText, stateText, withChange } from "../src/transfers.ts";
+import { translator } from "./texts.mjs";
 
 const STATES = [
   { kind: "queued", waiting: { kind: "inLine" } },
@@ -25,6 +26,18 @@ const STATES = [
 
 const locale = (lang) => JSON.parse(readFileSync(new URL(`../src/locales/${lang}/shell.json`, import.meta.url), "utf8"));
 const lookup = (tree, key) => key.split(".").reduce((node, part) => node?.[part], tree);
+
+test("a transfer's route goes from where it is to where it goes, both ways", () => {
+  const file = { connection: { folder: null, id: "web" }, remote: "/srv/a.txt", local: "C:\\work\\a.txt" };
+  for (const lang of ["en", "es"]) {
+    const says = (direction) => {
+      const { key, values } = routeText({ ...file, direction });
+      return translator(lang)(key, values);
+    };
+    assert.equal(says("upload"), "C:\\work\\a.txt → web: /srv/a.txt");
+    assert.equal(says("download"), "web: /srv/a.txt → C:\\work\\a.txt");
+  }
+});
 
 test("every state is a sentence in English and Spanish, with every value it names", () => {
   for (const lang of ["en", "es"]) {

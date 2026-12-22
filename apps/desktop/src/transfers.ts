@@ -10,6 +10,21 @@ export type TransferState = TransferStateItem_Serialize;
 /** A text with its translation key and values. */
 export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
 
+/** Where a transfer goes from and to: its row's line, and the tooltip that reads it whole. */
+export function routeText(transfer: Pick<Transfer, "direction" | "connection" | "remote" | "local">): Text {
+  const values = { server: transfer.connection.id, remote: transfer.remote, local: transfer.local };
+  switch (transfer.direction) {
+    case "download":
+      return { key: "transfers.downloadRoute", values };
+    case "upload":
+      return { key: "transfers.uploadRoute", values };
+    default: {
+      const unknown: never = transfer.direction;
+      return unknown;
+    }
+  }
+}
+
 /** The state as a sentence: never only a color or a bar. */
 export function stateText(state: TransferState, locale: string): Text {
   switch (state.kind) {
