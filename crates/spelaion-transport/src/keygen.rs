@@ -1786,8 +1786,8 @@ mod tests {
             eprintln!(
                 "SKIPPED: ssh-keygen -y on a hybrid key, as this machine's ssh-keygen makes no \
                  ssh-mldsa44-ed25519 key (OpenSSH 10.6 or later; 10.4 and 10.5 make only the \
-                 experimental ssh-mldsa44-ed25519@openssh.com). testing/docker's hybrid server \
-                 logs in with one instead"
+                 experimental ssh-mldsa44-ed25519@openssh.com). The core's \
+                 tests/hybrid_user_key.rs has testing/docker's OpenSSH 10.6 read one instead"
             );
         }
     }

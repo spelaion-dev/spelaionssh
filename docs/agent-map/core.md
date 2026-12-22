@@ -460,7 +460,10 @@ and a converted `.ppk`, all logging in; testing/docker's sshd also reads `.ssh/a
 `tests/hybrid_user_key.rs` (SSH-220, ADR-029) generates a post-quantum hybrid key with and
 without a passphrase, installs it on testing/docker's `hybrid` server (OpenSSH 10.6, which reads
 `.ssh/authorized_keys` too) and logs in with it alone; it clears that account's `~/.ssh` first
-and last.
+and last. It also proves the private files both ways (SSH-295): that server's `ssh-keygen` reads
+the generated ones, and the app reads and logs in with ones it made. `ssh-keygen -y` alone is not
+proof: it accepts a file whose Ed25519 private half is wrong, so OpenSSH also signs with the key
+and checks the signature.
 
 `src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
 names (each server resolved, so a variable is replaced and a team folder not trusted or changed

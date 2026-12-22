@@ -1,8 +1,10 @@
 //! A post-quantum hybrid user key (ADR-029, SSH-220): made by the key generator, with and
 //! without a passphrase, installed with "Install on a server" and logging in to testing/docker's
 //! hybrid server (OpenSSH 10.6), which reads the account's `~/.ssh/authorized_keys` besides the
-//! shared one. The route names the hybrid key alone, so a login is that key's. Without
-//! testing/docker's variables the test says it was skipped, and skipped is not tested.
+//! shared one. The route names the hybrid key alone, so a login is that key's. And the private
+//! files (SSH-295): that server's `ssh-keygen` reads the ones the key generator writes, and the
+//! app reads the ones it writes. Without testing/docker's variables the tests say they were
+//! skipped, and skipped is not tested.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +22,53 @@ use spelaionssh_core::{
 use spelaionssh_testing as env;
 
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// The account's `~/.ssh` on the hybrid server, which one test at a time writes and clears.
+static ACCOUNT_SSH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The passphrases every key is made with: none, and one of these tests' own.
+const PASSPHRASES: [Option<&str>; 2] = [None, Some("hybrid-pass")];
+
+/// Reads a private key with the server's `ssh-keygen` (OpenSSH 10.6): its passphrase, a line,
+/// and then the file come on the standard input, so neither is in a command line that a failure
+/// prints. It writes the public key OpenSSH finds in the private file. Two things `-y` does not
+/// notice are checked too: a private half that is not the public one's (OpenSSH signs with the
+/// key, and checks the signature), and a file that was to be encrypted and is not.
+const OPENSSH_READS: &str = r#"set -eu
+umask 077
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+cd "$d"
+IFS= read -r passphrase
+cat > key
+ssh-keygen -y -P "$passphrase" -f key
+if [ -n "$passphrase" ]; then
+  if ssh-keygen -y -P "" -f key > /dev/null 2>&1; then
+    echo "OpenSSH read the encrypted file with no passphrase" >&2
+    exit 1
+  fi
+  ssh-keygen -q -p -P "$passphrase" -N "" -f key > /dev/null
+fi
+echo signed > message
+ssh-keygen -q -Y sign -f key -n spelaion message
+ssh-keygen -q -Y check-novalidate -n spelaion -s message.sig < message > /dev/null || {
+  echo "the signature OpenSSH made with the key does not verify" >&2
+  exit 1
+}
+"#;
+
+/// Makes a hybrid key with the server's `ssh-keygen`, with the passphrase on the standard
+/// input, and lets it log in to the account. It writes the public line, then the private file.
+const OPENSSH_MAKES: &str = r#"set -eu
+umask 077
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+IFS= read -r passphrase
+ssh-keygen -q -t mldsa44-ed25519 -N "$passphrase" -C openssh@test -f "$d/key"
+mkdir -p "$HOME/.ssh"
+cat "$d/key.pub" >> "$HOME/.ssh/authorized_keys"
+cat "$d/key.pub" "$d/key"
+"#;
 
 /// The hybrid server, as its `known_hosts` pins it: by its post-quantum hybrid host key alone.
 struct Hybrid {
@@ -105,9 +154,15 @@ impl Hybrid {
         }
     }
 
-    /// Runs `command` on the server, logged in with the shared classical key: the account's own
-    /// `~/.ssh` is the test's to clear.
+    /// Runs `command` on the server, which must succeed.
     async fn run(&self, command: &str) {
+        let ran = self.run_with(command, "").await;
+        assert_eq!(ran.status, Some(0), "{command}: {}", ran.stderr);
+    }
+
+    /// Runs `command` on the server with `input` on its standard input, logged in with the
+    /// shared classical key: the account's own `~/.ssh` is the test's to clear.
+    async fn run_with(&self, command: &str, input: &str) -> Ran {
         let connection = tokio::time::timeout(
             LIMIT,
             connect(
@@ -122,18 +177,35 @@ impl Hybrid {
         .unwrap_or_else(|e| panic!("the shared key logs in: {e}"));
         let mut channel = connection.open_session().await.unwrap();
         channel.exec(command).await.unwrap();
-        let mut status = None;
+        channel.write(input.as_bytes()).await.unwrap();
+        channel.eof().await.unwrap();
+        let (mut status, mut stdout, mut stderr) = (None, Vec::new(), Vec::new());
         while let Some(event) = tokio::time::timeout(LIMIT, channel.next())
             .await
             .expect("in time")
         {
-            if let ChannelEvent::ExitStatus(code) = event {
-                status = Some(code);
+            match event {
+                ChannelEvent::Data(data) => stdout.extend(data),
+                ChannelEvent::Stderr(data) => stderr.extend(data),
+                ChannelEvent::ExitStatus(code) => status = Some(code),
+                ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
             }
         }
-        assert_eq!(status, Some(0), "{command}");
         connection.close().await;
+        Ran {
+            status,
+            stdout: String::from_utf8(stdout).expect("text"),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        }
     }
+}
+
+/// What a command on the server did. Its output may be a private key: not `Debug`, so no
+/// assertion prints it whole.
+struct Ran {
+    status: Option<u32>,
+    stdout: String,
+    stderr: String,
 }
 
 /// Answers a key's passphrase with the one given, and asks nothing else.
@@ -176,6 +248,7 @@ async fn a_generated_hybrid_key_logs_in_to_openssh_10_6() {
     let Some(hybrid) = Hybrid::new() else {
         return;
     };
+    let _account = ACCOUNT_SSH.lock().await;
     // From no ~/.ssh: only the shared authorized_keys, which holds no hybrid key.
     hybrid.run("rm -rf .ssh").await;
 
@@ -198,7 +271,7 @@ async fn a_generated_hybrid_key_logs_in_to_openssh_10_6() {
     let server = ConnectionKey::personal(ConnectionId::new("hybrid"));
 
     let local = tempfile::tempdir().unwrap();
-    for passphrase in [None, Some("hybrid-pass")] {
+    for passphrase in PASSPHRASES {
         let key = local.path().join(match passphrase {
             None => "id_mldsa44_ed25519",
             Some(_) => "id_mldsa44_ed25519_pass",
@@ -225,5 +298,72 @@ async fn a_generated_hybrid_key_logs_in_to_openssh_10_6() {
     }
 
     // Leave the account as the other tests expect it: no ~/.ssh.
+    hybrid.run("rm -rf .ssh").await;
+}
+
+/// A public line's type and key, without its comment.
+fn key_of(line: &str) -> Vec<&str> {
+    line.split_whitespace().take(2).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn openssh_10_6_reads_a_generated_hybrid_private_key() {
+    let Some(hybrid) = Hybrid::new() else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    for (n, passphrase) in PASSPHRASES.into_iter().enumerate() {
+        let encrypted = passphrase.is_some();
+        let key = local.path().join(format!("id_{n}"));
+        let line = generate_hybrid(&key, passphrase);
+        let file = std::fs::read_to_string(&key).unwrap();
+        let read = hybrid
+            .run_with(
+                OPENSSH_READS,
+                &format!("{}\n{file}", passphrase.unwrap_or("")),
+            )
+            .await;
+        assert_eq!(
+            read.status,
+            Some(0),
+            "OpenSSH 10.6 reads the generated file (encrypted: {encrypted}): {}",
+            read.stderr
+        );
+        assert_eq!(
+            key_of(&read.stdout),
+            key_of(&line),
+            "the same key (encrypted: {encrypted})"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hybrid_private_key_openssh_10_6_made_is_read_and_logs_in() {
+    let Some(hybrid) = Hybrid::new() else {
+        return;
+    };
+    let _account = ACCOUNT_SSH.lock().await;
+    hybrid.run("rm -rf .ssh").await;
+    let local = tempfile::tempdir().unwrap();
+    for (n, passphrase) in PASSPHRASES.into_iter().enumerate() {
+        let encrypted = passphrase.is_some();
+        let made = hybrid
+            .run_with(OPENSSH_MAKES, &format!("{}\n", passphrase.unwrap_or("")))
+            .await;
+        assert_eq!(made.status, Some(0), "ssh-keygen: {}", made.stderr);
+        let (line, file) = made.stdout.split_once('\n').expect("two files");
+        let key = local.path().join(format!("id_{n}"));
+        std::fs::write(&key, file).unwrap();
+
+        let loaded = load_key(&key, passphrase.map(Secret::new).as_ref())
+            .unwrap_or_else(|e| panic!("the app reads it (encrypted: {encrypted}): {e}"));
+        assert_eq!(loaded.description.key_type, KeyType::MlDsa44Ed25519);
+        assert_eq!(loaded.encrypted, encrypted);
+        assert_eq!(loaded.description.public_line, line, "the same key");
+        assert!(
+            hybrid.logs_in_with(&key, passphrase).await,
+            "OpenSSH's key logs in from the app (encrypted: {encrypted})"
+        );
+    }
     hybrid.run("rm -rf .ssh").await;
 }
