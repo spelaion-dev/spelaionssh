@@ -600,8 +600,10 @@ tree, which ticks that folder's SSH servers. It plans with `plan_run`, shows eac
 with the guarded ones apart (a refused value is the plan's refusal `refused`, SSH-245, said
 before any review), and starts with `start_run` (`servers`); a `mustConfirmGuarded`
 answer opens the second question, and only its yes starts with `serversAndGuarded`. The table
-reads `run_state` again on each `RunChanged` for its run; a row's output (`run_output`) is
-read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close
+reads `run_state` once its `RunChanged` listener has registered and again on each one for its
+run, and drops an answer older than the one shown (`followChanges` in `src/follow.ts`,
+`scripts/follow.test.mjs`): a command that ended before the listener was there left its row
+"Running" for good. A row's output (`run_output`) is read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close
 (`forget_run`: nothing is kept). Its output is a result, not a session's: it is the one
 command output a page holds in state. Why a row never ran is `NotReachedItem` (SSH-246),
 worded by `notReachedSaid` with the session's `failureText`; a plan's `invalid` and `unknown`

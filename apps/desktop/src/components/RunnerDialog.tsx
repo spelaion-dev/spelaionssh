@@ -14,6 +14,7 @@ import {
 } from "../bindings";
 import { keyText } from "../connections";
 import { errorText } from "../errorText";
+import { followChanges } from "../follow";
 import {
   type Candidate,
   candidatesOf,
@@ -110,23 +111,22 @@ export function RunnerDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the folder it opened on, once
   }, []);
 
-  // The run as the core has it, read again whenever it changes.
+  // The run as the core has it, read once this window listens and again whenever it changes: a
+  // command can end before the listener is registered (`followChanges`).
   const runId = phase.kind === "results" ? phase.run : null;
   useEffect(() => {
     if (runId === null) return;
-    let gone = false;
-    const read = () =>
-      void commands.runState(runId).then((result) => {
-        if (!gone && result.status === "ok") setRun(result.data);
-      });
-    read();
-    const listening = events.runChanged.listen(({ payload }) => {
-      if (payload.run === runId) read();
-    });
-    return () => {
-      gone = true;
-      void listening.then((unlisten) => unlisten());
-    };
+    return followChanges(
+      (changed) =>
+        events.runChanged.listen(({ payload }) => {
+          if (payload.run === runId) changed();
+        }),
+      async () => {
+        const result = await commands.runState(runId);
+        return result.status === "ok" ? result.data : undefined;
+      },
+      setRun,
+    );
   }, [runId]);
 
   // A row's output, read again once its command has ended or run again.
