@@ -177,3 +177,11 @@ for (const [name, theme] of THEMES) {
     atLeast(theme, tokenOf(".command-bar-none", "color"), tokenOf(".command-bar", "background"), 4.5, "the command bar's notice that there is no session");
   });
 }
+
+for (const [name, theme] of THEMES) {
+  test(`a field's border shows where it is at 3:1 (${name})`, () => {
+    // A field's own surface is the panel's, so on a panel its border is all there is (SSH-360).
+    for (const surface of ["--panel", "--sidebar", "--bg"]) atLeast(theme, "--line-field", surface, 3, `--line-field on ${surface}`);
+    for (const field of [".input", ".tree-filter", ".scheme-swatch"]) assert.equal(tokenOf(field, "border"), "--line-field", field);
+  });
+}

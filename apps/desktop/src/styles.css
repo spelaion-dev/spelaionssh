@@ -25,6 +25,8 @@
   /* Lines */
   --line: #dfe2e7;
   --line-strong: #c4c9d1;
+  /* A field's border, which alone shows where the field is: 3:1 on every surface (SSH-360). */
+  --line-field: #828996;
   /* Interaction: one accent, blue. */
   --hover: rgba(31, 35, 40, 0.05);
   --accent: #3b6fd8;
@@ -248,6 +250,7 @@
   --faint: #5f6670;
   --line: #2d3138;
   --line-strong: #434a54;
+  --line-field: #6b7380;
   --hover: rgba(228, 230, 234, 0.06);
   --accent: #6c9cff;
   --accent-text: #101c32;
@@ -862,7 +865,7 @@ button {
   width: 100%;
   height: var(--control-md);
   padding: 0 var(--space-md);
-  border: var(--hairline) solid var(--line-strong);
+  border: var(--hairline) solid var(--line-field);
   border-radius: var(--radius-md);
   color: var(--fg);
   background: var(--panel);
@@ -1298,7 +1301,7 @@ button {
   margin: var(--space-md) var(--space-md) var(--space-xs);
   padding: 0 var(--space-md);
   height: var(--control-md);
-  border: var(--hairline) solid var(--line-strong);
+  border: var(--hairline) solid var(--line-field);
   border-radius: var(--radius-md);
   color: var(--muted);
   background: var(--panel);
@@ -3695,7 +3698,7 @@ button {
   width: var(--control-md);
   height: var(--control-md);
   padding: 0;
-  border: var(--hairline) solid var(--line-strong);
+  border: var(--hairline) solid var(--line-field);
   border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
