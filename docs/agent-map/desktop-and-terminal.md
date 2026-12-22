@@ -158,11 +158,26 @@ answered once, and as a setting (`[notices] connection_lost`) a connection lost 
   or `told`, never text of the session. "In view" is `sessionsInView`: the window has the focus,
   no page covers the tabs, and the pane is shown. A clean exit out of view keeps its pane, or
   there would be no tab to say it on. The watch moves with its tab (`MovedTab.tell_when_done`).
-- **The system notification is not built**: which library raises it waits for the owner. `tell()`
-  in `App.tsx` is the one place every notice goes through, and where it is asked for. The page
-  gives the session and which of the three things happened; the name of the server comes from the
-  core, and what raises it is a module of `src-tauri` that an agent's approval (ADR-039) can use
-  too, off until the person turns it on.
+- **The system notification** is `src-tauri/src/notifications.rs`, the one place that raises one,
+  over `notify-rust` (not Tauri's plugin: its packages for Linux are unmaintained, ADR-039).
+  `tell()` in `App.tsx`, which every notice goes through, calls `notify_session` with the session
+  and which of the three things happened. The command does nothing unless `[notices] system` is
+  on, and takes the name from the core: the page can give no text.
+  - *Another use of it* (an agent's call waiting, ADR-039) adds a variant to `Notice`, its words to
+    `Texts` and to both `locales/*/notifications.json`, and calls `raise`. The module
+    has no setting and no default: the caller checks its own (a session's is off by default,
+    ADR-039's on), and that the person is not looking; `raise` returns at once and fails to
+    standard error only. The title is a name; the body may hold one too (Linux reads the body as
+    markup, and `unmarked` takes that away), but never a command, a path or output.
+  - *The language* is what the page shows, told by `applyLanguage` (`set_interface_language`): the
+    app does not know the system's languages by itself.
+  - *Each system has its trap.* Linux: some services take a notification away when the
+    connection that sent it closes, so the last handles are kept. macOS: letting the handle go is
+    what sends it, so none is kept. Windows: nothing shows from a build that was never
+    installed, whose id Windows does not know.
+  - Nothing is raised with `SPELAION_E2E_OFFSCREEN` (SSH-326), so no test shows that one appears.
+    To try the Linux side, run it in `dbus-run-session` with a stand-in for
+    `org.freedesktop.Notifications`: nothing reaches the desktop.
 The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
 menu ("Show files"; hidden again from the same menu or the × at the end of the panel's bar,
 SSH-277, which gives the terminal the focus back), or a tab of its own with no terminal, from

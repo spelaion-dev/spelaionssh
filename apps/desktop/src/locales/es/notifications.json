@@ -1,0 +1,5 @@
+{
+  "finished": "Lo que se ejecutaba ha terminado.",
+  "quiet": "Se ha quedado en silencio: puede que haya terminado o que siga trabajando.",
+  "lost": "Se ha perdido su conexión."
+}

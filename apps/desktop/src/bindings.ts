@@ -775,6 +775,14 @@ export const commands = {
 	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("install_update", { version, closingSessions })),
 	/**  The page has drawn for the first time. */
 	pageReady: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("page_ready")),
+	/**  The page shows the interface in `language`: the notifications follow it. */
+	setInterfaceLanguage: (language: InterfaceLanguageItem) => __TAURI_INVOKE<void>("set_interface_language", { language }),
+	/**
+	 *  `what` happened in `session`, which the person is not looking at: a system notification
+	 *  says so, if their settings ask for them. The page says only which session and what; the name
+	 *  is the core's, and there is nothing else to say.
+	 */
+	notifySession: (session: SessionIdItem, what: ToldItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("notify_session", { session, what })),
 	/**  Opens a new window, with `tabs` moved into it (none for an empty one). Returns its label. */
 	openWindow: (tabs: MovedTab_Deserialize[]) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("open_window", { tabs })),
 	/**  Moves `tabs` to the open window `to`: they wait there until its page takes them. */
@@ -3155,6 +3163,9 @@ export type InputGroupItem = {
 	members: SessionIdItem[],
 	notConnected: SessionIdItem[],
 };
+
+/**  The language the interface is shown in. */
+export type InterfaceLanguageItem = "en" | "es";
 
 /**  Why a cluster entry's file does not make a usable entry (SSH-250). */
 export type InvalidClusterItem = InvalidClusterItem_Serialize | InvalidClusterItem_Deserialize;
@@ -5773,6 +5784,8 @@ export type SettingsItem_Deserialize = {
 	followActiveTab: boolean,
 	/**  Tell when a session out of view loses its connection (SSH-307). */
 	tellLostConnections: boolean,
+	/**  Say what is told about a session in a system notification too (SSH-307). */
+	systemNotifications: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */
@@ -5861,6 +5874,8 @@ export type SettingsItem_Serialize = {
 	followActiveTab: boolean,
 	/**  Tell when a session out of view loses its connection (SSH-307). */
 	tellLostConnections: boolean,
+	/**  Say what is told about a session in a system notification too (SSH-307). */
+	systemNotifications: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */
@@ -6283,6 +6298,15 @@ export type TerminalSizeItem = {
 };
 
 export type ThemeItem = "system" | "light" | "dark";
+
+/**  What there is to tell of a session, as `src/tell.ts` names it. */
+export type ToldItem = 
+/**  What ran in it ended, or it did. */
+"finished" | 
+/**  It went quiet, which is not the same as finished. */
+"quiet" | 
+/**  Its connection was lost. */
+"lost";
 
 /**
  *  The fixed palette of an environment type's badge; it moves with a tab to another window

@@ -417,6 +417,13 @@ export function SettingsDialog({
               checked={settings.tellLostConnections}
               onChange={(value) => change("tellLostConnections", value)}
             />
+            <Check
+              id={`${id}-notifications`}
+              label={t("settings.systemNotifications")}
+              help={t("settings.systemNotificationsHelp")}
+              checked={settings.systemNotifications}
+              onChange={(value) => change("systemNotifications", value)}
+            />
             <TypedText
               id={`${id}-title`}
               label={t("settings.windowTitle")}

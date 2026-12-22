@@ -78,7 +78,14 @@ are not, the pane of a session you asked about stays open when it ends, to have 
 **Settings → Tabs and windows → Tell me when a session I am not looking at loses its connection**,
 off by default, marks the tab of any session that does, asked about or not.
 
-The mark says only that: never the session's output nor the command.
+**Settings → Tabs and windows → Show system notifications about my sessions**, off by default,
+shows one from Windows, macOS or your Linux desktop each time a tab is marked, so you learn of it
+in another program too. If your system shows none (its own settings silence the app, or a Linux
+desktop has no notification service), the mark on the tab is still there. On Windows they need the
+app installed.
+
+A mark says only what is above, and a notification adds only the session's name: never its output
+nor the command.
 
 A server with an environment type shows its name in the tab and in the line under the terminal,
 before the server's name, always.

@@ -547,6 +547,9 @@ pub struct NoticeSettings {
     /// A session that is not in view and loses its connection is told: its tab is marked until
     /// the person looks at it.
     pub connection_lost: bool,
+    /// What is told about a session is said in a system notification too: its name and what
+    /// happened, never its output.
+    pub system: bool,
 }
 
 /// `[updates]`: where the app looks for a newer version of itself (SSH-76). Whatever these
@@ -1190,6 +1193,25 @@ mod tests {
         settings.notices.connection_lost = true;
         save_settings(dir.path(), &settings).unwrap();
         assert!(load_settings(dir.path()).unwrap().notices.connection_lost);
+    }
+
+    #[test]
+    fn a_system_notification_is_a_choice_of_its_own() {
+        assert!(!Settings::default().notices.system);
+        let only_marks = parse_settings(
+            Path::new("settings.toml"),
+            "schema_version = 1\n[notices]\nconnection_lost = true\n",
+        )
+        .unwrap();
+        assert!(
+            !only_marks.notices.system,
+            "a mark on a tab asks for no more"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.notices.system = true;
+        save_settings(dir.path(), &settings).unwrap();
+        assert!(load_settings(dir.path()).unwrap().notices.system);
     }
 
     #[test]

@@ -187,9 +187,11 @@ With the implementation:
   wanted.
 - An older SpelaionSSH does not know the new fields, so it does not load the file and gives
   agents nothing until it is updated: the safe side, as ADR-035 accepted.
-- The app gains Tauri's notification plugin, and the approval request between
+- The app gains the `notify-rust` crate, used directly, and the approval request between
   `spelaionssh mcp` and the app gains fields. A client started before an update has to be
-  started again for its calls to be approved.
+  started again for its calls to be approved. (Corrected on 2026-12-22 by the owner's decision:
+  it said Tauri's notification plugin, which would need exceptions in `deny.toml` for three
+  packages unmaintained on Linux, RUSTSEC-2026-0370, -0371 and -0372.)
 
 ## Revisit if
 Servers offer a way to run a command that cannot write and that can be checked from outside; the

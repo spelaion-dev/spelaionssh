@@ -360,6 +360,7 @@ follow_active_tab = false       # the tree selects the server of the tab in fron
 
 [notices]                       # what you are told about sessions you are not looking at
 connection_lost = false         # one lost its connection (TERM-15)
+system = false                  # what marks a tab is a system notification too
 
 [updates]                       # the app's signed updates, from its GitHub releases
 check_on_start = true           # ask for a newer version when the app starts

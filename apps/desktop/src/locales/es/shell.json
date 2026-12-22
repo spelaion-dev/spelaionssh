@@ -814,6 +814,8 @@
     "remoteTitleHelp": "Se muestra como texto sin formato y recortado; el nombre que le des a la pestaña siempre manda.",
     "tellLostConnections": "Avisarme cuando una sesión que no estoy mirando pierda la conexión",
     "tellLostConnectionsHelp": "Su pestaña queda marcada hasta que la mires. Nada se reconecta por su cuenta.",
+    "systemNotifications": "Mostrar notificaciones del sistema sobre mis sesiones",
+    "systemNotificationsHelp": "Cada vez que se marca una pestaña: la de una sesión de la que pediste aviso, o la de una conexión perdida. Muestran el nombre de la sesión y lo que ha pasado, nunca su salida.",
     "windowTitle": "Título de la ventana",
     "windowTitleHelp": "Para la sesión activa. Marcadores: {{placeholders}}. Se construye solo con la configuración del propio servidor.",
     "closeQuestion": "Preguntar antes de cerrar",

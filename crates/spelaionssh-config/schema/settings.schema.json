@@ -64,7 +64,8 @@
       "description": "What the person is told about sessions they are not looking at (SSH-307, TERM-15).",
       "$ref": "#/$defs/NoticeSettings",
       "default": {
-        "connection_lost": false
+        "connection_lost": false,
+        "system": false
       }
     },
     "opening": {
@@ -477,6 +478,11 @@
       "properties": {
         "connection_lost": {
           "description": "A session that is not in view and loses its connection is told: its tab is marked until\nthe person looks at it.",
+          "type": "boolean",
+          "default": false
+        },
+        "system": {
+          "description": "What is told about a session is said in a system notification too: its name and what\nhappened, never its output.",
           "type": "boolean",
           "default": false
         }
