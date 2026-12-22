@@ -1,9 +1,10 @@
-import { type KeyboardEvent, useEffect, useId, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AtHand } from "../atHand";
 import { type ConnectionItem_Serialize, type ConnectionKeyItem_Serialize, commands } from "../bindings";
 import { type Connection, displayName, keyText } from "../connections";
 import { type CommandId, filtered, keysText, needsTab, onMac, shownKeys } from "../keymap";
+import { type PointerAt, pointerMoved } from "../pointer";
 import { matchingOffered, type Offered, offeredKey } from "../snippets";
 import { paletteEntries, setupText, toolName } from "../tools";
 import { Dialog } from "./Dialog";
@@ -28,8 +29,8 @@ type Entry =
  *  by the words typed, each with its keys. Before anything is typed, the pinned and recent
  *  servers come first (SSH-137), each opened as from the side panel. Once something is typed,
  *  the servers' tools that match follow the commands (SSH-128): "Open web-1 in Remote Desktop".
- *  The arrows move, Enter runs the one selected, Escape closes. A command that needs a tab says
- *  so while there is none. */
+ *  The arrows move, bringing the one selected into sight (SSH-354), Enter runs it, Escape closes.
+ *  A command that needs a tab says so while there is none. */
 export function CommandPalette({
   hasTab,
   hidden,
@@ -60,6 +61,8 @@ export function CommandPalette({
   const id = useId();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
+  const pointer = useRef<PointerAt | null>(null);
   const [connections, setConnections] = useState<readonly ConnectionItem_Serialize[]>([]);
   useEffect(() => {
     let gone = false;
@@ -143,7 +146,10 @@ export function CommandPalette({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setSelected((index + step + found.length) % Math.max(found.length, 1));
+      const next = (index + step + found.length) % Math.max(found.length, 1);
+      setSelected(next);
+      const entry = found[next];
+      if (entry) document.getElementById(optionId(entry))?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter") {
       event.preventDefault();
       const entry = found[index];
@@ -158,7 +164,12 @@ export function CommandPalette({
       "aria-selected": at === index,
       "aria-disabled": enabled ? undefined : true,
       className: at === index ? "palette-item palette-item-selected" : "palette-item",
-      onMouseMove: () => setSelected(at),
+      // Only a pointer that moves selects: the list also scrolls under a resting one.
+      onMouseMove: ({ screenX, screenY }: MouseEvent) => {
+        const moved = pointerMoved(pointer.current, { screenX, screenY });
+        pointer.current = { screenX, screenY };
+        if (moved) setSelected(at);
+      },
       onClick: () => run(entry),
     } as const;
     switch (entry.kind) {
@@ -209,8 +220,8 @@ export function CommandPalette({
         className="input palette-search"
         data-autofocus
         role="combobox"
-        aria-expanded="true"
-        aria-controls={`${id}-list`}
+        aria-expanded={found.length > 0}
+        aria-controls={found.length > 0 ? `${id}-list` : undefined}
         aria-activedescendant={found[index] ? optionId(found[index]) : undefined}
         aria-label={t("palette.search")}
         placeholder={t("palette.search")}
@@ -219,13 +230,14 @@ export function CommandPalette({
         onChange={(event) => {
           setQuery(event.target.value);
           setSelected(0);
+          if (list.current) list.current.scrollTop = 0;
         }}
         onKeyDown={onKey}
       />
       {found.length === 0 ? (
         <p className="field-help">{t("palette.none")}</p>
       ) : (
-        <ul id={`${id}-list`} className="palette-list" role="listbox" aria-label={t("palette.title")}>
+        <ul ref={list} id={`${id}-list`} className="palette-list" role="listbox" aria-label={t("palette.title")}>
           {servers.length > 0 && (
             <li role="presentation" className="palette-group">
               {t("palette.servers")}

@@ -3403,6 +3403,55 @@ async function tallMenu(page) {
   await page.waitFor("the step's servers gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => /^(Zz menu|menu-folder)/.test(e.textContent))`);
 }
 
+/** SSH-354: the palette's selected option is always in sight: after ↓ past the visible part, after
+ *  ↑ from the first to the last, and back round to the first. A new search starts at the top of
+ *  the list, and one with no match names no list. The focus never leaves the field. */
+async function paletteScrolls(page) {
+  await driver.evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await page.waitForDialog("Show all commands");
+  const field = await page.mark("the palette's field", `document.querySelector('dialog[open] .palette-search')`);
+  const press = async (key, times = 1) => {
+    for (let n = 0; n < times; n += 1) await driver.pressKey(field, key);
+  };
+  const state = () =>
+    driver.evaluate(`(() => { const list = document.querySelector('.palette-list'); const l = list.getBoundingClientRect();
+      const options = [...list.querySelectorAll('[role=option]')]; const at = options.findIndex((o) => o.getAttribute('aria-selected') === 'true');
+      const o = options[at].getBoundingClientRect(); const field = document.querySelector('dialog[open] .palette-search');
+      return { at, last: options.length - 1, scrolled: list.scrollTop, more: list.scrollHeight - list.clientHeight, inside: o.top >= l.top - 1 && o.bottom <= l.bottom + 1,
+        named: field.getAttribute('aria-activedescendant') === options[at].id, focused: document.activeElement === field }; })()`);
+  const inSight = async (what, at) => {
+    const now = await state();
+    if (now.at !== at || !now.inside || !now.named || !now.focused) throw new Error(`${what}: the selected option should be number ${at}, in sight: ${JSON.stringify(now)}`);
+    return now;
+  };
+  const first = await inSight("the palette just opened", 0);
+  if (first.more <= 0) throw new Error("the palette's list has nothing to scroll, so the step checks nothing");
+  await press("ArrowDown", 20);
+  const down = await inSight("20 presses of ↓", 20);
+  if (down.scrolled === 0) throw new Error("20 presses of ↓ do not go past the visible part, so the step checks nothing");
+  await page.shot("16b-palette-scrolled");
+  await press("ArrowUp", 20);
+  await inSight("↑ back to the first", 0);
+  await press("ArrowUp");
+  await inSight("↑ from the first", first.last);
+  await driver.typeInto(field, "s");
+  await page.waitFor("the list of the new search", `document.querySelectorAll('.palette-list [role=option]').length < ${first.last + 1}`);
+  const typed = await inSight("a new search", 0);
+  if (typed.scrolled !== 0) throw new Error(`a new search leaves the list scrolled: ${JSON.stringify(typed)}`);
+  await press("ArrowUp");
+  await press("ArrowDown");
+  await inSight("↓ from the last", 0);
+  await driver.typeInto(field, "zzqx");
+  await page.waitFor("no match", `!document.querySelector('.palette-list')`);
+  const named = await driver.evaluate(`document.querySelector('dialog[open] .palette-search').getAttribute('aria-controls')`);
+  if (named) throw new Error(`with no match, the field names a list that is not there: ${named}`);
+  await driver.evaluate(`document.querySelector('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+  await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
+  log(`the palette keeps the selected one of its ${first.last + 1} options in sight, both ways and round the ends`);
+}
+
 /** SSH-235: the window draws its own title bar. It has no system decorations and no menu bar:
  *  on Windows a menu bar is the window's own (GetMenu answers 0 without one); on Linux it would
  *  sit above the page, inside the window, so the window's inside is as tall as the page. Its
@@ -5325,6 +5374,12 @@ function steps() {
         await page.waitForDialog("Shortcuts");
         await page.clickButton("Close settings", { label: true });
         await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+      },
+    },
+    {
+      name: "the command palette keeps the selected command in sight (SSH-354)",
+      run: async (page) => {
+        await paletteScrolls(page);
       },
     },
     {
