@@ -573,6 +573,8 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 - `scripts/check-i18n.mjs`: the same namespaces, keys and `{{placeholders}}` in English and
   Spanish, no empty text, and every literal key the code asks for (`t("a.b")`) exists. Removing
   one Spanish key fails the build.
+- `scripts/check-text-values.mjs`: no text is given an object for a `{{placeholder}}`, which it
+  would show as "[object Object]" (SSH-352): TypeScript lets it through.
 - `scripts/check-ui-text.mjs`: no words between JSX tags, no string written as a JSX child and no
   string literal in an attribute a person reads or hears (`title`, `aria-label`, `placeholder`,
   `alt`…).

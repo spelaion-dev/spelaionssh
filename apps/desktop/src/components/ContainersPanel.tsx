@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type ContainerActionItem, type ContainerEngineItem, type ContainerItem, type ContainerSessionItem, type CommandError, commands, type HostContainersItem } from "../bindings";
-import { type ContainersOf, type ContainerTab, confirmationsOf, filtered, placeOf, stateKey } from "../containers";
+import { askedText, type ContainersOf, type ContainerTab, confirmationsOf, filtered, placeOf, stateKey } from "../containers";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
 import { Dialog } from "./Dialog";
@@ -278,19 +278,13 @@ export function ContainersPanel({
       </div>
       {asking && (
         <Dialog title={t(`containers.ask.${asking.action}`, { name: asking.name })} size="sm" onCancel={() => setAsking(null)}>
-          <p className="dialog-text">
-            {asking.step === 2 && of.kind === "host"
-              ? t("containers.ask.guarded", { name: asking.name, type: of.tab.guardedType ?? "" })
-              : of.kind === "host"
-                ? t("containers.ask.body", { name: asking.name, host: of.tab.name })
-                : t("containers.local.body", { name: asking.name })}
-          </p>
+          <p className="dialog-text">{askedText(t, of, asking)}</p>
           <div className="dialog-actions">
             <button type="button" className="button" data-autofocus onClick={() => setAsking(null)}>
               {t("dialog.cancel")}
             </button>
             <button type="button" className={asking.action === "start" ? "button button-primary" : "button button-danger"} onClick={confirm}>
-              {t(`containers.${asking.action}`)}
+              {t(`containers.ask.confirm.${asking.action}`)}
             </button>
           </div>
         </Dialog>

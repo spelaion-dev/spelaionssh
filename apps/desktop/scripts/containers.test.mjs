@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { filesInside, hasFiles } from "../src/connections.ts";
-import { confirmations, confirmationsOf, containerFilesTab, containerTab, filtered, localContainerTab, placeOf, stateKey, THIS_MACHINE } from "../src/containers.ts";
+import { askedText, confirmations, confirmationsOf, containerFilesTab, containerTab, filtered, localContainerTab, placeOf, stateKey, THIS_MACHINE } from "../src/containers.ts";
+import { PROD_NAME, translator } from "./texts.mjs";
 
 const container = (name, image, state) => ({ id: `id-${name}`, name, image, state: { state }, status: "", labels: {} });
 const LIST = [container("web", "nginx:1", "running"), container("db", "postgres:16", "exited"), container("job", "busybox", "created")];
@@ -67,4 +68,28 @@ test("a container's files are a tab of their own with no terminal, which shows f
   const local = localContainerTab({ engine: "docker", name: "db", session: "shell", on: "local" }, 7, 6);
   assert.equal(hasFiles(local), false, "this machine's containers have no files to show yet");
   assert.deepEqual(filesInside(tab), { kind: "container", engine: "podman", name: "web" });
+});
+
+test("a change says what it does to the container and to whoever uses it, in both languages", () => {
+  const host = { kind: "host", tab: { name: "db-prod", guardedType: null } };
+  const asked = (locale, of, action) => askedText(translator(locale), of, { action, name: "web", step: 1 });
+  assert.deepEqual(["start", "stop", "restart"].map((action) => asked("en", host, action)), [
+    "web starts on db-prod, for everyone who uses it.",
+    "Everything running in web on db-prod stops, for everyone who uses it, until someone starts it again.",
+    "Everything running in web on db-prod stops and starts again. Whoever is using it is cut off meanwhile.",
+  ]);
+  assert.deepEqual(["start", "stop", "restart"].map((action) => asked("en", { kind: "local" }, action)), [
+    "web starts, for everyone who uses it.",
+    "Everything running in web stops, for everyone who uses it, until someone starts it again.",
+    "Everything running in web stops and starts again. Whoever is using it is cut off meanwhile.",
+  ]);
+  assert.equal(asked("es", host, "stop"), "Se detiene todo lo que se ejecuta en web, en db-prod, para todos los que lo usan, hasta que alguien lo inicie de nuevo.");
+  assert.equal(asked("es", { kind: "local" }, "restart"), "Todo lo que se ejecuta en web se detiene y vuelve a empezar. Quien lo esté usando se queda sin servicio mientras tanto.");
+});
+
+test("asked again on a guarded server, a change names its environment type, never an object", () => {
+  const again = (locale, guardedType) => askedText(translator(locale), { kind: "host", tab: { name: "db-prod", guardedType } }, { action: "stop", name: "web", step: 2 });
+  assert.equal(again("en", PROD_NAME), "web runs on a Production server. Do it anyway?");
+  assert.equal(again("es", PROD_NAME), "web funciona en un servidor de Producción. ¿Hacerlo de todos modos?");
+  assert.equal(again("en", { kind: "written", text: "Clients" }), "web runs on a Clients server. Do it anyway?");
 });
