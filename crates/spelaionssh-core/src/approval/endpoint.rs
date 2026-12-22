@@ -80,18 +80,34 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
 
 pub(crate) type Stream = Box<dyn Duplex>;
 
+/// Windows' `ERROR_PIPE_BUSY`: every instance of the pipe has a client.
+#[cfg(windows)]
+const ERROR_PIPE_BUSY: i32 = 231;
+
+/// Whether [`connect`] failed because the endpoint is held and has no room for one more client:
+/// the pipe's instances are all taken, or the socket's queue is full.
+pub(crate) fn no_room(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        error.raw_os_error() == Some(ERROR_PIPE_BUSY)
+    }
+    #[cfg(unix)]
+    {
+        error.kind() == io::ErrorKind::WouldBlock
+    }
+}
+
 /// Connects to the endpoint at `address`.
 pub(crate) async fn connect(address: &EndpointAddress) -> io::Result<Stream> {
     #[cfg(windows)]
     {
         use tokio::net::windows::named_pipe::ClientOptions;
         // Every instance busy: another client is being let in; it is over in a moment.
-        const ERROR_PIPE_BUSY: i32 = 231;
         let mut tries = 0;
         loop {
             match ClientOptions::new().open(&address.pipe) {
                 Ok(client) => return Ok(Box::new(client)),
-                Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) && tries < 50 => {
+                Err(error) if no_room(&error) && tries < 50 => {
                     tries += 1;
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }

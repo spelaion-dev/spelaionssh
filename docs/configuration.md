@@ -489,8 +489,9 @@ beside `containers = true` or a `cluster`, it makes the whole file not load.
 by an agent on that server wait for your approval in a running SpelaionSSH: "Approve each in
 the app" in the MCP agents page's Security. The app shows the server, the agent's client, and exactly
 what would run or be sent (for input, the shell's screen too); nothing runs until you approve
-it, and it is refused when no SpelaionSSH is running, when you do not answer in time (two
-minutes, or your `approval_wait_seconds`), or when the agent gives the call up. Reading is not asked. It is not a capability: it
+it, and it is refused when no SpelaionSSH is running, when SpelaionSSH is too busy to respond,
+when you do not answer in time (two minutes, or your `approval_wait_seconds`), or when the agent
+gives the call up. Reading is not asked. It is not a capability: it
 gives agents nothing alone. It goes beside a server itself only, like `interactive_shells`, and
 turning it off on a guarded server asks twice. While the app runs it keeps a key for this in
 `ssh/approval.key` (and, outside Windows, `ssh/approval.sock`), gone when it quits.

@@ -126,6 +126,70 @@ async fn with_no_app_nothing_is_approved() {
     );
 }
 
+/// An app too busy to answer is not one that is not there: it holds the endpoint. Nothing of the
+/// call is sent to it before it proves the key.
+#[tokio::test]
+async fn an_app_that_does_not_answer_in_time_is_slow_and_gets_nothing_of_the_call() {
+    let personal = tempfile::tempdir().unwrap();
+    Key::random()
+        .unwrap()
+        .write(&key_file(personal.path()))
+        .unwrap();
+    let mut listener = Listener::bind(&EndpointAddress::of(personal.path())).unwrap();
+    let short = ApprovalLimits {
+        connect_within: Duration::from_millis(300),
+        ..limits()
+    };
+    // It lets the call in, and never answers.
+    let silent = async {
+        let mut stream = listener.accept().await.unwrap();
+        let mut heard = Vec::new();
+        // Until the call gives up.
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut heard).await;
+        String::from_utf8_lossy(&heard).into_owned()
+    };
+    let mut never = Withdrawal::never();
+    let (asked, heard) = tokio::join!(
+        ask(personal.path(), request("web"), short, &mut never),
+        silent
+    );
+    assert_eq!(asked, Err(NotApproved::AppTooSlow));
+    assert!(!heard.is_empty(), "the call reached the endpoint");
+    for part in ["web", "touch", "approved", "a test client"] {
+        assert!(!heard.contains(part), "{part} was sent: {heard}");
+    }
+    // It does not even let the call in.
+    assert_eq!(
+        ask(personal.path(), request("web"), short, &mut never).await,
+        Err(NotApproved::AppTooSlow)
+    );
+}
+
+/// Windows lets a client into a pipe only while it has a free instance: an app too busy to make
+/// the next one still holds the endpoint.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_app_with_no_room_for_one_more_call_is_slow_too() {
+    let personal = tempfile::tempdir().unwrap();
+    Key::random()
+        .unwrap()
+        .write(&key_file(personal.path()))
+        .unwrap();
+    let address = EndpointAddress::of(personal.path());
+    let _listener = Listener::bind(&address).unwrap();
+    let _other = connect(&address).await.unwrap();
+    assert_eq!(
+        ask(
+            personal.path(),
+            request("web"),
+            limits(),
+            &mut Withdrawal::never()
+        )
+        .await,
+        Err(NotApproved::AppTooSlow)
+    );
+}
+
 #[tokio::test]
 async fn the_persons_answer_goes_to_the_request_it_was_for() {
     let personal = tempfile::tempdir().unwrap();
