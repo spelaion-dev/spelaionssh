@@ -215,7 +215,7 @@ export function ContainersPanel({
     <>
       <input
         ref={filterField}
-        className="field-input containers-filter"
+        className="input"
         type="search"
         aria-label={t("containers.filter")}
         placeholder={t("containers.filter")}
