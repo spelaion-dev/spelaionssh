@@ -1745,6 +1745,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 key={snippet.id}
                 type="button"
                 className="button snippet-button"
+                // One half out of the bar comes into it whole: the browser leaves it as it is.
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}
                 title={snippet.keys ? `${snippet.line} (${keysText(snippet.keys, onMac())})` : snippet.line}
                 onClick={() => quickSend(snippet)}
               >

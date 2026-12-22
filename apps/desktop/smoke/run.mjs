@@ -1771,6 +1771,19 @@ async function snippets(page) {
   await page.shot("05m-snippet-button");
   log("the snippet's button sent it to the session in front");
 
+  // SSH-366: the bar scrolls sideways, so what is drawn outside it is cut: the whole focus ring is
+  // inside, and a button half out of the bar comes into it with the focus.
+  const rings = await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(button)}); const bar = e.closest('.snippet-bar');
+    const look = () => { e.blur(); e.focus({ focusVisible: true });
+      const s = getComputedStyle(e); const out = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth); const b = e.getBoundingClientRect(); const r = bar.getBoundingClientRect();
+      return { drawn: s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) > 0, scrolled: bar.scrollLeft,
+        whole: b.left - out >= r.left - 0.5 && b.top - out >= r.top - 0.5 && b.right + out <= r.right + 0.5 && b.bottom + out <= r.bottom + 0.5 }; };
+    const first = look(); e.style.marginInlineStart = bar.clientWidth - e.offsetWidth / 2 + 'px'; const half = look();
+    e.style.marginInlineStart = ''; bar.scrollLeft = 0; return { first, half }; })()`);
+  if (![rings.first, rings.half].every((ring) => ring.drawn && ring.whole) || !(rings.half.scrolled > 0)) {
+    throw new Error(`the snippet button's focus ring is not seen whole in its bar: ${JSON.stringify(rings)}`);
+  }
+
   // From the palette: its dialog, the line the session will get, then Send.
   await driver.evaluate(
     `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
