@@ -22,6 +22,7 @@ import type { SessionStateItem } from "./bindings";
 import { commands } from "./bindings";
 import type { Settings } from "./settings";
 import { asksBeforePasting, copiesOnKey, platformOf, searchesOnKey } from "./paste";
+import { type Finish, FinishWatch } from "./finish";
 import { Feed, messageChannelTasks } from "./terminalFeed";
 import { attachView, terminalInput } from "./terminalIpc";
 import { reportedDirectory } from "./terminalPath";
@@ -85,6 +86,8 @@ export type TerminalEvents = {
   /** The shell reported the directory it is in (OSC 7, SSH-58): text from the server, only
    *  ever a path for the file explorer. */
   readonly onDirectory: (directory: string) => void;
+  /** What runs in the session was seen to end, once after each `setWatching(true)` (SSH-307). */
+  readonly onFinished: (how: Finish) => void;
 };
 
 export class TerminalController {
@@ -98,6 +101,8 @@ export class TerminalController {
   /** The rules it has, as text: the same again changes nothing. */
   private highlighted = "[]";
   private readonly feed: Feed;
+  /** Whether what runs in the session ended, when the person asked to be told (SSH-307). */
+  private readonly finish: FinishWatch;
   private view: number | null = null;
   private visible = false;
   private renderer: Settings["renderer"];
@@ -157,14 +162,24 @@ export class TerminalController {
       },
     });
     this.highlighter.setColors(toneColors());
+    this.finish = new FinishWatch({
+      now: () => performance.now(),
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+      finished: (how) => this.events.onFinished(how),
+    });
     this.feed = new Feed({
       // Output that arrives while scrolled up stays where the person is, or brings the view to
       // the end, as the settings say (SSH-149).
-      write: (bytes, drawn) =>
+      write: (bytes, drawn) => {
+        if (!this.feed.replaying) this.finish.output();
         this.term.write(bytes, () => {
           if (this.onOutput === "end") this.term.scrollToBottom();
           drawn();
-        }),
+        });
+      },
       nextTask,
       acknowledge: (offset) => (this.view === null ? Promise.resolve() : commands.acknowledgeView(this.view, offset)),
     });
@@ -176,6 +191,12 @@ export class TerminalController {
     this.term.parser.registerOscHandler(7, (data) => {
       const directory = reportedDirectory(data);
       if (directory !== null) this.events.onDirectory(directory);
+      return true;
+    });
+    // The shell's marks of a command's start and end (OSC 133): text from the server, of which
+    // only the kind of mark is read.
+    this.term.parser.registerOscHandler(133, (data) => {
+      this.finish.mark(data, this.feed.replaying);
       return true;
     });
     this.term.onBell(() => this.ring());
@@ -435,6 +456,17 @@ export class TerminalController {
     this.applyTheme();
   }
 
+  /** Tells, once, when what runs in the session ends; or no longer (SSH-307). */
+  setWatching(on: boolean): void {
+    this.finish.watch(on);
+  }
+
+  /** The person has this session in front of them, or not: more than `setVisible`, which does
+   *  not know of a window behind another program's. */
+  setInView(inView: boolean): void {
+    this.finish.look(inView);
+  }
+
   /** The program rang the bell: a flash of the terminal, a short tone, or nothing. */
   private ring(): void {
     switch (this.bell) {
@@ -489,6 +521,7 @@ export class TerminalController {
     this.disposed = true;
     this.listeners.abort();
     this.feed.stop();
+    this.finish.stop();
     this.resizeObserver.disconnect();
     this.themeObserver.disconnect();
     if (this.view !== null) void commands.detachView(this.view);

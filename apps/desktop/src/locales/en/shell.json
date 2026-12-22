@@ -750,6 +750,18 @@
     "showFiles": "Show files",
     "hideFiles": "Hide files"
   },
+  "tell": {
+    "ask": "Tell me when it finishes",
+    "stop": "Stop waiting for it to finish",
+    "watching": "You will be told when this session finishes",
+    "withTitle": "{{title}}. {{tell}}",
+    "finished": "Finished",
+    "finishedLong": "What was running has finished",
+    "quiet": "Gone quiet",
+    "quietLong": "No output for {{seconds}} seconds: it may have finished, or still be working",
+    "lost": "Connection lost",
+    "lostLong": "Its connection was lost while you were not looking"
+  },
   "settings": {
     "title": "Settings",
     "intro": "Changes are saved as you make them, in your personal folder, and apply to every window at once.",
@@ -799,6 +811,8 @@
     "closeOnCleanExitHelp": "The tab closes with its last pane. After a failure, a lost connection or a non-zero exit status, the pane always stays, with the reason.",
     "remoteTitle": "Use the title a server sets as the tab's name",
     "remoteTitleHelp": "Shown as plain text and cut short; a name you give the tab always wins.",
+    "tellLostConnections": "Tell me when a session I am not looking at loses its connection",
+    "tellLostConnectionsHelp": "Its tab is marked until you look at it. Nothing reconnects on its own.",
     "windowTitle": "Window title",
     "windowTitleHelp": "For the active session. Placeholders: {{placeholders}}. Built only from the server's own settings.",
     "closeQuestion": "Ask before closing",
@@ -1988,6 +2002,7 @@
       "rename_tab": "Rename the tab…",
       "duplicate_tab": "Duplicate the tab",
       "reconnect_tab": "Reconnect the tab",
+      "tell_when_done": "Tell me when the session finishes, or stop",
       "split_right": "Split to the right",
       "split_down": "Split down",
       "close_pane": "Close the pane",

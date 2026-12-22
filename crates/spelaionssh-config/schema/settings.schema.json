@@ -60,6 +60,13 @@
         "select_to_copy": false
       }
     },
+    "notices": {
+      "description": "What the person is told about sessions they are not looking at (SSH-307, TERM-15).",
+      "$ref": "#/$defs/NoticeSettings",
+      "default": {
+        "connection_lost": false
+      }
+    },
     "opening": {
       "description": "Opening several servers at once (SSH-138, WORK-10).",
       "$ref": "#/$defs/Opening",
@@ -458,6 +465,18 @@
         },
         "select_to_copy": {
           "description": "Selecting text copies it.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "NoticeSettings": {
+      "description": "`[notices]`: what the person is told about sessions they are not looking at (SSH-307,\nTERM-15). All of it is off until they turn it on.",
+      "type": "object",
+      "properties": {
+        "connection_lost": {
+          "description": "A session that is not in view and loses its connection is told: its tab is marked until\nthe person looks at it.",
           "type": "boolean",
           "default": false
         }

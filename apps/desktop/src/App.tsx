@@ -106,6 +106,7 @@ import {
   tabLabel,
   windowTitle,
   withRemoteTitle,
+  tabOfSession,
 } from "./tabs";
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { followSessions, withListed } from "./openSessions";
@@ -128,8 +129,10 @@ import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
 import { asksValues } from "./values";
+import { isWatched, seen, sessionsInView, tabTell, type Tells, toldByState, type Told, withTold, withWatch, without } from "./tell";
 import { movedOf, tabOfMoved } from "./windows";
 import { restoredTabs, savedOf, waitingPanes } from "./workspace";
+import type { Finish } from "./finish";
 import { filesSizes, restoredSizes } from "./filesPanel";
 
 /** How long the layout stays still before it is saved: a divider being dragged saves once. */
@@ -422,6 +425,36 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   useEffect(() => readGroups.current(), []);
   const groupsRef = useRef(inputGroups);
   groupsRef.current = inputGroups;
+  /** What the person asked to be told, and what they were told and have not looked at yet
+   *  (SSH-307): the marks of the tabs. The ref is changed first, so two things that happen at
+   *  once are told once. */
+  const [tells, setTells] = useState<Tells>(new Map());
+  const tellsRef = useRef(tells);
+  const changeTells = (change: (now: Tells) => Tells) => {
+    tellsRef.current = change(tellsRef.current);
+    setTells(tellsRef.current);
+  };
+  const [windowInFront, setWindowInFront] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const look = () => setWindowInFront(document.hasFocus());
+    window.addEventListener("focus", look);
+    window.addEventListener("blur", look);
+    // It may have changed since the first drawing.
+    look();
+    return () => {
+      window.removeEventListener("focus", look);
+      window.removeEventListener("blur", look);
+    };
+  }, []);
+  /** The sessions in front of the person: a page that covers the tabs covers them all. */
+  const inView = useMemo(() => sessionsInView(tabs, windowInFront && panel.kind !== "agents"), [tabs, windowInFront, panel.kind]);
+  const inViewRef = useRef(inView);
+  inViewRef.current = inView;
+  useEffect(() => changeTells((now) => seen(now, inView)), [inView]);
+  /** Tells the person that `what` happened in `session`, unless they are looking at it. Every
+   *  notice goes through here: a system notification would be asked for here too. */
+  const tell = (session: number, what: Told) => changeTells((now) => withTold(now, session, what, inViewRef.current.has(session)));
+
   /** A question or a refusal while sessions join an input group (SSH-43). */
   const [grouping, setGrouping] = useState<Grouping>({ kind: "none" });
 
@@ -479,6 +512,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
           }
           if (payload.event === "removed") {
+            changeTells((now) => without(now, [payload.session]));
             setSessionConnections((current) => {
               if (!current.has(payload.session)) return current;
               const next = new Map(current);
@@ -522,7 +556,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             // closes its pane as closing it by hand does, without the question, and the tab with
             // its last pane. After a failure, a lost connection or another status the pane stays.
             const session = payload.session;
-            const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
+            // What the person asked to be told about a session of this window (SSH-307). Its
+            // pane stays when they are not looking: closed, it would have no tab to say it on.
+            const told = tabOfSession(tabsRef.current, session)
+              ? toldByState(payload.state, isWatched(tellsRef.current, session), settingsRef.current?.tellLostConnections ?? false)
+              : null;
+            const unseen = told !== null && !inViewRef.current.has(session);
+            if (told !== null) tell(session, told);
+            // Connecting again, from its tab's menu: what was told of the last time is over.
+            if (payload.state.state === "connecting") changeTells((now) => without(now, [session]));
+            const pane = unseen ? null : paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
             if (pane !== null) {
               void commands.closeSession(session);
               setTabs((tabs) => closed(tabs, pane));
@@ -1199,16 +1242,30 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (session !== null) void commands.reconnectSession(session);
   };
 
+  /** Asks to be told when the session of tab `id`'s focused pane finishes, or no longer
+   *  (SSH-307). Only a connected one has something to finish. */
+  const toggleTell = (id: number) => {
+    const focused = focusedOf(tabsRef.current.groups, id);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
+    const session = tab ? sessionOf(tab) : null;
+    if (session === null) return;
+    const on = !isWatched(tellsRef.current, session);
+    if (on && statesRef.current.get(session)?.state !== "connected") return;
+    changeTells((now) => withWatch(now, session, on));
+  };
+
   /** Moves panes to the window `to`, or a new one (`null`), their sessions kept (SSH-41): that
    *  window attaches its views, and these are dropped here without closing anything. A pane
    *  whose session is not open stays. */
   const moveToWindow = async (ids: readonly number[], to: string | null) => {
     const moving = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id) && movedOf(tab) !== null);
-    const moved = moving.flatMap((tab) => movedOf(tab) ?? []);
+    const moved = moving.flatMap((tab) => movedOf(tab, isWatched(tellsRef.current, sessionOf(tab) ?? -1)) ?? []);
     if (moved.length === 0) return;
     const result = to === null ? await commands.openWindow(moved) : await commands.moveTabs(to, moved);
     if (result.status !== "ok") return;
     setTabs((current) => moving.reduce((acc, tab) => closed(acc, tab.id), current));
+    // Theirs to tell there from now on.
+    changeTells((now) => without(now, moved.map(({ session }) => session)));
   };
 
   /** Asked to close the window: its tabs close first, asking as the settings say. */
@@ -1286,6 +1343,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       const result = await commands.takeArrivingTabs();
       if (result.status !== "ok" || result.data.length === 0) return;
       setTabs((current) => result.data.reduce((acc, moved) => addedTab(acc, tabOfMoved(moved, newTabId())), current));
+      changeTells((now) => result.data.reduce((acc, moved) => (moved.tellWhenDone ? withWatch(acc, moved.session, true) : acc), now));
     };
     const others = async () => {
       const result = await commands.otherWindows();
@@ -1385,6 +1443,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "reconnect_tab":
         if (active !== null) reconnectTab(active);
+        return;
+      case "tell_when_done":
+        if (active !== null) toggleTell(active);
         return;
       case "split_right":
         paneAction({ kind: "split", direction: "row" });
@@ -1616,6 +1677,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onRename={setRenaming}
           onDuplicate={duplicateTab}
           onReconnect={reconnectTab}
+          tells={tells}
+          tellOfTab={(id) => tabTell(tells, sessionsOfTab(id))}
+          onToggleTell={toggleTell}
           onLog={(id) => {
             const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
             const session = tab ? sessionOf(tab) : null;
@@ -1729,6 +1793,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         // Nothing is marked until its files are read: a rule they turn off never shows.
                         highlight={settings && tabHighlights.has(paneId) ? rulesInUse(settings.highlightRules, tabHighlights.get(paneId) ?? null) : []}
                         searchAsked={searchAsked.pane === paneId ? searchAsked.times : 0}
+                        watching={isWatched(tells, sessionOf(pane) ?? -1)}
+                        inView={inView.has(sessionOf(pane) ?? -1)}
+                        onFinished={tell}
                         onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                         onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
                         onKnownHosts={openKnownHosts}
@@ -2147,6 +2214,9 @@ function TabContent({
   scheme,
   highlight,
   searchAsked,
+  watching,
+  inView,
+  onFinished,
   onTitle,
   onSaveQuick,
   onKnownHosts,
@@ -2185,6 +2255,11 @@ function TabContent({
   highlight: readonly HighlightRuleItem[];
   /** Its terminal's count of searches the palette asked for (SSH-49). */
   searchAsked: number;
+  /** The person asked to be told when its session finishes (SSH-307). */
+  watching: boolean;
+  /** The person has it in front of them: shown, in the window in front. */
+  inView: boolean;
+  onFinished: (session: number, how: Finish) => void;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
   /** Saves the tab's quick connection, in the connection editor. */
@@ -2329,6 +2404,9 @@ function TabContent({
               groupSize={groupSize}
               tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
               searchAsked={searchAsked}
+              watching={watching}
+              inView={inView}
+              onFinished={(how) => onFinished(session.session, how)}
               onTitle={(title) => onTitle(session.session, title)}
               files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles, onHide: onHideFiles } : null}
               onShowTransfers={onShowTransfers}

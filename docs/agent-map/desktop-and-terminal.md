@@ -140,6 +140,25 @@ and keeps one marker a row: each marker costs something on every line the scroll
 keeps the ids each tab's files name (`connection_highlight`) as it does the schemes, and
 Settings' Highlighting (`HighlightPage.tsx`) and the editor's Terminal section
 (`HighlightField.tsx`, not for a team folder's) choose them.
+Being told when a session finishes (SSH-307, TERM-15): a watch the person starts on one session,
+answered once, and as a setting (`[notices] connection_lost`) a connection lost out of view.
+- **Knowing it ended** is `FinishWatch` (`src/finish.ts`, `scripts/finish.test.mjs`), one per
+  `TerminalController`. OSC 133 is read by the page's xterm.js, as OSC 7 is. Only the mark's
+  letter is read: some shells put the command line after it, which must go nowhere. Once a `C` or
+  a `D` is seen, silence means nothing; before that, `QUIET_MS` without output, out of view, is
+  "quiet", never "finished". The replay of a view being rebuilt says where the shell is and ends
+  nothing (`Feed.replaying`). Marks are the server's text: they can end a watch the person
+  started, falsely at worst, and nothing else. Keep it so: a server that raises a notice nobody
+  asked for is a decision of its own.
+- **What is told** is `src/tell.ts` (`scripts/tell.test.mjs`): a `Tell` per session, `watching`
+  or `told`, never text of the session. "In view" is `sessionsInView`: the window has the focus,
+  no page covers the tabs, and the pane is shown. A clean exit out of view keeps its pane, or
+  there would be no tab to say it on. The watch moves with its tab (`MovedTab.tell_when_done`).
+- **The system notification is not built**: which library raises it waits for the owner. `tell()`
+  in `App.tsx` is the one place every notice goes through, and where it is asked for. The page
+  gives the session and which of the three things happened; the name of the server comes from the
+  core, and what raises it is a module of `src-tauri` that an agent's approval (ADR-039) can use
+  too, off until the person turns it on.
 The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
 menu ("Show files"; hidden again from the same menu or the × at the end of the panel's bar,
 SSH-277, which gives the terminal the focus back), or a tab of its own with no terminal, from

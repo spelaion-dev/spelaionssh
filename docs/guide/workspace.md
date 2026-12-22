@@ -23,7 +23,8 @@ amber one while it connects.
 - **A tab's menu** (right click, the menu key, Shift+F10): **Rename…**, **Duplicate**, **Split
   to the right**, **Split down**, **Local shell beside**, **Tile panes** (a split tab),
   **Containers** ([Containers](containers.md)), **Reconnect** (a session that is disconnected
-  or failed), **Move to new window**, **Move to** each other window by its title, **Connection
+  or failed), **Tell me when it finishes** ([below](#being-told-when-a-session-finishes)),
+  **Move to new window**, **Move to** each other window by its title, **Connection
   log** ([Routes and authentication](routes.md#the-connection-log)), **Show files** or **Hide
   files** ([Files](files.md)), **Close other tabs** and **Close**.
 - **Keys:** Ctrl+W closes the tab in front, Ctrl+PageDown and Ctrl+PageUp go to the next and
@@ -51,6 +52,33 @@ key exchange padlock ([Routes and authentication](routes.md#the-key-exchange-pad
 **Nothing reconnects on its own**: **Reconnect** opens the session again when you ask, and
 nothing you typed or ran is ever sent again. Keepalives (**Settings → Connections**, or per
 server in its editor) notice a dead connection.
+
+### Being told when a session finishes
+
+**Tell me when it finishes**, in a connected session's tab menu, is for a long job you leave
+running while you look at something else. A bell on the tab says the session is being watched.
+When it finishes and you are not looking at it, the bell becomes a mark, which goes away when you
+look at the tab. You are told once: ask again for the next job. **Stop waiting for it to finish**
+takes the bell away, and **Tell me when the session finishes, or stop** in the palette does both
+for the focused pane.
+
+- **Finished** means the shell said that the command ended, or that the session itself did.
+  Shells say it with marks called OSC 133, or "shell integration": some send them on their own,
+  such as fish 4, and others need a line in their startup file. The app never types anything in
+  your shell to find out.
+- **Gone quiet** is what you get from a shell without those marks: nothing has come for 30
+  seconds. It may have finished, or still be working without a word.
+- If you open another shell inside one with marks (`ssh` to another server, `sudo -i`), and the
+  inner one has none, the outer shell counts it all as one command: you are told when you leave it.
+- **Connection lost** is told too for a session you asked about.
+
+You are looking at a session when its window has the focus and its pane is on screen. While you
+are not, the pane of a session you asked about stays open when it ends, to have a tab to say it on.
+
+**Settings → Tabs and windows → Tell me when a session I am not looking at loses its connection**,
+off by default, marks the tab of any session that does, asked about or not.
+
+The mark says only that: never the session's output nor the command.
 
 A server with an environment type shows its name in the tab and in the line under the terminal,
 before the server's name, always.
@@ -127,8 +155,8 @@ as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
 These have no keys by default: **Show or hide the transfers**, **Show or hide the forwards**,
 **Show or hide this machine's containers** (only where it has Docker or Podman), **New
 connection…**, **Quick connect**, **Open a team folder…**, **Network profiles…**, **Import from
-OpenSSH…**, **Rename the tab…**, **Duplicate the tab**, **Reconnect the tab**, **Tile the
-panes**, **Show or hide the server's files**, **Keys and agents**, **Known hosts**, **New local
+OpenSSH…**, **Rename the tab…**, **Duplicate the tab**, **Reconnect the tab**, **Tell me
+when the session finishes, or stop**, **Tile the panes**, **Show or hide the server's files**, **Keys and agents**, **Known hosts**, **New local
 shell** and **Local shell beside the pane**.
 
 **Settings → Shortcuts** changes them: **Change…**, then press the new keys (Escape cancels);

@@ -750,6 +750,18 @@
     "showFiles": "Mostrar archivos",
     "hideFiles": "Ocultar archivos"
   },
+  "tell": {
+    "ask": "Avisarme cuando termine",
+    "stop": "Dejar de esperar a que termine",
+    "watching": "Se te avisará cuando esta sesión termine",
+    "withTitle": "{{title}}. {{tell}}",
+    "finished": "Terminada",
+    "finishedLong": "Lo que se estaba ejecutando ha terminado",
+    "quiet": "Sin salida",
+    "quietLong": "Lleva {{seconds}} segundos sin mostrar nada: puede haber terminado o seguir trabajando",
+    "lost": "Conexión perdida",
+    "lostLong": "Su conexión se perdió mientras no la mirabas"
+  },
   "settings": {
     "title": "Ajustes",
     "intro": "Los cambios se guardan al hacerlos, en tu carpeta personal, y se aplican a la vez en todas las ventanas.",
@@ -799,6 +811,8 @@
     "closeOnCleanExitHelp": "La pestaña se cierra con su último panel. Tras un fallo, una conexión perdida o un estado de salida distinto de 0, el panel se queda siempre, con el motivo.",
     "remoteTitle": "Usar como nombre de la pestaña el título que pone el servidor",
     "remoteTitleHelp": "Se muestra como texto sin formato y recortado; el nombre que le des a la pestaña siempre manda.",
+    "tellLostConnections": "Avisarme cuando una sesión que no estoy mirando pierda la conexión",
+    "tellLostConnectionsHelp": "Su pestaña queda marcada hasta que la mires. Nada se reconecta por su cuenta.",
     "windowTitle": "Título de la ventana",
     "windowTitleHelp": "Para la sesión activa. Marcadores: {{placeholders}}. Se construye solo con la configuración del propio servidor.",
     "closeQuestion": "Preguntar antes de cerrar",
@@ -1988,6 +2002,7 @@
       "rename_tab": "Renombrar la pestaña…",
       "duplicate_tab": "Duplicar la pestaña",
       "reconnect_tab": "Reconectar la pestaña",
+      "tell_when_done": "Avisarme cuando termine la sesión, o dejar de hacerlo",
       "split_right": "Dividir a la derecha",
       "split_down": "Dividir hacia abajo",
       "close_pane": "Cerrar el panel",

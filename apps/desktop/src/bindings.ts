@@ -3638,6 +3638,11 @@ export type MovedTab_Deserialize = {
 	 *  own file channel for them.
 	 */
 	filesPanel: boolean,
+	/**
+	 *  The person asked to be told when its session finishes (SSH-307): the other window goes on
+	 *  watching it.
+	 */
+	tellWhenDone: boolean,
 };
 
 /**
@@ -3668,6 +3673,11 @@ export type MovedTab_Serialize = {
 	 *  own file channel for them.
 	 */
 	filesPanel: boolean,
+	/**
+	 *  The person asked to be told when its session finishes (SSH-307): the other window goes on
+	 *  watching it.
+	 */
+	tellWhenDone: boolean,
 };
 
 /**  A secret named in a file (`keychain:<name>`), shared by every connection that names it. */
@@ -5720,6 +5730,8 @@ export type SettingsItem_Deserialize = {
 	/**  The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`. */
 	x11Display: string,
 	followActiveTab: boolean,
+	/**  Tell when a session out of view loses its connection (SSH-307). */
+	tellLostConnections: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */
@@ -5806,6 +5818,8 @@ export type SettingsItem_Serialize = {
 	/**  The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`. */
 	x11Display: string,
 	followActiveTab: boolean,
+	/**  Tell when a session out of view loses its connection (SSH-307). */
+	tellLostConnections: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */

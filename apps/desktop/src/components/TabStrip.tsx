@@ -4,8 +4,10 @@ import type { SessionStateItem, WindowItem } from "../bindings";
 import { type Agreed, exchangesLine } from "../keyExchange";
 import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
 import { badgeClass, environmentName } from "../environment";
+import { QUIET_MS } from "../finish";
 import { canReconnect, isTrouble, sayText, sessionDot, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
+import { isWatched, type Tell, type Tells } from "../tell";
 import { outsideWindow } from "../windows";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
@@ -34,6 +36,9 @@ export function TabStrip({
   onRename,
   onDuplicate,
   onReconnect,
+  tells,
+  tellOfTab,
+  onToggleTell,
   onToggleFiles,
   onMove,
   onSplit,
@@ -63,6 +68,12 @@ export function TabStrip({
   onDuplicate: (id: number) => void;
   /** Connects the tab's session again: offered only when it is disconnected or failed. */
   onReconnect: (id: number) => void;
+  /** What the person asked to be told about each session, or was told (SSH-307). */
+  tells: Tells;
+  /** The one mark of a tab, from all its panes. */
+  tellOfTab: (id: number) => Tell | null;
+  /** Asks to be told when the session of the tab's focused pane finishes, or no longer. */
+  onToggleTell: (id: number) => void;
   /** Shows or hides the files panel beside the tab's terminal. */
   onToggleFiles: (id: number) => void;
   onMove: (id: number, to: number) => void;
@@ -148,6 +159,10 @@ export function TabStrip({
       disabled: !canReconnect(sessionStateOf(tab)),
       onSelect: () => onReconnect(tab.id),
     },
+    // Only of a session that is connected: there is nothing else to wait for (SSH-307).
+    isWatched(tells, sessionOf(tab) ?? -1)
+      ? { id: "tell", label: t("tell.stop"), onSelect: () => onToggleTell(tab.id) }
+      : { id: "tell", label: t("tell.ask"), disabled: sessionStateOf(tab)?.state !== "connected", onSelect: () => onToggleTell(tab.id) },
     { id: "moveToNewWindow", label: t("tabs.moveToNewWindow"), disabled: !movable(tab), onSelect: () => onMoveToWindow(tab.id, null) },
     ...windows.map((other) => ({
       id: `moveTo:${other.label}`,
@@ -216,7 +231,11 @@ export function TabStrip({
         const stated = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
         // The key exchange of each hop, and whether it is post-quantum (AUTH-10).
         const agreed = session === null ? null : exchangesLine(t, exchanges.get(session)?.hops ?? []);
-        const title = agreed === null ? stated : t("tabs.withKeyExchange", { title: stated, exchanges: agreed });
+        const line = agreed === null ? stated : t("tabs.withKeyExchange", { title: stated, exchanges: agreed });
+        const tell = tellOfTab(tab.id);
+        const title = tell === null ? line : t("tell.withTitle", { title: line, tell: t(tellText(tell).long, { seconds: String(QUIET_MS / 1000) }) });
+        // Said once: the mark of a lost connection says what the state beside the name would.
+        const saidByMark = tell?.kind === "told" && tell.what === "lost" && state?.state === "disconnected" && state.reason.kind === "lost";
         const dropBefore = drag?.moving && drag.to === index;
         const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
         return (
@@ -265,7 +284,9 @@ export function TabStrip({
                   <span>{t("groups.short", { group: String(inGroup) })}</span>
                 </span>
               )}
-              {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
+              {/* What the person asked to be told, or was told and has not looked at (SSH-307). */}
+              {tell !== null && <TellMark tell={tell} />}
+              {short && !saidByMark && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button
               type="button"
@@ -289,5 +310,48 @@ export function TabStrip({
         />
       )}
     </div>
+  );
+}
+
+/** The words of a tab's mark: the ones it shows, and the whole sentence its tooltip says. Quiet is
+ *  never called finished: the output stopped, and that is all that is known. */
+function tellText(tell: Tell): { readonly short: string | null; readonly long: string; readonly tone: string } {
+  switch (tell.kind) {
+    case "watching":
+      return { short: null, long: "tell.watching", tone: "" };
+    case "told":
+      switch (tell.what) {
+        case "finished":
+          return { short: "tell.finished", long: "tell.finishedLong", tone: "tone-green" };
+        case "quiet":
+          return { short: "tell.quiet", long: "tell.quietLong", tone: "tone-amber" };
+        case "lost":
+          return { short: "tell.lost", long: "tell.lostLong", tone: "tone-red" };
+        default: {
+          const unknown: never = tell.what;
+          return unknown;
+        }
+      }
+    default: {
+      const unknown: never = tell;
+      return unknown;
+    }
+  }
+}
+
+/** A tab's mark: a bell alone while the person waits to be told, and with its words once there is
+ *  something to tell. */
+function TellMark({ tell }: { tell: Tell }) {
+  const { t } = useTranslation("shell");
+  const text = tellText(tell);
+  return text.short === null ? (
+    <span className="tab-watched" role="img" aria-label={t(text.long)} data-tell={tell.kind}>
+      <Icon name="tell" />
+    </span>
+  ) : (
+    <span className={`badge ${text.tone} tab-told`} data-tell={tell.kind === "told" ? tell.what : undefined}>
+      <Icon name="tell" />
+      <span>{t(text.short)}</span>
+    </span>
   );
 }

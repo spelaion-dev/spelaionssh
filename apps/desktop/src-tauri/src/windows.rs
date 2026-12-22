@@ -52,6 +52,9 @@ pub struct MovedTab {
     /// Its server's files were shown beside the terminal (SSH-53): the other window opens its
     /// own file channel for them.
     pub files_panel: bool,
+    /// The person asked to be told when its session finishes (SSH-307): the other window goes on
+    /// watching it.
+    pub tell_when_done: bool,
 }
 
 /// A moved container tab's container, as the page keeps it with its tab.

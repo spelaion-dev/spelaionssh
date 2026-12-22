@@ -83,6 +83,11 @@ export class Feed {
     this.queue.length = 0;
   }
 
+  /** What is being written is the past, drawn again for this view: not new output. */
+  get replaying(): boolean {
+    return this.rebuilding;
+  }
+
   /** Drawn up to this offset. */
   get drawnTo(): number {
     return this.drawn;

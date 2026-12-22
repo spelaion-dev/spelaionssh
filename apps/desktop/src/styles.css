@@ -1764,6 +1764,17 @@ button {
 .tab-state-trouble {
   color: var(--danger-fg);
 }
+/* A session the person asked to be told about, and what they were told (SSH-307). */
+.tab-watched {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.tab-told {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
 /* Where a dragged tab would land. */
 .tab[data-drop="before"] {
   box-shadow: var(--shadow-drop-before);
