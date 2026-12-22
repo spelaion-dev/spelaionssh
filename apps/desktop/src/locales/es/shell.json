@@ -2070,6 +2070,7 @@
         "manualHostKeys": "no se importan las claves de host escritas en la sesión: la clave del servidor se comprueba con known_hosts la primera vez",
         "proxyExcludeList": "no se importan las direcciones que se saltan el proxy: el servidor pasa siempre por él",
         "proxyLocalhost": "no se importa «usar el proxy también para direcciones locales»",
+        "proxyDns": "PuTTY resolvía el nombre del servidor en este equipo (ProxyDNS), y eso no se importa: la app le da el nombre al proxy; si el proxy no puede resolverlo, como uno SOCKS4 sin SOCKS4a, escribe la dirección IP del servidor como su host",
         "noShell": "no se importa «ningún shell ni comando»",
         "noPty": "no se importa «no asignar un terminal»",
         "gssapi": "la app no ofrece Kerberos (GSSAPI): su ajuste no se importa",

@@ -19,6 +19,7 @@
 //! - PuTTY's window, terminal and keyboard settings: the app's own apply.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use crate::folder::invalid_id;
@@ -389,7 +390,7 @@ pub fn putty_sessions_from_dir(dir: &Path) -> Result<Vec<PuttySession>, PuttySes
 
 /// The values of a session that this import reads. Any other value is PuTTY's own (its window,
 /// terminal and keyboard), or one of `REPORTED`.
-const IMPORTED: [&str; 26] = [
+const IMPORTED: [&str; 27] = [
     "HostName",
     "PortNumber",
     "Protocol",
@@ -413,6 +414,7 @@ const IMPORTED: [&str; 26] = [
     "ProxyPort",
     "ProxyUsername",
     "ProxyPassword",
+    "ProxyDNS",
     "ProxyTelnetCommand",
     "Environment",
     "LineCodePage",
@@ -479,6 +481,21 @@ impl ProxyMethod {
             },
         }
     }
+}
+
+/// Whether PuTTY looked up `host` on this computer and gave the session's proxy its address
+/// (`ProxyDNS`, "Do DNS name lookup at proxy end"): 0 is No, 2 is Yes, and 1 is Auto, the
+/// default, which is No for SOCKS4 alone (PuTTY's manual, "Name resolution when using a
+/// proxy"; the numbers, its `conf.h` and `conf-enums.h`). An address needs no looking up.
+fn proxied_name_looked_up_here(session: &PuttySession, host: &str) -> bool {
+    let method = ProxyMethod::of(session);
+    let here = match session.number("ProxyDNS") {
+        Some(0) => true,
+        Some(2) => false,
+        _ => method == ProxyMethod::Socks4,
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    here && method != ProxyMethod::None && bare.parse::<IpAddr>().is_err()
 }
 
 /// A port of a session: `None` for 0 or one out of range.
@@ -947,6 +964,14 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             if differs {
                 say(&mut notes, NoteReason::Setting { setting });
             }
+        }
+        if proxied_name_looked_up_here(session, host) {
+            say(
+                &mut notes,
+                NoteReason::Setting {
+                    setting: PuttySetting::ProxyDns,
+                },
+            );
         }
         let others = session
             .values

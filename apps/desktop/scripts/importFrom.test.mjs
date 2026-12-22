@@ -93,7 +93,7 @@ const JUMPS = [
   { kind: "circle", name: "loop.example" },
   { kind: "proxyCommand", name: "old.example" },
 ];
-const SETTINGS = ["remoteCommand", "compression", "tcpKeepalives", "localUserName", "userNameFromEnvironment", "manualHostKeys", "proxyExcludeList", "proxyLocalhost", "noShell", "noPty", "gssapi", "sshVersion"];
+const SETTINGS = ["remoteCommand", "compression", "tcpKeepalives", "localUserName", "userNameFromEnvironment", "manualHostKeys", "proxyExcludeList", "proxyLocalhost", "proxyDns", "noShell", "noPty", "gssapi", "sshVersion"];
 const PATHS = ["environmentVariable", "token"];
 
 /** Every reason of the report (SSH-248), and the values its line must keep as the source wrote
