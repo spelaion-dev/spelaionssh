@@ -2604,6 +2604,18 @@ button {
 .session-quick > span {
   flex: 1;
 }
+/* A post-quantum host key the server proved (ADR-029): a long fingerprint, and why it was not
+   added when it was not. */
+.host-key-offer > span {
+  overflow-wrap: anywhere;
+}
+.host-key-offer .button {
+  flex: none;
+}
+.host-key-offer-failure {
+  display: block;
+  color: var(--danger-fg);
+}
 
 /* ---------------------------------------------------------------- known hosts */
 /* The known hosts page in Settings (SSH-132): the app's keys and authorities, revoked keys, and

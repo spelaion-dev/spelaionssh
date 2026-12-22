@@ -445,6 +445,14 @@ its own banner too (ADR-019: never silent). Every tab's tooltip says
 each hop's exchange too. `src/keyExchange.ts` (`scripts/keyExchange.test.mjs`) picks the
 tone and the words. No text may call a connection safe against quantum computers: host keys
 and user keys are classical, and the indicator's detail says so.
+A post-quantum host key the server proved (ADR-029, SSH-219) is offered over the terminal, in
+the quiet banner of a quick connection (`components/HostKeyOffers.tsx`, `src/hostKeyOffers.ts`,
+`scripts/hostKeyOffers.test.mjs`), from `SessionEvent::HostKeyOffers` or the listing: its host
+and fingerprint, that the host is then asked for it alone and that SpelaionDB older than 0.21.0
+will refuse it, and "Add the key" (`add_host_key`, by session and hop); for a team's host,
+"Copy the line" and the team's file. It stays until added or dismissed in that window, and an
+error of adding it is said in it. The smoke test's step uses testing/docker's hybrid listener
+with both keys (`SMOKE_HYBRID_BOTH`).
 The servers at hand (SSH-137, CONN-9): `src-tauri/src/at_hand.rs` carries the core's
 `AtHand` (`at_hand`, `pin_connection`, `unpin_connection`, `AtHandChanged`) and records a session
 the person opened (`open_session`), a move and a deletion. In the page, `useAtHand`

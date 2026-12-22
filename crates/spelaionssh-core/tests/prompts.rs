@@ -287,6 +287,7 @@ async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> Ve
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::HostKeyOffers { .. }
                 | CoreEvent::SessionLogFailed { .. }
                 | CoreEvent::SessionLog { .. } => continue,
             };

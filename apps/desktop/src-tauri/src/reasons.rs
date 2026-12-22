@@ -378,6 +378,8 @@ pub enum ReasonItem {
     NotTheAppsFile {
         file: String,
     },
+    /// A host key the server proved (ADR-029) is not offered any more.
+    HostKeyNotOffered,
 
     // The app's state file (servers at hand, the audit).
     StateFolder {
@@ -1228,6 +1230,7 @@ pub fn known_hosts(error: KnownHostsError) -> ReasonItem {
         KnownHostsError::NotTheAppsFile { file } => ReasonItem::NotTheAppsFile {
             file: path_text(&file),
         },
+        KnownHostsError::NotOffered => ReasonItem::HostKeyNotOffered,
         KnownHostsError::Io { file, source } => io(&file, &source),
     }
 }

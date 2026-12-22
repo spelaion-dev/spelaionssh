@@ -84,6 +84,8 @@
 //   SMOKE_HYBRID          testing/docker's hybrid server, whose post-quantum host key the
 //                         first-use question and the padlock name (default 127.0.0.1:24270;
 //                         skipped where none answers)
+//   SMOKE_HYBRID_BOTH     the same server's listener with its classical key too, whose session
+//                         offers the post-quantum one (default the port after SMOKE_HYBRID's)
 //   SMOKE_LOCAL_CONTAINER this machine's container whose shell opens from the side panel
 //                         (default: testing/docker's target, of compose project
 //                         SMOKE_COMPOSE_PROJECT, spelaionssh-testing by default, when it runs)
@@ -2163,6 +2165,55 @@ function listening(host, port) {
     socket.once("connect", () => end(true));
     socket.once("error", () => end(false));
   });
+}
+
+/** SSH-219: a host known by its classical key gains the post-quantum one its server proves. The
+ *  session, to the hybrid server's listener with both keys (SMOKE_HYBRID_BOTH, by default the
+ *  port after SMOKE_HYBRID's), offers the key and says which SpelaionDB versions will refuse the
+ *  host; nothing is written until "Add the key", which leaves the old line and adds the new one
+ *  after it. The next session uses the new key and is offered nothing. */
+async function gainedHostKey(page) {
+  const [first, firstPort] = (process.env.SMOKE_HYBRID ?? "127.0.0.1:24270").split(":");
+  const [host, port] = (process.env.SMOKE_HYBRID_BOTH ?? `${first}:${Number(firstPort) + 1}`).split(":");
+  const publicKey = (kind) => join(keys, "hostkeys", "hybrid", `ssh_host_${kind}_key.pub`);
+  if (!(await listening(host, port)) || !existsSync(publicKey("ed25519"))) {
+    log(`SKIPPED: no server with both host keys answers at ${host}:${port} with its keys in ${keys} (SMOKE_HYBRID_BOTH, SMOKE_KEYS)`);
+    return;
+  }
+  const name = hostName(host, port);
+  const line = (kind) => `${name} ${readFileSync(publicKey(kind), "utf8").split(/\s+/).slice(0, 2).join(" ")}`;
+  const knownHosts = join(dirs.personal, "known_hosts");
+  const pinned = () => readFileSync(knownHosts, "utf8").split("\n").filter((l) => l.startsWith(`${name} `));
+  const before = existsSync(knownHosts) ? readFileSync(knownHosts, "utf8") : "";
+  writeFileSync(knownHosts, `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${line("ed25519")}\n`);
+  writeFileSync(
+    join(dirs.personal, "servers", "gains.toml"),
+    `schema_version = 1\nname = "Smoke gains"\nhost = "${host}"\nport = ${port}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${join(keys, "id_ed25519")}'\n`,
+  );
+  await page.waitFor("the server in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke gains'))`);
+  await page.open("Smoke gains");
+  await page.waitForStatus("Connected");
+  const banner = `document.querySelector('.tab-panel:not([hidden]) .host-key-offer')`;
+  const said = await page.waitFor("the offer of the proven key", `${banner}?.innerText`);
+  if (!said.includes("post-quantum host key, SHA256:") || !said.includes("SpelaionDB versions older than 0.21.0 will refuse the host")) {
+    throw new Error(`the offer does not say what adding the key does: ${said}`);
+  }
+  if (JSON.stringify(pinned()) !== JSON.stringify([line("ed25519")])) {
+    throw new Error(`a key was written before the person added it: ${JSON.stringify(pinned())}`);
+  }
+  await page.shot("17c-host-key-offer");
+  await page.clickButton("Add the key");
+  await page.waitFor("the offer gone once the key is added", `!${banner}`);
+  if (JSON.stringify(pinned()) !== JSON.stringify([line("ed25519"), line("mldsa44_ed25519")])) {
+    throw new Error(`the key was not added beside the old one: ${JSON.stringify(pinned())}`);
+  }
+  await page.closeTab("Smoke gains");
+  await page.open("Smoke gains");
+  await page.waitForStatus("Connected");
+  const indicator = `document.querySelector('.tab-panel:not([hidden]) .session-status .session-exchange')`;
+  await page.waitFor("the new key in the next session's padlock", `${indicator}?.title.includes('Host key: ssh-mldsa44-ed25519, post-quantum')`);
+  if (await driver.evaluate(`!!${banner}`)) throw new Error("a key already pinned is offered");
+  await page.closeTab("Smoke gains");
 }
 
 /** SSH-221, SSH-283: a session to testing/docker's hybrid server (SMOKE_HYBRID, 127.0.0.1:24270
@@ -4652,6 +4703,12 @@ function steps() {
       name: "a new host is confirmed and pinned by its post-quantum hybrid key, which the padlock names (SSH-221, SSH-283)",
       run: async (page) => {
         await hybridHostKey(page);
+      },
+    },
+    {
+      name: "a known host's session offers the post-quantum key its server proved, and the person adds it (SSH-219)",
+      run: async (page) => {
+        await gainedHostKey(page);
       },
     },
     {

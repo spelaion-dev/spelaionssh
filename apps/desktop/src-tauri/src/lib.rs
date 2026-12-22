@@ -110,6 +110,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             known_hosts::known_hosts,
             known_hosts::forget_known_host,
             known_hosts::trust_host_authority,
+            known_hosts::add_host_key,
             sessions::list_sessions,
             sessions::open_session,
             files::files_open,

@@ -801,6 +801,10 @@ impl Interaction for ServingTyped {
     async fn forget_typed_password(&self, hop: &PasswordHop) {
         self.typed.forget(&self.entry, hop);
     }
+
+    fn gains_host_keys(&self) -> bool {
+        self.inner.gains_host_keys()
+    }
 }
 
 /// Against `testing/docker` (its README): the target, and the same server allowing one

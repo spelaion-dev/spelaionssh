@@ -5,12 +5,14 @@
 
 use serde::Serialize;
 use specta::Type;
-use spelaionssh_core::{HostPatterns, HostsFile, KnownHostLine, KnownHostsListing, LineKind};
+use spelaionssh_core::{
+    HostPatterns, HostsFile, KnownHostLine, KnownHostsListing, LineKind, SessionId,
+};
 use spelaionssh_desktop_macros::command;
 use tauri::State;
 
 use crate::error::{CmdResult, CommandError};
-use crate::sessions::Sessions;
+use crate::sessions::{SessionIdItem, Sessions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -126,5 +128,19 @@ pub async fn trust_host_authority(
 ) -> CmdResult<()> {
     core(&state)?
         .trust_host_authority(&hosts, &key)
+        .map_err(|error| crate::reasons::not_saved(crate::reasons::known_hosts(error)))
+}
+
+/// Adds the post-quantum host key that hop `hop` of `session` proved and the session offers
+/// (ADR-029), in the app's own `known_hosts`. The page names the offer, never a key: the core
+/// has the key it saw proved.
+#[command]
+pub async fn add_host_key(
+    session: SessionIdItem,
+    hop: u32,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
+    core(&state)?
+        .add_host_key(SessionId(session.0), hop)
         .map_err(|error| crate::reasons::not_saved(crate::reasons::known_hosts(error)))
 }

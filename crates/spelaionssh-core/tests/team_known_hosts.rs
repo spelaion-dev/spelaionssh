@@ -181,6 +181,7 @@ async fn settled(
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::HostKeyOffers { .. }
                 | CoreEvent::SessionLogFailed { .. }
                 | CoreEvent::SessionLog { .. } => {}
             }

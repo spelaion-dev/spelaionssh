@@ -168,9 +168,20 @@ its administrator gives you, then **Trust and connect**. The key goes to the app
 A new server that has a post-quantum hybrid key (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 and
 later make) is confirmed with that key, shown as **post-quantum hybrid**. From then on it is the
 only key that proves that server: one that shows only a classical key is blocked, as a changed
-key is. A server you already trust by its classical key keeps it, and nothing is asked.
+key is.
 SpelaionDB reads the same file, and hybrid keys in it since its version 0.21.0: an older one
 refuses a server pinned this way until you update it.
+
+**A server you already trust by its classical key** keeps it, and nothing is asked before
+connecting. If it also has a post-quantum hybrid key and proves it, its session says so above
+the terminal, with that key's fingerprint, and **Add the key** adds it beside the old one in the
+app's own `known_hosts`. From the next connection on, that server is asked for the new key
+alone, and SpelaionDB older than 0.21.0 refuses it. Nothing is added unless you do it, and an
+agent's connection never offers it. To go back, remove the key on the known hosts page.
+
+- When a team folder's `known_hosts` decides for the server, the session offers **Copy the
+  line** instead, for your team to review and add to its file.
+- When your own `~/.ssh/known_hosts` decides, nothing is offered: the app never writes it.
 
 **A server's key that changed is a blocking error.** The session does not connect, nothing is
 sent to the server, and its tab says **The key of … has changed**, with the file and line that

@@ -25,6 +25,7 @@ import {
   events,
   type MissingValuesItem,
   type SchemeItem,
+  type HostKeyOfferItem,
   type SessionNoticeItem,
   type SessionStateItem,
   type SettingsState_Serialize,
@@ -116,6 +117,7 @@ import { SnippetDialog } from "./components/SnippetDialog";
 import { boundSnippets, buttons, type Offered, offeredAll, type Snippet, type TeamSnippet } from "./snippets";
 import { CommandPalette } from "./components/CommandPalette";
 import { CommandBar } from "./components/CommandBar";
+import { HostKeyOffers } from "./components/HostKeyOffers";
 import { useAtHand } from "./components/AtHand";
 import { ReviewChanges } from "./components/ReviewChanges";
 import { openingOf, serversMenu, teamOfServer } from "./atHand";
@@ -173,6 +175,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // The key exchange each hop of each session agreed (AUTH-10), as the core announced it: the
   // indicator beside a session's status says whether it is post-quantum.
   const [exchanges, setExchanges] = useState<ReadonlyMap<number, Agreed>>(new Map());
+  // The post-quantum host keys each session offers (ADR-029), as the core announced them.
+  const [keyOffers, setKeyOffers] = useState<ReadonlyMap<number, readonly HostKeyOfferItem[]>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -444,6 +448,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             );
             return;
           }
+          if (payload.event === "hostKeyOffers") {
+            setKeyOffers((current) => new Map(current).set(payload.session, payload.offers));
+            return;
+          }
           if (payload.event === "secretNotSaved") {
             setNotSaved((current) => new Map(current).set(payload.session, payload.message));
             return;
@@ -481,6 +489,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               return next;
             });
             setNotices((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setKeyOffers((current) => {
               if (!current.has(payload.session)) return current;
               const next = new Map(current);
               next.delete(payload.session);
@@ -534,6 +548,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           );
           setNotices((current) =>
             withListed(current, sessions, "notices", (session) => (session.notices.length > 0 ? session.notices : undefined), heard),
+          );
+          setKeyOffers((current) =>
+            withListed(current, sessions, "offers", (session) => (session.hostKeyOffers.length > 0 ? session.hostKeyOffers : undefined), heard),
           );
           setExchanges((current) =>
             withListed(
@@ -1684,6 +1701,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         legacy={legacy}
                         notices={notices}
                         exchanges={exchanges}
+                        keyOffers={keyOffers}
                         notSaved={notSaved}
                         onDismissNotSaved={dismissNotSaved}
                         logFailed={logFailed}
@@ -2096,6 +2114,7 @@ function TabContent({
   legacy,
   notices,
   exchanges,
+  keyOffers,
   notSaved,
   onDismissNotSaved,
   logFailed,
@@ -2126,6 +2145,8 @@ function TabContent({
   notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
   /** The key exchange each hop of each session agreed (AUTH-10). */
   exchanges: ReadonlyMap<number, Agreed>;
+  /** The post-quantum host keys each session offers (ADR-029). */
+  keyOffers: ReadonlyMap<number, readonly HostKeyOfferItem[]>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -2224,6 +2245,7 @@ function TabContent({
               <span>{t(notice.key, { ...notice.values })}</span>
             </p>
           ))}
+          <HostKeyOffers session={session.session} offers={keyOffers.get(session.session) ?? []} />
           {unsaved !== null && (
             <div className="session-banner session-notice" role="status">
               <Icon name="error" />

@@ -253,6 +253,9 @@ struct Entry {
     /// What a snippet's `${server.…}` takes for it (SSH-73), from the connection it last opened
     /// with.
     values: spelaionssh_config::ServerValues,
+    /// The host keys behind `summary.host_key_offers`, as the transport proved them: what
+    /// [`Core::add_host_key`] adds, so the page never names a key.
+    proven: Vec<spelaion_transport::ProvenHostKey>,
 }
 
 /// A server's session connected, or its last one closed: what its with-session forwards do
@@ -858,6 +861,7 @@ impl Core {
             legacy_algorithms: Vec::new(),
             notices: Vec::new(),
             key_exchanges: Vec::new(),
+            host_key_offers: Vec::new(),
         };
         {
             let mut directory = self.shared.directory();
@@ -878,6 +882,7 @@ impl Core {
                     container: None,
                     guarded,
                     values,
+                    proven: Vec::new(),
                 },
             );
         }
@@ -959,6 +964,7 @@ impl Core {
             legacy_algorithms: Vec::new(),
             notices: Vec::new(),
             key_exchanges: Vec::new(),
+            host_key_offers: Vec::new(),
         };
         {
             let mut directory = self.shared.directory();
@@ -979,6 +985,7 @@ impl Core {
                     container: container.clone(),
                     guarded,
                     values,
+                    proven: Vec::new(),
                 },
             );
         }
@@ -1086,6 +1093,40 @@ impl Core {
     /// Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`.
     pub fn trust_host_authority(&self, hosts: &str, key: &str) -> Result<(), KnownHostsError> {
         self.shared.routes.known_hosts().trust_authority(hosts, key)
+    }
+
+    /// Adds the post-quantum host key that hop `hop` (counted from 1) of session `session`'s
+    /// route proved and the session offers (ADR-029), beside the host's old line in the app's own
+    /// `known_hosts`: from the next connection on, the host is asked for it alone. Only the
+    /// person calls this: never an agent, whose connections offer none and are no session here.
+    /// The offer goes from every session that has it.
+    pub fn add_host_key(&self, session: SessionId, hop: u32) -> Result<(), KnownHostsError> {
+        let key = self
+            .shared
+            .directory()
+            .sessions
+            .get(&session)
+            .and_then(|entry| {
+                entry
+                    .proven
+                    .iter()
+                    .find(|key| crate::session::hop_number(key) == hop)
+            })
+            .cloned()
+            .ok_or(KnownHostsError::NotOffered)?;
+        key.add()?;
+        let mut directory = self.shared.directory();
+        let sessions: Vec<SessionId> = directory.sessions.keys().copied().collect();
+        for session in sessions {
+            let left = directory.sessions[&session]
+                .proven
+                .iter()
+                .filter(|other| !other.same_key(&key))
+                .cloned()
+                .collect();
+            directory.offer_host_keys(session, left);
+        }
+        Ok(())
     }
 
     /// The files as they are now, loaded again by the adapter (a connection was added or
@@ -2369,6 +2410,7 @@ impl Shared {
             | CoreEvent::GroupChanged { .. }
             | CoreEvent::SecretNotSaved { .. }
             | CoreEvent::SessionLogFailed { .. }
+            | CoreEvent::HostKeyOffers { .. }
             | CoreEvent::SessionLog { .. } => {}
         }
         directory.announce(event);
@@ -2394,6 +2436,15 @@ impl Shared {
         }
     }
 
+    /// The proven host keys session `session` offers now (ADR-029), announced when they change.
+    pub(crate) fn offer_host_keys(
+        &self,
+        session: SessionId,
+        proven: Vec<spelaion_transport::ProvenHostKey>,
+    ) {
+        self.directory().offer_host_keys(session, proven);
+    }
+
     /// Views the session found gone, and detached.
     pub(crate) fn forget_views(&self, views: &[ViewId]) {
         if views.is_empty() {
@@ -2407,6 +2458,22 @@ impl Shared {
 }
 
 impl Directory {
+    fn offer_host_keys(
+        &mut self,
+        session: SessionId,
+        proven: Vec<spelaion_transport::ProvenHostKey>,
+    ) {
+        let Some(entry) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let offers: Vec<crate::HostKeyOffer> = proven.iter().map(Into::into).collect();
+        entry.proven = proven;
+        if entry.summary.host_key_offers != offers {
+            entry.summary.host_key_offers.clone_from(&offers);
+            self.announce(CoreEvent::HostKeyOffers { session, offers });
+        }
+    }
+
     fn announce(&mut self, event: CoreEvent) {
         self.subscribers
             .retain(|subscriber| subscriber.send(event.clone()).is_ok());

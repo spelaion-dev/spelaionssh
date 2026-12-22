@@ -154,6 +154,7 @@ async fn run(core: &Core) -> (String, Vec<SessionNotice>) {
                     | CoreEvent::KeyExchanges { .. }
                     | CoreEvent::GroupChanged { .. }
                     | CoreEvent::SecretNotSaved { .. }
+                    | CoreEvent::HostKeyOffers { .. }
                     | CoreEvent::SessionLogFailed { .. }
                     | CoreEvent::SessionLog { .. } => {}
                 },

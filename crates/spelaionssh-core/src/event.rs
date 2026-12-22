@@ -53,6 +53,13 @@ pub enum CoreEvent {
         session: SessionId,
         exchanges: Vec<crate::HopKeyExchange>,
     },
+    /// The post-quantum host keys the servers of the session's route proved and that nothing
+    /// pins yet (ADR-029), every one that stands now: none once each is added, or once the
+    /// session's connection ends. Never for an agent's connection.
+    HostKeyOffers {
+        session: SessionId,
+        offers: Vec<crate::HostKeyOffer>,
+    },
     /// What the session's options did that the person should know (SSH-71, TERM-7): announced
     /// once, before the session is `Connected`, and never for a session that has nothing to say.
     SessionNotices {

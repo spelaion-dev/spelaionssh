@@ -49,8 +49,8 @@
   changed host key is always a blocking error.
 - **Post-quantum:** every post-quantum key exchange OpenSSH offers, a padlock that names each
   hop's key exchange, host key and login as post-quantum or not, a hybrid key in the key
-  generator, a new host pinned by its post-quantum hybrid host key when it has one, and a host
-  pinned by one asked for that key alone.
+  generator, a new host pinned by its post-quantum hybrid host key when it has one, a known
+  host offered the one its server proves, and a host pinned by one asked for that key alone.
 - **Many servers at once:** tabs, panes and several windows; input groups, where what is typed
   in one session is repeated to every member, never a terminal's answers; a folder opened as
   tabs or as a grid; a command bar that sends a line to the sessions you tick; snippets, login
