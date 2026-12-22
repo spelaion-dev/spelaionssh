@@ -1126,6 +1126,8 @@ button {
   align-items: center;
   min-height: var(--row-h);
   padding: var(--space-2xs) var(--space-md);
+  /* A folder's path in it may take more than one line. */
+  overflow-wrap: anywhere;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;

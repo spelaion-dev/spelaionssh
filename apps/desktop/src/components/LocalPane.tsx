@@ -6,6 +6,7 @@ import { type Entry, dateText, movedSelection, rowWindow, sizeText, sorted, visi
 import type { DragSource } from "../fileDrag";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
+import { Menu } from "./Menu";
 import { useTypeAhead } from "./typeAhead";
 
 /** The height of a row, as `--row-h` draws it. */
@@ -13,7 +14,7 @@ const ROW_HEIGHT = 26;
 
 /** This machine's files beside a server's (SSH-54, FILE-3): a path bar, its folders opened
  *  with Enter or a double click, Backspace up, hidden files, and its rows dragged onto the
- *  server's side to upload them. A server's entry dropped on it downloads into the folder it
+ *  server's side to upload them, or uploaded into its folder from their menu (SSH-357). A server's entry dropped on it downloads into the folder it
  *  shows, or into the folder row it is dropped on. The core lists the folder; nothing of a
  *  file is read here. Only the rows in view are drawn. */
 export function LocalPane({
@@ -22,6 +23,9 @@ export function LocalPane({
   dropFolder,
   onDragStart,
   onFolder,
+  uploadsTo,
+  cannotUpload,
+  onUpload,
 }: {
   /** Changes when what the pane shows may have changed (a download into it ended). */
   reload: number;
@@ -33,6 +37,10 @@ export function LocalPane({
   onDragStart: (source: DragSource, entry: Entry, event: PointerEvent) => void;
   /** The folder it shows, which the explorer compares with the server's (FILE-11). */
   onFolder: (path: string) => void;
+  /** The server's folder a row's menu uploads into: the one its side shows. */
+  uploadsTo: string;
+  cannotUpload: boolean;
+  onUpload: (source: DragSource) => void;
 }) {
   const { t, i18n } = useTranslation("shell");
   const id = useId();
@@ -44,6 +52,7 @@ export function LocalPane({
   const [selected, setSelected] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
+  const [menu, setMenu] = useState<{ readonly entry: Entry; readonly folder: string; readonly x: number; readonly y: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const columns = useFittingColumns(list, 2);
 
@@ -132,6 +141,10 @@ export function LocalPane({
     } else if (event.key === "F5" && path !== null) {
       event.preventDefault();
       void load(path);
+    } else if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && current && path !== null) {
+      event.preventDefault();
+      const row = list.current?.querySelector(`[data-row="${selected}"]`)?.getBoundingClientRect();
+      setMenu({ entry: current, folder: path, x: row ? row.left + 24 : 0, y: row ? row.bottom : 0 });
     }
   };
 
@@ -195,6 +208,7 @@ export function LocalPane({
               <div
                 key={entry.name}
                 id={`${id}-row-${index}`}
+                data-row={index}
                 role="option"
                 aria-selected={index === selected}
                 className={classes.join(" ")}
@@ -202,6 +216,12 @@ export function LocalPane({
                 {...(folder && path !== null ? { "data-drop": "local", "data-folder": path, "data-name": entry.name } : {})}
                 onClick={() => select(index)}
                 onDoubleClick={() => void open(entry)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  if (path === null) return;
+                  select(index);
+                  setMenu({ entry, folder: path, x: event.clientX, y: event.clientY });
+                }}
                 onPointerDown={(event) => {
                   if (event.button !== 0 || path === null || !entry.readable) return;
                   select(index);
@@ -219,6 +239,22 @@ export function LocalPane({
           })}
         </div>
       </div>
+      {menu && (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          label={t("files.actions", { name: menu.entry.name })}
+          items={[
+            {
+              id: "upload",
+              label: t("files.uploadTo", { folder: uploadsTo }),
+              disabled: cannotUpload || !menu.entry.readable,
+              onSelect: () => onUpload({ side: "local", folder: menu.folder, name: menu.entry.name }),
+            },
+          ]}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </section>
   );
 }

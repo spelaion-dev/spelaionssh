@@ -1056,6 +1056,70 @@ async function foldersSynchronised(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** SSH-357 (FILE-3, WORK-7): with the keyboard alone, a file and then a folder of this computer
+ *  uploaded into the empty folder the server's side shows, each from its row's menu (Shift+F10)
+ *  in this computer's list. "Upload files…" and "Upload a folder…" open the system's dialog,
+ *  which no test may show: only that the server's menu has them is checked. Only where the
+ *  server's shell is sh, which prepares and reads the folder. */
+async function filesUploadedByKeyboard(page) {
+  const remote = `/tmp/smoke-upload-${process.pid}`;
+  const local = join(dirs.top, "upload");
+  mkdirSync(join(local, "folder-by-key"), { recursive: true });
+  writeFileSync(join(local, "alone.txt"), "by the keyboard\n");
+  writeFileSync(join(local, "folder-by-key", "inside.txt"), "inside it\n");
+  await page.typeInTerminal(`mkdir -p ${remote} && echo upload-made-$((6*7))`);
+  await page.waitForTerminal("upload-made-42");
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  await driver.pressEnter(localToggle);
+  await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
+  const goTo = async (bar, folder) => {
+    const field = await page.mark("the path bar", bar);
+    await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(field)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(folder)});
+      e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await driver.pressEnter(field);
+  };
+  await goTo(`${explorer()}.querySelector(':scope > .files-bar .files-path')`, remote);
+  await page.waitFor("the server's folder, empty", `${explorer()}.querySelector('.files-remote .files-list').dataset.folder === ${JSON.stringify(remote)} && !!${explorer()}.querySelector('.files-remote .files-empty')`);
+  await goTo(`${explorer()}.querySelector('.files-local .files-path')`, local);
+  await page.waitFor("this computer's folder", `[...${explorer()}.querySelectorAll('.files-local .files-name')].some((n) => n.textContent === 'alone.txt')`);
+
+  const focused = `document.activeElement?.getAttribute('role') === 'menuitem' ? document.activeElement : null`;
+  const list = await page.mark("this computer's list", `${explorer()}.querySelector('.files-local .files-list')`);
+  // Folders are listed first.
+  for (const [key, name] of [["End", "alone.txt"], ["Home", "folder-by-key"]]) {
+    await driver.pressKey(list, key);
+    await page.waitFor(`${name} selected`, `${explorer()}.querySelector('.files-local .files-row-selected .files-name')?.textContent === ${JSON.stringify(name)}`);
+    await driver.pressKey(list, "F10", { shift: true });
+    const item = await page.mark(`the menu of ${name}, its upload in focus`, focused);
+    const says = await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).textContent`);
+    if (says !== `Upload to ${remote}`) throw new Error(`the menu of ${name} says ${JSON.stringify(says)}`);
+    if (name === "alone.txt") await page.shot("05hf-upload-by-keyboard");
+    await driver.pressEnter(item);
+    await page.waitFor(`${name} on the server`, `[...${explorer()}.querySelectorAll('.files-remote .files-name')].some((n) => n.textContent === ${JSON.stringify(name)})`);
+  }
+  await transfersDone(page, remote);
+
+  // The server's own menu, opened by the keyboard on the folder just uploaded.
+  const server = await page.mark("the server's list", `${explorer()}.querySelector('.files-remote .files-list')`);
+  await driver.pressKey(server, "F10", { shift: true });
+  await page.waitFor("the uploads in the server's menu", `['Upload files…', 'Upload a folder…'].every((text) => [...document.querySelectorAll('[role=menuitem][aria-disabled=false]')].some((e) => e.textContent.trim() === text))`);
+  await page.shot("05hg-upload-menu");
+  await page.accessible("the server's files' menu");
+  await driver.evaluate(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true)`);
+  await page.waitFor("the menu closed", `!document.querySelector('[role=menu]')`);
+
+  await page.typeInTerminal(`clear; cat ${remote}/alone.txt ${remote}/folder-by-key/inside.txt; cd / && rm -rf ${remote}`);
+  await page.waitForTerminal("by the keyboard");
+  await page.waitForTerminal("inside it");
+  await driver.pressEnter(localToggle);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+  log("a file and a folder uploaded into an empty folder with the keyboard alone, from this computer's list");
+}
+
 /** Types in the file list `list` (an expression) a letter whose first entry is not the one
  *  selected, and checks that it is selected, shown and announced. A list with no such letter
  *  fails when `required`, and is only logged otherwise (this computer's home may be nearly
@@ -4994,6 +5058,14 @@ function steps() {
       run: async (page) => {
         if (config.shell === "sh") await foldersSynchronised(page);
         else log("FILE-11's step skipped: the server's shell is cmd, and the step prepares its folder with sh");
+      },
+    },
+    {
+      name: "a file and a folder are uploaded with the keyboard alone, into an empty folder (SSH-357)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        if (config.shell === "sh") await filesUploadedByKeyboard(page);
+        else log("SSH-357's step skipped: the server's shell is cmd, and the step prepares its folder with sh");
       },
     },
     {

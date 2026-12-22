@@ -498,6 +498,14 @@ export function FileExplorer({
     );
     list.current?.focus();
   };
+  /** Uploads what the person chooses in the system's dialog, some files or one folder, into the
+   *  server's `folder` (SSH-357). */
+  const uploadChosen = async (what: "files" | "folder", folder: string) => {
+    if (handle === null || lacking("upload") !== null) return;
+    const chosen = await commands.browseToUpload(what === "folder");
+    if (chosen.status === "error") setProblem(errorText(t, "upload", chosen.error));
+    else await upload(chosen.data, folder);
+  };
   /** What a drop of `source` on `target` does: an upload or a download, into a folder row's
    *  folder when it lands on one. */
   const dropped = async (source: DragSource, target: DropTarget) => {
@@ -673,12 +681,18 @@ export function FileExplorer({
     } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey) && event.shiftKey && lacking("makeFolder") === null) {
       event.preventDefault();
       setAsk({ kind: "newFolder" });
+    } else if (event.key.toLowerCase() === "u" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      void uploadChosen("files", path);
     } else if (event.key === "." && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       setShowHidden((now) => !now);
     }
   };
 
+  const cannotUpload = handle === null || lacking("upload") !== null;
+  /** Where the menu of `entry` uploads: into it when it is a folder, else into the one shown. */
+  const uploadsInto = (entry: Entry | null) => (entry?.kind === "folder" && entry.readable ? joined(path, entry.name) : path);
   const menuItems = (entry: Entry | null): MenuItem[] => [
     ...(entry
       ? [
@@ -699,6 +713,8 @@ export function FileExplorer({
           },
         ]
       : []),
+    { id: "uploadFiles", label: t("files.uploadFiles"), disabled: cannotUpload, onSelect: () => void uploadChosen("files", uploadsInto(entry)) },
+    { id: "uploadFolder", label: t("files.uploadFolder"), disabled: cannotUpload, onSelect: () => void uploadChosen("folder", uploadsInto(entry)) },
     { id: "newFolder", label: t("files.newFolder"), disabled: lacking("makeFolder") !== null, onSelect: () => setAsk({ kind: "newFolder" }) },
     { id: "refresh", label: t("files.refresh"), onSelect: () => void reload(path) },
     ...(entry
@@ -878,6 +894,9 @@ export function FileExplorer({
           dropFolder={over?.side === "local" ? (over.name ?? "") : null}
           onDragStart={(source, entry, event) => beginDrag(source, entry, event)}
           onFolder={setLocalFolder}
+          uploadsTo={path}
+          cannotUpload={cannotUpload}
+          onUpload={(source) => void dropped(source, { side: "remote", folder: path, name: null })}
         />
       )}
       {localShown && sidesRoom && (

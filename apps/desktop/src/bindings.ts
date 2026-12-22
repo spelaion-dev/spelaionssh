@@ -409,6 +409,13 @@ export const commands = {
 	 *  this system's rules, which the page does not know.
 	 */
 	localJoin: (folder: string, name: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_join", { folder, name })),
+	/**
+	 *  "Upload files…" and "Upload a folder…" (SSH-357): the system's dialog to choose what to
+	 *  upload, some files or, with `folder`, one folder, as a dialog chooses one or the other. Empty
+	 *  when the person closed it. What was chosen is uploaded as what is dropped is: the page asks
+	 *  first about what is there already.
+	 */
+	browseToUpload: (folder: boolean) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("browse_to_upload", { folder })),
 	localUp: (path: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_up", { path })),
 	/**
 	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,

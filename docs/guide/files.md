@@ -28,7 +28,7 @@ entries scrolls as one of fifty.
 
 An entry's menu (right click, the menu key, Shift+F10) has **Open** (a folder), **Edit** (a
 file), **Download**, **Rename…**, **Permissions…** (three or four octal digits, such as `755` or
-`0644`), **New folder…**, **Refresh** and **Delete…**. Deleting asks first, naming what goes
+`0644`), **Upload files…**, **Upload a folder…**, **New folder…**, **Refresh** and **Delete…**. Deleting asks first, naming what goes
 and from where; a folder goes with everything in it. It cannot be undone.
 
 | Keys, with the explorer focused | |
@@ -39,12 +39,23 @@ and from where; a folder goes with everything in it. It cannot be undone.
 | F2 | rename |
 | Delete | delete, after its confirmation |
 | F5 | refresh |
+| Ctrl+U (⌘U on macOS) | upload files into the folder shown |
 | Ctrl+Shift+N | new folder |
 | Ctrl+. | hidden files |
 | the menu key, Shift+F10 | the entry's menu |
 
 Typing a name's first letters, with a list focused (the server's, or this computer's beside
 it), selects the first entry that starts with them; the same letter again goes to the next one.
+
+## Uploading
+
+**Upload files…** and **Upload a folder…**, in the menu of the server's list, open the system's
+dialog to choose what to upload. From a folder's menu it goes into that folder, and from any other
+into the folder shown. Ctrl+U chooses files for the folder shown, also when it is empty.
+
+Files can also be uploaded from [this computer's files](#this-computers-files-and-drag-and-drop), by
+dragging them from the file manager, or by [dropping them on a
+terminal](#dropping-files-on-a-terminal).
 
 ## Following the terminal
 
@@ -97,6 +108,9 @@ side and let it go on the other side's list, or on a folder there:
 
 - dropped on the server's side, it is **uploaded** into that folder;
 - dropped on this computer's side, it is **downloaded** there.
+
+Without dragging, an entry of this computer's side is uploaded from its menu (right click, the menu
+key, Shift+F10): **Upload to …** names the folder the server's side shows, where it goes.
 
 Files and folders from the system's file manager can be dropped on the server's side too.
 Dragging out of the app into the file manager is not done. What is already there is asked once
