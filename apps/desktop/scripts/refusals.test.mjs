@@ -87,7 +87,7 @@ test("a connection's file that does not load names where and why, in each langua
   const es = sayText(translator("es"), errorDetail({ kind: "doesNotLoad", problem }));
   assert.equal(
     es,
-    "su fichero no se carga, así que se deja como está: /p/servers/web.toml:3:7: no es TOML válido: invalid type: string \"x\", expected u16",
+    "su archivo no se carga, así que se deja como está: /p/servers/web.toml:3:7: no es TOML válido: invalid type: string \"x\", expected u16",
   );
 });
 

@@ -5,6 +5,7 @@ import postcss from "postcss";
 import ts from "typescript";
 import { directCommands } from "./check-commands.mjs";
 import { localeProblems, missingKeys } from "./check-i18n.mjs";
+import { wrongWords } from "./check-spanish-words.mjs";
 import { objectValues } from "./check-text-values.mjs";
 import { writtenTexts } from "./check-ui-text.mjs";
 import { codeViolations, cssViolations } from "./check-ui-tokens.mjs";
@@ -147,4 +148,21 @@ test("an object given to a text is found, whatever hides it; texts and numbers p
   host.getSourceFile = (file, ...rest) => (file === "a.ts" ? ts.createSourceFile(file, code, ts.ScriptTarget.ES2022) : read(file, ...rest));
   const program = ts.createProgram(["a.ts"], { strict: true, target: ts.ScriptTarget.ES2022, types: [] }, host);
   assert.deepEqual(objectValues(program).map((found) => found.line), [5, 6, 7, 8]);
+});
+
+test("a Spanish text that calls a thing by another word is found, and a right use of a word is not", () => {
+  const wrong = [
+    "Fichero de clave privada", "Dos frases de contraseña", "una redirección remota", "un puerto que redirigir",
+    "la orden está vacía", "cada orden es una línea", "un intérprete de órdenes", "cmd:<orden>", "orden de 1Password",
+    "Abre un shell nuevo", "Ningún shell los lee", "una terminal", "este ordenador", "Borrar", "después bórralo",
+    "clave post-cuántica", "en mosaico", "~ es la carpeta de inicio", "en el directorio personal", "~/ es tu carpeta personal",
+    "en tu carpeta personal del servidor",
+  ];
+  for (const text of wrong) assert.notEqual(wrongWords({ a: { b: text } }).length, 0, text);
+  const right = [
+    "Métodos, probados en este orden", "Puertos que tocar, en orden", "en el orden en que se alcanzan", "Tu carpeta personal",
+    "Directorio de inicio", "el archivo de inicio de la shell", "una shell local", "La shell nueva", "el terminal", "Un borrador",
+    "el reenvío de la shell",
+  ];
+  for (const text of right) assert.deepEqual(wrongWords({ a: { b: text } }), [], text);
 });
