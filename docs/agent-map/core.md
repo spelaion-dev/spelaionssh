@@ -353,7 +353,13 @@ where the cursor is at each prompt and waits). The agent's input reaches the cha
 cursor, the cursor right after it, no alternate screen, no tab, no wrap; the wait is
 `ShellLimits::quiet` at most. The driver ends on the shell's exit, its channel's or
 connection's close (`next()` gives `None`), `Command::Close` or the idle time; it then marks the
-slot ended, closes the channel and drops the lease, in that order. `tests/agent_shells.rs`
+slot ended, closes the channel and drops the lease, in that order. `Handle::opened_on` is the server
+as it resolved when the shell opened; `agent_shell`, which every input and read passes, compares it
+with what the gate gives now (`agents::same_place`: where, by which way and as whom, never a name
+or a color) and closes the shell when it is another. `same_place` names every field of
+`ResolvedConnection`, so a new one does not compile until it is decided whether it counts; the
+team folders' `known_hosts` do not, or opening a folder would close shells. `same_server` is the
+stricter one, for a call approved. `tests/approval_recheck.rs` tries it. `tests/agent_shells.rs`
 needs the target (its own `Relay` cuts a connection); a test that waits for output must wait for
 text the typed line does not hold (`$((6*7))` and its result).
 

@@ -15,6 +15,8 @@
 //!   connection's own idle time starts once its last shell has closed.
 //! - **Nothing is sent again.** A shell whose channel or connection ends is gone: the agent is
 //!   told at its next call, and nothing it typed is kept to be sent anywhere.
+//! - **It stays on the server it was opened on.** Once that server's files lead to another place
+//!   the shell is closed at its next call, before anyone is asked.
 //! - **No secret of ours is typed into it**: what reaches its channel is what the agent sent,
 //!   checked ([`Key`], no control character in text but a newline or a tab), and the core's own
 //!   answers to the terminal's queries (where the cursor is), made from the screen.
@@ -34,7 +36,7 @@ use tokio::time::Instant;
 use crate::Core;
 use crate::agents::{
     Admitted, AgentCall, AgentError, AuditLog, Audited, Capability, Failure, Record,
-    connection_ref, every_agent, gate, same_server,
+    connection_ref, every_agent, gate, same_place, same_server,
 };
 
 /// The terminal type an agent's shell asks for, whatever the server's `[terminal]` says.
@@ -462,7 +464,8 @@ enum Command {
 /// An open shell, as the core finds it.
 #[derive(Clone)]
 struct Handle {
-    connection: ConnectionKey,
+    /// The server as it resolved when the shell opened: the one it stays on.
+    opened_on: Arc<ResolvedConnection>,
     state: Arc<ShellState>,
     commands: mpsc::UnboundedSender<Command>,
 }
@@ -483,7 +486,7 @@ impl Slot {
     fn connection(&self) -> &ConnectionKey {
         match self {
             Slot::Opening(connection) => connection,
-            Slot::Open(handle) => &handle.connection,
+            Slot::Open(handle) => &handle.opened_on.key,
         }
     }
 }
@@ -598,10 +601,11 @@ struct Reservation {
 }
 
 impl Reservation {
-    /// The shell is open on `channel`: its driver starts, holding `lease` until it ends.
+    /// The shell is open on `channel`, of the server `opened_on`: its driver starts, holding
+    /// `lease` until it ends.
     fn open(
         mut self,
-        connection: ConnectionKey,
+        opened_on: ResolvedConnection,
         channel: SessionChannel,
         lease: crate::routes::Lease,
     ) -> ShellId {
@@ -611,7 +615,7 @@ impl Reservation {
         self.shells.lock().slots.insert(
             self.id,
             Slot::Open(Handle {
-                connection,
+                opened_on: Arc::new(opened_on),
                 state: state.clone(),
                 commands,
             }),
@@ -903,6 +907,10 @@ fn came_back(before: &Before, now: &vt100::Screen, text: &str, width: u16) -> bo
         && now.contents_between(row, column, row, end).trim_end() == wanted
 }
 
+/// Why a shell whose server is another one now is closed.
+const ANOTHER_SERVER: &str = "its server's address, the way to it or how it logs in changed since \
+                              the shell was opened, so it was closed";
+
 /// Why a shell whose next call is refused is closed.
 fn closed_because(refused: &AgentError) -> &'static str {
     if matches!(refused, AgentError::ReadOnly) {
@@ -957,7 +965,7 @@ impl Core {
                 let (channel, lease) = self.agent_channel(&resolved).await?;
                 match open(channel).await {
                     Ok(channel) => Ok(ShellOpened {
-                        shell: reservation.open(connection, channel, lease),
+                        shell: reservation.open(resolved, channel, lease),
                     }),
                     Err(failure) => {
                         drop(lease);
@@ -971,7 +979,9 @@ impl Core {
 
     /// The open shell `shell` whose server agents may still use for shells: an ended one, or
     /// one whose access was turned off (it is closed then, and so when every agent was made
-    /// read-only), is refused.
+    /// read-only), is refused. So is one whose server now leads to another place
+    /// ([`same_place`]), before anyone is asked: the card would name the new server for a shell on
+    /// the old one.
     fn agent_shell(
         &self,
         shell: &str,
@@ -989,11 +999,20 @@ impl Core {
         }
         let (id, handle) = found?;
         let call = AgentCall {
-            connection: handle.connection.clone(),
+            connection: handle.opened_on.key.clone(),
             ..call.clone()
         };
         match self.agent_check(&call) {
-            Ok(admitted) => Ok((id, handle, admitted)),
+            Ok(admitted) if same_place(&handle.opened_on, &admitted.on) => {
+                Ok((id, handle, admitted))
+            }
+            Ok(_) => {
+                handle.close(ANOTHER_SERVER);
+                Err(AgentError::ShellEnded {
+                    shell: id.to_string(),
+                    why: ANOTHER_SERVER.to_owned(),
+                })
+            }
             Err(refused) => {
                 handle.close(closed_because(&refused));
                 Err(refused)
@@ -1069,7 +1088,7 @@ impl Core {
             )) => {
                 let seen = Seen::of(&handle.state);
                 let target = crate::approval::ApprovalTarget::Server {
-                    connection: handle.connection.clone(),
+                    connection: handle.opened_on.key.clone(),
                     name: resolved.name.clone(),
                 };
                 let asking = crate::approval::Asking {
@@ -1089,7 +1108,7 @@ impl Core {
                     .await
                     .and_then(|()| {
                         let call = AgentCall {
-                            connection: handle.connection.clone(),
+                            connection: handle.opened_on.key.clone(),
                             ..call
                         };
                         self.agent_check_again(&resolved, |now| gate(now, &call), same_server)

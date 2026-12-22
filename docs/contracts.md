@@ -1262,7 +1262,9 @@ both while a cluster that cannot follow is reached through it.
   no `SessionId`, no view, no input group. A shell is a channel of the agent's kept connection
   (`agent_channel`) with `request_pty(TERMINAL, COLUMNS, ROWS)` and `shell()`, nothing else; its
   driver holds the route's lease, so the connection's idle time starts once its last shell has
-  closed. `ShellLimits` bounds them (2 per server, 4 in all, 10 minutes idle,
+  closed. A shell keeps the `ResolvedConnection` it was opened on: at each `agent_send_input` and
+  `agent_read_screen`, before anyone is asked, one that now leads elsewhere, by another way or as
+  another login closes it, and the call is `AgentError::ShellEnded` (SSH-325). `ShellLimits` bounds them (2 per server, 4 in all, 10 minutes idle,
   `Core::set_agent_shell_limits`). Input is checked by the core (`Key`, no control character in
   text but a newline or a tab) before anything is sent, and the audit keeps a line of text only
   when it came back on the screen where it was typed. `AgentAccess::interactive_shells` is a

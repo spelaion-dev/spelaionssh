@@ -433,7 +433,7 @@ without it.
 
 Interactive shells are the fourth capability: a shell of the agent's own on an SSH server, typed
 into and read as a screen. They are kept as narrow as below, and each rule has a test that tries
-to get around it against testing/docker's target.
+to get around it, against testing/docker's target or an SSH server of the test's own.
 
 - Interactive shells are turned on alone, beside a server itself: run commands does not give
   them, nor they run commands. Turned on for a server's containers or a cluster's pods, the file
@@ -486,6 +486,19 @@ to get around it against testing/docker's target.
 - A shell whose server the person takes shells away from is refused at its next call and
   closed.
   - `crates/spelaionssh-core/tests/agent_shells.rs: a_shell_whose_access_is_turned_off_is_refused_and_closed`
+- A shell stays on the server it was opened on. At every input and every read of its screen, that
+  server is compared with what the files say now, before anyone is asked: when the host, port,
+  user, way to log in, route, ports to knock on, legacy algorithms or container are others, in the
+  server's own file or in one it takes them from, the call is refused, nothing is typed on either
+  server, and the shell is closed for good. A card never names one server for a shell on another.
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_shell_whose_server_became_another_one_is_closed_before_anyone_is_asked`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_shell_whose_team_server_was_changed_and_trusted_again_is_closed`
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_shell_opened_after_the_refusal_is_on_the_new_server`
+- What changes none of that leaves the shell open, since a program may be running in it: the
+  server's name, environment type, colors, sessions, forwards, files, tools and keep-alive, and a
+  team folder with a `known_hosts` opened or closed. While a card waits, any change still refuses
+  the call ("Approval in the app", above).
+  - `crates/spelaionssh-core/tests/approval_recheck.rs: a_shell_stays_open_when_only_what_it_is_not_about_changed`
 - Every call is audited before its result, a refused one too, and no screen is in the audit. A
   read is marked as data from a remote server, says it is the 40 lines on the screen and nothing
   else, and that `run_command` gives a command's whole output.
@@ -599,6 +612,12 @@ hold other servers' tokens.
   live on the server); the audit judges by the screen, and in doubt leaves the text out. A
   program that echoes what is typed at it, a secret included, puts it on the screen and so in
   the audit: give the agent's account what it needs without a password, or not at all.
+- **A host key no longer trusted under an open shell.** Keys are checked when a connection is
+  made. A shell already open stays open when its server's key, or a jump server's, is revoked or
+  removed from a `known_hosts` afterwards, as the person's own sessions do; so it does when the
+  host's name leads to another address by then. A team server's shell is closed at a call made
+  while its folder waits to be trusted again. Turning shells off for the server, or making every
+  agent read-only, closes any at its next call.
 - **What scrolled off an agent's shell.** The screen copy keeps no history; `run_command` is the
   tool for a command's whole output.
 - **A list of allowed commands.** It does not exist, and would be a convenience, not a barrier.

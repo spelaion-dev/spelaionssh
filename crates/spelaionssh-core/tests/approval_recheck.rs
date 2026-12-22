@@ -8,6 +8,9 @@
 //! Every call that runs, writes or types is made each time: on the server, in a container of it
 //! and in a pod of a cluster entry its `kubectl` reaches. The server's own ask by
 //! `approve_in_app`; the containers' and the pods' by `approve_every_write` (ADR-039).
+//!
+//! An agent's shell outlives a call, so what changes with no card waiting counts too: the last
+//! section changes the server under an open shell.
 
 #[path = "../../spelaionssh-config/tests/support/passwords.rs"]
 mod passwords;
@@ -65,6 +68,8 @@ impl Heard {
 
 struct Ssh {
     heard: Heard,
+    /// The channels with a shell: what comes on another is a jump's, passed on and not noted.
+    shells: Vec<ChannelId>,
 }
 
 impl russh::server::Handler for Ssh {
@@ -108,8 +113,29 @@ impl russh::server::Handler for Ssh {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.shells.push(channel);
         session.channel_success(channel)?;
         session.data(channel, b"$ ".to_vec())
+    }
+
+    /// It is a jump server too.
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _from: &str,
+        _from_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let mut onward =
+            tokio::net::TcpStream::connect((host, u16::try_from(port).unwrap())).await?;
+        reply.accept().await;
+        tokio::spawn(async move {
+            let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut onward).await;
+        });
+        Ok(())
     }
 
     async fn data(
@@ -118,6 +144,9 @@ impl russh::server::Handler for Ssh {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if !self.shells.contains(&channel) {
+            return Ok(());
+        }
         self.heard
             .note(format!("typed {}", String::from_utf8_lossy(data)));
         session.data(channel, data.to_vec())
@@ -163,8 +192,11 @@ async fn serve(host_key: &PrivateKey) -> (u16, Heard) {
         while let Ok((socket, _)) = listener.accept().await {
             let (config, heard) = (config.clone(), noted.clone());
             tokio::spawn(async move {
-                if let Ok(session) = russh::server::run_stream(config, socket, Ssh { heard }).await
-                {
+                let server = Ssh {
+                    heard,
+                    shells: Vec::new(),
+                };
+                if let Ok(session) = russh::server::run_stream(config, socket, server).await {
                     let _ = session.await;
                 }
             });
@@ -1165,4 +1197,393 @@ async fn every_write_is_asked_once_wherever_it_is_and_names_the_place() {
             assert!(!fx.asked_again().await, "{call:?}: asked twice");
         }
     }
+}
+
+// --- The server changed under an open shell, with no card waiting -----------------------------
+
+/// What the agent reads and the audit keeps of a shell whose server is another one now.
+const ANOTHER_SERVER: &str = "shell-1 has ended: its server's address, the way to it or how it \
+                              logs in changed since the shell was opened, so it was closed. \
+                              Nothing typed into it is sent again anywhere; open_shell opens a \
+                              new one";
+
+/// The files before the shell opens, and what is done to them once it is open.
+#[derive(Clone, Copy)]
+struct UnderAShell {
+    what: &'static str,
+    before: fn(&Fixture),
+    change: fn(&Fixture),
+}
+
+/// How the agent calls: whether its input is approved in the app, and whether it reads the
+/// screen first, which nobody is asked about.
+#[derive(Debug, Clone, Copy)]
+struct How {
+    approved: bool,
+    reads_first: bool,
+}
+
+const HOW: [How; 3] = [
+    How {
+        approved: true,
+        reads_first: false,
+    },
+    How {
+        approved: false,
+        reads_first: false,
+    },
+    How {
+        approved: true,
+        reads_first: true,
+    },
+];
+
+impl How {
+    fn grant(self, fx: &Fixture) {
+        fx.grant(&EVERYTHING.replace(
+            "approve_in_app = true",
+            &format!("approve_in_app = {}", self.approved),
+        ));
+    }
+}
+
+impl Fixture {
+    /// The server as the files say it now.
+    fn resolved(&self) -> spelaionssh_config::ResolvedConnection {
+        let roots = open_team_folders(self.personal.path()).unwrap();
+        Config::load(self.personal.path(), &roots)
+            .resolve(&self.key())
+            .unwrap()
+    }
+
+    /// The server's own file, here and with `user`, and `more` at its end.
+    fn here(&self, user: &str, more: &str) -> String {
+        server_file(self.port, user, &self.identity, more)
+    }
+
+    /// The network profile `hop`: through the other server, as `user`.
+    fn hop(&self, user: &str) {
+        write(
+            self.personal.path(),
+            "tunnels/hop.toml",
+            &server_file(self.other_port, user, &self.identity, "")
+                .replace("schema_version = 1\n", "schema_version = 1\n\n[[hops]]\n"),
+        );
+    }
+
+    /// The team folder's `known_hosts`, with the server's right key, trusted.
+    fn team_known_hosts(&self) {
+        let known = std::fs::read_to_string(self.personal.path().join("known_hosts")).unwrap();
+        write(self.team.path(), ".spelaion/known_hosts", &known);
+        open_team_folder(self.personal.path(), self.team.path()).unwrap();
+        let roots = open_team_folders(self.personal.path()).unwrap();
+        Config::load(self.personal.path(), &roots)
+            .trust_folder(&roots[0], &mut Saved::default())
+            .unwrap();
+    }
+
+    fn close_the_team_folder(&self) {
+        let roots = open_team_folders(self.personal.path()).unwrap();
+        close_team_folder(self.personal.path(), &roots[0]).unwrap();
+    }
+
+    // As `call_while`.
+    #[allow(clippy::result_large_err)]
+    async fn read_screen(&self, shell: &str) -> Result<(), AgentError> {
+        self.core
+            .agent_read_screen(
+                &*self.store,
+                CLIENT,
+                shell,
+                WaitFor::Nothing,
+                Duration::from_secs(1),
+            )
+            .await
+            .map(drop)
+    }
+}
+
+/// Runs `one` for each of `cases`, each called in every way of [`HOW`], as [`refused_each`] does.
+fn under_a_shell<Fut: Future<Output = ()>>(
+    whose: Whose,
+    cases: &[UnderAShell],
+    one: impl Fn(Fixture, How, UnderAShell) -> Fut + Copy + Send + Sync,
+) {
+    std::thread::scope(|scope| {
+        for case in cases {
+            for how in HOW {
+                std::thread::Builder::new()
+                    .name(format!("{}, {how:?}", case.what))
+                    .spawn_scoped(scope, move || {
+                        tokio::runtime::Builder::new_multi_thread()
+                            .worker_threads(2)
+                            .enable_all()
+                            .build()
+                            .unwrap()
+                            .block_on(async {
+                                let fx = Fixture::new(whose).await;
+                                (case.before)(&fx);
+                                how.grant(&fx);
+                                fx.reload();
+                                one(fx, how, *case).await;
+                            });
+                    })
+                    .unwrap();
+            }
+        }
+    });
+}
+
+/// The server changed: the next call on the shell is refused, whichever it is, nobody is asked,
+/// nothing reaches either server, and the shell stays closed though the change is undone.
+async fn another_server_ends_the_shell(mut fx: Fixture, how: How, case: UnderAShell) {
+    let shell = fx.shell(Call::Type).await;
+    assert_eq!(shell, "shell-1");
+    let opened_on = fx.resolved();
+    (case.change)(&fx);
+    fx.reload();
+    assert_ne!(fx.resolved(), opened_on, "the change changes nothing");
+    fx.heard.clear();
+    fx.other.clear();
+
+    let made = if how.reads_first {
+        fx.read_screen(&shell).await
+    } else {
+        // Refused before anyone is asked: with a card, this would wait for its answer.
+        tokio::time::timeout(Duration::from_secs(10), fx.make(Call::Type, &shell))
+            .await
+            .expect("refused, not asked about")
+            .unwrap()
+    };
+    let refused = made.expect_err("the server is another one");
+    assert!(matches!(refused, AgentError::ShellEnded { .. }));
+    assert_eq!(refused.to_string(), ANOTHER_SERVER);
+    let entry = fx.store.audit(1).await.unwrap().remove(0).entry;
+    assert_eq!(entry.outcome, AuditOutcome::Refused);
+    assert_eq!(entry.message, ANOTHER_SERVER);
+    assert_eq!(
+        entry.action,
+        if how.reads_first {
+            AuditAction::ReadScreen
+        } else {
+            AuditAction::SendInput
+        }
+    );
+    assert_eq!(fx.heard().await, Vec::<String>::new());
+
+    // Undone, the shell is still gone.
+    fx.server(&fx.here("asked", ""));
+    (case.before)(&fx);
+    fx.reload();
+    assert_eq!(fx.resolved(), opened_on);
+    let again = fx.make(Call::Type, &shell).await.unwrap();
+    assert_eq!(again.unwrap_err().to_string(), ANOTHER_SERVER);
+    assert_eq!(fx.heard().await, Vec::<String>::new());
+    assert!(!fx.asked_again().await, "the person was asked");
+}
+
+#[test]
+fn a_shell_whose_server_became_another_one_is_closed_before_anyone_is_asked() {
+    let nothing: fn(&Fixture) = |_| {};
+    let cases = [
+        UnderAShell {
+            what: "another port",
+            before: nothing,
+            change: |fx| fx.server(&server_file(fx.other_port, "asked", &fx.identity, "")),
+        },
+        UnderAShell {
+            what: "another host",
+            before: nothing,
+            change: |fx| fx.server(&fx.here("asked", "").replace("127.0.0.1", "localhost")),
+        },
+        UnderAShell {
+            what: "another user",
+            before: nothing,
+            change: |fx| fx.server(&fx.here("root", "")),
+        },
+        UnderAShell {
+            what: "another way to log in",
+            before: nothing,
+            change: |fx| {
+                fx.server(
+                    &fx.here("asked", "")
+                        .replace("[\"key\"]", "[\"key\", \"agent\"]"),
+                );
+            },
+        },
+        UnderAShell {
+            what: "another user from the folder it inherits",
+            before: |fx| {
+                fx.server(&fx.here("asked", "").replace("user = \"asked\"\n", ""));
+                write(
+                    fx.personal.path(),
+                    "servers/_folder.toml",
+                    "schema_version = 1\nuser = \"asked\"\n",
+                );
+            },
+            change: |fx| {
+                write(
+                    fx.personal.path(),
+                    "servers/_folder.toml",
+                    "schema_version = 1\nuser = \"root\"\n",
+                );
+            },
+        },
+        UnderAShell {
+            what: "a route through another server",
+            before: |fx| fx.hop("asked"),
+            change: |fx| fx.server(&fx.here("asked", "tunnel = \"hop\"\n")),
+        },
+        UnderAShell {
+            what: "another user on a hop of the profile it names",
+            before: |fx| {
+                fx.hop("asked");
+                fx.server(&fx.here("asked", "tunnel = \"hop\"\n"));
+            },
+            change: |fx| fx.hop("root"),
+        },
+        UnderAShell {
+            what: "ports to knock on first",
+            before: nothing,
+            change: |fx| fx.server(&fx.here("asked", "knock = [{ port = 7000 }]\n")),
+        },
+        UnderAShell {
+            what: "legacy algorithms turned off",
+            before: |fx| fx.server(&fx.here("asked", "legacy_algorithms = true\n")),
+            change: |fx| fx.server(&fx.here("asked", "")),
+        },
+        UnderAShell {
+            what: "a container of it",
+            before: nothing,
+            change: |fx| fx.server(&fx.here("asked", "[container]\nname = \"app\"\n")),
+        },
+    ];
+    under_a_shell(Whose::Persons, &cases, another_server_ends_the_shell);
+}
+
+/// A pull that changes a team's server, trusted before the agent's next call: the gate lets the
+/// new one through, and the shell is still on the old one.
+#[test]
+fn a_shell_whose_team_server_was_changed_and_trusted_again_is_closed() {
+    let cases = [UnderAShell {
+        what: "changed by a pull and trusted",
+        before: |_| {},
+        change: |fx| {
+            fx.server(&server_file(fx.other_port, "asked", &fx.identity, ""));
+            let roots = open_team_folders(fx.personal.path()).unwrap();
+            Config::load(fx.personal.path(), &roots)
+                .trust_folder(&roots[0], &mut Saved::default())
+                .unwrap();
+        },
+    }];
+    under_a_shell(Whose::Teams, &cases, |fx, how, case| async move {
+        // Undone, a team's file is a change to trust again: only the refusal is looked at here.
+        let shell = fx.shell(Call::Type).await;
+        (case.change)(&fx);
+        fx.reload();
+        fx.heard.clear();
+        fx.other.clear();
+        let made = if how.reads_first {
+            fx.read_screen(&shell).await
+        } else {
+            tokio::time::timeout(Duration::from_secs(10), fx.make(Call::Type, &shell))
+                .await
+                .expect("refused, not asked about")
+                .unwrap()
+        };
+        assert_eq!(made.unwrap_err().to_string(), ANOTHER_SERVER);
+        assert_eq!(fx.heard().await, Vec::<String>::new());
+    });
+}
+
+/// What does not change where the shell is, the way to it or as whom it runs leaves it open: a
+/// program may be running in it.
+#[test]
+fn a_shell_stays_open_when_only_what_it_is_not_about_changed() {
+    let nothing: fn(&Fixture) = |_| {};
+    let cases = [
+        UnderAShell {
+            what: "its name",
+            before: nothing,
+            change: |fx| fx.server(&fx.here("asked", "name = \"Web\"\n")),
+        },
+        UnderAShell {
+            what: "its colors",
+            before: nothing,
+            change: |fx| fx.server(&fx.here("asked", "[terminal]\nscheme = \"dark\"\n")),
+        },
+        UnderAShell {
+            what: "its sessions",
+            before: nothing,
+            change: |fx| {
+                fx.server(&fx.here("asked", "[session]\nlogin_commands = [\"id\"]\n"));
+            },
+        },
+        UnderAShell {
+            what: "its forwards",
+            before: nothing,
+            change: |fx| {
+                fx.server(&fx.here("asked", "[[forwards]]\ntype = \"dynamic\"\nport = 1080\n"));
+            },
+        },
+        UnderAShell {
+            what: "its keep-alive",
+            before: nothing,
+            change: |fx| fx.server(&fx.here("asked", "keepalive_interval = 7\n")),
+        },
+        UnderAShell {
+            what: "a team folder with known_hosts opened",
+            before: |fx| fx.close_the_team_folder(),
+            change: |fx| fx.team_known_hosts(),
+        },
+        UnderAShell {
+            what: "a team folder with known_hosts closed",
+            before: |fx| fx.team_known_hosts(),
+            change: |fx| fx.close_the_team_folder(),
+        },
+    ];
+    under_a_shell(Whose::Persons, &cases, |mut fx, how, case| async move {
+        let shell = fx.shell(Call::Type).await;
+        let opened_on = fx.resolved();
+        (case.change)(&fx);
+        fx.reload();
+        assert_ne!(fx.resolved(), opened_on, "the change changes nothing");
+        if how.reads_first {
+            fx.read_screen(&shell).await.unwrap();
+        }
+        let typed = if how.approved {
+            fx.call_while(Call::Type, &shell, ApprovalAnswer::Approve, |_| {})
+                .await
+        } else {
+            fx.heard.clear();
+            fx.make(Call::Type, &shell).await.unwrap()
+        };
+        assert_eq!(typed, Ok(()));
+        let heard = fx.heard().await;
+        assert!(
+            heard[0].starts_with(&Call::Type.heard()),
+            "typed into the same shell, with no new login: {heard:?}"
+        );
+    });
+}
+
+/// The refusal says to open another one, and that one is on the server as it is now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_opened_after_the_refusal_is_on_the_new_server() {
+    let mut fx = Fixture::new(Whose::Persons).await;
+    let old = fx.shell(Call::Type).await;
+    fx.server(&server_file(fx.other_port, "asked", &fx.identity, ""));
+    fx.reload();
+    assert_eq!(
+        fx.read_screen(&old).await.unwrap_err().to_string(),
+        ANOTHER_SERVER
+    );
+    let new = fx.shell(Call::Type).await;
+    assert_ne!(new, old);
+    fx.call_while(Call::Type, &new, ApprovalAnswer::Approve, |_| {})
+        .await
+        .unwrap();
+    fx.heard().await;
+    assert_eq!(fx.heard.all(), Vec::<String>::new());
+    assert!(fx.other.all()[0].starts_with(&Call::Type.heard()));
 }
