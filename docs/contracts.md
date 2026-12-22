@@ -243,7 +243,8 @@ impl Connection {
     /// The state as it changes, without holding the connection.
     pub fn state_changes(&self) -> watch::Receiver<ConnectionState>;
     /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). One the
-    /// server refuses is `SessionRefused { open, .. }`, `open` being `sessions_open()` then.
+    /// server refuses is `SessionRefused { open, .. }`, `open` being `sessions_open()` then;
+    /// one it does not answer within the route's `connect_timeout` is `Timeout`.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError>;
     /// Session channels open now: each `SessionChannel` until it is closed (by either side)
     /// or dropped, and each stream made from one until it is dropped. Forwards never count.
@@ -279,6 +280,11 @@ Rules:
   `Interaction::confirm_another_connection(&AnotherConnection) -> bool` (host, port and user
   of the last hop, and the limit) answers no by default; every wrapper of an `Interaction`
   forwards it (SSH-146). The core asks it (SSH-147): see "A server's connections" below.
+- **A server may not answer the opening of a session channel** (SSH-335). It ends as `Timeout`
+  at the route's `connect_timeout`, and the connection stays up: its other channels may be
+  working. It is not a refusal, so nobody is asked for a second connection, and nothing opens
+  one or asks for the channel again. A channel the server confirms once nobody waits for it
+  (after the limit, or when whoever asked is gone) is closed, never used.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
 - **Prompts go through `Interaction` and nowhere else.** The transport never reads a
   terminal or an environment variable for a secret.

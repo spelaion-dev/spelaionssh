@@ -115,6 +115,14 @@ what was changed.
   transport never opens a second connection: the core asks first through
   `Interaction::confirm_another_connection`, whose default (and `NonInteractive`) is no, and
   every wrapper of an `Interaction` forwards it (ADR-021).
+- **Open a session channel only through `Connection::open_session`** (SSH-335). russh sends the
+  opening and waits with no limit, and when that wait is dropped it leaves the channel the server
+  confirms later open there. `await_opening`, a task of its own, always takes the answer and
+  makes it a `SessionChannel`, which closes when nobody receives it; the caller waits
+  `connect_timeout` and gets `Timeout`. The task shares the `Route` but no handle: it ends with
+  `Shared::in_use`, so an unanswered opening does not keep a dropped connection up.
+  `tests/unanswered_opening.rs` has a server that answers when the test says. `Route::stream`
+  (`direct-tcpip`), `forward_remote` and a channel's own requests still wait with no limit.
 - The `legacy_algorithms` switch (ADR-019) offers the route's **last hop alone** the legacy
   key exchanges and ciphers (`route.rs`, `LEGACY_KEX`, `LEGACY_CIPHERS`), after every modern
   one; a jump server never gets them. All seven work on `ring` (SSH-130, ADR-019's evidence;

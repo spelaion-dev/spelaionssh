@@ -280,7 +280,8 @@ pub struct ConnectOptions {
     /// (`ServerAliveCountMax`). 0 never gives up.
     pub keepalive_count: u32,
     /// How long each hop may take to answer and finish the SSH handshake. Authentication is
-    /// not counted: it may be waiting for the person (a passphrase, a 2FA code).
+    /// not counted: it may be waiting for the person (a passphrase, a 2FA code). Once connected,
+    /// how long the server may take to answer the opening of a session channel.
     pub connect_timeout: Duration,
 }
 
@@ -703,7 +704,8 @@ pub enum TransportError {
     #[error("cancelled")]
     Cancelled,
 
-    /// A hop did not answer, or did not finish the SSH handshake, in time.
+    /// A hop did not answer, or did not finish the SSH handshake, in time; or the server, on a
+    /// connection that is still up, did not answer the opening of a session channel.
     #[error("hop {} ({host}): no response in {}", hop + 1, route::seconds(*after))]
     Timeout {
         hop: usize,

@@ -177,7 +177,8 @@ A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
   `user` as its user id and has no password: a profile that gives it a `password` does not
   load, here or in SpelaionDB. It cannot reach an IPv6 address.
 - The profile's `keepalive_interval`, `keepalive_count` and `connect_timeout` apply to the
-  whole route; a server's own apply only when it has no profile.
+  whole route; a server's own apply only when it has no profile. `connect_timeout` is how many
+  seconds each hop may take to connect and, once connected, the server to open one more session.
 - A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
   SpelaionDB only: a server that names one is refused, saying which.
 - Variables are replaced in the profile's hosts, users and key paths, never in a `command`:
