@@ -17,7 +17,8 @@ type Confirming = {
 };
 
 /** What holds for every agent (ADR-039, SSH-318), at the top of the MCP agents page's Security:
- *  read-only, asking the person before every write, and how long a call waits for the answer. Turning one on asks nothing. Turning read-only off is
+ *  read-only, asking the person before every write, how long a call waits for the answer, and
+ *  the notification that says one waits. Turning one on asks nothing. Turning read-only off is
  *  asked once, saying what comes back, and again when a guarded server or cluster is among it;
  *  turning the asking off is asked twice when a guarded one would stop being asked about. The
  *  core refuses it otherwise. */
@@ -94,6 +95,16 @@ export function McpEveryAgent({
             error={null}
             onCommit={(seconds) => void save({ kind: "approvalWaitSeconds", seconds }, false)}
           />
+          <label className="check-field agents-notice">
+            <input
+              type="checkbox"
+              className="checkbox"
+              checked={rules.approvalNotice}
+              disabled={broken}
+              onChange={(event) => void save({ kind: "approvalNotice", on: event.target.checked }, false)}
+            />
+            <span className="mcp-switch-label">{t("mcpPage.security.notice")}</span>
+          </label>
         </div>
       </PagePanel>
 

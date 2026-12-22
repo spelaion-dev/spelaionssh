@@ -945,7 +945,7 @@ export type AgentKindItem =
 "openSsh" | "pageant";
 
 /**  One of them, set to a value. */
-export type AgentRuleItem = { kind: "readOnly"; on: boolean } | { kind: "approveEveryWrite"; on: boolean } | { kind: "approvalWaitSeconds"; seconds: number };
+export type AgentRuleItem = { kind: "readOnly"; on: boolean } | { kind: "approveEveryWrite"; on: boolean } | { kind: "approvalWaitSeconds"; seconds: number } | { kind: "approvalNotice"; on: boolean };
 
 /**
  *  What holds for every agent was set, on the page or from a waiting call: every window reads it
@@ -964,6 +964,8 @@ export type AgentRulesItem = {
 	/**  The shortest and the longest wait the file may say. */
 	shortestWaitSeconds: number,
 	longestWaitSeconds: number,
+	/**  A notification says that a call waits while no window has the focus. */
+	approvalNotice: boolean,
 };
 
 /**  A server, as the page lists it. */

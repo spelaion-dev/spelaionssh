@@ -518,7 +518,8 @@ fn approval_in_the_app_goes_beside_a_server_itself_and_gives_nothing_alone() {
 }
 
 /// ADR-039: what holds for every agent, at the top of the person's file. With no file, or no
-/// field, nothing is taken away, nothing more is asked and a call waits two minutes.
+/// field, nothing is taken away, nothing more is asked, a call waits two minutes and the app
+/// shows its notification.
 #[test]
 fn what_holds_for_every_agent_is_read_from_the_top_of_the_file() {
     let fx = Fixture::new();
@@ -526,13 +527,14 @@ fn what_holds_for_every_agent_is_read_from_the_top_of_the_file() {
         read_only: false,
         approve_every_write: false,
         approval_wait_seconds: 120,
+        approval_notice: true,
     };
     assert_eq!(fx.config().agent_rules(), defaults);
     fx.agents("schema_version = 1\n");
     assert_eq!(fx.config().agent_rules(), defaults);
     fx.agents(
         "schema_version = 1\nread_only = true\napprove_every_write = true\n\
-         approval_wait_seconds = 600\n",
+         approval_wait_seconds = 600\napproval_notice = false\n",
     );
     let config = fx.config();
     assert_eq!(
@@ -541,6 +543,7 @@ fn what_holds_for_every_agent_is_read_from_the_top_of_the_file() {
             read_only: true,
             approve_every_write: true,
             approval_wait_seconds: 600,
+            approval_notice: false,
         }
     );
     // None of them gives an agent anything.
@@ -590,7 +593,7 @@ fn a_wait_out_of_its_range_makes_the_file_give_nothing_and_names_its_line() {
 fn a_repository_cannot_say_what_holds_for_every_agent() {
     let fx = Fixture::new();
     let theirs = "schema_version = 1\nread_only = false\napprove_every_write = false\n\
-                  approval_wait_seconds = 600\n";
+                  approval_wait_seconds = 600\napproval_notice = false\n";
     fx.agents("schema_version = 1\nread_only = true\napprove_every_write = true\n");
     let before = fx.config().agent_rules();
     for place in [
@@ -629,6 +632,7 @@ fn setting_what_holds_for_every_agent_keeps_the_rest_as_written() {
         AgentRule::ReadOnly(false),
         AgentRule::ApproveEveryWrite(true),
         AgentRule::ApprovalWaitSeconds(300),
+        AgentRule::ApprovalNotice(false),
     ] {
         set_agent_rule(fx.personal.path(), rule).unwrap();
     }
@@ -648,6 +652,7 @@ fn setting_what_holds_for_every_agent_keeps_the_rest_as_written() {
             read_only: false,
             approve_every_write: true,
             approval_wait_seconds: 300,
+            approval_notice: false,
         }
     );
     assert_eq!(config.agent_connections().len(), 1);

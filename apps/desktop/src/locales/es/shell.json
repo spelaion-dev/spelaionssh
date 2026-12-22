@@ -1927,6 +1927,7 @@
       "approveEveryWrite": "Pedirme permiso antes de cada escritura de un agente",
       "wait": "Esperar una respuesta",
       "waitHelp": "En segundos. Algunos clientes se rinden antes; entonces no se ejecuta nada.",
+      "notice": "Mostrar una notificación cuando una llamada espera",
       "readOnlyOffTitle": "¿Desactivar el solo lectura?",
       "readOnlyOffBody": "Vuelven a contar las casillas de cada servidor. Los agentes podrán hacer cambios aquí:",
       "readOnlyOffNothing": "Vuelven a contar las casillas de cada servidor. Ahora ninguna permite a un agente cambiar nada.",

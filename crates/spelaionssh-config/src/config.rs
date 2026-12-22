@@ -1880,7 +1880,7 @@ impl Config {
     }
 
     /// What the person's own `ssh/agents.toml` says of every agent, wherever it calls (ADR-039):
-    /// read-only, asking before every write and how long a call waits. Never
+    /// read-only, asking before every write, how long a call waits and its notification. Never
     /// from a team folder.
     pub fn agent_rules(&self) -> AgentRules {
         self.agents.rules()

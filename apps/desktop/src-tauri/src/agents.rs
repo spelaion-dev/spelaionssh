@@ -141,6 +141,8 @@ pub struct AgentRulesItem {
     /// The shortest and the longest wait the file may say.
     pub shortest_wait_seconds: u32,
     pub longest_wait_seconds: u32,
+    /// A notification says that a call waits while no window has the focus.
+    pub approval_notice: bool,
 }
 
 impl From<AgentRules> for AgentRulesItem {
@@ -151,6 +153,7 @@ impl From<AgentRules> for AgentRulesItem {
             approval_wait_seconds: rules.approval_wait_seconds,
             shortest_wait_seconds: *APPROVAL_WAIT_SECONDS.start(),
             longest_wait_seconds: *APPROVAL_WAIT_SECONDS.end(),
+            approval_notice: rules.approval_notice,
         }
     }
 }
@@ -162,6 +165,7 @@ pub enum AgentRuleItem {
     ReadOnly { on: bool },
     ApproveEveryWrite { on: bool },
     ApprovalWaitSeconds { seconds: u32 },
+    ApprovalNotice { on: bool },
 }
 
 impl From<AgentRuleItem> for AgentRule {
@@ -170,6 +174,7 @@ impl From<AgentRuleItem> for AgentRule {
             AgentRuleItem::ReadOnly { on } => Self::ReadOnly(on),
             AgentRuleItem::ApproveEveryWrite { on } => Self::ApproveEveryWrite(on),
             AgentRuleItem::ApprovalWaitSeconds { seconds } => Self::ApprovalWaitSeconds(seconds),
+            AgentRuleItem::ApprovalNotice { on } => Self::ApprovalNotice(on),
         }
     }
 }

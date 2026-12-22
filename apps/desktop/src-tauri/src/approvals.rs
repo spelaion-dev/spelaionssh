@@ -2,7 +2,8 @@
 //! core's local endpoint at start, shows every window the calls waiting on it, and gives the
 //! core the person's answer to one. Every rule is the core's (`spelaionssh_core::approval`):
 //! who may ask, what is shown, one question per server or cluster entry, how long it waits, what
-//! is audited. These commands only translate, and tell every window when the questions changed.
+//! is audited. These commands only translate, and tell every window when the questions changed;
+//! with no window in front, one notification for each question says who asks and where (ADR-039).
 
 use std::sync::Mutex;
 
@@ -20,6 +21,7 @@ use tauri_specta::Event;
 use crate::agents::AgentRulesChanged;
 use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
+use crate::notifications::{Asks, Notice, raise};
 use crate::sessions::Sessions;
 
 /// The app's hold on the endpoint; none without a personal folder, or when it did not open
@@ -317,13 +319,22 @@ fn forward(app: AppHandle, mut notices: ApprovalNotices) {
                 // A test's windows never reach the person's taskbar (SSH-326): the question still
                 // goes to every page below, as ever.
                 ApprovalNotice::Asked(_) if crate::windows::offscreen() => {}
-                ApprovalNotice::Asked(_) => {
+                ApprovalNotice::Asked(request) => {
+                    let mut in_front = false;
                     for window in app.webview_windows().values() {
-                        if !window.is_focused().unwrap_or(false) {
+                        if window.is_focused().unwrap_or(false) {
+                            in_front = true;
+                        } else {
                             let _ = window.request_user_attention(Some(
                                 tauri::UserAttentionType::Informational,
                             ));
                         }
+                    }
+                    if !in_front {
+                        notify(
+                            &app,
+                            waiting(&request.client, &request.target, &request.call),
+                        );
                     }
                 }
                 ApprovalNotice::Ended { .. } => {}
@@ -333,9 +344,104 @@ fn forward(app: AppHandle, mut notices: ApprovalNotices) {
     });
 }
 
+/// The notification that a call waits. It takes from the call its kind alone, and of a container
+/// or a pod the server or the cluster entry it is on.
+fn waiting(client: &str, target: &ApprovalTarget, call: &ApprovalCall) -> Notice {
+    Notice::Approval {
+        client: client.to_owned(),
+        server: target.name().to_owned(),
+        asks: match call {
+            ApprovalCall::RunCommand { .. } => Asks::RunCommand,
+            ApprovalCall::WriteFile { .. } => Asks::WriteFile,
+            ApprovalCall::SendInput { .. } => Asks::SendInput,
+        },
+    }
+}
+
+/// Raises `notice` when the person's file, as it is now, asks for it (`approval_notice`, on unless
+/// they turned it off). The file is read away from here, so the question's card never waits.
+fn notify(app: &AppHandle, notice: Notice) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let wanted = app
+            .try_state::<Option<Sessions>>()
+            .and_then(|sessions| sessions.as_ref()?.reloaded_core().ok())
+            .is_some_and(|core| core.agent_servers().rules.approval_notice);
+        if wanted {
+            raise(&app, notice);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
+    use spelaionssh_config::{ClusterKey, ConnectionId, ConnectionKey};
+
     use super::*;
+
+    /// ADR-039: notifications are seen on locked and shared screens, so nothing the agent put in
+    /// the call may reach one: not the command, the path or the input, nor the container or the
+    /// pod it named.
+    #[test]
+    fn the_notification_holds_nothing_of_the_call() {
+        const MARK: &str = "marker-of-the-call";
+        let mark = || MARK.to_owned();
+        let calls = [
+            (
+                ApprovalCall::RunCommand { command: mark() },
+                Asks::RunCommand,
+            ),
+            (
+                ApprovalCall::WriteFile {
+                    path: mark(),
+                    bytes: 7,
+                },
+                Asks::WriteFile,
+            ),
+            (
+                ApprovalCall::SendInput {
+                    shell: mark(),
+                    text: mark(),
+                    keys: vec![mark()],
+                    screen: vec![mark()],
+                },
+                Asks::SendInput,
+            ),
+        ];
+        let connection = ConnectionKey::personal(ConnectionId::new(MARK));
+        let targets = [
+            ApprovalTarget::Server {
+                connection: connection.clone(),
+                name: "web".into(),
+            },
+            ApprovalTarget::Container {
+                connection,
+                name: "web".into(),
+                engine: None,
+                container: mark(),
+            },
+            ApprovalTarget::Pod {
+                cluster: ClusterKey::personal(MARK),
+                name: "web".into(),
+                pod: mark(),
+                container: Some(mark()),
+            },
+        ];
+        for (call, asks) in &calls {
+            for target in &targets {
+                let notice = waiting("agent", target, call);
+                assert!(!format!("{notice:?}").contains(MARK), "{notice:?}");
+                assert_eq!(
+                    notice,
+                    Notice::Approval {
+                        client: "agent".into(),
+                        server: "web".into(),
+                        asks: *asks,
+                    }
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_page_gets_exactly_what_would_run_or_be_sent() {

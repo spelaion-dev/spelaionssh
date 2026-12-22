@@ -1927,6 +1927,7 @@
       "approveEveryWrite": "Ask me before every agent's write",
       "wait": "Wait for an answer",
       "waitHelp": "In seconds. Some clients give up sooner; then nothing runs.",
+      "notice": "Show a notification when a call waits",
       "readOnlyOffTitle": "Turn read-only off?",
       "readOnlyOffBody": "Each server's boxes count again. Agents will be able to change things here:",
       "readOnlyOffNothing": "Each server's boxes count again. None of them lets an agent change anything now.",

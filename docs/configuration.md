@@ -502,7 +502,7 @@ where each connection is shown with what it would inherit that sends or runs som
 only the ones you tick are written, with agent access off. A team folder's `agents.toml` is
 never read, so it cannot turn this on either.
 
-Three more fields at its top hold for every agent (ADR-039), "Every agent" in the same page:
+Four more fields at its top hold for every agent (ADR-039), "Every agent" in the same page:
 
 - `read_only` (default `false`): agents can only read, on every server, container and pod. Every
   command, file written and use of a shell is refused, whatever the entries below say; they
@@ -512,6 +512,8 @@ Three more fields at its top hold for every agent (ADR-039), "Every agent" in th
   one server.
 - `approval_wait_seconds` (default `120`): how long such a call waits for your answer, from `10`
   to `600`. A value out of that range makes the file not load, and agents get nothing.
+- `approval_notice` (default `true`): the system shows a notification when a call waits and no
+  SpelaionSSH window is in front. It names the agent's client and the server, never the call.
 
 Turning `read_only` or `approve_every_write` off in the app asks twice when a guarded server or
 cluster is affected. A SpelaionSSH from before these fields does not load a file that has them,

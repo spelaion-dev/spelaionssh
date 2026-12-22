@@ -159,6 +159,7 @@ export function loosened(listing: Pick<AgentServersItem, "servers" | "clusters">
     case "approveEveryWrite":
       return rule.on ? [] : changing.filter((about) => !accessOf(about).approveInApp);
     case "approvalWaitSeconds":
+    case "approvalNotice":
       return [];
     default: {
       const unknown: never = rule;

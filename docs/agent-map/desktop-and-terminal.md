@@ -165,11 +165,13 @@ answered once, and as a setting (`[notices] connection_lost`) a connection lost 
   `tell()` in `App.tsx`, which every notice goes through, calls `notify_session` with the session
   and which of the three things happened. The command does nothing unless `[notices] system` is
   on, and takes the name from the core: the page can give no text.
-  - *Another use of it* (an agent's call waiting, ADR-039) adds a variant to `Notice`, its words to
-    `Texts` and to both `locales/*/notifications.json`, and calls `raise`. The module
+  - *Another use of it* adds a variant to `Notice`, its words to `Texts` and to both
+    `locales/*/notifications.json`, and calls `raise`, as an agent's call waiting does
+    (`approvals.rs`, ADR-039). The module
     has no setting and no default: the caller checks its own (a session's is off by default,
     ADR-039's on), and that the person is not looking; `raise` returns at once and fails to
-    standard error only. The title is a name; the body may hold one too (Linux reads the body as
+    standard error only. The title is a name, or a sentence with names in it (cut and
+    kept from breaking the line or turning its direction by `one_line`); the body may hold one too (Linux reads the body as
     markup, and `unmarked` takes that away), but never a command, a path or output.
   - *The language* is what the page shows, told by `applyLanguage` (`set_interface_language`): the
     app does not know the system's languages by itself.
@@ -459,6 +461,10 @@ tasks) and closes it at `RunEvent::Exit`; `approval_endpoint` says whether this 
 lists the questions and `answer_approval` passes the person's answer (`false` when the
 question already ended). Each notice emits `ApprovalsChanged`, and a new question asks every
 window not in front for attention (`request_user_attention`, informational), never the focus.
+With no window in front and `approval_notice` on in the person's `agents.toml`, read again then,
+it also raises `Notice::Approval` (ADR-039, SSH-318), which holds the client's name, the server's
+or the cluster entry's, and the kind of call: `waiting` builds it, and nothing else of the call
+has a way in.
 `src/approvals.ts` follows them, through the generated commands and events
 (`scripts/approvals.test.mjs`).
 `components/Approvals.tsx`, beside `Prompts` in `App.tsx`, draws one card per question at the
