@@ -598,11 +598,8 @@ async function moveTopAndBack(page) {
 
 /** Clicks the item `text` of the tab named `name`'s menu, opened as a right click does. */
 async function tabMenu(page, name, text) {
-  const tab = await page.mark(`the tab "${name}"`, `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.includes(${JSON.stringify(name)}))`);
-  await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(tab)}).getBoundingClientRect();
-    document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
-  const item = await page.mark(`the tab's menu's "${text}"`, `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)})`);
-  await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
+  await page.openMenu(`the tab "${name}"`, `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.includes(${JSON.stringify(name)}))`);
+  await page.act(`the tab's menu's "${text}"`, `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)})`, `(e) => e.click()`);
 }
 
 /** SSH-316: in the profile editor a SOCKS4 proxy asks for its user id and has no password field,
@@ -2971,14 +2968,18 @@ function groupSays(text) {
 
 /** Opens the context menu of the tree's row named `name`. */
 async function menuOn(page, name) {
-  const row = await page.mark(
+  await page.openMenu(
     `the row "${name}"`,
     `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith(${JSON.stringify(name)}))`,
   );
-  await driver.evaluate(
-    `(() => { const e = document.querySelector(${JSON.stringify(row)}); const b = e.getBoundingClientRect();
-              e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); })()`,
-  );
+}
+
+/** Waits for the tree to show the personal `kind` (server or folder) at `path`, and no row of it at
+ *  `before`: a move's dialog closes before the tree is read again, and until then the row is the one
+ *  of the old path, whose menu acts on nothing (SSH-348). */
+function movedInTree(page, kind, before, path) {
+  const at = (id) => `document.getElementById(${JSON.stringify(`tree-${encodeURIComponent(`${kind}:${kind === "server" ? "\u0000" : ""}${id}`)}`)})`;
+  return page.waitFor(`the ${kind} ${before} at ${path} in the tree`, `!!${at(path)} && !${at(before)}`);
 }
 
 /** The tree's folder row named exactly `name`, as a page expression. */
@@ -2996,11 +2997,7 @@ async function treeFolders(page) {
   const closed = () => page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
   const shown = (name) => page.waitFor(`the folder ${name} in the tree, selected`, `${folderRow(name)}?.getAttribute('aria-selected') === 'true'`);
   const inMenu = async (name, item) => {
-    const row = await page.mark(`the folder ${name}`, folderRow(name));
-    await driver.evaluate(
-      `(() => { const e = document.querySelector(${JSON.stringify(row)}); const b = e.getBoundingClientRect();
-                e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); return true; })()`,
-    );
+    await page.openMenu(`the folder ${name}`, folderRow(name));
     await chooseInMenu(page, item);
   };
 
@@ -3077,6 +3074,7 @@ async function treeFolders(page) {
   await page.select("Folder", "\u0000smoke-live");
   await page.clickButton("Move folder");
   await closed();
+  await movedInTree(page, "folder", "smoke-live (copy)", "smoke-live/smoke-live (copy)");
   await shown("smoke-live (copy)");
   if (!existsSync(join(servers, "smoke-live", "smoke-live (copy)", "deep", "inside.toml"))) throw new Error("the folder was not moved");
   await page.shot("56-folder-moved");
@@ -3101,13 +3099,14 @@ async function oneServer(page, agentsFile) {
   const access = (id) => writeFileSync(agentsFile, `${agents().trimEnd()}\n\n[[access]]\nserver = "${id}"\nrun_commands = true\n`);
   const closed = () => page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
   const row = `[...document.querySelectorAll('.connection-tree [role=treeitem]')].find((e) => e.querySelector('.connection-name')?.textContent.startsWith('smoke-alone'))`;
-  const moveTo = async (folder) => {
+  const moveTo = async (folder, from, to) => {
     await menuOn(page, "smoke-alone");
     await chooseInMenu(page, "Move to…");
     await page.waitForDialog("Move smoke-alone");
     await page.select("Folder", `\u0000${folder}`);
     await page.clickButton("Move connection");
     await closed();
+    await movedInTree(page, "server", from, to);
   };
   const text = 'schema_version = 1\nhost = "alone.example.test"\n';
   writeFileSync(join(servers, "smoke-live", "deep", "smoke-alone.toml"), text);
@@ -3117,7 +3116,7 @@ async function oneServer(page, agentsFile) {
   access("smoke-live/deep/smoke-alone");
   await page.waitFor("the server in the tree", `!!(${row})`, 10_000);
 
-  await moveTo("smoke-live");
+  await moveTo("smoke-live", "smoke-live/deep/smoke-alone", "smoke-live/smoke-alone");
   if (!existsSync(join(servers, "smoke-live", "smoke-alone.toml"))) throw new Error("the server was not moved");
   if (agents().includes("deep/smoke-alone") || !agents().includes('server = "smoke-live/smoke-alone"')) throw new Error(`agent access did not follow the server: ${agents()}`);
   if (!readFileSync(cluster, "utf8").includes('server = "smoke-live/smoke-alone"')) throw new Error("the cluster did not follow the server it is reached through");
@@ -3132,7 +3131,7 @@ async function oneServer(page, agentsFile) {
   if (!existsSync(join(servers, "smoke-live", "smoke-alone.toml"))) throw new Error("a server a cluster is reached through was deleted");
   rmSync(cluster);
 
-  await moveTo("");
+  await moveTo("", "smoke-live/smoke-alone", "smoke-alone");
   await page.waitFor(
     "the window says agents have no access to it any more",
     `[...document.querySelectorAll('aside.sidebar *')].some((e) => e.children.length === 0 && e.textContent.includes('Agents no longer have access') && e.textContent.includes('smoke-alone'))`,
@@ -3203,18 +3202,17 @@ function kubePods(panel, prefix) {
 
 /** Expands a row of the Kubernetes tree with a click, as a person does, unless it is open. */
 async function expandKube(page, panel, level, name) {
-  const row = await page.mark(`the tree's ${name}`, kubeRow(panel, level, name));
-  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(row)}); if (e.getAttribute('aria-expanded') !== 'true') e.click(); return true; })()`);
+  await page.act(`the tree's ${name}`, kubeRow(panel, level, name), `(e) => { if (e.getAttribute('aria-expanded') !== 'true') e.click(); }`);
   await page.waitFor(`${name} expanded`, `${kubeRow(panel, level, name)}?.getAttribute('aria-expanded') === 'true'`);
 }
 
 /** Chooses `text` in the open menu. */
 async function chooseInMenu(page, text) {
-  const item = await page.mark(
+  await page.act(
     `the menu's "${text}"`,
     `[...document.querySelectorAll('.menu [role=menuitem]')].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getAttribute('aria-disabled') !== 'true')`,
+    `(e) => e.click()`,
   );
-  await driver.evaluate(`(document.querySelector(${JSON.stringify(item)}).click(), true)`);
 }
 
 /** What a team connection that names a user variable and a named secret reaches once its values

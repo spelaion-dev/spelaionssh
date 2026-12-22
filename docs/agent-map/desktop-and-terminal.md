@@ -1187,6 +1187,10 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
   which run with all their checks. Every step passed alone on Windows when this was written;
   a new step is run with `--only` before it is called done. Window labels count up
   (`window-1`…): a step uses the label `open_window` returns, never a number it assumes.
+- The page can draw an element again, as another one, between two calls: a step finds an element
+  and acts on it in one (`Page.act`, `openMenu`), and `mark` is only for what the driver types in.
+  A dialog can close before the list behind it is read again: after a move a step waits for the
+  row at its new path (`movedInTree`), or it acts on the old one (SSH-348).
 - `scripts/full-smoke.ps1` (SSH-194, after SpelaionDB's): the whole Windows smoke with one
   command that builds, starts the testing/docker services whose host ports `run.mjs` names,
   runs it with every argument it does not know, and always removes only the containers,
