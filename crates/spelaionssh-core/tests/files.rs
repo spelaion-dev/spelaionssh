@@ -95,6 +95,7 @@ async fn settled(
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }
                 | CoreEvent::HostKeyOffers { .. }
+                | CoreEvent::ServerFigures { .. }
                 | CoreEvent::SessionLogFailed { .. }
                 | CoreEvent::SessionLog { .. } => {}
             }

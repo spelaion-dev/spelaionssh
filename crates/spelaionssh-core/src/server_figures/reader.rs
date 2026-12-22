@@ -96,7 +96,10 @@ pub(super) async fn run<S: Source>(
 ) {
     let mut stopped = Stopped::Hidden;
     loop {
-        say(told.borrow().on.then(|| state_of(stopped)));
+        // Read before `say`, never within it: what is borrowed stays locked to the end of its
+        // statement, and `say` waits for a lock that `told` is written under.
+        let on = told.borrow().on;
+        say(on.then(|| state_of(stopped)));
         let done = async {
             may_read(stopped, &mut told, &mut activity).await?;
             reading(&mut source, &mut told, &mut activity, &say).await
@@ -450,6 +453,33 @@ mod tests {
         for _ in 0..seconds * 4 {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+
+    /// What it says takes the lock its connection's sessions tell it things under
+    /// (`Panes`), so it says nothing while it reads what it was told: a session that joined
+    /// just then waited for the reader, and the reader for the session, for good.
+    #[tokio::test]
+    async fn what_it_was_told_can_change_while_it_says_something() {
+        let (told, hears) = watch::channel(Told {
+            on: true,
+            visible: false,
+            since: Instant::now(),
+            shows: 0,
+        });
+        let (_activity, active) = watch::channel(Instant::now());
+        let told = Arc::new(told);
+        let (done, mut changed) = tokio::sync::mpsc::unbounded_channel();
+        let say = move |_| {
+            let (told, (now, soon)) = (told.clone(), std::sync::mpsc::channel());
+            std::thread::spawn(move || {
+                told.send_if_modified(|_| false);
+                let _ = now.send(());
+            });
+            let _ = done.send(soon.recv_timeout(Duration::from_secs(5)).is_ok());
+        };
+        let reader = tokio::spawn(run(Standin::default(), hears, active, say));
+        assert_eq!(changed.recv().await, Some(true));
+        reader.abort();
     }
 
     #[tokio::test(start_paused = true)]

@@ -32,6 +32,7 @@ use crate::route::{self, Plan};
 use crate::routes::{Asker, BeforeRun, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
+use crate::server_figures::panes::Seat;
 use crate::session::{
     ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LoginTried,
     ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize, ViewId,
@@ -205,6 +206,7 @@ pub(crate) async fn run(start: Start) {
         container,
         group_typed: None,
         login: LoginCommands::after_login(&[], Instant::now()),
+        figures: None,
     };
     let mut connection = connection;
     let mut interaction = interaction;
@@ -294,6 +296,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         container: None,
         group_typed: None,
         login: LoginCommands::after_login(&[], Instant::now()),
+        figures: None,
     };
     while let Some(stopped) = actor
         .live_local(&program, &args, &env, directory.as_deref())
@@ -348,6 +351,9 @@ struct Actor {
     /// When its input group last gave it what the person typed: for a moment after, it is
     /// typed into as much as the member typed in, and keeps its full pace (SSH-112).
     group_typed: Option<Instant>,
+    /// Its place at the reader of its server's CPU, memory and disk (ADR-041), while its
+    /// terminal is connected.
+    figures: Option<Seat>,
     /// This life's login commands (TERM-11, SSH-73), until they are sent: set by each SSH
     /// login, and by nothing else.
     login: LoginCommands,
@@ -643,7 +649,14 @@ impl Actor {
         // This login's commands, and only this one's: a view that attaches, a window that
         // moves or a reconnect nobody asked for (there is none) sends nothing.
         self.login = LoginCommands::after_login(&connection.session.login_commands, Instant::now());
+        // Of the host itself: in a container or a pod its figures would mislead.
+        if self.container.is_none()
+            && let Some(core) = self.core.upgrade()
+        {
+            self.figures = Seat::take(&core, self.session, connection, &lease);
+        }
         let stopped = self.connected(&shared, channel).await;
+        self.figures = None;
         let stopped = match (stopped, &self.container) {
             (
                 Some(SessionState::Disconnected {
@@ -1279,6 +1292,7 @@ impl Actor {
                     return;
                 }
                 self.typed(origin);
+                self.active();
                 // The view typed in is the one the person last used: the session takes its
                 // size.
                 if let InputOrigin::View(view) = origin
@@ -1296,6 +1310,7 @@ impl Actor {
                 let _ = channel.write(&encoded).await;
             }
             Command::FromGroup { bytes } => {
+                self.active();
                 self.group_typed_in(&bytes).await;
                 self.login.activity(Instant::now());
                 let encoded = self.charset.encode(&bytes);
@@ -1433,9 +1448,17 @@ impl Actor {
         }
     }
 
+    /// Something was typed or printed: a server's figures pause when nothing is for a while.
+    fn active(&mut self) {
+        if let Some(figures) = &mut self.figures {
+            figures.active();
+        }
+    }
+
     /// Output from the program, in the server's encoding: decoded to UTF-8, kept, drawn on the
     /// copy of the screen, and sent to every view.
     fn emit(&mut self, bytes: &[u8]) {
+        self.active();
         let decoded = self.charset.decode(bytes);
         if let Some(log) = &mut self.log {
             log.output(bytes, &decoded);

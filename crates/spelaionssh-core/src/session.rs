@@ -648,6 +648,9 @@ pub struct SessionSummary {
     /// The post-quantum host keys its servers proved and that can be added or pinned now, as
     /// [`crate::CoreEvent::HostKeyOffers`] announced them last.
     pub host_key_offers: Vec<HostKeyOffer>,
+    /// Its server's CPU, memory and disk, as [`crate::CoreEvent::ServerFigures`] announced them
+    /// last.
+    pub server_figures: Option<crate::ServerFigures>,
 }
 
 /// A known host's server proved, on this session's connection, that it holds a post-quantum

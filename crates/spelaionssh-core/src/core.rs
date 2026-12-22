@@ -224,6 +224,9 @@ pub(crate) struct Shared {
     approvals: crate::approval::Approvals,
     /// What the audit calls this run of the MCP server (SSH-301).
     agent_session: String,
+    /// Whose CPU, memory and disk are read for the status line (ADR-041). Its lock is taken before
+    /// `directory`'s.
+    panes: crate::server_figures::panes::Panes,
     directory: Mutex<Directory>,
 }
 
@@ -333,6 +336,7 @@ impl Core {
                 agent_shells: crate::agent_shells::AgentShells::default(),
                 approvals: crate::approval::Approvals::default(),
                 agent_session: crate::agents::new_agent_session(),
+                panes: crate::server_figures::panes::Panes::default(),
                 directory: Mutex::new(Directory::default()),
             }),
         }
@@ -876,6 +880,7 @@ impl Core {
             notices: Vec::new(),
             key_exchanges: Vec::new(),
             host_key_offers: Vec::new(),
+            server_figures: None,
         };
         {
             let mut directory = self.shared.directory();
@@ -979,6 +984,7 @@ impl Core {
             notices: Vec::new(),
             key_exchanges: Vec::new(),
             host_key_offers: Vec::new(),
+            server_figures: None,
         };
         {
             let mut directory = self.shared.directory();
@@ -1157,6 +1163,17 @@ impl Core {
             .config
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = config;
+        self.shared
+            .panes
+            .settings_changed(|server| crate::server_figures::panes::shows(&self.shared, server));
+    }
+
+    /// `window` shows the panes of `sessions` now, and no others: none when it is minimised or
+    /// gone. A server's figures are read only for a pane somebody can see (ADR-041).
+    pub fn window_shows(&self, window: &str, sessions: impl IntoIterator<Item = SessionId>) {
+        self.shared
+            .panes
+            .window_shows(window, sessions.into_iter().collect());
     }
 
     /// Connects a disconnected or failed session again, as the person asked: the same session
@@ -2323,7 +2340,7 @@ impl Shared {
     }
 
     /// The files as last loaded. Held only while reading them, never across an `.await`.
-    fn config(&self) -> RwLockReadGuard<'_, Config> {
+    pub(crate) fn config(&self) -> RwLockReadGuard<'_, Config> {
         self.config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2357,6 +2374,10 @@ impl Shared {
             }
         }
         None
+    }
+
+    pub(crate) fn panes(&self) -> &crate::server_figures::panes::Panes {
+        &self.panes
     }
 
     fn send(&self, session: SessionId, command: Command) {
@@ -2419,6 +2440,11 @@ impl Shared {
             CoreEvent::KeyExchanges { session, exchanges } => {
                 if let Some(entry) = directory.sessions.get_mut(session) {
                     entry.summary.key_exchanges.clone_from(exchanges);
+                }
+            }
+            CoreEvent::ServerFigures { session, figures } => {
+                if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.summary.server_figures = *figures;
                 }
             }
             CoreEvent::SessionRemoved { session } => {

@@ -177,7 +177,12 @@ mod tests {
             b"\xff\xfe\n",
             &endless,
         ] {
-            assert_eq!(cpu_times(answer), None, "{:?}", &answer[..answer.len().min(40)]);
+            assert_eq!(
+                cpu_times(answer),
+                None,
+                "{:?}",
+                &answer[..answer.len().min(40)]
+            );
         }
     }
 
@@ -216,7 +221,12 @@ mod tests {
             &late,
             &cut,
         ] {
-            assert_eq!(memory(answer), None, "{:?}", String::from_utf8_lossy(answer));
+            assert_eq!(
+                memory(answer),
+                None,
+                "{:?}",
+                String::from_utf8_lossy(answer)
+            );
         }
     }
 
