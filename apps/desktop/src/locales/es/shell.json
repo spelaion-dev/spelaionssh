@@ -2110,8 +2110,11 @@
         "noHost": "su proxy no nombra ningún host",
         "sshProxyNoHost": "su proxy SSH no nombra ningún host",
         "sessionNoHost": "su proxy SSH es la sesión {{session}}, que no nombra ningún host",
-        "jumpServerNoHost": "su servidor de salto no nombra ningún host"
+        "jumpServerNoHost": "su servidor de salto no nombra ningún host",
+        "circle": "sus proxies SSH dan vueltas en círculo a través de la sesión {{session}}",
+        "tooManyJumps": "pasa por más de {{most}} saltos, uno dentro de otro"
       },
+      "jumpSession": "no se importa: pasa por la sesión {{session}}, y a esa no se puede llegar por esto: {{problem}}",
       "deletesKey": "[{{key}}] borra una clave: una importación no borra nada",
       "insideSession": "[{{key}}] está dentro de la clave de una sesión: no se lee",
       "notASession": "[{{key}}] no es una de las sesiones guardadas de PuTTY: no se lee",

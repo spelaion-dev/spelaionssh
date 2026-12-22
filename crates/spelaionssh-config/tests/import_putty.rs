@@ -10,9 +10,9 @@
 mod passwords;
 
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, ForwardKind, ProfileProxy, ProfileProxyKind,
-    Protocol, PuttySessionsError, ResolvedEndpoint, USER_FILE, import_putty,
-    putty_sessions_from_dir, putty_sessions_from_reg, save_import,
+    AuthMethod, Config, ConnectionId, ConnectionImport, ConnectionKey, ForwardKind, PasswordRef,
+    ProfileFile, ProfileProxy, ProfileProxyKind, Protocol, PuttySessionsError, ResolvedEndpoint,
+    USER_FILE, import_putty, putty_sessions_from_dir, putty_sessions_from_reg, save_import,
 };
 
 use passwords::Saved;
@@ -450,6 +450,244 @@ fn a_name_putty_looked_up_here_is_reported_since_the_proxy_gets_it() {
         // It is read, so it is not one of the settings the report only counts.
         assert_eq!(import.notes.len(), usize::from(reported), "{case}");
     }
+}
+
+/// The import of PuTTY's sessions given as the files of `~/.putty/sessions`, each with the lines
+/// after its host and user, and its report.
+fn import_of(sessions: &[(&str, &str)]) -> (ConnectionImport, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, lines) in sessions {
+        std::fs::write(
+            dir.path().join(name),
+            format!("HostName={name}.example.test\nUserName=u-{name}\n{lines}"),
+        )
+        .unwrap();
+    }
+    let import = import_putty(&putty_sessions_from_dir(dir.path()).unwrap(), "putty");
+    let report = import.notes.iter().map(ToString::to_string).collect();
+    (import, report)
+}
+
+/// The profile the server `id` is reached through.
+fn way_of<'a>(import: &'a ConnectionImport, id: &str) -> &'a ProfileFile {
+    let server = import.servers.iter().find(|s| s.id.as_str() == id);
+    let tunnel = server.expect("imported").server.tunnel.as_ref();
+    let tunnel = tunnel.expect("a network profile");
+    let profile = import.profiles.iter().find(|p| p.name == *tunnel);
+    &profile.expect("its profile").profile
+}
+
+fn hops_of(profile: &ProfileFile) -> Vec<(&str, &str)> {
+    profile
+        .hops
+        .iter()
+        .map(|hop| (hop.host.as_str(), hop.user.as_str()))
+        .collect()
+}
+
+/// PuTTY loads the saved session its SSH proxy names whole, with that session's own proxy
+/// (`sshproxy.c`): a jump reached through another jump gives both hops, the first one first.
+#[test]
+fn a_jump_through_a_session_with_its_own_jump_gives_the_whole_way() {
+    let (import, report) = import_of(&[
+        ("web", "ProxyMethod=6\nProxyHost=inner\n"),
+        (
+            "inner",
+            "ProxyMethod=6\nProxyHost=outer\nProxyUsername=jo\n",
+        ),
+        ("outer", "PortNumber=2200\n"),
+    ]);
+    assert_eq!(report, [""; 0]);
+    let way = way_of(&import, "putty/web");
+    assert_eq!(way.proxy, None);
+    assert_eq!(
+        hops_of(way),
+        [
+            ("outer.example.test", "jo"),
+            ("inner.example.test", "u-inner")
+        ]
+    );
+    assert_eq!(way.hops[0].port, Some(2200));
+    // The jump's own server goes through the outer one alone.
+    let way = way_of(&import, "putty/inner");
+    assert_eq!(hops_of(way), [("outer.example.test", "jo")]);
+}
+
+#[test]
+fn a_jump_through_a_session_with_its_own_proxy_starts_with_that_proxy() {
+    for (method, kind, asked) in [
+        (1, ProfileProxyKind::Socks4, false),
+        (2, ProfileProxyKind::Socks5, true),
+        (3, ProfileProxyKind::Http, true),
+    ] {
+        let jump = format!(
+            "ProxyMethod={method}\nProxyHost=corp.example.test\nProxyPort=3128\n\
+             ProxyUsername=ana\nProxyPassword={PROXY_PASSWORD}\n"
+        );
+        let (import, report) =
+            import_of(&[("web", "ProxyMethod=6\nProxyHost=jump\n"), ("jump", &jump)]);
+        let way = way_of(&import, "putty/web");
+        let password = asked.then(|| PasswordRef::new("keychain"));
+        assert_eq!(
+            way.proxy,
+            Some(ProfileProxy {
+                kind,
+                host: "corp.example.test".into(),
+                port: 3128,
+                user: Some("ana".into()),
+                password,
+            })
+        );
+        assert_eq!(hops_of(way), [("jump.example.test", "u-jump")]);
+        // What the way leaves out is said of the server that goes that way too.
+        assert!(
+            report
+                .iter()
+                .any(|line| line.starts_with("web: the proxy's stored password is not imported")),
+            "{report:#?}"
+        );
+        assert!(!format!("{import:?}").contains(PROXY_PASSWORD));
+
+        // The whole way is a profile the app reads back and resolves.
+        let root = tempfile::tempdir().unwrap();
+        let written = save_import(root.path(), &import, &mut Saved::default());
+        assert!(written.failed.is_empty(), "{:?}", written.failed);
+        let config = Config::load(root.path(), &[]);
+        let route = config.resolve(&personal("putty/web")).unwrap().route;
+        assert_eq!(route.proxy.expect("proxy").host, "corp.example.test");
+        assert_eq!(route.hops.len(), 1);
+    }
+}
+
+/// A way the app cannot take is refused however far it is, naming the session whose proxy it
+/// is, and nothing is said of what a server not imported leaves out.
+#[test]
+fn a_jump_through_a_session_the_app_cannot_reach_is_refused_with_why() {
+    for (proxy, why) in [
+        ("ProxyMethod=4\n", "it goes through a Telnet proxy"),
+        (
+            "ProxyMethod=5\nProxyTelnetCommand=nc %host %port\n",
+            "it is reached through the local command `nc %host %port`",
+        ),
+        ("ProxyMethod=7\n", "it goes through an SSH proxy that runs"),
+        ("ProxyMethod=9\n", "(`ProxyMethod` 9)"),
+        ("ProxyMethod=2\n", "its proxy names no host"),
+    ] {
+        let (import, report) = import_of(&[
+            (
+                "web",
+                "ProxyMethod=6\nProxyHost=inner\nProxyPassword=made-up\n",
+            ),
+            ("inner", "ProxyMethod=6\nProxyHost=outer\n"),
+            ("outer", proxy),
+        ]);
+        assert!(import.servers.is_empty(), "{:#?}", import.servers);
+        assert!(import.profiles.is_empty(), "{:#?}", import.profiles);
+        assert_eq!(report.len(), 3, "{report:#?}");
+        for (line, session) in report.iter().zip(["inner", "outer", "web"]) {
+            let start = match session {
+                "outer" => "outer: not imported: ".to_owned(),
+                _ => format!("{session}: not imported: it goes through the session `outer`"),
+            };
+            assert!(line.starts_with(&start), "{line}");
+            assert!(line.contains(why), "{line}");
+        }
+    }
+}
+
+#[test]
+fn sessions_that_jump_through_each_other_in_a_circle_are_refused() {
+    let (import, report) = import_of(&[
+        ("a", "ProxyMethod=6\nProxyHost=b\n"),
+        ("b", "ProxyMethod=6\nProxyHost=a\n"),
+        ("itself", "ProxyMethod=6\nProxyHost=itself\n"),
+        ("web", "ProxyMethod=6\nProxyHost=a\n"),
+    ]);
+    assert!(import.servers.is_empty(), "{:#?}", import.servers);
+    assert!(import.profiles.is_empty(), "{:#?}", import.profiles);
+    assert_eq!(
+        report,
+        [("a", "a"), ("b", "b"), ("itself", "itself"), ("web", "a")].map(|(session, at)| format!(
+            "{session}: not imported: its SSH proxies go round in a circle through the session \
+             `{at}`"
+        ))
+    );
+}
+
+/// Sessions that never repeat still end: past the most jumps an import follows, the session is
+/// refused, never cut short.
+#[test]
+fn a_way_of_too_many_jumps_is_refused() {
+    let chain: Vec<(String, String)> = (0..=17)
+        .map(|n| {
+            let proxy = format!("ProxyMethod=6\nProxyHost=s{}\n", n + 1);
+            (format!("s{n}"), if n < 17 { proxy } else { String::new() })
+        })
+        .collect();
+    let chain: Vec<(&str, &str)> = chain
+        .iter()
+        .map(|(name, lines)| (name.as_str(), lines.as_str()))
+        .collect();
+    let (import, report) = import_of(&chain);
+    assert_eq!(way_of(&import, "putty/s1").hops.len(), 16);
+    assert_eq!(
+        report,
+        ["s0: not imported: it goes through more than 16 jumps, one inside another"]
+    );
+}
+
+/// A proxy host that is no saved session is reached with PuTTY's default settings, and through
+/// their proxy when they have one.
+#[test]
+fn a_jump_that_is_no_session_goes_through_the_proxy_of_the_default_settings() {
+    let web = (
+        "web",
+        "ProxyMethod=6\nProxyHost=gw.example.test\nProxyPort=22\n",
+    );
+    let defaults = "Default%20Settings";
+    let (import, _) = import_of(&[
+        web,
+        (defaults, "ProxyMethod=2\nProxyHost=corp.example.test\n"),
+    ]);
+    let way = way_of(&import, "putty/web");
+    let proxy = way.proxy.as_ref().expect("proxy");
+    assert_eq!(proxy.host, "corp.example.test");
+    assert_eq!(hops_of(way), [("gw.example.test", "${user.name}")]);
+
+    let (import, report) = import_of(&[web, (defaults, "ProxyMethod=4\n")]);
+    assert!(import.servers.is_empty(), "{:#?}", import.servers);
+    assert!(
+        report.iter().any(|line| line
+            .starts_with("web: not imported: it goes through the session `Default Settings`")),
+        "{report:#?}"
+    );
+}
+
+/// The registry finds a key whatever its case, so on Windows `BASTION` is the session
+/// `bastion`; a folder of sessions tells them apart.
+#[test]
+fn a_registrys_session_is_found_whatever_its_case() {
+    let key = "[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions";
+    let reg = format!(
+        "Windows Registry Editor Version 5.00\n\n{key}\\web]\n\
+         \"HostName\"=\"web.example.test\"\n\"ProxyMethod\"=dword:00000006\n\
+         \"ProxyHost\"=\"BASTION\"\n\n{key}\\bastion]\n\
+         \"HostName\"=\"bastion.example.test\"\n\"ProxyMethod\"=dword:00000002\n\
+         \"ProxyHost\"=\"corp.example.test\"\n"
+    );
+    let sessions = putty_sessions_from_reg(reg.as_bytes(), &mut Vec::new()).unwrap();
+    let import = import_putty(&sessions, "putty");
+    let way = way_of(&import, "putty/web");
+    assert_eq!(way.hops[0].host, "bastion.example.test");
+    assert!(way.proxy.is_some());
+
+    let (import, _) = import_of(&[
+        ("web", "ProxyMethod=6\nProxyHost=BASTION\n"),
+        ("bastion", "ProxyMethod=2\nProxyHost=corp.example.test\n"),
+    ]);
+    let way = way_of(&import, "putty/web");
+    assert_eq!(way.hops[0].host, "BASTION");
+    assert_eq!(way.proxy, None);
 }
 
 #[test]

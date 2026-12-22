@@ -175,6 +175,11 @@ pub enum NoteReasonItem {
     Proxy {
         problem: ImportProxyProblemItem,
     },
+    /// The proxy of `session`, a saved session of PuTTY's this one jumps through.
+    JumpSession {
+        session: String,
+        problem: ImportProxyProblemItem,
+    },
     DeletesKey {
         key: String,
     },
@@ -282,6 +287,10 @@ impl From<NoteReason> for NoteReasonItem {
             NoteReason::Renamed { id } => Self::Renamed { id },
             NoteReason::NoHost => Self::NoHost,
             NoteReason::Proxy { problem } => Self::Proxy {
+                problem: problem.into(),
+            },
+            NoteReason::JumpSession { session, problem } => Self::JumpSession {
+                session,
                 problem: problem.into(),
             },
             NoteReason::DeletesKey { key } => Self::DeletesKey { key },
@@ -402,6 +411,12 @@ pub enum ImportProxyProblemItem {
         session: String,
     },
     JumpServerNoHost,
+    Circle {
+        session: String,
+    },
+    TooManyJumps {
+        most: u32,
+    },
 }
 
 impl From<ProxyProblem> for ImportProxyProblemItem {
@@ -416,6 +431,10 @@ impl From<ProxyProblem> for ImportProxyProblemItem {
             ProxyProblem::SshProxyNoHost => Self::SshProxyNoHost,
             ProxyProblem::SessionNoHost { session } => Self::SessionNoHost { session },
             ProxyProblem::JumpServerNoHost => Self::JumpServerNoHost,
+            ProxyProblem::Circle { session } => Self::Circle { session },
+            ProxyProblem::TooManyJumps { most } => Self::TooManyJumps {
+                most: u32::try_from(most).unwrap_or(u32::MAX),
+            },
         }
     }
 }

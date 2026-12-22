@@ -353,7 +353,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   Unix folder, both into `PuttySession`s with PuTTY's name escaping undone; `import_putty`
   maps them. The live registry is never read: no crate that calls the system's registry API
   (the proposed rule of ADR-030/032 on crates whose work is unsafe calls). A proxy that is a
-  program (Telnet, a local command, exec, subsystem) refuses the session; a stored
+  program (Telnet, a local command, exec, subsystem) refuses the session. `way_of` follows an
+  SSH jump through the saved session it names, whole, as PuTTY's `sshproxy.c` does (any other
+  host, through the proxy of `Default Settings`), so one profile has the outermost proxy and
+  every hop; a problem on the way refuses the session (`NoteReason::JumpSession` names whose
+  proxy it is), and so do a circle and more than `MAX_JUMPS`. A stored
   `ProxyPassword` becomes `PasswordRef "keychain"` and a note, or only a note for SOCKS4, which
   has none. `ProxyDNS` (0 No, 1 Auto, 2 Yes; Auto is No for SOCKS4) has no field in a profile,
   whose proxy always gets the name: `PuttySetting::ProxyDns` says when PuTTY resolved it here.

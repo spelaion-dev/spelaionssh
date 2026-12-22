@@ -55,8 +55,8 @@ const RUNS_A_PROGRAM: [&str; 5] = [
 /// Keywords that may appear more than once, every value kept.
 const REPEATED: [&str; 2] = ["identityfile", "certificatefile"];
 
-/// How deep `ProxyJump` chains may go through each other.
-const MAX_JUMPS: usize = 16;
+/// How deep `ProxyJump` chains, and PuTTY's sessions, may go through each other.
+pub(crate) const MAX_JUMPS: usize = 16;
 
 #[derive(Debug, Clone)]
 struct Directive {
