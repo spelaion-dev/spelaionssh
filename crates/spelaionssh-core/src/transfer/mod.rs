@@ -641,7 +641,7 @@ fn write_planned(
         return create_server_item(
             personal,
             &plan.item,
-            &mut KeychainPasswords::new(keychain),
+            &mut KeychainPasswords::new(keychain, personal.to_path_buf()),
             |file| {
                 write_whole(&plan.write, &[], keychain, || {
                     file().map(drop).map_err(|error| error.to_string())

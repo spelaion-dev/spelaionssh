@@ -61,6 +61,7 @@ mod log;
 mod mcp_clients;
 mod model;
 mod naming;
+mod old_entries;
 mod open_folders;
 mod problem;
 mod profiles;
@@ -146,6 +147,7 @@ pub use model::{
     Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection,
     ToolScheme, ToolUse, parse_folder, parse_server,
 };
+pub use old_entries::old_entries;
 pub use open_folders::{
     OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
     open_team_folder, open_team_folder_entries, open_team_folders, set_team_folder_read_only,
@@ -556,7 +558,7 @@ pub const KEYCHAIN_SERVICE: &str = "Spelaion";
 
 /// The name of a server's own entry in the keychain ([`KEYCHAIN_SERVICE`]), for
 /// `password = { secret = "keychain" }`: `ssh~/<id>/password` for a personal server and
-/// `ssh-repo:<folder>/<id>/password` for a team folder's, apart from any SpelaionDB
+/// `ssh-repo:<folder>//<id>/password` for a team folder's, apart from any SpelaionDB
 /// connection's.
 pub fn server_password_entry(key: &ConnectionKey) -> String {
     SecretOwner::Server(key.clone()).own_entry()

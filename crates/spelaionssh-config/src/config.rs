@@ -229,7 +229,7 @@ pub struct NamedSecret {
     /// As the file names it.
     pub name: String,
     /// The keychain entry it reads: the name itself in a personal file, and
-    /// `repo:<folder>/<name>` in a team folder's.
+    /// `repo:<folder>//<name>` in a team folder's.
     pub entry: String,
 }
 

@@ -115,11 +115,19 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
 
 - `references.rs` (SSH-83): `secret_reference(text, &SecretOwner)` turns a reference's text
   into a `SecretRef` and names its entry: the owner's own (`SecretOwner::own_entry`: a
-  server's `ssh~/…` or `ssh-repo:<folder>/…`, a profile's hop or proxy with SpelaionDB's
-  `~/tunnel/…` or `repo:<folder>/tunnel/…`), a named one (raw in the personal layer,
-  `repo:<folder>/<name>` in a team folder), refusing names with another entry's prefix and,
+  server's `ssh~/…` or `ssh-repo:<folder>//…`, a profile's hop or proxy with SpelaionDB's
+  `~/tunnel/…` or `repo:<folder>//tunnel/…`), a named one (raw in the personal layer,
+  `repo:<folder>//<name>` in a team folder), refusing names with another entry's prefix and,
   from a team folder, `op://` and `cmd:` until trust (SSH-39). No message repeats the text.
   The core reads them (`spelaionssh_core::secrets`, `Programs` for `op` and `cmd:`).
+  `app_entry` is the one function that makes an entry's name (ADR-042): the folder in its full
+  form (`open_folders::full`, `\\?\` on Windows), then `//`. SpelaionDB must make the same text:
+  `tests/keychain_names.rs` holds its names as text for each system. Never change one alone.
+- `old_entries.rs` (SSH-313, ADR-042): the older names an entry may still be under, and only
+  those that no other folder can have written. It looks at the disk and at both products' lists
+  of trusted folders each time, never at what is loaded; anything it cannot look at or read is
+  "not certain", and the name is not given out. Of SpelaionDB's `trusted-workspaces.toml` it reads
+  the paths and nothing else, for this check only.
 
 - `added_keys.rs` (SSH-163): `ssh/keys.toml`, the key files the person added to the keys page
   (`expand_home` reads a path's leading `~/` as the home folder, as the page's paths do)
@@ -306,7 +314,10 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   (`set_team_folder_read_only`), SpelaionSSH's own file.
 - `open_folders.rs` (SSH-84): `ssh/team-folders.toml`, the open team folders by canonical
   root (`team_folder_root`: a directory with a `.spelaion` directory, Windows' `\\?\` drive
-  prefix dropped). Opening trusts nothing, closing keeps the trust, a broken file opens none
+  prefix dropped). `load` makes each canonical again every time the list is read, since a folder's
+  letters can change case, or a link can take its place, while it is open: `FolderRoot` is what
+  names trust and keychain entries, and SpelaionDB uses the path of the moment (ADR-042). A folder
+  whose path changed is untrusted until the person accepts it again. Opening trusts nothing, closing keeps the trust, a broken file opens none
   and is not written over. `files_fingerprint` hashes names, sizes and times of every file
   the configuration reads (the personal ones and each open folder's `.spelaion/`), never their
   text: the app compares it every two seconds to notice a pull or a share's change.

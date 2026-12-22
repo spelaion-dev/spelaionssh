@@ -72,6 +72,10 @@ with `SPELAION_TEST_REQUIRE=1`.
   when the keychain does not remove it, the person is told the path, never the value.
   - `crates/spelaionssh-core/tests/folders.rs: a_servers_password_goes_with_it_and_none_is_left_for_another`
   - `crates/spelaionssh-core/tests/folders.rs: a_password_the_keychain_keeps_is_said_with_its_place_and_never_its_value`
+- An older version's name for that password is cleared too, and none is taken for another folder's (ADR-042).
+  - `crates/spelaionssh-core/tests/keychain_names.rs: a_new_server_is_not_offered_a_password_left_under_an_old_name`
+  - `crates/spelaionssh-core/tests/keychain_names.rs: a_moved_server_takes_its_old_entry_and_never_the_one_left_where_it_goes`
+  - `crates/spelaionssh-core/tests/keychain_names.rs: neither_reads_the_others_password_under_the_new_names`
 - **A server or a cluster that is new at a path starts without the access, its containers' access
   and the saved password an earlier one left there** (ADR-040), whichever way it is created, and
   the person is told what was removed. Everything that creates one goes through one function of the

@@ -102,7 +102,8 @@ server's old key. Deleting is not refused for that. The saved passwords go to th
 files have moved; an entry already at a new key is replaced or removed, so a server never gets
 another's password. One the keychain does not move is reported (`FolderChanged::passwords_lost`),
 not undone, and removed from the old path too: another server may be put there. Where the keychain
-does not remove one either, `passwords_left` names the path (`tests/folders.rs`). One server moved
+does not remove one either, `passwords_left` names the path (`tests/folders.rs`). What an older
+name of the new key held is removed too (`entries::forget_old`). One server moved
 or deleted (`Core::{move_server, delete_server}`, SSH-314) follows the same rules with the same code.
 
 Not there yet, and refused or skipped rather than half done: a password read from the
@@ -302,6 +303,14 @@ keeps in memory: a key's passphrase (`UnlockedKeys`) and a password for its hop'
 connections (`TypedPasswords`), both below. No log line, event, audit entry or
 error message holds one: each of those places has a test that says so.
 
+`src/entries.rs` (SSH-313, ADR-042): one function each to read an entry the configuration named
+(`read`, which moves a value found under an older name: written, read back, then deleted there),
+to look at it (`look`, `is_saved`: nothing moved) and to delete it (`forget`, older names
+included). An entry that a file may name is never read or deleted with the keychain directly, or
+an old password stays behind for another server. The older names come from
+`spelaionssh_config::old_entries`; one it does not give is not touched. `tests/keychain_names.rs`
+tries to get around it, and its tests of folders inside one another run only on Linux and macOS.
+
 `src/secrets.rs` (SSH-34): `read_secrets` reads the references (the keychain, `env:`) in the
 transport's hop order; an empty keychain entry is left to be asked and noted in
 `ReadSecrets::remember_in`. `KeychainInteraction` wraps the session's `Interaction`: it offers
@@ -395,7 +404,7 @@ app may call the answers: the MCP crate has no tool for them and the CLI no comm
 
 `src/left.rs` (SSH-319, ADR-040): the core's side of a new server starting with nothing.
 `forget` is the one place that deletes the password saved for a server's path (`folders.rs` uses
-it too); `KeychainPasswords` is what the configuration's `SavedPasswords` asks. With no keychain at
+it too), under its older names as well (`entries.rs`); `KeychainPasswords` is what the configuration's `SavedPasswords` asks. With no keychain at
 all it answers that there was none; one that fails is `MayRemain`. `Core::{create_server,
 create_cluster, import_connections, trust_folder, accept_items, access_left, remove_left_access}`
 work on the configuration last loaded: the caller loads it before and after. `import_connections`

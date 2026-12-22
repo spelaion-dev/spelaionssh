@@ -103,7 +103,7 @@ fn read(
     keychain: &dyn Keychain,
     programs: &dyn Programs,
 ) -> Result<Option<String>, SecretError> {
-    read_secrets_with(connection, keychain, &environment, programs)
+    read_secrets_with(connection, Path::new(""), keychain, &environment, programs)
         .map(|read| read.secrets.server.map(|secret| secret.expose().to_owned()))
 }
 
@@ -148,7 +148,7 @@ fn every_kind_of_reference_is_read() {
     );
     // A prompt is never remembered.
     let prompt = resolve(&config, "prompt").unwrap();
-    let read = read_secrets_with(&prompt, &keychain, &environment, &programs).unwrap();
+    let read = read_secrets_with(&prompt, dir.path(), &keychain, &environment, &programs).unwrap();
     assert_eq!(read.remember_in, [None]);
 }
 
@@ -164,7 +164,8 @@ fn one_named_secret_serves_every_server_that_names_it_and_changes_once() {
     let web_2 = resolve(&config, "web-2").unwrap();
     // Empty: both would ask, and remember into the one entry.
     for connection in [&web_1, &web_2] {
-        let read = read_secrets_with(connection, &keychain, &environment, &programs).unwrap();
+        let read =
+            read_secrets_with(connection, dir.path(), &keychain, &environment, &programs).unwrap();
         assert_eq!(read.remember_in, [Some("directory".to_owned())]);
     }
     keychain.set("directory", &Secret::new("first")).unwrap();
@@ -216,6 +217,7 @@ fn entries_written_by_spelaiondbs_naming_are_read_here() {
     );
     let read = read_secrets_with(
         &resolve(&config, "through").unwrap(),
+        dir.path(),
         &keychain,
         &environment,
         &programs,

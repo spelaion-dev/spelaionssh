@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Listing, ResolveError,
-    ResolvedConnection, ResolvedEndpoint, TRUST_FILE, TeamKnownHosts,
+    ResolvedConnection, ResolvedEndpoint, TRUST_FILE, TeamKnownHosts, team_folder_root,
 };
 
 use passwords::Saved;
@@ -55,12 +55,19 @@ impl Fixture {
         fixture
     }
 
+    /// As opening it gives it: the temporary folder's own path may not be canonical (on CI's
+    /// Windows it has a short 8.3 name).
     fn root(&self) -> FolderRoot {
-        FolderRoot::new(self.team.path())
+        team_folder_root(self.team.path()).unwrap()
     }
 
     fn team_file(&self, relative: &str, text: &str) -> PathBuf {
-        write(self.team.path(), &format!(".spelaion/{relative}"), text)
+        fs::create_dir_all(self.team.path().join(".spelaion")).unwrap();
+        write(
+            self.root().as_path(),
+            &format!(".spelaion/{relative}"),
+            text,
+        )
     }
 
     fn config(&self) -> Config {
@@ -187,7 +194,12 @@ fn a_changed_secret_reference_is_reviewed_and_never_read_before() {
     assert_eq!(
         server.password,
         Some(spelaionssh_config::SecretRef::Keychain {
-            entry: format!("repo:{}/payroll", fx.root())
+            entry: format!(
+                "repo:{}//payroll",
+                std::fs::canonicalize(fx.root().as_path())
+                    .unwrap()
+                    .display()
+            )
         })
     );
 }
@@ -470,10 +482,7 @@ fn a_team_folder_never_chooses_a_program_to_run_even_trusted() {
 fn trust_lives_in_the_personal_folder_and_a_repository_cannot_write_it() {
     let fx = Fixture::new();
     // A repository that ships a trust file of its own (ours, or SpelaionDB's) trusts nothing.
-    let mut forged = format!(
-        "schema_version = 1\n[[folder]]\nroot = '{}'\n",
-        fx.team.path().display()
-    );
+    let mut forged = format!("schema_version = 1\n[[folder]]\nroot = '{}'\n", fx.root());
     forged.push_str("[folder.servers.\"prod/web\"]\nhost = '\"web.internal\"'\n");
     fx.team_file("ssh/trusted-folders.toml", &forged);
     fx.team_file("trusted-folders.toml", &forged);
@@ -481,7 +490,7 @@ fn trust_lives_in_the_personal_folder_and_a_repository_cannot_write_it() {
     write(
         fx.personal.path(),
         "trusted-workspaces.toml",
-        &format!("[[workspaces]]\nroot = '{}'\n", fx.team.path().display()),
+        &format!("[[workspaces]]\nroot = '{}'\n", fx.root()),
     );
     assert_eq!(
         fx.resolve("prod/web").unwrap_err(),
@@ -612,14 +621,15 @@ fn a_changed_known_hosts_entry_waits_for_review() {
 fn a_personal_server_gets_every_trusted_folders_known_hosts() {
     let fx = Fixture::new();
     let other = tempfile::tempdir().unwrap();
-    let other_root = FolderRoot::new(other.path());
+    fs::create_dir_all(other.path().join(".spelaion")).unwrap();
+    let other_root = team_folder_root(other.path()).unwrap();
     write(
-        other.path(),
+        other_root.as_path(),
         ".spelaion/servers/x.toml",
         "schema_version = 1\nhost = \"x\"\n",
     );
     let other_known = write(
-        other.path(),
+        other_root.as_path(),
         ".spelaion/known_hosts",
         "x ssh-ed25519 AAAAx\n",
     );

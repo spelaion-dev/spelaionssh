@@ -9,6 +9,7 @@
 //! input that cannot reach the program when it arrives is dropped.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -105,6 +106,8 @@ pub(crate) struct Start {
     pub(crate) session: SessionId,
     pub(crate) connection: ResolvedConnection,
     pub(crate) routes: Routes,
+    /// The person's own folder.
+    pub(crate) personal: PathBuf,
     pub(crate) keychain: Arc<dyn Keychain>,
     pub(crate) programs: Arc<dyn Programs>,
     pub(crate) interaction: Arc<dyn Interaction>,
@@ -169,6 +172,7 @@ pub(crate) async fn run(start: Start) {
         session,
         connection,
         routes,
+        personal,
         keychain,
         programs,
         interaction,
@@ -207,7 +211,13 @@ pub(crate) async fn run(start: Start) {
     // Each turn is one life of the session: it connects, runs and stops. Only the person
     // starts another (`Core::reconnect`); nothing typed in the last one is sent again.
     while let Some(stopped) = actor
-        .live(&connection, keychain.clone(), programs.clone(), interaction)
+        .live(
+            &connection,
+            &personal,
+            keychain.clone(),
+            programs.clone(),
+            interaction,
+        )
         .await
     {
         // The life's log ends with it: what was written is flushed, and the next life, if the
@@ -233,7 +243,7 @@ pub(crate) struct StartLocal {
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
     /// Where it starts; `None` for this process's own directory.
-    pub(crate) directory: Option<std::path::PathBuf>,
+    pub(crate) directory: Option<PathBuf>,
     pub(crate) routes: Routes,
     pub(crate) size: TerminalSize,
     pub(crate) recent_output_bytes: usize,
@@ -375,6 +385,7 @@ impl Actor {
     async fn live(
         &mut self,
         connection: &ResolvedConnection,
+        personal: &Path,
         keychain: Arc<dyn Keychain>,
         programs: Arc<dyn Programs>,
         interaction: Arc<dyn Interaction>,
@@ -408,7 +419,8 @@ impl Actor {
                 return stopped.map(|failure| SessionState::Failed { failure: *failure });
             }
         };
-        let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
+        let (plan, remember_in) = match self.plan(connection, personal, &keychain, &programs).await
+        {
             Ok(planned) => planned,
             Err(failure) => return Some(SessionState::Failed { failure: *failure }),
         };
@@ -812,6 +824,7 @@ impl Actor {
     async fn plan(
         &self,
         connection: &ResolvedConnection,
+        personal: &Path,
         keychain: &Arc<dyn Keychain>,
         programs: &Arc<dyn Programs>,
     ) -> Result<(Plan, Vec<Option<String>>), Box<Failure>> {
@@ -823,10 +836,16 @@ impl Actor {
                 message,
             })
         };
-        let (owned, keychain, programs) = (connection.clone(), keychain.clone(), programs.clone());
+        let (owned, personal, keychain, programs) = (
+            connection.clone(),
+            personal.to_path_buf(),
+            keychain.clone(),
+            programs.clone(),
+        );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),

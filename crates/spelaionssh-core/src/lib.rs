@@ -39,6 +39,7 @@ mod connection_log;
 pub mod containers;
 mod core;
 pub mod edits;
+mod entries;
 pub mod event;
 mod failures;
 mod file_times;
