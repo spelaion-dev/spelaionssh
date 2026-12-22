@@ -44,6 +44,7 @@ pub mod event;
 mod failures;
 mod file_times;
 pub mod files;
+mod first_size;
 pub mod folders;
 pub mod forwards;
 pub mod groups;

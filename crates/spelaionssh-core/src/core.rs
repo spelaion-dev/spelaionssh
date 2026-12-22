@@ -784,6 +784,7 @@ impl Core {
             program: path,
             args: program.args,
             env: program.env,
+            container: program.container,
             directory: None,
             size,
         }))
@@ -843,6 +844,7 @@ impl Core {
             program: path,
             args,
             env: crate::local::shell_environment(&shell.terminal.term_type),
+            container: None,
             directory: crate::local::home(),
             size,
         }))
@@ -858,6 +860,7 @@ impl Core {
             program,
             args,
             env,
+            container,
             directory: start_in,
             size,
         } = start;
@@ -910,6 +913,7 @@ impl Core {
             program,
             args,
             env,
+            container,
             directory: start_in,
             routes: self.shared.routes.clone(),
             size,
@@ -2604,6 +2608,8 @@ struct LocalStart {
     program: std::path::PathBuf,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    /// What it opens in a container or a pod, when it is an engine's client.
+    container: Option<crate::containers::ContainerSession>,
     directory: Option<std::path::PathBuf>,
     size: TerminalSize,
 }

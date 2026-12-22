@@ -142,6 +142,33 @@ impl View {
             .await;
     }
 
+    /// Asks inside the container until its terminal has `size`: Docker passes a new one on by
+    /// itself, a moment after what is typed (SSH-347).
+    async fn until_size(&self, core: &Core, session: SessionId, size: &str) {
+        let since = Instant::now();
+        for asked in 0.. {
+            let answer = format!("size-{asked}-42 ");
+            type_line(
+                core,
+                session,
+                self,
+                &format!("echo size-{asked}-$((6*7)) $(busybox stty size)."),
+            );
+            let said = || {
+                let text = self.text();
+                let (_, said) = text.split_once(&answer)?;
+                Some(said.split_once('.')?.0.to_owned())
+            };
+            self.until(&answer, |_| said().is_some()).await;
+            let said = said().expect("it answered");
+            if said == size {
+                return;
+            }
+            assert!(since.elapsed() < LIMIT, "still {said}, not {size}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
     async fn until_connected(&self) {
         self.until("connected", |view| {
             view.last_state() == Some(SessionState::Connected)
@@ -279,13 +306,7 @@ async fn a_shell_in_a_container_through_two_hops_takes_a_resize_and_ends_as_its_
             rows: 30,
         },
     );
-    type_line(
-        &core,
-        shell,
-        &view,
-        "echo resized-$((6*8)) $(busybox stty size)",
-    );
-    view.until_text("resized-48 30 100").await;
+    view.until_size(&core, shell, "30 100").await;
 
     // The shell exits on its own; the container still runs: the session ended, no more.
     type_line(&core, shell, &view, "exit 3");
@@ -302,6 +323,43 @@ async fn a_shell_in_a_container_through_two_hops_takes_a_resize_and_ends_as_its_
         })
     );
     core.close(shell);
+}
+
+/// SSH-347: a pane fits its terminal a moment after it opens it, while `docker exec` starts on
+/// the host, whose client missed that size for good. The host's connection is up, as when a
+/// container is opened from its host's list: only then is the container's shell that quick.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_resized_as_it_opens_takes_the_size() {
+    let Some((core, _dir)) = fixture() else {
+        return;
+    };
+    let on_the_host = core
+        .open(&host(), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("opens");
+    View::attach(&core, on_the_host).until_connected().await;
+    for after in [5, 20, 40, 60, 80, 100, 200] {
+        let shell = core
+            .open_container(
+                &host(),
+                target("app", ContainerSession::Shell),
+                SIZE,
+                Arc::new(NonInteractive),
+            )
+            .expect("opens");
+        let view = View::attach(&core, shell);
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        core.resize(
+            view.id,
+            TerminalSize {
+                cols: 100,
+                rows: 30,
+            },
+        );
+        view.until_connected().await;
+        view.until_size(&core, shell, "30 100").await;
+        core.close(shell);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

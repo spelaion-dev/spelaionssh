@@ -576,6 +576,7 @@ impl Kubectl {
             program: program.display().to_string(),
             args,
             env,
+            container: Some(target.session),
         })
     }
 

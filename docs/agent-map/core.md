@@ -1091,6 +1091,30 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   wait at 100 ms, losses reacted 105 to 116 ms after the question). A later reaction is said on
   the terminal and passes. More than half the rounds that late fails: the machine was too
   busy to test anything (SSH-252).
+- **A container's shell resized as it opens is told its size once more** (`src/first_size.rs`,
+  SSH-347). `docker exec -it` reads its terminal's size, sends it, and only then watches for
+  changes: one in between is lost for good. The host's pseudo-terminal has the new size and the
+  container keeps the old one until the next change. The page opens every session at a fixed
+  size and says its pane's a moment later, so a container opened from a connected host fell in
+  it (38 of 40, resized 5 to 80 ms after it was asked for). The same size again does nothing (no
+  change, no signal), so the core sends one row less and, 400 ms later, the size the session has
+  by then. It does so 500 ms after the program's first text, or 5 s after its start when it shows
+  none or something was typed before it (the host's terminal echoes that, and it is not the
+  program's), once per opening, and only if the size changed since the pty was asked for. The step
+  goes to the channel or the local pseudo-terminal alone, never to `Actor::size`, the copy of
+  the screen or a view, and nothing waits for it. The file has the measurements behind each time.
+  - Which clients lose it, measured on Windows 11 against testing/docker: `docker` 27.5.1 on a
+    host over SSH; this machine's `docker` 29 behind ConPTY (8 of 8, resized 100 ms after it was
+    asked for); and `kubectl` 1.31 on a host, seldom (2 of 136). A server's own shell never did
+    (0 of 104), so it is left out, and so are followed logs, which have no size.
+  - `kubectl` on this machine, on Windows, lost none of 192. At the rate it has on a host that could
+    still be chance, and on Linux and macOS it is the same client behind the same kind of
+    terminal: it is told again too.
+  - `podman` was not measured: there is none on this machine nor in testing/docker. It is
+    treated as `docker`.
+  - `tests/container_first_size.rs` has an SSH server of its own that keeps every size it is
+    sent; `tests/container_sessions.rs` and `tests/local_containers.rs` resize the real engine's
+    as it opens. All of them fail without it.
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.
