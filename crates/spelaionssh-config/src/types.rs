@@ -49,8 +49,9 @@ fn current_version() -> u32 {
     SCHEMA_VERSION
 }
 
-/// SpelaionDB's `ConnectionTypeConfig`. What SpelaionSSH does not use (idle times, commit
-/// modes, masking, waivers) is read only so that a file SpelaionDB accepts loads here too.
+/// SpelaionDB's `ConnectionTypeConfig`, as of its v0.23.0. What SpelaionSSH does not use (idle
+/// times, commit modes, agents' writes to a database, masking, waivers) is read only so that a
+/// file SpelaionDB accepts loads here too.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ConnectionTypeConfig {
@@ -72,20 +73,31 @@ pub(crate) struct ConnectionTypeConfig {
     manual_commit: bool,
     #[serde(default)]
     smart_commit: bool,
+    /// A person approves each write an agent makes through SpelaionDB (its ADR-071). It is not
+    /// one of the questions that make a type guarded here (ADR-017).
+    #[serde(default)]
+    confirm_agent_writes: bool,
     #[serde(default)]
     mask_columns: Vec<String>,
-    /// The personal file only, and only for SpelaionDB's editor (its ADR-098): it never makes
-    /// a type less guarded here.
+    /// The waivers: the personal file only, and only for SpelaionDB's editor (its ADR-098 and
+    /// ADR-101). None makes a type less guarded here.
     #[serde(default)]
     waive_confirm_data_changes: bool,
     #[serde(default)]
     waive_confirm_execution: bool,
+    #[serde(default)]
+    waive_smart_commit: bool,
 }
 
 impl ConnectionTypeConfig {
     /// Whether it asks before running or changing data.
     fn guarded(&self) -> bool {
         self.confirm_execution || self.confirm_data_changes
+    }
+
+    /// Whether it waives something for the person whose file it is in.
+    fn waives(&self) -> bool {
+        self.waive_confirm_data_changes || self.waive_confirm_execution || self.waive_smart_commit
     }
 }
 
@@ -193,10 +205,11 @@ pub(crate) fn parse_types(
     for (id, config) in &types.types {
         let invalid = |message: String| FileProblem::new(file, ProblemKind::Invalid, message);
         validate_type(id, config).map_err(invalid)?;
-        if team && (config.waive_confirm_data_changes || config.waive_confirm_execution) {
+        if team && config.waives() {
             return Err(invalid(format!(
-                "type `{id}`: `waive_confirm_data_changes` and `waive_confirm_execution` belong \
-                 in a person's own connection-types.toml, never in a team's"
+                "type `{id}`: `waive_confirm_data_changes`, `waive_confirm_execution` and \
+                 `waive_smart_commit` belong in a person's own connection-types.toml, never in \
+                 a team's"
             )));
         }
     }
@@ -377,6 +390,11 @@ pub(crate) fn safeguards_snapshot(layer: &TypesLayer) -> Option<BTreeMap<String,
         );
         put("manual_commit", config.manual_commit.to_string());
         put("smart_commit", config.smart_commit.to_string());
+        // Only when it is on, as SpelaionDB records it: a folder trusted by a version that did
+        // not know the field has nothing to review.
+        if config.confirm_agent_writes {
+            put("confirm_agent_writes", "true".to_owned());
+        }
         put("close_idle_after", format!("{:?}", config.close_idle_after));
         put(
             "close_idle_transaction_after",
