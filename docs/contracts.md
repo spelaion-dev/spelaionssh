@@ -448,8 +448,8 @@ Rules:
   anywhere unless the person confirmed it (`Confirmation::Servers`), and a server whose
   environment type asks first apart (`ServersAndGuarded`). Every server is connected first,
   through the usual prompts; then the commands run, `at_once` at a time, each on a channel of
-  its own with `agents::run_on_channel` (the agents' code: a time limit, output kept up to a
-  size and marked when cut). A stop leaves what had not started `NotRun`. Nothing runs again
+  its own with `agents::run_on_channel` (the agents' code: a time limit that counts from
+  when the command is asked for, output kept up to a size and marked when cut). A stop leaves what had not started `NotRun`. Nothing runs again
   but the row the person names, once the run has ended. Results live in memory until
   `Runs::forget`; `Runs::report` is the text the person may save.
 - **The core resolves.** `open` takes a `ConnectionKey` and calls the configuration itself:
