@@ -2785,11 +2785,8 @@ identity_file = '${key}'
   await page.shot("21-pods-panel");
   const firstPod = await driver.evaluate(`${kubePods(panel, "trio-")}[0].querySelector('.connection-name').textContent`);
   const podRow = kubeRow(panel, 3, firstPod);
-  await driver.evaluate(
-    `(() => { const e = document.querySelector('.pods-panel .containers-open-in select');
-              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'tab');
-              e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
-  );
+  const inTab = await page.mark("Open in: a tab", `[...document.querySelectorAll('.pods-panel .containers-open-in [role=radio]')].find((b) => b.textContent.trim() === 'a tab')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(inTab)}).click(), true)`);
   // A double click on a pod opens its shell (bash, otherwise sh).
   await driver.evaluate(`(${podRow}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
   await page.waitFor(

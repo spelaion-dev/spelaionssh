@@ -34,6 +34,7 @@ import type { OpenIn } from "./ContainersPanel";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
+import { Segmented } from "./Segmented";
 
 type PodRow = Extract<TreeRow, { kind: "pod" | "container" }>;
 
@@ -445,7 +446,7 @@ export function PodsPanel({
   const content = (
     <>
       <input
-        className="field-input containers-filter"
+        className="input"
         type="search"
         aria-label={t("pods.filter")}
         placeholder={t("pods.filter")}
@@ -533,13 +534,18 @@ export function PodsPanel({
       )}
       {of.kind === "host" && (
         <div className="containers-actions">
-          <label className="containers-open-in">
-            <span>{t("containers.openIn")}</span>
-            <select className="field-input" value={openIn} onChange={(event) => setOpenIn(event.target.value === "tab" ? "tab" : "pane")}>
-              <option value="pane">{t("containers.inPane")}</option>
-              <option value="tab">{t("containers.inTab")}</option>
-            </select>
-          </label>
+          <div className="containers-open-in">
+            <span aria-hidden="true">{t("containers.openIn")}</span>
+            <Segmented<OpenIn>
+              label={t("containers.openIn")}
+              value={openIn}
+              options={[
+                ["pane", t("containers.inPane")],
+                ["tab", t("containers.inTab")],
+              ]}
+              onChange={setOpenIn}
+            />
+          </div>
         </div>
       )}
     </>

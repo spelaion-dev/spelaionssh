@@ -1593,6 +1593,10 @@ button {
   overflow-y: auto;
   list-style: none;
 }
+.containers-list:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
+}
 .containers-row {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -2892,6 +2896,9 @@ button {
   line-height: var(--leading-md);
   font-weight: 600;
 }
+.page-panel-header .segment-control {
+  align-self: center;
+}
 .page-panel-body {
   padding: var(--space-lg);
   min-width: 0;
@@ -3402,6 +3409,8 @@ button {
 /* The command palette (SSH-47): a field, and the commands with their keys. */
 .palette-search {
   width: 100%;
+  /* The dialog's body scrolls: without this it cuts the top of the field's focus ring. */
+  margin-top: calc(2 * var(--focus-ring));
 }
 .palette-list {
   max-height: var(--palette-list-max-h);
