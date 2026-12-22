@@ -206,3 +206,38 @@ export class QueueKeeper<T extends { readonly id: number; readonly state: unknow
     return "changed";
   }
 }
+
+/**
+ * Keeps a window on a queue of the core's (transfers, forwards, tools), with a `QueueKeeper`:
+ * listed once every listener of `listen` has registered, since a change made before that was
+ * announced to nobody here, and again when the keeper asks or the queue was cleared.
+ *
+ * `read` gives `undefined` when the core refuses, which changes nothing. Each of `listen`'s
+ * resolves to what stops it. Returns what stops following.
+ */
+export function followQueue<T extends { readonly id: number; readonly state: unknown }>(
+  listen: (changed: (id: number, state: T["state"]) => void, cleared: () => void) => readonly Promise<() => void>[],
+  read: () => Promise<readonly T[] | undefined>,
+  apply: (list: readonly T[]) => void,
+): () => void {
+  let live = true;
+  const keeper = new QueueKeeper<T>();
+  const list = () => {
+    const listing = keeper.asking();
+    void read().then((queue) => {
+      if (live && queue !== undefined && keeper.answered(listing, queue)) apply(keeper.list);
+    });
+  };
+  const listening = listen((id, state) => {
+    if (!live) return;
+    if (keeper.changed(id, state) === "list") list();
+    else apply(keeper.list);
+  }, list);
+  void Promise.all(listening).then(() => {
+    if (live) list();
+  });
+  return () => {
+    live = false;
+    for (const one of listening) void one.then((stop) => stop());
+  };
+}

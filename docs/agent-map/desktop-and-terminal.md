@@ -250,8 +250,9 @@ uploading to every member is not built. The smoke test drives it with Tauri's ow
 A real drag from Explorer, Finder or a Linux file manager is not driven by the smoke test.
 The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in the activity bar
 with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
-keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in
-`src/transfers.ts` makes sure a listing that answers late never brings back an older state.
+keeps it from `TransferChanged`, which every window receives; `followQueue` in
+`src/transfers.ts` lists it once the window listens, and its `QueueKeeper` makes sure a listing
+that answers late never brings back an older state.
 Pause, resume, retry (`Core::resume_transfer`: a failed job holds no connection, so its
 server's files are opened again, asking in that window what a new connection asks; SSH-204),
 cancel, and "Clear finished", which tells every window (`TransfersCleared`). The explorer's "Download" queues a file or a folder to
@@ -433,6 +434,8 @@ tasks) and closes it at `RunEvent::Exit`; `approval_endpoint` says whether this 
 lists the questions and `answer_approval` passes the person's answer (`false` when the
 question already ended). Each notice emits `ApprovalsChanged`, and a new question asks every
 window not in front for attention (`request_user_attention`, informational), never the focus.
+`src/approvals.ts` follows them, through the generated commands and events
+(`scripts/approvals.test.mjs`).
 `components/Approvals.tsx`, beside `Prompts` in `App.tsx`, draws one card per question at the
 bottom right, above every layer (`--z-toast`), with exactly what would run or be sent and, for
 input, the shell's screen as the server sent it; it is not a dialog, takes no focus, and its
@@ -812,7 +815,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   `Windows` under the target's label until its page takes them (`take_arriving_tabs`, on start
   and on `TabsArriving`), so a window still loading loses none. Only an open session moves;
   a split tab moves its panes, which arrive as tabs (its layout is not carried). A window asked
-  to close tells its page (`WindowCloseRequested`, once the page said `page_closes_window`):
+  to close tells its page (`WindowCloseRequested`, once the page listens and said `page_closes_window`):
   the page closes its tabs, asking first as the settings say, then calls `close_window`; a page
   that never started never holds its window open. Questions already go to the window that
   asked (`prompts::interaction`). The smoke test moves a running program (`top` on sh,
@@ -864,7 +867,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   questions in this window); the Forwards view of the side panel lists the core's forwards with
   their state (where each listens, or why it failed, in the core's words), Stop and "Clear
   stopped and failed"; `ForwardChanged` and `ForwardsCleared` go to every window, kept with the
-  transfers' `QueueKeeper`. The editor's Forwards section edits a server's own list.
+  transfers' `followQueue`. The editor's Forwards section edits a server's own list.
   `src/forwards.ts` is the logic that needs no window (`scripts/forwards.test.mjs`).
 - `src-tauri/src/tools.rs` (SSH-128, CONN-8, ADR-018): external tools. `tool_start` carries the
   person's choice (a server's menu in the tree, the palette, or opening a server whose tool says
@@ -957,6 +960,14 @@ only for the personal folder and hides host, route, session, files and forwards 
   `list_sessions` only once its `SessionEvent` listener has registered (`followSessions` in
   `src/openSessions.ts`, SSH-289); a part of a session an event changed while that reply was on
   its way keeps the event's value, since the reply and the events travel apart.
+- `src/follow.ts` (`scripts/follow.test.mjs`): whatever a page reads from the core and keeps by
+  an event is read once that event's listener has registered, never only before. Registering is
+  itself a question to the core, and a change made in between is announced to nobody there: an
+  approval card would never show (SSH-334). `followChanges` is for what is announced only as
+  "changed" (the approvals, the proposals, the servers at hand, the other windows);
+  `onceListening` for a read asked for elsewhere too, or whose every answer counts (the tree, the
+  tabs moved to a window); `followQueue` in `src/transfers.ts` for the transfers, forwards and
+  tools; `followPrompts` in `src/prompts.ts` for the questions.
 - `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
   `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other
   (`emit_to` its label); `answer_prompt` and `pending_prompts` take the window from the call,

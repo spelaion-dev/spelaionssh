@@ -2,8 +2,9 @@ import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { ApprovalAnswerItem, ApprovalCallItem, ApprovalRequestItem_Serialize } from "../bindings";
-import { commands, events } from "../bindings";
+import { commands } from "../bindings";
 import { folderName } from "../agents";
+import { followApprovals } from "../approvals";
 import { sizeText } from "../explorer";
 
 /** Agents' calls waiting for the person's approval (ADR-034, SSH-217), on the servers where they
@@ -54,19 +55,7 @@ export function useWaitingApprovals(): readonly [
   Dispatch<SetStateAction<readonly ApprovalRequestItem_Serialize[]>>,
 ] {
   const [waiting, setWaiting] = useState<readonly ApprovalRequestItem_Serialize[]>([]);
-  useEffect(() => {
-    let live = true;
-    const read = () =>
-      void commands.waitingApprovals().then((list) => {
-        if (live) setWaiting(list);
-      });
-    read();
-    const listening = events.approvalsChanged.listen(read);
-    return () => {
-      live = false;
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+  useEffect(() => followApprovals(setWaiting), []);
   return [waiting, setWaiting];
 }
 

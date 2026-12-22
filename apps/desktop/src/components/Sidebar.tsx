@@ -30,6 +30,7 @@ import {
 } from "../connections";
 import { badgeClass, environmentName } from "../environment";
 import { errorText } from "../errorText";
+import { onceListening } from "../follow";
 import { openable, type OpenAs, serversUnder } from "../openMany";
 import { type Chosen, type Choosing, chose, chosenServers, menuOfChosen, NOTHING_CHOSEN, showsSelected } from "../chosen";
 import { platformOf } from "../paste";
@@ -278,13 +279,7 @@ export function Sidebar({
     const result = await commands.proposalMarks();
     if (result.status === "ok") setMarked(new Set(result.data.map((mark) => keyText(mark.key))));
   }, []);
-  useEffect(() => {
-    void readMarks();
-    const listening = events.proposalsChanged.listen(() => void readMarks());
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, [readMarks]);
+  useEffect(() => onceListening((changed) => events.proposalsChanged.listen(changed), () => void readMarks()), [readMarks]);
 
   const reload = useCallback(
     async (select?: ConnectionKey) => {
@@ -299,18 +294,9 @@ export function Sidebar({
     },
     [i18n.language, t, reveal, readMarks],
   );
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  // A file changed on disk (a pull, a share, another window): the tree and its team folders'
-  // state are read again, without a restart.
-  useEffect(() => {
-    const listening = events.connectionsChanged.listen(() => void reload());
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, [reload]);
+  // Read once this panel listens, and when a file changed on disk (a pull, a share, another
+  // window): the tree and its team folders' state are read again, without a restart.
+  useEffect(() => onceListening((changed) => events.connectionsChanged.listen(changed), () => void reload()), [reload]);
 
   useEffect(() => {
     if (reloadTo) void reload(reloadTo.key);

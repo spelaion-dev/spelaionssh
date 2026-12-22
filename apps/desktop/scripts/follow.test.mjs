@@ -4,7 +4,7 @@
 // core, which answers them on its own time: here, when the test says.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { followChanges } from "../src/follow.ts";
+import { followChanges, onceListening } from "../src/follow.ts";
 
 const settled = () => new Promise((done) => setImmediate(done));
 
@@ -109,5 +109,31 @@ test("once it stops, the listener is let go and an answer on its way is not appl
   stop();
   await core.answerAll();
   assert.equal(shown.length, before);
+  assert.equal(core.stopped, 1);
+});
+
+test("a read asked for elsewhere too is asked once the listener has registered, then at each change", async () => {
+  const core = slowCore("before");
+  const read = [];
+  const stop = onceListening(core.listen, () => read.push(core.value));
+  core.change("while it was starting to listen");
+  core.register();
+  await settled();
+  assert.equal(read.at(-1), "while it was starting to listen");
+  core.change("after");
+  assert.equal(read.at(-1), "after");
+  stop();
+  await settled();
+  assert.equal(core.stopped, 1);
+});
+
+test("a page that stops before its listener has registered reads nothing", async () => {
+  const core = slowCore("tabs given once");
+  const read = [];
+  const stop = onceListening(core.listen, () => read.push(core.value));
+  stop();
+  core.register();
+  await settled();
+  assert.deepEqual(read, []);
   assert.equal(core.stopped, 1);
 });

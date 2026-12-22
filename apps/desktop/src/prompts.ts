@@ -34,6 +34,38 @@ export function withPending(queue: PromptQueue, pending: readonly PromptItem[]):
   return [...queue, ...pending.filter((prompt) => !known.has(prompt.id))].sort((a, b) => a.id - b.id);
 }
 
+/**
+ * Keeps a window on the questions the core asks it: every one it hears, and those already waiting
+ * (a page that starts again still owes the core its answers), read once `listen` has registered,
+ * since a question asked before that was told to nobody here. One withdrawn while that answer was
+ * on its way is not put back by it.
+ *
+ * `read` gives `null` when the core refuses. `listen` resolves to what stops it. Returns what
+ * stops following.
+ */
+export function followPrompts(
+  listen: (heard: (event: PromptEvent) => void) => Promise<() => void>,
+  read: () => Promise<readonly PromptItem[] | null>,
+  update: (next: (queue: PromptQueue) => PromptQueue) => void,
+): () => void {
+  let live = true;
+  const withdrawn = new Set<number>();
+  const listening = listen((event) => {
+    if (!live) return;
+    if (event.event === "withdrawn") withdrawn.add(event.id);
+    update((queue) => withEvent(queue, event));
+  });
+  void listening.then(async () => {
+    if (!live) return;
+    const pending = await read();
+    if (live && pending !== null) update((queue) => withPending(queue, pending.filter((prompt) => !withdrawn.has(prompt.id))));
+  });
+  return () => {
+    live = false;
+    void listening.then((stop) => stop());
+  };
+}
+
 /** A translation key and its values, in the `shell` namespace. */
 export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
 
