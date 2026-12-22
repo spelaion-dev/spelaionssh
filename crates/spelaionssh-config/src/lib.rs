@@ -71,6 +71,7 @@ mod references;
 mod save;
 mod schema;
 mod schemes;
+mod server_figures;
 mod settings;
 mod snippets;
 mod team_snippets;
@@ -173,6 +174,9 @@ pub use schemes::{
     AnsiColors, SCHEMES_DIR, SYSTEM_SCHEME, Scheme, SchemeChoice, SchemeError, SchemeFile,
     builtin_schemes, choose_scheme, delete_scheme, is_color, load_schemes, parse_scheme,
     save_scheme,
+};
+pub use server_figures::{
+    FiguresTarget, FiguresWriteError, SERVER_FIGURES_FILE, set_server_figures,
 };
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
