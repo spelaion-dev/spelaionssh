@@ -722,6 +722,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   connection under it whenever another session or command let go first (the logs test's
   failures on CI, "the route is closed"). A lease names its connection by `Pooled::id`, never
   by its number, which a later connection takes again.
+- **A server that does not answer an opening** (SSH-335) holds the route's other requests for
+  the connection's `connect_timeout` at most, each request having its own: whoever asked gets
+  `Timeout`, the shared connection stays for the rest, and nothing connects again. A connection
+  opened for that channel alone closes with it. `tests/shared_connection.rs`, against a server of
+  its own.
 - A request whose requester went away (the session closed while connecting) is abandoned:
   the actor watches the reply's `closed()` while it connects or asks.
 - A connection is reused only for the same resolution of the connection (endpoint, route,

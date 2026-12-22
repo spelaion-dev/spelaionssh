@@ -5,11 +5,13 @@
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg, ChannelOpenFailure};
+use tokio::sync::{oneshot, watch};
 
 use crate::log::Log;
 use crate::route::{ByteStream, Route};
@@ -66,13 +68,15 @@ async fn open(
         Route::connect_logged(route, known_hosts, interaction, &observer, log.clone()).await?;
     Ok(Connection {
         inner: Arc::new(Shared {
-            route: opened,
+            route: Arc::new(opened),
             hop,
             host,
             port,
             user,
+            opening_limit: route.options.connect_timeout,
             sessions: Arc::new(AtomicUsize::new(0)),
             log,
+            in_use: watch::Sender::new(()),
         }),
     })
 }
@@ -80,17 +84,23 @@ async fn open(
 /// What a connection's handles and channels share. The route closes when the last of them is
 /// dropped.
 struct Shared {
-    route: Route,
+    /// Shared only with the openings the server has not answered, which let go of it as soon as
+    /// this is dropped ([`Shared::in_use`]).
+    route: Arc<Route>,
     /// The last hop, which channels are opened on (0-based) and its host, for messages.
     hop: usize,
     host: String,
     /// The last hop's port and user, for [`AnotherConnection`].
     port: u16,
     user: String,
+    /// How long the server may take to answer the opening of a session channel.
+    opening_limit: Duration,
     /// Session channels open on the connection: each holds a [`SessionSlot`].
     sessions: Arc<AtomicUsize>,
     /// Where the channels opened are told (the connection log).
     log: Log,
+    /// Never sends: its receivers learn from its end that no handle or channel is left.
+    in_use: watch::Sender<()>,
 }
 
 /// One session channel counted in [`Connection::sessions_open`], from the moment the server
@@ -213,31 +223,47 @@ impl Connection {
     /// with how many were open, and the connection stays usable. The transport never opens
     /// another connection for it: that is the core's, after
     /// [`crate::Interaction::confirm_another_connection`] (ADR-021).
+    ///
+    /// A server that does not answer within the route's [`crate::ConnectOptions::connect_timeout`]
+    /// is [`TransportError::Timeout`], and the connection stays up: its other channels may be
+    /// working, and nothing says it is full. A channel the server confirms once nobody waits for
+    /// it (after the limit, or this future dropped) is closed, never handed to anyone.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError> {
-        let session = self.session()?;
-        match session.channel_open_session().await {
-            Ok(channel) => Ok({
+        self.session()?;
+        let (answer, answered) = oneshot::channel();
+        tokio::spawn(await_opening(
+            self.inner.route.clone(),
+            Arc::downgrade(&self.inner),
+            self.inner.in_use.subscribe(),
+            answer,
+        ));
+        match tokio::time::timeout(self.inner.opening_limit, answered).await {
+            Ok(Ok(Ok(channel))) => {
                 self.inner.log.emit(|| LogEvent::ChannelOpened {
                     kind: ChannelKind::Session,
                 });
-                SessionChannel {
-                    channel: Some(channel),
-                    pending: VecDeque::new(),
-                    closed: false,
+                Ok(channel)
+            }
+            Ok(Ok(Err(russh::Error::ChannelOpenFailure(failure)))) => {
+                Err(TransportError::SessionRefused {
                     hop: self.inner.hop,
                     host: self.inner.host.clone(),
-                    slot: Some(SessionSlot::take(&self.inner.sessions)),
-                    pty: None,
-                    _connection: self.inner.clone(),
-                }
-            }),
-            Err(russh::Error::ChannelOpenFailure(failure)) => Err(TransportError::SessionRefused {
-                hop: self.inner.hop,
-                host: self.inner.host.clone(),
-                reason: describe(&failure),
-                open: self.sessions_open(),
-            }),
-            Err(error) => Err(self.failed(ChannelStep::OpenSession, &error)),
+                    reason: describe(&failure),
+                    open: self.sessions_open(),
+                })
+            }
+            Ok(Ok(Err(error))) => Err(self.failed(ChannelStep::OpenSession, &error)),
+            // The task answers while a handle is left, and `self` is one: only a runtime that
+            // is shutting down ends it before.
+            Ok(Err(_)) => Err(self.failed(ChannelStep::OpenSession, &russh::Error::Disconnect)),
+            Err(_) => {
+                self.inner.route.usable()?;
+                Err(TransportError::Timeout {
+                    hop: self.inner.hop,
+                    host: self.inner.host.clone(),
+                    after: self.inner.opening_limit,
+                })
+            }
         }
     }
 
@@ -332,6 +358,33 @@ impl Connection {
             },
         }
     }
+}
+
+/// Opens a session channel on `route`'s last hop and gives it to `answer`. It is a task of its
+/// own, so the server's answer is always taken: `russh` leaves a channel open on the server when
+/// whoever was opening it stops waiting before the server confirms it. Here it becomes a
+/// [`SessionChannel`] at once, which closes when dropped, as it is if nobody waits any more. The
+/// wait holds nothing of the connection: it ends with `in_use`, when no handle is left.
+async fn await_opening(
+    route: Arc<Route>,
+    shared: Weak<Shared>,
+    mut in_use: watch::Receiver<()>,
+    answer: oneshot::Sender<Result<SessionChannel, russh::Error>>,
+) {
+    let Some(session) = route.last_session() else {
+        return;
+    };
+    let opened = tokio::select! {
+        opened = session.channel_open_session() => opened,
+        _ = in_use.changed() => return,
+    };
+    let opened = match (opened, shared.upgrade()) {
+        (Ok(channel), Some(shared)) => Ok(SessionChannel::new(channel, shared)),
+        // The connection closes, and the channel with it.
+        (Ok(_), None) => return,
+        (Err(error), _) => Err(error),
+    };
+    let _ = answer.send(opened);
 }
 
 /// The reason an SSH server gave for not opening a channel, in words.
@@ -457,6 +510,20 @@ impl fmt::Debug for SessionChannel {
 }
 
 impl SessionChannel {
+    /// `channel`, which the server just confirmed on `connection`.
+    fn new(channel: Channel<Msg>, connection: Arc<Shared>) -> Self {
+        Self {
+            channel: Some(channel),
+            pending: VecDeque::new(),
+            closed: false,
+            hop: connection.hop,
+            host: connection.host.clone(),
+            slot: Some(SessionSlot::take(&connection.sessions)),
+            pty: None,
+            _connection: connection,
+        }
+    }
+
     /// Asks for a pseudo-terminal of `cols` × `rows` characters, for a shell.
     pub async fn request_pty(
         &mut self,
