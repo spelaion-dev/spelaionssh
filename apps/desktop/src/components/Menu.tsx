@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type PointerAt, pointerMoved } from "../pointer.ts";
 import { Icon } from "./Icons";
 
 /** One item of a menu; destructive ones come last and read in red. An item either does
@@ -17,11 +18,13 @@ export type MenuItem = {
 /** The menu's own items that can be chosen, not its submenu's. */
 const OWN_ENABLED = ':scope > [role="menuitem"]:not([aria-disabled="true"])';
 
-/** A context menu at a point of the window (docs/ui-guidelines.md, "Menus"), kept inside it.
+/** A context menu at a point of the window (docs/ui-guidelines.md, "Menus"), kept inside it: one
+ *  taller than the window scrolls, and the arrows bring the focused item into sight (SSH-355).
  *  The arrows move between items, Enter or a click chooses one, and Escape, a click outside or
  *  the focus leaving closes it, giving the focus back to where it was. A submenu opens beside
- *  its item on a click, → or the pointer resting on it; ← or Escape closes it alone, and
- *  choosing in it closes every menu (`onDone`, which only a submenu is given). */
+ *  its item on a click, → or the pointer moving onto it; ← or Escape closes it alone, as
+ *  scrolling the menu it opened from does, and choosing in it closes every menu (`onDone`, which
+ *  only a submenu is given). */
 export function Menu({
   x,
   y,
@@ -39,11 +42,12 @@ export function Menu({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const returnTo = useRef<Element | null>(null);
-  const [sub, setSub] = useState<{ readonly id: string; readonly x: number; readonly y: number } | null>(null);
+  const [sub, setSub] = useState<{ readonly id: string; readonly x: number; readonly y: number; readonly scrolled: number } | null>(null);
+  const pointer = useRef<PointerAt | null>(null);
   const done = onDone ?? onClose;
   const openSub = (id: string, button: HTMLElement) => {
     const box = button.getBoundingClientRect();
-    setSub({ id, x: box.right, y: box.top });
+    setSub({ id, x: box.right, y: box.top, scrolled: ref.current?.scrollTop ?? 0 });
   };
 
   // Placed where it was asked for, moved back inside the window when it would leave it.
@@ -56,6 +60,7 @@ export function Menu({
   }, [x, y]);
 
   // Once, while it is open: a parent drawn again (a submenu's) does not move the focus back.
+  const submenu = onDone !== undefined;
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
@@ -70,16 +75,19 @@ export function Menu({
     return () => {
       window.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("blur", close);
-      if (returnTo.current instanceof HTMLElement && returnTo.current.isConnected) returnTo.current.focus();
+      // Back on its item, a submenu never scrolls the menu under it, whose scroll may have closed it.
+      if (returnTo.current instanceof HTMLElement && returnTo.current.isConnected) returnTo.current.focus({ preventScroll: submenu });
     };
-  }, []);
+  }, [submenu]);
 
   const move = (step: number) => {
     setSub(null);
     const enabled = [...(ref.current?.querySelectorAll<HTMLElement>(OWN_ENABLED) ?? [])];
     if (enabled.length === 0) return;
     const at = enabled.indexOf(document.activeElement as HTMLElement);
-    enabled[(at + step + enabled.length) % enabled.length]?.focus();
+    const next = enabled[(at + step + enabled.length) % enabled.length];
+    next?.focus({ preventScroll: true });
+    next?.scrollIntoView({ block: "nearest" });
   };
 
   return (
@@ -94,7 +102,7 @@ export function Menu({
         if (event.key === "Tab") {
           event.preventDefault();
           done();
-        } else if (event.key === "Escape" || (event.key === "ArrowLeft" && onDone !== undefined)) {
+        } else if (event.key === "Escape" || (event.key === "ArrowLeft" && submenu)) {
           event.preventDefault();
           onClose();
         } else if (event.key === "ArrowRight" && event.target instanceof HTMLElement && event.target.dataset.submenu !== undefined) {
@@ -109,6 +117,10 @@ export function Menu({
         }
       }}
       onContextMenu={(event) => event.preventDefault()}
+      onScroll={(event) => {
+        // A scroll is told at the next frame: one from before the submenu opened leaves it open.
+        if (sub !== null && event.currentTarget.scrollTop !== sub.scrolled) setSub(null);
+      }}
     >
       {items.map((item) => (
         <Fragment key={item.id}>
@@ -122,9 +134,14 @@ export function Menu({
             aria-expanded={item.items === undefined ? undefined : sub?.id === item.id}
             data-submenu={item.items === undefined ? undefined : item.id}
             tabIndex={-1}
-            onMouseEnter={(event) => {
+            onMouseMove={(event) => {
+              // An item that scrolls under a resting pointer opens nothing.
+              const { screenX, screenY } = event;
+              const moved = pointerMoved(pointer.current, { screenX, screenY });
+              pointer.current = { screenX, screenY };
+              if (!moved) return;
               if (item.items === undefined || item.disabled) setSub(null);
-              else openSub(item.id, event.currentTarget);
+              else if (sub?.id !== item.id) openSub(item.id, event.currentTarget);
             }}
             onClick={(event) => {
               if (item.disabled) return;

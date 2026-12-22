@@ -359,7 +359,10 @@ the tab strip over the sessions.
   and so does its activity bar button pressed again, for the connections.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
-  come last, in red. Items come in groups by task, the most used first.
+  come last, in red. Items come in groups by task, the most used first. A menu is never taller
+  than the window: it scrolls inside, the arrows keep the focused item in sight, and scrolling it
+  closes its submenu (SSH-355). The focused item has the focus ring, drawn inside it; `--hover` is
+  the pointer's only (SSH-358). A label that wraps makes its item taller.
 - **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
   title, one sentence and at most one primary action. No illustrations.
 - **The welcome screen** (SSH-197, SpelaionDB's ADR-100 point 3 and ADR-106 point 3) is the

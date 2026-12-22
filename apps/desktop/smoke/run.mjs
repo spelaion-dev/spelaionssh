@@ -3283,6 +3283,99 @@ function reachedOne(page) {
   );
 }
 
+/** SSH-355, SSH-358: a menu taller than the window (the Servers menu, with thirty folders and
+ *  twelve servers more) stays inside it and scrolls: every item is reached with the arrows, each
+ *  shown whole when it takes the focus, and lies under the pointer once scrolled to. A folder at
+ *  the bottom edge opens its submenu inside the window, and scrolling the menu closes it. The last
+ *  server opens with Enter. And a row's menu draws the focus ring on its focused item. The folders
+ *  are written for the step and removed after it. */
+async function tallMenu(page) {
+  const servers = join(dirs.personal, "servers");
+  const server = (name) => `schema_version = 1\nname = "${name}"\nhost = "smoke-menu.invalid"\nuser = "smoke"\n`;
+  const two = (n) => String(n).padStart(2, "0");
+  const written = [];
+  const MENU = `document.querySelector('.title-bar > .menu')`;
+  const ITEMS = `[...${MENU}.querySelectorAll(':scope > [role=menuitem]')]`;
+  // Whole inside the window, a pixel of rounding aside.
+  const INSIDE = `((e) => { const b = e.getBoundingClientRect(); return b.top >= -1 && b.left >= -1 && b.bottom <= innerHeight + 1 && b.right <= innerWidth + 1; })`;
+  // What a click on the middle of `e` would reach.
+  const UNDER_POINTER = `((e) => { const b = e.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('[role=menuitem]') === e; })`;
+  const press = (key) => `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`;
+  try {
+    for (let n = 1; n <= 30; n += 1) {
+      const folder = join(servers, `menu-folder-${two(n)}`);
+      written.push(folder);
+      mkdirSync(folder, { recursive: true });
+      for (const each of [1, 2, 3]) writeFileSync(join(folder, `inside-${each}.toml`), server(`Inside ${two(n)}-${each}`));
+    }
+    for (let n = 1; n <= 12; n += 1) {
+      const file = join(servers, `zz-menu-${two(n)}.toml`);
+      written.push(file);
+      writeFileSync(file, server(`Zz menu ${two(n)}`));
+    }
+    await page.waitFor("the step's servers in the tree", `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Zz menu 12'))`);
+
+    await page.clickButton("Servers");
+    await page.waitFor("the Servers menu", `${MENU} && ${ITEMS}.length > 42`);
+    await page.shot("01c-tall-menu");
+    const menu = await driver.evaluate(
+      `(() => { const m = ${MENU}; const b = m.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, window: innerHeight, items: ${ITEMS}.length, all: m.scrollHeight, shown: m.clientHeight }; })()`,
+    );
+    if (menu.top < -1 || menu.bottom > menu.window + 1) throw new Error(`the Servers menu is not inside the window: ${JSON.stringify(menu)}`);
+    if (menu.all <= menu.shown) throw new Error(`the Servers menu has nothing to scroll, so the step checks nothing: ${JSON.stringify(menu)}`);
+
+    const missed = await driver.evaluate(
+      `(() => { const missed = []; const items = ${ITEMS}; items[0].focus();
+        for (const item of [...items.slice(1), items[0]]) { ${press("ArrowDown")};
+          if (document.activeElement !== item || !${INSIDE}(item) || !${UNDER_POINTER}(item)) missed.push(item.textContent); }
+        return missed; })()`,
+    );
+    if (missed.length > 0) throw new Error(`the arrows do not bring into sight: ${missed.join(", ")}`);
+    log(`the Servers menu's ${menu.items} items, in ${menu.shown} of ${menu.all} pixels, are each reached with the arrows and lie under the pointer`);
+
+    // The last folder, at the bottom edge.
+    await driver.evaluate(
+      `(() => { const last = ${ITEMS}.filter((e) => e.dataset.submenu !== undefined).at(-1); last.scrollIntoView({ block: 'end' }); last.focus({ preventScroll: true }); return true; })()`,
+    );
+    await driver.evaluate(press("ArrowRight"));
+    const SUB = `${MENU}.querySelector(':scope > .menu')`;
+    await page.waitFor("the folder's submenu, its first item focused", `${SUB}?.querySelector('[role=menuitem]') === document.activeElement`);
+    await page.shot("01d-tall-menu-submenu");
+    const cut = await driver.evaluate(
+      `(() => { const s = ${SUB}; return !${INSIDE}(s) ? 'the submenu' : [...s.querySelectorAll('[role=menuitem]')].filter((e) => !${UNDER_POINTER}(e)).map((e) => e.textContent).join(); })()`,
+    );
+    if (cut !== "") throw new Error(`out of sight in a submenu opened at the bottom edge: ${cut}`);
+    // Its own arrows do not scroll the menu under it, which would close it.
+    await driver.evaluate(`(${press("ArrowDown")}, ${press("ArrowDown")}, true)`);
+    await new Promise((done) => setTimeout(done, 300));
+    if (!(await driver.evaluate(`document.activeElement === ${SUB}?.querySelectorAll('[role=menuitem]')[2]`))) throw new Error("the submenu's arrows do not reach its third item");
+    // Scrolled to its end, the folder goes out of sight.
+    const end = await driver.evaluate(`(() => { const m = ${MENU}; const before = m.scrollTop; m.scrollTop = m.scrollHeight; return m.scrollTop > before && m.scrollTop; })()`);
+    if (end === false) throw new Error("the menu did not scroll to its end");
+    await page.waitFor("the submenu closed by its menu's scroll", `!${SUB}`);
+    if ((await driver.evaluate(`${MENU}.scrollTop`)) !== end) throw new Error("closing the submenu scrolled the menu back");
+    log("a folder at the bottom edge opens its submenu inside the window, and scrolling the menu closes it");
+
+    // The last item, chosen with Enter (a button's Enter is its click).
+    const last = await page.mark("the menu's last server", `${ITEMS}.at(-1)`);
+    await driver.pressEnter(last);
+    await page.waitFor("the last server's tab", `[...document.querySelectorAll('[role=tab]')].some((t) => t.textContent.includes('Zz menu 12'))`);
+    await page.closeTab("Zz menu 12");
+
+    await menuOn(page, "Zz menu 01");
+    await page.waitFor("the server's menu", `!!document.activeElement?.closest('.menu')`);
+    await driver.evaluate(press("ArrowDown"));
+    const ring = await driver.evaluate(`(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle + ' ' + s.outlineWidth; })()`);
+    await page.shot("01e-menu-focus");
+    if (ring !== "solid 2px") throw new Error(`a menu's focused item has no focus ring: ${ring}`);
+    await driver.evaluate(press("Escape"));
+    await page.waitFor("the menu closed", `!document.querySelector('.menu')`);
+  } finally {
+    for (const path of written) rmSync(path, { recursive: true, force: true });
+  }
+  await page.waitFor("the step's servers gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => /^(Zz menu|menu-folder)/.test(e.textContent))`);
+}
+
 /** SSH-235: the window draws its own title bar. It has no system decorations and no menu bar:
  *  on Windows a menu bar is the window's own (GetMenu answers 0 without one); on Linux it would
  *  sit above the page, inside the window, so the window's inside is as tall as the page. Its
@@ -4352,6 +4445,12 @@ function steps() {
       name: "the window's own title bar: no menu bar, its buttons, no New connection, and the search (SSH-235, SSH-271)",
       run: async (page) => {
         await titleBar(page);
+      },
+    },
+    {
+      name: "a menu taller than the window scrolls, and its focused item has the ring (SSH-355, SSH-358)",
+      run: async (page) => {
+        await tallMenu(page);
       },
     },
     {
