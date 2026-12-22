@@ -29,12 +29,11 @@
   <img src="docs/website/ssh/screenshot-light.png" alt="SpelaionSSH with the connections tree, a session and the server's files beside it">
 </picture>
 
-> **Status:** v0.10, a release candidate for 1.0, for using every day. Installers for Windows,
-> macOS and Linux, not signed by the operating systems yet. Not in v0.10: pinning a new host
-> by its post-quantum hybrid key, which comes in the next version
-> ([ADR-029](docs/adr/0029-post-quantum-host-and-user-keys.md)), and Windows 11's snap layouts on the title bar's maximise
-> button, which wait for Tauri ([ADR-037](docs/adr/0037-snap-layouts-on-the-maximise-button.md)). Measured on one Windows desktop
-> only; macOS is built and tested on CI, but nobody has used it at a screen.
+> **Status:** v0.11, a release candidate for 1.0, for using every day. Installers for Windows,
+> macOS and Linux, not signed by the operating systems yet. Not in v0.11: Windows 11's snap
+> layouts on the title bar's maximise button, which wait for Tauri
+> ([ADR-037](docs/adr/0037-snap-layouts-on-the-maximise-button.md)). Measured on one Windows
+> desktop only; macOS is built and tested on CI, but nobody has used it at a screen.
 
 ## What it does
 
