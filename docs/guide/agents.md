@@ -152,7 +152,9 @@ refused, saying why. An approval is for that call alone: there is no "approve al
 shell's screen changes before you answer, the input is not sent, and the agent is told. If
 you take the server's access away, change the server or stop trusting its folder while a call
 waits, approving it runs nothing: the agent is told to call again, and if it was typing into
-its shell, the shell is closed. Reading files and screens is not asked. Each question and
+its shell, the shell is closed. The same happens to a shell left open when you change its server's
+address, login or route with no call waiting: at the agent's next call it is refused, without
+asking you, and the shell is closed. Reading files and screens is not asked. Each question and
 your answer are in the audit, as **Approve in the app**. It is written to your
 `ssh/agents.toml` as `approve_in_app = true`; a production server asks twice before you turn
 it off.

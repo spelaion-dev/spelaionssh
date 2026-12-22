@@ -828,6 +828,44 @@ pub(crate) fn same_server(asked: &ResolvedConnection, now: &ResolvedConnection) 
     asked == *now
 }
 
+/// Whether `now` is where a shell `opened_on` a server is: the same address, by the same way, as
+/// the same login. What else its files say may change under an open shell, which may have a
+/// program running in it, where [`same_server`] lets nothing change under a call that waits.
+///
+/// Every field is named, so one added later does not compile until it is decided whether it
+/// counts. In doubt it does.
+pub(crate) fn same_place(opened_on: &ResolvedConnection, now: &ResolvedConnection) -> bool {
+    let ResolvedConnection {
+        key,
+        endpoint,
+        route,
+        knock,
+        legacy_algorithms,
+        container,
+        // How it looks and what the person's own sessions do there.
+        name: _,
+        environment: _,
+        terminal: _,
+        session: _,
+        forwards: _,
+        files: _,
+        tools: _,
+        network: _,
+        log: _,
+        // The gate looks at these at each call.
+        agent_access: _,
+        before_connect: _,
+        // Every open team folder's, for a server of the person's: opening another would close it.
+        team_known_hosts: _,
+    } = opened_on;
+    *key == now.key
+        && *endpoint == now.endpoint
+        && *route == now.route
+        && *knock == now.knock
+        && *legacy_algorithms == now.legacy_algorithms
+        && *container == now.container
+}
+
 /// How much a command may say and how long it may run before its result is returned anyway
 /// (MCP-7): bounded, so an agent's call always ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
