@@ -1,0 +1,5 @@
+{
+  "finished": "What was running has finished.",
+  "quiet": "It has gone quiet: it may have finished, or still be working.",
+  "lost": "Its connection was lost."
+}

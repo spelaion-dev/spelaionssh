@@ -4,7 +4,7 @@
 // asks for neither.
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import type { LanguageItem } from "./bindings";
+import { commands, type LanguageItem } from "./bindings";
 import enShell from "./locales/en/shell.json";
 import esShell from "./locales/es/shell.json";
 import { chosenLanguage, LANGUAGES } from "./language";
@@ -32,6 +32,8 @@ export function applyLanguage(choice: LanguageItem): void {
   const language = chosenLanguage(choice, systemLanguages());
   document.documentElement.lang = language;
   if (i18n.language !== language) void i18n.changeLanguage(language);
+  // The system notifications are worded by the app, in the same language.
+  void commands.setInterfaceLanguage(language);
 }
 
 export default i18n;

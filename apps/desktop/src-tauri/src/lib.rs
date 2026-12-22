@@ -30,6 +30,7 @@ mod local_files;
 mod mcp_clients;
 #[cfg(feature = "measure")]
 mod measure;
+mod notifications;
 mod onboarding;
 mod panics;
 mod problems;
@@ -278,6 +279,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::live_session_count,
             update::install_update,
             startup::page_ready,
+            notifications::set_interface_language,
+            notifications::notify_session,
             windows::open_window,
             windows::move_tabs,
             windows::take_arriving_tabs,
@@ -358,6 +361,7 @@ pub fn run() {
             })
         })
         .manage(windows::Windows::default())
+        .manage(notifications::Notifications::default())
         // A window that closes cancels the questions it was asked; its page closes its tabs
         // before it goes (SSH-41).
         .on_window_event(|window, event| {

@@ -814,6 +814,8 @@
     "remoteTitleHelp": "Shown as plain text and cut short; a name you give the tab always wins.",
     "tellLostConnections": "Tell me when a session I am not looking at loses its connection",
     "tellLostConnectionsHelp": "Its tab is marked until you look at it. Nothing reconnects on its own.",
+    "systemNotifications": "Show system notifications about my sessions",
+    "systemNotificationsHelp": "Whenever a tab is marked: one you asked to be told about, or a lost connection. They show the session's name and what happened, never its output.",
     "windowTitle": "Window title",
     "windowTitleHelp": "For the active session. Placeholders: {{placeholders}}. Built only from the server's own settings.",
     "closeQuestion": "Ask before closing",

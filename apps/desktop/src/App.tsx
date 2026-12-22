@@ -448,9 +448,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const inViewRef = useRef(inView);
   inViewRef.current = inView;
   useEffect(() => changeTells((now) => seen(now, inView)), [inView]);
-  /** Tells the person that `what` happened in `session`, unless they are looking at it. Every
-   *  notice goes through here: a system notification would be asked for here too. */
-  const tell = (session: number, what: Told) => changeTells((now) => withTold(now, session, what, inViewRef.current.has(session)));
+  /** Tells the person that `what` happened in `session`, unless they are looking at it: its tab is
+   *  marked, and the app shows a system notification if the settings ask for them. */
+  const tell = (session: number, what: Told) => {
+    const looking = inViewRef.current.has(session);
+    changeTells((now) => withTold(now, session, what, looking));
+    if (!looking) void commands.notifySession(session, what);
+  };
 
   /** A question or a refusal while sessions join an input group (SSH-43). */
   const [grouping, setGrouping] = useState<Grouping>({ kind: "none" });

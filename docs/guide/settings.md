@@ -45,7 +45,7 @@ paste by default on Linux), and **Copy what you select**.
 
 **Close a session's pane when it ends cleanly** (on by default), **Connect the tabs restored at start**, **Use the
 title a server sets as the tab's name**, **Tell me when a session I am not looking at loses its
-connection** (off by default), **Window title** (with `{name}`, `{user}` and `{host}`), and **Ask before closing** (**Whenever a live session would close**, or **Only when two or more
+connection** and **Show system notifications about my sessions** (both off by default), **Window title** (with `{name}`, `{user}` and `{host}`), and **Ask before closing** (**Whenever a live session would close**, or **Only when two or more
 live sessions would close**). See [Terminal and workspace](workspace.md).
 
 ## Connections

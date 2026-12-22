@@ -187,9 +187,10 @@ into several of them, and move files between their machines and the servers.
   if they are not looking at it; as a setting, off by default, it tells them too when a session
   they are not looking at loses its connection. The end of a command is known from the marks a
   shell gives (OSC 133) or, without them, from output that goes quiet, which is said as quiet and
-  never as finished; nothing is typed into the shell. What is told names the session and what
-  happened, never its output, a command line or a secret. A server cannot raise a notice nobody
-  asked for.
+  never as finished; nothing is typed into the shell. It is told as a mark on the session's tab
+  and, as another setting off by default, as a system notification. What is told names the
+  session and what happened, never its output, a command line or a secret. A server cannot raise
+  a notice nobody asked for.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.

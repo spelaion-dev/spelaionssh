@@ -167,6 +167,8 @@ pub struct SettingsItem {
     pub follow_active_tab: bool,
     /// Tell when a session out of view loses its connection (SSH-307).
     pub tell_lost_connections: bool,
+    /// Say what is told about a session in a system notification too (SSH-307).
+    pub system_notifications: bool,
     /// Ask for a newer version when the app starts (SSH-76).
     pub check_updates_on_start: bool,
     /// Offer pre-releases too, not only releases (SSH-76).
@@ -236,6 +238,7 @@ impl From<&config::Settings> for SettingsItem {
             x11_display: s.connection.x11_display.clone(),
             follow_active_tab: s.tree.follow_active_tab,
             tell_lost_connections: s.notices.connection_lost,
+            system_notifications: s.notices.system,
             check_updates_on_start: s.updates.check_on_start,
             offer_prereleases: s.updates.prereleases,
             log_every_session: s.session_log.every_session,
@@ -314,6 +317,7 @@ impl From<SettingsItem> for config::Settings {
             },
             notices: config::NoticeSettings {
                 connection_lost: s.tell_lost_connections,
+                system: s.system_notifications,
             },
             updates: config::UpdateSettings {
                 check_on_start: s.check_updates_on_start,

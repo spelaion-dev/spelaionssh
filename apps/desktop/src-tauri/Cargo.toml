@@ -49,6 +49,9 @@ fontdb = "0.24"
 enigo = { version = "0.6", optional = true, default-features = false, features = ["x11rb"] }
 # Catches a panic of an async command (src/panics.rs).
 futures-util = "0.3"
+# System notifications (src/notifications.rs, ADR-039). Not Tauri's plugin: its packages for
+# Linux are unmaintained and `deny.toml` refuses them.
+notify-rust = "4.19"
 # Opens approved web links with the default browser.
 open = "5"
 serde = { workspace = true }
