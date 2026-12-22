@@ -8,6 +8,9 @@
 //! The stand-in tool is this test binary itself, run with an exact filter that runs only
 //! [`stand_in_before`].
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,6 +31,8 @@ use spelaionssh_core::{
 use spelaionssh_store::{AuditAction, AuditEntry, AuditOutcome};
 use spelaionssh_testing as env;
 use tokio::sync::mpsc;
+
+use passwords::Saved;
 
 const LIMIT: Duration = Duration::from_secs(30);
 const SIZE: TerminalSize = TerminalSize {
@@ -439,7 +444,7 @@ async fn a_team_folders_first_use_asks_and_only_a_yes_is_kept() {
     );
     let root: FolderRoot = team_folder_root(team.path()).unwrap();
     Config::load(personal.path(), std::slice::from_ref(&root))
-        .trust_folder(&root)
+        .trust_folder(&root, &mut Saved::default())
         .unwrap();
     let core = core(
         Config::load(personal.path(), std::slice::from_ref(&root)),

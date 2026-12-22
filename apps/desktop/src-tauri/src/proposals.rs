@@ -25,6 +25,7 @@ use tauri_specta::Event;
 
 use crate::connections::{ConnectionKeyItem, ConnectionsChanged, EnvironmentNameItem, ToneItem};
 use crate::error::{CmdResult, CommandError};
+use crate::left::{ClearedItem, cleared_items};
 use crate::reasons::ReasonItem;
 use crate::refusals::IdProblemItem;
 use crate::sessions::Sessions;
@@ -391,6 +392,8 @@ pub struct ProposalAcceptedItem {
     pub added: Vec<ConnectionKeyItem>,
     /// The ticked items not written, with why.
     pub not_added: Vec<NotAddedEntryItem>,
+    /// What earlier servers left at the paths of those added, removed before writing them.
+    pub cleared: Vec<ClearedItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -610,6 +613,7 @@ pub async fn accept_proposal(
     let _ = ProposalsChanged.emit(&app);
     let _ = ConnectionsChanged.emit(&app);
     Ok(ProposalAcceptedItem {
+        cleared: cleared_items(&accepted.cleared),
         added: accepted.added.iter().map(ConnectionKeyItem::from).collect(),
         not_added: accepted
             .not_added

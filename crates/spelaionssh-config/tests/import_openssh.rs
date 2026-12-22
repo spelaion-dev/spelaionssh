@@ -3,12 +3,17 @@
 //! servers, network profiles and report; written to a personal folder, every server resolves,
 //! and writing it again replaces nothing.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::path::Path;
 
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, IdProblem, JumpProblem, NoteReason,
     OpensshBlock, PathProblem, ResolvedEndpoint, USER_FILE, import_openssh, save_import,
 };
+
+use passwords::Saved;
 
 const CONFIG: &str = include_str!("fixtures/openssh/config");
 
@@ -22,7 +27,7 @@ fn a_dollar_in_a_hosts_name_or_its_jump_reads_back_as_the_file_has_it() {
     let config = "Host a$${x}\n  HostName h.example.test\n  User ana\n  ProxyJump ops@gw$${x}\n";
     let import = import_openssh(config, "openssh");
     let root = tempfile::tempdir().unwrap();
-    let written = save_import(root.path(), &import);
+    let written = save_import(root.path(), &import, &mut Saved::default());
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     let resolved = Config::load(root.path(), &[])
         .resolve(&personal(import.servers[0].id.as_str()))
@@ -212,7 +217,7 @@ fn an_import_written_to_the_personal_folder_resolves_and_is_never_written_over()
     )
     .unwrap();
     let import = import_openssh(CONFIG, "openssh");
-    let written = save_import(root, &import);
+    let written = save_import(root, &import, &mut Saved::default());
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     assert!(written.kept.is_empty());
     assert_eq!(written.written.len(), 9, "{:?}", written.written);
@@ -244,7 +249,7 @@ fn an_import_written_to_the_personal_folder_resolves_and_is_never_written_over()
         "schema_version = 1\nhost = \"changed\"\nuser = \"u\"\n",
     )
     .unwrap();
-    let again = save_import(root, &import);
+    let again = save_import(root, &import, &mut Saved::default());
     assert!(again.written.is_empty(), "{:?}", again.written);
     assert_eq!(again.kept.len(), 9);
     let text = std::fs::read_to_string(root.join("servers/openssh/db.toml")).unwrap();
@@ -278,7 +283,7 @@ fn jumps_in_a_circle_and_hostile_names_are_reported_not_imported() {
         "schema_version = 1\n\n[vars]\nname = \"ana\"\n",
     )
     .unwrap();
-    save_import(dir.path(), &import);
+    save_import(dir.path(), &import, &mut Saved::default());
     let resolved = Config::load(dir.path(), &[])
         .resolve(&personal("openssh/ok"))
         .unwrap();

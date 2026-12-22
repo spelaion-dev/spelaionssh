@@ -24,6 +24,7 @@ mod invalid;
 mod keys;
 mod known_hosts;
 mod kube;
+mod left;
 mod links;
 mod local_files;
 mod mcp_clients;
@@ -93,6 +94,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::set_team_folder_read_only,
             agents::agent_servers,
             agents::set_agent_access,
+            agents::remove_left_access,
             agents::agent_audit,
             agents::agent_audit_sessions,
             agents::export_agent_audit,

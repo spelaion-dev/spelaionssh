@@ -12,6 +12,7 @@ use spelaionssh_desktop_macros::command;
 use tauri::State;
 
 use crate::error::{CmdResult, CommandError};
+use crate::left::{ClearedItem, cleared_for};
 use crate::prompts::SecretText;
 use crate::sessions::{Sessions, core, load_config};
 
@@ -95,6 +96,8 @@ pub enum ImportOutcomeItem {
 pub struct ImportedItemView {
     pub item: ItemRef,
     pub outcome: ImportOutcomeItem,
+    /// What an earlier server left at the path of a new one, removed before writing it.
+    pub cleared: Vec<ClearedItem>,
 }
 
 fn count(n: usize) -> u32 {
@@ -187,6 +190,7 @@ pub async fn import_connections(
     Ok(report
         .into_iter()
         .map(|item| ImportedItemView {
+            cleared: cleared_for(&item.name, item.cleared),
             item: ItemRef {
                 kind: item.kind.into(),
                 name: item.name,

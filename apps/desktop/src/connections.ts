@@ -1113,6 +1113,8 @@ export function refusalSaid(reason: RefusalItem): StateText {
       return { key: "errors.refusal.usedByClusters", values: { clusters: reason.clusters.join(", ") } };
     case "inUse":
       return { key: "errors.refusal.inUse", values: {} };
+    case "leftAccessChanged":
+      return { key: "errors.refusal.leftAccessChanged", values: {} };
     default: {
       const unknown: never = reason;
       return unknown;

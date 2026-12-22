@@ -2,14 +2,20 @@
 //! server (SSH-314): what follows a folder that moves, what refuses, and the ways out of `servers/`, past a review or onto another server's
 //! agent access that must stay shut.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    AgentAccess, ClusterKey, Config, ConnectionId, ConnectionKey, FolderContents, FolderError,
-    FolderFile, FolderRoot, FolderTrust, IdProblem, LayerError, TreeFolder, open_team_folder,
-    open_team_folders, set_agent_access, set_team_folder_read_only,
+    AgentAccess, Cleared, ClearedAt, ClusterKey, Config, ConnectionId, ConnectionKey,
+    FolderContents, FolderError, FolderFile, FolderRoot, FolderTrust, IdProblem, ItemPath,
+    LayerError, LeftPassword, TreeFolder, open_team_folder, open_team_folders, set_agent_access,
+    set_team_folder_read_only,
 };
+
+use passwords::Saved;
 
 const WEB: &str = "schema_version = 1\n# the front end\nhost = \"web.lan\"\n";
 const CLUSTER: &str =
@@ -52,7 +58,9 @@ impl Fixture {
             );
         }
         open_team_folder(fx.personal.path(), fx.team.path()).unwrap();
-        fx.config().trust_folder(&fx.root).unwrap();
+        fx.config()
+            .trust_folder(&fx.root, &mut Saved::default())
+            .unwrap();
         fx
     }
 
@@ -268,7 +276,9 @@ fn no_name_leads_out_of_the_connections_directory() {
         for error in [
             config.rename_folder(&there, "new").unwrap_err(),
             config.move_folder(&there, &mine("")).unwrap_err(),
-            config.duplicate_folder(&there, "new").unwrap_err(),
+            config
+                .duplicate_folder(&there, "new", &mut Saved::default())
+                .unwrap_err(),
             config
                 .delete_folder(&there, FolderContents::default())
                 .unwrap_err(),
@@ -326,7 +336,7 @@ fn a_link_is_neither_followed_nor_moved() {
     for error in [
         fx.config().rename_folder(&mine("lab"), "new").unwrap_err(),
         fx.config()
-            .duplicate_folder(&mine("lab"), "new")
+            .duplicate_folder(&mine("lab"), "new", &mut Saved::default())
             .unwrap_err(),
         fx.config()
             .move_folder(&mine("lab"), &fx.team_folder(""))
@@ -591,9 +601,27 @@ fn a_copy_never_has_agent_access() {
     let fx = Fixture::new();
     set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
     set_agent_access(fx.personal.path(), &key("copy/web"), commands()).unwrap();
-    let (copy, servers) = fx.config().duplicate_folder(&mine("lab"), "copy").unwrap();
+    let mut passwords = Saved {
+        at: [key("copy/deep/db")].into(),
+        ..Saved::default()
+    };
+    let (copy, cleared) = fx
+        .config()
+        .duplicate_folder(&mine("lab"), "copy", &mut passwords)
+        .unwrap();
     assert_eq!(copy, mine("copy"));
-    assert_eq!(servers, [key("copy/deep/db"), key("copy/web")]);
+    let at = |id, agents, password| ClearedAt {
+        path: ItemPath::Server(key(id)),
+        cleared: Cleared { agents, password },
+    };
+    assert_eq!(
+        cleared,
+        [
+            at("copy/deep/db", false, LeftPassword::Removed),
+            at("copy/web", true, LeftPassword::None),
+        ]
+    );
+    assert!(passwords.at.is_empty());
     let config = fx.config();
     assert!(config.agent_access(&key("lab/web")).run_commands);
     assert!(!config.agent_access(&key("copy/web")).any());
@@ -623,7 +651,7 @@ fn an_agents_file_that_does_not_load_stops_the_change() {
     for error in [
         fx.config().rename_folder(&mine("lab"), "new").unwrap_err(),
         fx.config()
-            .duplicate_folder(&mine("lab"), "new")
+            .duplicate_folder(&mine("lab"), "new", &mut Saved::default())
             .unwrap_err(),
         fx.config().delete_folder(&mine("lab"), shown).unwrap_err(),
         fx.config()
@@ -642,7 +670,7 @@ fn a_copy_has_everything_the_folder_says_under_another_name() {
     put(fx.personal.path(), "servers/lab/README.md", "not copied");
     let (copy, _) = fx
         .config()
-        .duplicate_folder(&mine("lab"), "The lab: copy")
+        .duplicate_folder(&mine("lab"), "The lab: copy", &mut Saved::default())
         .unwrap();
     assert_eq!(copy, mine("The lab- copy"));
     let text = fs::read_to_string(fx.mine("The lab- copy/_folder.toml")).unwrap();
@@ -655,7 +683,7 @@ fn a_copy_has_everything_the_folder_says_under_another_name() {
     assert!(!fx.mine("The lab- copy/README.md").exists());
     let (again, _) = fx
         .config()
-        .duplicate_folder(&mine("lab"), "The lab: copy")
+        .duplicate_folder(&mine("lab"), "The lab: copy", &mut Saved::default())
         .unwrap();
     assert_eq!(again, mine("The lab- copy-2"));
 }
@@ -737,7 +765,9 @@ fn a_change_in_a_trusted_team_folder_needs_no_review() {
     let fx = Fixture::new();
     let team = |path: &str| fx.team_folder(path);
     put(fx.team.path(), ".spelaion/clusters/shop.toml", CLUSTER);
-    fx.config().trust_folder(&fx.root).unwrap();
+    fx.config()
+        .trust_folder(&fx.root, &mut Saved::default())
+        .unwrap();
     fx.config().create_folder(&team(""), "prod").unwrap();
     assert_eq!(fx.review(), Vec::<String>::new());
     fx.config()
@@ -746,7 +776,7 @@ fn a_change_in_a_trusted_team_folder_needs_no_review() {
     assert_eq!(fx.review(), Vec::<String>::new());
     fx.config().rename_folder(&team("prod/lab"), "Lab").unwrap();
     fx.config()
-        .duplicate_folder(&team("prod/Lab"), "copy")
+        .duplicate_folder(&team("prod/Lab"), "copy", &mut Saved::default())
         .unwrap();
     let mut defaults = fx.config().folder_defaults(&team("prod")).unwrap();
     defaults.user = Some("ops".into());
@@ -807,7 +837,11 @@ fn a_change_nobody_reviewed_is_not_accepted_with_its_folder() {
         if number < 4 {
             let shown = fx.config().folder_contents(&lab).unwrap();
             errors.push(fx.config().delete_folder(&lab, shown).unwrap_err());
-            errors.push(fx.config().duplicate_folder(&lab, "new").unwrap_err());
+            errors.push(
+                fx.config()
+                    .duplicate_folder(&lab, "new", &mut Saved::default())
+                    .unwrap_err(),
+            );
             errors.push(fx.config().move_folder(&lab, &mine("lab")).unwrap_err());
         }
         for error in errors {
@@ -832,7 +866,9 @@ fn a_pull_while_a_folder_moves_is_still_reviewed() {
     .unwrap();
     // A copy, or a move to another layer, reads the file again: it is not what was trusted.
     for error in [
-        loaded.duplicate_folder(&lab, "copy").unwrap_err(),
+        loaded
+            .duplicate_folder(&lab, "copy", &mut Saved::default())
+            .unwrap_err(),
         loaded.move_folder(&lab, &mine("lab/deep")).unwrap_err(),
     ] {
         assert!(
@@ -869,7 +905,9 @@ fn a_folder_that_may_not_be_written_is_left_alone() {
             config.rename_folder(&lab, "x").unwrap_err(),
             config.move_folder(&lab, &mine("lab")).unwrap_err(),
             config.move_folder(&mine("lab/deep"), &lab).unwrap_err(),
-            config.duplicate_folder(&lab, "x").unwrap_err(),
+            config
+                .duplicate_folder(&lab, "x", &mut Saved::default())
+                .unwrap_err(),
             config.delete_folder(&lab, shown).unwrap_err(),
             config
                 .save_folder_defaults(&lab, &FolderFile::new())
@@ -1201,7 +1239,9 @@ fn a_cluster_follows_the_server_it_is_reached_through() {
         "{error}"
     );
     assert_eq!(fx.everything(), before);
-    fx.config().trust_folder(&fx.root).unwrap();
+    fx.config()
+        .trust_folder(&fx.root, &mut Saved::default())
+        .unwrap();
     fx.config()
         .move_server(&fx.team_key("lab/web"), &fx.team_key("lab/deep/web"))
         .unwrap();

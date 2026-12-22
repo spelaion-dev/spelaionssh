@@ -17,7 +17,8 @@ export function DeleteFolder({
 }: {
   folder: Folder;
   onCancel: () => void;
-  onDeleted: () => void;
+  /** The servers whose password the keychain may still hold. */
+  onDeleted: (passwordsLeft: readonly string[]) => void;
 }) {
   const { t } = useTranslation("shell");
   const [contents, setContents] = useState<FolderContentsItem | null>(null);
@@ -41,7 +42,7 @@ export function DeleteFolder({
     setFailure(null);
     const result = await commands.deleteFolder({ team, path }, contents);
     if (result.status === "ok") {
-      onDeleted();
+      onDeleted(result.data);
       return;
     }
     setFailure(errorText(t, "deleteFolder", result.error));

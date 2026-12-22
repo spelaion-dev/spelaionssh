@@ -14,7 +14,8 @@
 //! `~/.putty/sessions` by default away from Windows; WinSSHTerm's `connections.xml`. It says
 //! which servers and network profiles they give and everything it does not import. With
 //! `--write` it writes them into the personal folder, under a folder named after the program,
-//! keeping every file already there. Exit codes: 0 when it read the source (and, with
+//! keeping every file already there; agent access or a password an earlier server left at the path
+//! of a new one is removed first, and said (ADR-040). Exit codes: 0 when it read the source (and, with
 //! `--write`, wrote all it could), 1 when a file could not be written, 2 when the source could
 //! not be read.
 
@@ -22,10 +23,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use spelaionssh_config::{
-    CheckReport, ConnectionImport, Finding, check_team_folder, import_openssh, import_putty,
-    import_winsshterm, personal_folder, putty_sessions_from_dir, putty_sessions_from_reg,
-    save_import,
+    CheckReport, ConnectionImport, Finding, ImportWritten, LeftPassword, check_team_folder,
+    import_openssh, import_putty, import_winsshterm, personal_folder, putty_sessions_from_dir,
+    putty_sessions_from_reg,
 };
+use spelaionssh_core::secrets::SystemKeychain;
 
 /// The program whose connections are imported. Each goes under a folder of its name in
 /// `servers/` and `tunnels/` of the personal folder.
@@ -78,7 +80,8 @@ give and everything it does not import:
               Sessions key with the registry editor.
   winsshterm  WinSSHTerm's connections.xml, ~/Documents/WinSSHTerm/config/ by default
 Nothing is written without --write; then they go into your personal folder, under a folder
-named after the program, and a file already there is kept, never replaced.
+named after the program, and a file already there is kept, never replaced. Agent access or a
+password left where a new server goes by an earlier one is removed first, and it says so.
 
 Options:
   --strict    warnings fail the check too
@@ -293,21 +296,47 @@ fn import(source: Source, write: bool, file: Option<PathBuf>) -> ExitCode {
         eprintln!("spelaionssh import: there is no personal folder");
         return ExitCode::from(2);
     };
-    let done = save_import(&personal, &found);
-    for path in &done.written {
-        println!("written: {}", path.display());
-    }
-    for path in &done.kept {
-        println!("kept, already there: {}", path.display());
-    }
-    for (path, why) in &done.failed {
-        println!("not written: {}: {why}", path.display());
-    }
+    let done = spelaionssh_core::import_connections(&personal, &found, &SystemKeychain);
+    print!("{}", outcome(&done));
     if done.failed.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// How an import that wrote went, as the command prints it: each file, and what was left at the
+/// paths of the new servers.
+fn outcome(done: &ImportWritten) -> String {
+    let mut text = String::new();
+    for path in &done.written {
+        text.push_str(&format!("written: {}\n", path.display()));
+    }
+    for path in &done.kept {
+        text.push_str(&format!("kept, already there: {}\n", path.display()));
+    }
+    for (path, why) in &done.failed {
+        text.push_str(&format!("not written: {}: {why}\n", path.display()));
+    }
+    for at in &done.cleared {
+        let id = at.path.id();
+        if at.cleared.agents {
+            text.push_str(&format!(
+                "removed the agent access left by an earlier server at {id}\n"
+            ));
+        }
+        match at.cleared.password {
+            LeftPassword::None => {}
+            LeftPassword::Removed => text.push_str(&format!(
+                "removed the password left by an earlier server at {id}\n"
+            )),
+            LeftPassword::MayRemain => text.push_str(&format!(
+                "the system keychain did not answer: a password left by an earlier server at {id} \
+                 may still be there\n"
+            )),
+        }
+    }
+    text
 }
 
 /// What an import found, as the command prints it: the servers, the profiles, the report.
@@ -393,10 +422,119 @@ fn summary(report: &CheckReport, strict: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use spelaionssh_config::{
+        AgentAccess, AgentTarget, Cleared, ClearedAt, ConnectionId, ConnectionKey, ItemPath,
+        set_agent_target_access,
+    };
+    use spelaionssh_core::Secret;
+    use spelaionssh_core::secrets::{Keychain, KeychainError};
+
     use super::*;
+
+    struct MemoryKeychain(Mutex<HashMap<String, String>>);
+
+    impl Keychain for MemoryKeychain {
+        fn available(&self) -> bool {
+            true
+        }
+        fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
+            Ok(self.0.lock().unwrap().get(entry).cloned().map(Secret::new))
+        }
+        fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError> {
+            let mut entries = self.0.lock().unwrap();
+            entries.insert(entry.into(), secret.expose().into());
+            Ok(())
+        }
+        fn delete(&self, entry: &str) -> Result<(), KeychainError> {
+            self.0.lock().unwrap().remove(entry);
+            Ok(())
+        }
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// Each fixture's import written, with a keychain in memory: the real one may hold passwords
+    /// of the person running the tests at these very paths.
+    #[test]
+    fn what_is_written_kept_and_left_by_an_earlier_server_is_said() {
+        let keychain = MemoryKeychain(Mutex::new(
+            [("ssh~/openssh/db/password", "of-an-earlier-one")]
+                .map(|(entry, value)| (entry.to_owned(), value.to_owned()))
+                .into(),
+        ));
+        for (source, file, wrote) in [
+            (Source::OpenSsh, "openssh/config", "servers/openssh/db.toml"),
+            (
+                Source::Putty,
+                "putty/sessions.reg",
+                "servers/putty/web-1.toml",
+            ),
+            (
+                Source::WinSshTerm,
+                "winsshterm/connections.xml",
+                "servers/winsshterm/Production/db.toml",
+            ),
+        ] {
+            let personal = tempfile::tempdir().unwrap();
+            let db = AgentTarget::Server(ConnectionKey::personal(ConnectionId::new("openssh/db")));
+            let access = AgentAccess {
+                run_commands: true,
+                ..AgentAccess::default()
+            };
+            set_agent_target_access(personal.path(), &db, access).unwrap();
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/spelaionssh-config/tests/fixtures");
+            let found = read_source(source, &fixtures.join(file)).unwrap();
+            let files = found.servers.len() + found.profiles.len();
+
+            let done = spelaionssh_core::import_connections(personal.path(), &found, &keychain);
+            let said = outcome(&done);
+            assert_eq!(said.matches("written: ").count(), files, "{said}");
+            assert!(personal.path().join(wrote).is_file());
+            let left = [
+                "removed the agent access left by an earlier server at openssh/db\n",
+                "removed the password left by an earlier server at openssh/db\n",
+            ];
+            for line in left {
+                assert_eq!(said.contains(line), source == Source::OpenSsh, "{said}");
+            }
+            assert!(!said.contains("of-an-earlier-one"));
+
+            // A second time, everything is there: kept, and nothing of it removed.
+            let again = spelaionssh_core::import_connections(personal.path(), &found, &keychain);
+            let said = outcome(&again);
+            assert_eq!(
+                said.matches("kept, already there: ").count(),
+                files,
+                "{said}"
+            );
+            assert_eq!(said.lines().count(), files, "{said}");
+        }
+        assert!(keychain.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_keychain_that_does_not_answer_is_said() {
+        let done = ImportWritten {
+            cleared: vec![ClearedAt {
+                path: ItemPath::Server(ConnectionKey::personal(ConnectionId::new("putty/web"))),
+                cleared: Cleared {
+                    agents: false,
+                    password: LeftPassword::MayRemain,
+                },
+            }],
+            ..ImportWritten::default()
+        };
+        assert_eq!(
+            outcome(&done),
+            "the system keychain did not answer: a password left by an earlier server at \
+             putty/web may still be there\n"
+        );
     }
 
     #[test]

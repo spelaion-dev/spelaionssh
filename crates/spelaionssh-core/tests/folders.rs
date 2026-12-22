@@ -184,7 +184,9 @@ fn a_copy_has_no_password_and_a_deleted_folder_leaves_none() {
         .core
         .duplicate_folder(&TreeFolder::personal("lab"), "lab-2")
         .unwrap();
-    assert_eq!(copy, TreeFolder::personal("lab-2"));
+    assert_eq!(copy.folder, TreeFolder::personal("lab-2"));
+    assert_eq!(copy.cleared.len(), 1, "{:?}", copy.cleared);
+    assert_eq!(copy.cleared[0].path.id(), "lab-2/web");
     assert_eq!(
         fx.entries(),
         [

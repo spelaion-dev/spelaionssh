@@ -3,6 +3,9 @@
 //! is already there goes on. No server is needed: the team's server is unreachable, and what
 //! is checked is what the core refuses before connecting.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +15,8 @@ use spelaionssh_core::{
     Config, ConnectionKey, Core, KnownHosts, NonInteractive, ResolveError, SessionState,
     TerminalSize,
 };
+
+use passwords::Saved;
 
 const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 
@@ -34,7 +39,7 @@ async fn a_changed_team_server_is_not_reconnected_or_opened_until_accepted() {
     write(team.path(), ".spelaion/servers/web.toml", &server(1));
     let root: FolderRoot = team_folder_root(team.path()).unwrap();
     let load = || Config::load(personal.path(), std::slice::from_ref(&root));
-    load().trust_folder(&root).unwrap();
+    load().trust_folder(&root, &mut Saved::default()).unwrap();
 
     let core = Core::new(
         load(),
@@ -83,7 +88,9 @@ async fn a_changed_team_server_is_not_reconnected_or_opened_until_accepted() {
     let FolderTrust::Trusted { review } = config.folder_trust(&root) else {
         panic!("trusted");
     };
-    config.accept_items(&root, &review).unwrap();
+    config
+        .accept_items(&root, &review, &mut Saved::default())
+        .unwrap();
     core.reload(load());
     core.reconnect(session, Arc::new(NonInteractive))
         .expect("accepted, it resolves");

@@ -3,6 +3,9 @@
 //! a value the connection did not ask for, another connection's entry, a server's own entry,
 //! an untrusted or changed team folder.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -11,6 +14,8 @@ use spelaionssh_config::{ClusterError, ClusterKey, ConnectionId, FolderRoot, tea
 use spelaionssh_core::onboarding::{GivenValues, OnboardingError};
 use spelaionssh_core::secrets::{Keychain, KeychainError};
 use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts, ResolveError, Secret};
+
+use passwords::Saved;
 
 /// A keychain in memory: entry → value.
 #[derive(Default)]
@@ -94,7 +99,7 @@ impl Newcomer {
         );
         let root = team_folder_root(team.path()).unwrap();
         Config::load(personal.path(), std::slice::from_ref(&root))
-            .trust_folder(&root)
+            .trust_folder(&root, &mut Saved::default())
             .unwrap();
         let keychain = Arc::new(MemoryKeychain::default());
         let core = Core::with_keychain(
@@ -391,7 +396,7 @@ fn a_cluster_entry_asks_its_variable_by_name_and_takes_nothing_else() {
     );
     let root = team_folder_root(team.path()).unwrap();
     Config::load(personal.path(), std::slice::from_ref(&root))
-        .trust_folder(&root)
+        .trust_folder(&root, &mut Saved::default())
         .unwrap();
     let core = Core::with_keychain(
         Config::load(personal.path(), std::slice::from_ref(&root)),

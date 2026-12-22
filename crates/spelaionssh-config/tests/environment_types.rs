@@ -1,6 +1,9 @@
 //! Environment types (ADR-017): a server's `env` resolved into `Environment` from the
 //! built-in types and the shared `connection-types.toml`, and what asks first.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +11,8 @@ use spelaionssh_config::{
     BuiltInType, CONNECTION_TYPES_FILE, Config, ConnectionId, ConnectionKey, Environment,
     EnvironmentName, FolderRoot, ProblemKind, ResolveError, ResolvedConnection, Tone,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -320,7 +325,7 @@ fn resolve_in_trusted_team(text: &str, label: &str) -> Result<ResolvedConnection
     );
     let team = FolderRoot::new(team_dir.path());
     let load = || Config::load(personal_dir.path(), std::slice::from_ref(&team));
-    load().trust_folder(&team).unwrap();
+    load().trust_folder(&team, &mut Saved::default()).unwrap();
     let key = ConnectionKey::in_folder(team.clone(), ConnectionId::new("web"));
     load()
         .resolve_with(&key, &|_| None)

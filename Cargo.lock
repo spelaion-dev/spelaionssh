@@ -5025,6 +5025,7 @@ dependencies = [
  "rmcp",
  "serde_json",
  "spelaionssh-config",
+ "spelaionssh-core",
  "spelaionssh-mcp",
  "spelaionssh-store",
  "spelaionssh-testing",

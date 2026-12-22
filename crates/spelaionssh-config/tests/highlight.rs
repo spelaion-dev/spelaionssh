@@ -2,6 +2,9 @@
 //! off until turned on, and chosen by a server or a folder of the personal folder. A team
 //! folder's choice is never used.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::Path;
 
@@ -10,6 +13,8 @@ use spelaionssh_config::{
     SettingsError, Tone, load_settings, open_team_folder, open_team_folders, ready_highlight_rules,
     save_settings, settings_path,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) {
     let path = relative
@@ -170,7 +175,7 @@ fn a_team_folders_choice_is_ignored_trusted_or_not() {
     for key in &keys {
         assert_eq!(load().highlight(key), None);
     }
-    load().trust_folder(&root).unwrap();
+    load().trust_folder(&root, &mut Saved::default()).unwrap();
     for key in &keys {
         load().resolve(key).unwrap();
         assert_eq!(load().highlight(key), None);

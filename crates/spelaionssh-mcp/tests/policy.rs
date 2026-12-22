@@ -3,6 +3,9 @@
 //! call within the idle time does not log in again. Against testing/docker's servers: without
 //! their variables each test says it was skipped, and skipped is not tested.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,6 +15,8 @@ use spelaionssh_config::{AGENTS_FILE, Config, open_team_folder, open_team_folder
 use spelaionssh_core::agents::CommandLimits;
 use spelaionssh_mcp::McpServer;
 use spelaionssh_testing as env;
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) {
     let path = relative
@@ -82,7 +87,7 @@ fn fixture() -> Option<Fixture> {
     open_team_folder(personal.path(), team.path()).unwrap();
     let roots = open_team_folders(personal.path()).unwrap();
     Config::load(personal.path(), &roots)
-        .trust_folder(&roots[0])
+        .trust_folder(&roots[0], &mut Saved::default())
         .unwrap();
     let mut access = String::from("schema_version = 1\n");
     for id in ["target", "stranger", "locked", "nameless"] {

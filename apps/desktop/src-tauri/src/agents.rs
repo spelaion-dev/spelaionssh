@@ -9,7 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use spelaionssh_config::{AgentAccess, AgentTarget, ClusterKey, ConnectionId, FolderRoot};
+use spelaionssh_config::{
+    AgentAccess, AgentTarget, ClusterKey, ConnectionId, FolderRoot, ItemPath, LeftAccess, LeftPlace,
+};
 use spelaionssh_core::ConnectionKey;
 use spelaionssh_core::agents::{
     AgentCluster, AgentServer, AuditAction, AuditOutcome, AuditQuery, AuditRecord, AuditSession,
@@ -21,6 +23,7 @@ use spelaionssh_desktop_macros::command;
 use tauri::State;
 
 use crate::error::{CmdResult, CommandError};
+use crate::left::LeftPasswordItem;
 use crate::sessions::Sessions;
 
 /// What agents may do on a server, each capability alone.
@@ -131,7 +134,83 @@ pub struct AgentServersItem {
     pub propose_connections: bool,
     pub servers: Vec<AgentServerItem>,
     pub clusters: Vec<AgentClusterItem>,
+    /// Access given where there is no server (ADR-040).
+    pub left: Vec<LeftAccessItem>,
     pub problem: Option<String>,
+}
+
+/// Which of the two a path of agent access is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LeftKindItem {
+    Server,
+    Cluster,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LeftPlaceItem {
+    /// Its folder is read, and there is no such server.
+    NoServer,
+    /// Its folder cannot be read now: the server may still be there.
+    Unavailable,
+}
+
+/// Agent access given at a path with no server. The page sends back the one the person removes as
+/// it was shown it; the core removes it only if it is still exactly so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftAccessItem {
+    pub kind: LeftKindItem,
+    /// Its team folder's root; `null` for a personal one.
+    pub folder: Option<String>,
+    pub id: String,
+    /// On the server itself, or in the cluster's pods.
+    pub access: AgentAccessItem,
+    pub containers: AgentAccessItem,
+    pub place: LeftPlaceItem,
+}
+
+impl From<LeftAccess> for LeftAccessItem {
+    fn from(left: LeftAccess) -> Self {
+        Self {
+            kind: match &left.path {
+                ItemPath::Server(_) => LeftKindItem::Server,
+                ItemPath::Cluster(_) => LeftKindItem::Cluster,
+            },
+            folder: left
+                .path
+                .folder()
+                .map(|folder| folder.as_path().display().to_string()),
+            id: left.path.id().to_owned(),
+            access: left.access.into(),
+            containers: left.containers.into(),
+            place: match left.place {
+                LeftPlace::NoServer => LeftPlaceItem::NoServer,
+                LeftPlace::Unavailable => LeftPlaceItem::Unavailable,
+            },
+        }
+    }
+}
+
+impl From<LeftAccessItem> for LeftAccess {
+    fn from(item: LeftAccessItem) -> Self {
+        Self {
+            path: match item.kind {
+                LeftKindItem::Server => ItemPath::Server(key_of(item.folder, item.id)),
+                LeftKindItem::Cluster => ItemPath::Cluster(ClusterKey {
+                    folder: folder_of(item.folder),
+                    id: item.id,
+                }),
+            },
+            access: item.access.into(),
+            containers: item.containers.into(),
+            place: match item.place {
+                LeftPlaceItem::NoServer => LeftPlace::NoServer,
+                LeftPlaceItem::Unavailable => LeftPlace::Unavailable,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -448,8 +527,25 @@ pub async fn agent_servers(state: State<'_, Option<Sessions>>) -> CmdResult<Agen
         propose_connections: core.agents_may_propose(),
         servers: servers.servers.into_iter().map(Into::into).collect(),
         clusters: servers.clusters.into_iter().map(Into::into).collect(),
+        left: core.access_left().into_iter().map(Into::into).collect(),
         problem: servers.problem,
     })
+}
+
+/// Removes, as the person asked, agent access given where there is no server, and the password
+/// saved at its path; what was done about the password.
+#[command]
+pub async fn remove_left_access(
+    shown: LeftAccessItem,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<LeftPasswordItem> {
+    let sessions = sessions(&state)?;
+    let cleared = sessions.reloaded_core()?.remove_left_access(&shown.into());
+    sessions.reloaded_core()?;
+    Ok(cleared
+        .map_err(crate::refusals::left_access_error)?
+        .password
+        .into())
 }
 
 /// Sets what agents may do on a server, in its containers or in a cluster entry's pods.

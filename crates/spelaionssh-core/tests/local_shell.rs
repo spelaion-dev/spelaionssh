@@ -6,6 +6,9 @@
 //! personal folder opens its own program, in the home folder, as that entry's session; a team
 //! folder's is refused before anything runs; one whose program is not here says so.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -17,6 +20,8 @@ use spelaionssh_core::{
     SessionState, TerminalSize, ViewGone, ViewSink,
 };
 use tokio::sync::mpsc;
+
+use passwords::Saved;
 
 const LIMIT: Duration = Duration::from_secs(60);
 const SIZE: TerminalSize = TerminalSize {
@@ -201,7 +206,7 @@ async fn a_team_folders_local_shell_never_runs() {
     let root = FolderRoot::new(team.path());
     // Trusted, even: a team folder never names a program to run.
     Config::load(personal.path(), std::slice::from_ref(&root))
-        .trust_folder(&root)
+        .trust_folder(&root, &mut Saved::default())
         .unwrap();
     let core = core_over(personal.path(), std::slice::from_ref(&root));
     let key = ConnectionKey::in_folder(root, ConnectionId::new("shell"));

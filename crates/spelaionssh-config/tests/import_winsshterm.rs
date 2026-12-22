@@ -4,10 +4,15 @@
 //! not know, gives the expected tree and report; written to a personal folder, every server
 //! resolves. No test reads anyone's real WinSSHTerm file or key file.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, FilesProtocol, ProfileProxy, ProfileProxyKind,
     ResolvedEndpoint, USER_FILE, WinSshTermError, import_winsshterm, save_import,
 };
+
+use passwords::Saved;
 
 const XML: &str = include_str!("fixtures/winsshterm/connections.xml");
 const STORED_PASSWORD: &str = "bWFkZS11cC1lbmNyeXB0ZWQ=";
@@ -189,7 +194,7 @@ fn a_winsshterm_import_written_to_the_personal_folder_resolves() {
     )
     .unwrap();
     let import = import_winsshterm(XML, "winsshterm").unwrap();
-    let written = save_import(root, &import);
+    let written = save_import(root, &import, &mut Saved::default());
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     assert_eq!(written.written.len(), 11, "{:?}", written.written);
     assert!(
@@ -261,7 +266,7 @@ fn a_dollar_of_the_file_reads_back_as_winsshterm_has_it() {
     let xml = format!("<WinSSHTerm Version='1'>{nodes}</WinSSHTerm>");
     let import = import_winsshterm(&xml, "winsshterm").unwrap();
     let root = tempfile::tempdir().unwrap();
-    let written = save_import(root.path(), &import);
+    let written = save_import(root.path(), &import, &mut Saved::default());
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     let config = Config::load(root.path(), &[]);
     let resolve = |id: &str| {

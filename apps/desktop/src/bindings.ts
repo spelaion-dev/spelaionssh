@@ -19,18 +19,15 @@ export const commands = {
 	 *  itself that a `_folder.toml` does, with that file. A field neither says has its default.
 	 */
 	connectionInherited: (key: ConnectionKeyItem_Deserialize) => typedError<InheritedItem[], CommandError_Serialize>(__TAURI_INVOKE("connection_inherited", { key })),
-	/**  Saves a new connection in `team` (`null`: personal); its key. */
-	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_connection", { fields, team })),
+	/**  Saves a new connection in `team` (`null`: personal). */
+	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<AddedConnectionItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_connection", { fields, team })),
 	/**
 	 *  Saves the dialog's values into a connection's file, in its layer, keeping its comments and
 	 *  whatever else it says.
 	 */
 	editConnection: (key: ConnectionKeyItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_connection", { key, fields })),
-	/**
-	 *  Saves a copy of a connection under `name`, in the same layer, with everything else it says;
-	 *  the copy's key.
-	 */
-	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_connection", { key, name })),
+	/**  Saves a copy of a connection under `name`, in the same layer, with everything else it says. */
+	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<AddedConnectionItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_connection", { key, name })),
 	/**
 	 *  Deletes a connection's file, in its layer, whether it loads or not, with its saved password
 	 *  and what agents could do on it; its id when the keychain may still hold that password.
@@ -63,10 +60,13 @@ export const commands = {
 	renameFolder: (folder: TreeFolderItem_Deserialize, name: string) => typedError<FolderMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("rename_folder", { folder, name })),
 	/**  Moves a folder, with all that is in it, into `parent`, in the same layer or another. */
 	moveFolder: (folder: TreeFolderItem_Deserialize, parent: TreeFolderItem_Deserialize) => typedError<FolderMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_folder", { folder, parent })),
-	/**  Copies a folder beside it, under `name` or the first free name after it; where the copy is. */
-	duplicateFolder: (folder: TreeFolderItem_Deserialize, name: string) => typedError<TreeFolderItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_folder", { folder, name })),
-	/**  Deletes a folder and what is in it, which must still be what the person was `shown`. */
-	deleteFolder: (folder: TreeFolderItem_Deserialize, shown: FolderContentsItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_folder", { folder, shown })),
+	/**  Copies a folder beside it, under `name` or the first free name after it. */
+	duplicateFolder: (folder: TreeFolderItem_Deserialize, name: string) => typedError<FolderCopiedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_folder", { folder, name })),
+	/**
+	 *  Deletes a folder and what is in it, which must still be what the person was `shown`; the ids of
+	 *  its servers whose saved password the keychain may still hold.
+	 */
+	deleteFolder: (folder: TreeFolderItem_Deserialize, shown: FolderContentsItem) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("delete_folder", { folder, shown })),
 	/**  The personal folder's network profiles, sorted by name, with the servers that use each. */
 	listProfiles: () => typedError<ProfileItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("list_profiles")),
 	/**  The values the profile editor edits, from the profile's file. */
@@ -100,16 +100,17 @@ export const commands = {
 	closeTeamFolder: (root: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("close_team_folder", { root })),
 	/**
 	 *  Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
-	 *  personal folder.
+	 *  personal folder. What was removed from the paths of its servers and clusters first (ADR-040).
 	 */
-	trustTeamFolder: (root: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("trust_team_folder", { root })),
+	trustTeamFolder: (root: string) => typedError<ClearedItem[], CommandError_Serialize>(__TAURI_INVOKE("trust_team_folder", { root })),
 	/**  Every item of a trusted team folder that is not as it was then, field by field. */
 	teamFolderReview: (root: string) => typedError<ReviewItemView_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("team_folder_review", { root })),
 	/**
 	 *  Accepts the items the person was shown, each exactly as shown: if one is no longer so,
-	 *  nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
+	 *  nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again. What
+	 *  was removed from the paths of the new servers and clusters first (ADR-040).
 	 */
-	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("accept_team_changes", { root, items })),
+	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<ClearedItem[], CommandError_Serialize>(__TAURI_INVOKE("accept_team_changes", { root, items })),
 	/**
 	 *  Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
 	 *  it is never offered as a place to save, and nothing in it is changed from here.
@@ -123,6 +124,11 @@ export const commands = {
 	 *  without it the core refuses to turn one on.
 	 */
 	setAgentAccess: (target: AgentTargetItem_Deserialize, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { target, access, confirmedTwice })),
+	/**
+	 *  Removes, as the person asked, agent access given where there is no server, and the password
+	 *  saved at its path; what was done about the password.
+	 */
+	removeLeftAccess: (shown: LeftAccessItem_Deserialize) => typedError<LeftPasswordItem, CommandError_Serialize>(__TAURI_INVOKE("remove_left_access", { shown })),
 	/**
 	 *  The latest audit entries the filter keeps, the latest first, from before `older_than`, and
 	 *  how many it keeps in all.
@@ -694,9 +700,9 @@ export const commands = {
 	clusterFields: (key: ClusterKeyItem_Deserialize) => typedError<ClusterFields, CommandError_Serialize>(__TAURI_INVOKE("cluster_fields", { key })),
 	/**
 	 *  Saves the editor's values as a new cluster entry in `team` (`null`: the personal folder),
-	 *  with a free id made from its name (its namespace when it has none); its key.
+	 *  with a free id made from its name (its namespace when it has none).
 	 */
-	addCluster: (fields: ClusterFields, team: string | null) => typedError<ClusterKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_cluster", { fields, team })),
+	addCluster: (fields: ClusterFields, team: string | null) => typedError<AddedClusterItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_cluster", { fields, team })),
 	/**  Saves the editor's values into a cluster entry's file, in its layer, keeping its comments. */
 	editCluster: (key: ClusterKeyItem_Deserialize, fields: ClusterFields) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_cluster", { key, fields })),
 	/**
@@ -813,6 +819,36 @@ export const events = {
 };
 
 /* Types */
+/**  A cluster entry that was added, and what was removed from its path first. */
+export type AddedClusterItem = AddedClusterItem_Serialize | AddedClusterItem_Deserialize;
+
+/**  A cluster entry that was added, and what was removed from its path first. */
+export type AddedClusterItem_Deserialize = {
+	key: ClusterKeyItem_Deserialize,
+	cleared: ClearedItem[],
+};
+
+/**  A cluster entry that was added, and what was removed from its path first. */
+export type AddedClusterItem_Serialize = {
+	key: ClusterKeyItem_Serialize,
+	cleared: ClearedItem[],
+};
+
+/**  A connection that was added, and what was removed from its path first (ADR-040). */
+export type AddedConnectionItem = AddedConnectionItem_Serialize | AddedConnectionItem_Deserialize;
+
+/**  A connection that was added, and what was removed from its path first (ADR-040). */
+export type AddedConnectionItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	cleared: ClearedItem[],
+};
+
+/**  A connection that was added, and what was removed from its path first (ADR-040). */
+export type AddedConnectionItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	cleared: ClearedItem[],
+};
+
 /**  What agents may do on a server, each capability alone. */
 export type AgentAccessItem = {
 	runCommands: boolean,
@@ -917,6 +953,8 @@ export type AgentServersItem_Deserialize = {
 	proposeConnections: boolean,
 	servers: AgentServerItem_Deserialize[],
 	clusters: AgentClusterItem_Deserialize[],
+	/**  Access given where there is no server (ADR-040). */
+	left: LeftAccessItem_Deserialize[],
 	problem?: string | null,
 };
 
@@ -926,6 +964,8 @@ export type AgentServersItem_Serialize = {
 	proposeConnections: boolean,
 	servers: AgentServerItem_Serialize[],
 	clusters: AgentClusterItem_Serialize[],
+	/**  Access given where there is no server (ADR-040). */
+	left: LeftAccessItem_Serialize[],
 	problem: string | null,
 };
 
@@ -1315,6 +1355,15 @@ export type CheckStepItem_Deserialize = {
 export type CheckStepItem_Serialize = {
 	part: CheckPartItem,
 	outcome: CheckOutcomeItem_Serialize,
+};
+
+/**  What was left at the path of something new, removed before it was there. */
+export type ClearedItem = {
+	/**  Of the server, or the cluster entry. */
+	id: string,
+	/**  Agents could do something there. */
+	agents: boolean,
+	password: LeftPasswordItem,
 };
 
 export type CloseQuestionItem = "liveSession" | "several";
@@ -2513,6 +2562,21 @@ export type FolderContentsItem = {
 	folders: number,
 };
 
+/**  A folder copied: where the copy is, and what was removed from its servers' paths first. */
+export type FolderCopiedItem = FolderCopiedItem_Serialize | FolderCopiedItem_Deserialize;
+
+/**  A folder copied: where the copy is, and what was removed from its servers' paths first. */
+export type FolderCopiedItem_Deserialize = {
+	folder: TreeFolderItem_Deserialize,
+	cleared: ClearedItem[],
+};
+
+/**  A folder copied: where the copy is, and what was removed from its servers' paths first. */
+export type FolderCopiedItem_Serialize = {
+	folder: TreeFolderItem_Serialize,
+	cleared: ClearedItem[],
+};
+
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;
 
@@ -3010,6 +3074,8 @@ export type ImportWrittenItem_Deserialize = {
 	/**  Already there: kept, never replaced. */
 	kept: string[],
 	failed: ImportFailedItem_Deserialize[],
+	/**  What earlier servers left at the paths of those written, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 /**  What an import wrote. */
@@ -3020,11 +3086,15 @@ export type ImportWrittenItem_Serialize = {
 	/**  Already there: kept, never replaced. */
 	kept: string[],
 	failed: ImportFailedItem_Serialize[],
+	/**  What earlier servers left at the paths of those written, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 export type ImportedItemView = {
 	item: ItemRef,
 	outcome: ImportOutcomeItem,
+	/**  What an earlier server left at the path of a new one, removed before writing it. */
+	cleared: ClearedItem[],
 };
 
 /**  A value a server takes from a folder above it, for the editor to show as inherited. */
@@ -3286,7 +3356,59 @@ export type KubectlMissingItem =
 
 export type LanguageItem = "system" | "en" | "es";
 
+/**
+ *  Agent access given at a path with no server. The page sends back the one the person removes as
+ *  it was shown it; the core removes it only if it is still exactly so.
+ */
+export type LeftAccessItem = LeftAccessItem_Serialize | LeftAccessItem_Deserialize;
+
+/**
+ *  Agent access given at a path with no server. The page sends back the one the person removes as
+ *  it was shown it; the core removes it only if it is still exactly so.
+ */
+export type LeftAccessItem_Deserialize = {
+	kind: LeftKindItem,
+	/**  Its team folder's root; `null` for a personal one. */
+	folder?: string | null,
+	id: string,
+	/**  On the server itself, or in the cluster's pods. */
+	access: AgentAccessItem,
+	containers: AgentAccessItem,
+	place: LeftPlaceItem,
+};
+
+/**
+ *  Agent access given at a path with no server. The page sends back the one the person removes as
+ *  it was shown it; the core removes it only if it is still exactly so.
+ */
+export type LeftAccessItem_Serialize = {
+	kind: LeftKindItem,
+	/**  Its team folder's root; `null` for a personal one. */
+	folder: string | null,
+	id: string,
+	/**  On the server itself, or in the cluster's pods. */
+	access: AgentAccessItem,
+	containers: AgentAccessItem,
+	place: LeftPlaceItem,
+};
+
+/**  Which of the two a path of agent access is of. */
+export type LeftKindItem = "server" | "cluster";
+
 export type LeftOutItem = "no" | "itself" | "withFolder";
+
+/**  What was done about the password saved at a path. */
+export type LeftPasswordItem = 
+/**  There was none. */
+"none" | "removed" | 
+/**  The keychain did not answer: an old password may still be there. */
+"mayRemain";
+
+export type LeftPlaceItem = 
+/**  Its folder is read, and there is no such server. */
+"noServer" | 
+/**  Its folder cannot be read now: the server may still be there. */
+"unavailable";
 
 /**  Where the `legacy_algorithms` switch stands for a hop that offers legacy algorithms. */
 export type LegacySwitchItem = "off" | "jumpServer";
@@ -4034,6 +4156,8 @@ export type ProposalAcceptedItem_Deserialize = {
 	added: ConnectionKeyItem_Deserialize[],
 	/**  The ticked items not written, with why. */
 	notAdded: NotAddedEntryItem_Deserialize[],
+	/**  What earlier servers left at the paths of those added, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 /**  What adding the ticked connections did. */
@@ -4042,6 +4166,8 @@ export type ProposalAcceptedItem_Serialize = {
 	added: ConnectionKeyItem_Serialize[],
 	/**  The ticked items not written, with why. */
 	notAdded: NotAddedEntryItem_Serialize[],
+	/**  What earlier servers left at the paths of those added, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 /**  A connection marked as added from a proposal (ADR-035 §8). */
@@ -4743,7 +4869,9 @@ export type RefusalItem_Deserialize =
 /**  Clusters are reached through the connection, by its path: their ids (CONN-6). */
 { kind: "usedByClusters"; clusters: string[] } | 
 /**  Something is open of the connection to move. */
-{ kind: "inUse" };
+{ kind: "inUse" } | 
+/**  What is at the path of agent access with no server is not as it was shown (ADR-040). */
+{ kind: "leftAccessChanged" };
 
 /**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
 export type RefusalItem_Serialize = 
@@ -4792,7 +4920,9 @@ export type RefusalItem_Serialize =
 /**  Clusters are reached through the connection, by its path: their ids (CONN-6). */
 { kind: "usedByClusters"; clusters: string[] } | 
 /**  Something is open of the connection to move. */
-{ kind: "inUse" };
+{ kind: "inUse" } | 
+/**  What is at the path of agent access with no server is not as it was shown (ADR-040). */
+{ kind: "leftAccessChanged" };
 
 /**  A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245). */
 export type RefusedServerItem = RefusedServerItem_Serialize | RefusedServerItem_Deserialize;
@@ -4950,6 +5080,11 @@ export type ReviewItemView_Serialize = {
 	/**  Its file under `.spelaion/`. */
 	file: string,
 	changes: FieldChangeItem_Serialize[],
+	/**
+	 *  Accepting it removes the agent access an earlier server left at its path
+	 *  (`Config::accepting_removes_access`). Never read back, as `weakens_connection`.
+	 */
+	removesAgentAccess: boolean,
 };
 
 /**  A comparison and what is chosen to do with it (`Review`), without its rows. */

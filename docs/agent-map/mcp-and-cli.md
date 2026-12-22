@@ -124,13 +124,17 @@ escaped) and paged by `older_than`, the sequence of the last entry shown; its se
 - No MCP tool lists, reads or sends a snippet, a team's or the person's (ADR-031).
 
 ## `spelaionssh import openssh|putty|winsshterm`
-- `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`),
-  `import_winsshterm` and `save_import` of `spelaionssh-config` (SSH-69, SSH-70). Without
+- `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`) and
+  `import_winsshterm` of `spelaionssh-config` (SSH-69, SSH-70). Without
   `--write` it prints the servers, profiles and report and writes nothing; with it, it writes
-  into `personal_folder()` under a folder named after the source, keeping what is there. 0
+  into `personal_folder()` under a folder named after the source, keeping what is there. It writes with the
+  core's `import_connections`, since a new server must not start with a password left at its path in
+  the system's keychain (ADR-040), and prints what was removed. 0
   when done, 1 when a file could not be written, 2 when the source could not be read (PuTTY on
   Windows with no file named: it says to export the registry key). `tests/import.rs` runs it
-  over the config crate's fixtures with `SPELAION_USER_DIR` set to a temporary folder.
+  over the config crate's fixtures with `SPELAION_USER_DIR` set to a temporary folder, writing only
+  a server of a name nobody has: `--write` reaches the real keychain, so what it writes and prints
+  is tested in `main.rs`, over one in memory.
 
 ## `spelaionssh mcp`
 - Over standard input and output, with the `rmcp` crate. No daemon, no network listener, and

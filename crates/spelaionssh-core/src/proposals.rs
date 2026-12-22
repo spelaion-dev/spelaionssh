@@ -22,9 +22,9 @@ use std::collections::BTreeSet;
 use std::time::{Instant, SystemTime};
 
 use spelaionssh_config::{
-    ConnectionKey, DestinationProblem, ImportWriteError, ItemRefusal, MAX_PROPOSED_PER_CALL,
-    MAX_WAITING, ProposalReview, ProposedConnection, check_proposal, check_proposed,
-    default_destination, save_import,
+    ClearedAt, ConnectionKey, DestinationProblem, ImportWriteError, ItemRefusal,
+    MAX_PROPOSED_PER_CALL, MAX_WAITING, ProposalReview, ProposedConnection, check_proposal,
+    check_proposed, default_destination,
 };
 use spelaionssh_store::{
     AuditAction, AuditEntry, AuditOutcome, NewProposal, ProposalAdded, ProposalAnswer,
@@ -82,6 +82,8 @@ pub struct ProposalAccepted {
     pub added: Vec<ConnectionKey>,
     /// The ticked items not written, by their number in the agent's call, with why.
     pub not_added: Vec<(usize, NotAdded)>,
+    /// What an earlier server left at the path of one added, removed before writing it.
+    pub cleared: Vec<ClearedAt>,
 }
 
 /// Why a connection the person ticked was not added. A type, so the app words it in each of
@@ -363,7 +365,7 @@ impl Core {
                 .map(|review| (config.personal_folder().to_path_buf(), review))
         })?;
         let import = review.import(ticked);
-        let mut written = save_import(&personal, &import);
+        let mut written = self.import_connections(&import);
         let servers = personal.join(spelaionssh_config::SERVERS_DIR);
         let mut added = Vec::new();
         let mut not_added = Vec::new();
@@ -420,7 +422,11 @@ impl Core {
             added: added.iter().map(connection_ref).collect(),
         };
         self.answer(store, id, answer, request, message).await?;
-        Ok(ProposalAccepted { added, not_added })
+        Ok(ProposalAccepted {
+            added,
+            not_added,
+            cleared: written.cleared,
+        })
     }
 
     /// The person refuses a waiting proposal whole: nothing is written, and the answer is

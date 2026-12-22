@@ -1,6 +1,6 @@
 import { type FormEvent, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ClusterFields, ClusterKeyItem_Serialize, WorkloadKindItem } from "../bindings";
+import type { ClearedItem, ClusterFields, ClusterKeyItem_Serialize, WorkloadKindItem } from "../bindings";
 import { commands } from "../bindings";
 import { labelsText, parseLabels } from "../clusters";
 import { errorText } from "../errorText";
@@ -30,7 +30,8 @@ export function ClusterDialog({
   onCancel,
 }: {
   mode: ClusterDialogMode;
-  onSaved: (key: ClusterKeyItem_Serialize) => void;
+  /** Saved; `cleared` is what was removed from a new entry's path first. */
+  onSaved: (key: ClusterKeyItem_Serialize, cleared: readonly ClearedItem[]) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation("shell");
@@ -84,13 +85,17 @@ export function ClusterDialog({
     };
     setSaving(true);
     setFailure(null);
-    const result = mode.kind === "add" ? await commands.addCluster(fields, team) : await commands.editCluster(mode.key, fields);
-    setSaving(false);
-    if (result.status === "error") {
-      setFailure(errorText(t, "saveCluster", result.error));
+    if (mode.kind === "add") {
+      const added = await commands.addCluster(fields, team);
+      setSaving(false);
+      if (added.status === "ok") onSaved(added.data.key, added.data.cleared);
+      else setFailure(errorText(t, "saveCluster", added.error));
       return;
     }
-    onSaved(mode.kind === "add" ? (result.data as ClusterKeyItem_Serialize) : mode.key);
+    const edited = await commands.editCluster(mode.key, fields);
+    setSaving(false);
+    if (edited.status === "ok") onSaved(mode.key, []);
+    else setFailure(errorText(t, "saveCluster", edited.error));
   };
 
   return (

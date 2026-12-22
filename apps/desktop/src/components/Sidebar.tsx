@@ -5,8 +5,10 @@ import { IMPORT_SOURCES, sourceKey } from "../importFrom";
 import { problemText } from "../problems";
 import { invalidClusterText } from "../invalid";
 import { idProblemSaid } from "../reasons";
-import { sayText } from "../sessionState";
+import { clearedAtPaths, clearedHere } from "../left";
+import { sayText, type StateText } from "../sessionState";
 import type {
+  ClearedItem,
   ConnectionKeyItem_Serialize,
   EnvironmentItem,
   FolderMovedItem_Serialize,
@@ -138,6 +140,8 @@ export function Sidebar({
   followActiveTab,
   onQuick,
   reloadTo,
+  said,
+  onSaid,
   request,
   onRequestTaken,
   connected,
@@ -161,6 +165,9 @@ export function Sidebar({
   onQuick: (text: string, legacy: boolean) => Promise<string | null>;
   /** A connection saved elsewhere (a quick connection's tab): the tree reloads and selects it. */
   reloadTo: { readonly key: ConnectionKey; readonly n: number } | null;
+  /** What saving it has to say, which the panel shows once and then takes away (`onSaid`). */
+  said: string | null;
+  onSaid: () => void;
   /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
    *  quick connect field. */
   request?: SidebarRequest | null;
@@ -308,6 +315,11 @@ export function Sidebar({
   useEffect(() => {
     if (reloadTo) void reload(reloadTo.key);
   }, [reloadTo, reload]);
+  useEffect(() => {
+    if (said === null) return;
+    setNotice(said);
+    onSaid();
+  }, [said, onSaid]);
 
   // Quick connect (CONN-5): what is typed, and why it was not opened.
   const [quick, setQuick] = useState("");
@@ -366,11 +378,15 @@ export function Sidebar({
     if (folder) toggle(folderKey(folder.team, folder.path), open);
   };
 
+  /** Says each of `texts`; nothing when there is none. */
+  const say = (texts: readonly StateText[]) => setNotice(texts.length > 0 ? texts.map((text) => sayText(t, text)).join(" ") : null);
   const trust = async (team: Team) => {
     setNotice(null);
     const result = await commands.trustTeamFolder(team.item.root);
-    if (result.status === "ok") await reload();
-    else setNotice(errorText(t, "trust", result.error));
+    if (result.status === "ok") {
+      say(clearedAtPaths(result.data));
+      await reload();
+    } else setNotice(errorText(t, "trust", result.error));
   };
   const setReadOnly = async (team: Team, readOnly: boolean) => {
     setNotice(null);
@@ -448,8 +464,10 @@ export function Sidebar({
     setNotice(null);
     const name = folder.path.slice(folder.path.lastIndexOf("/") + 1);
     const result = await commands.duplicateFolder({ team: folder.team, path: folder.path }, t("connections.copyName", { name }));
-    if (result.status === "ok") await showFolder(result.data);
-    else setNotice(errorText(t, "duplicateFolder", result.error));
+    if (result.status === "ok") {
+      say(clearedAtPaths(result.data.cleared));
+      await showFolder(result.data.folder);
+    } else setNotice(errorText(t, "duplicateFolder", result.error));
   };
   /** Says what did not follow a server, or a folder's, that is somewhere else now. */
   const sayNotFollowed = (moved: Pick<FolderMovedItem_Serialize, "agentsOff" | "passwordsLost" | "passwordsLeft">) => {
@@ -534,8 +552,10 @@ export function Sidebar({
   const duplicate = async (connection: Connection) => {
     setNotice(null);
     const result = await commands.duplicateConnection(connection.key, t("connections.copyName", { name: displayName(connection) }));
-    if (result.status === "ok") await reload(result.data);
-    else setNotice(errorText(t, "duplicate", result.error));
+    if (result.status === "ok") {
+      say(clearedHere(result.data.cleared, "server"));
+      await reload(result.data.key);
+    } else setNotice(errorText(t, "duplicate", result.error));
   };
   /** Moves a personal server by dragging it onto a personal folder. */
   const move = async (connection: Connection, folder: string) => {
@@ -556,6 +576,8 @@ export function Sidebar({
     closeDialog();
     void reload(key);
   };
+  /** What was removed from the path of a connection just added. */
+  const afterCleared = (cleared: readonly ClearedItem[]) => say(clearedHere(cleared, "server"));
   /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
   const afterChanged = (key: ConnectionKeyItem_Serialize) => void reload(key);
 
@@ -1118,6 +1140,7 @@ export function Sidebar({
           onCancel={closeDialog}
           onSaved={afterSaved}
           onChanged={afterChanged}
+          onCleared={afterCleared}
         />
       )}
       {dialog.kind === "edit" && (
@@ -1128,6 +1151,7 @@ export function Sidebar({
           onCancel={closeDialog}
           onSaved={afterSaved}
           onChanged={afterChanged}
+          onCleared={afterCleared}
         />
       )}
       {dialog.kind === "view" && (
@@ -1138,6 +1162,7 @@ export function Sidebar({
           onCancel={closeDialog}
           onSaved={afterSaved}
           onChanged={afterChanged}
+          onCleared={afterCleared}
         />
       )}
       {dialog.kind === "profiles" && <ProfilesDialog onClose={closeDialog} />}
@@ -1177,6 +1202,7 @@ export function Sidebar({
           onCancel={closeDialog}
           onSaved={afterSaved}
           onChanged={afterChanged}
+          onCleared={afterCleared}
         />
       )}
       {dialog.kind === "renameFolder" && (
@@ -1194,7 +1220,8 @@ export function Sidebar({
         <DeleteFolder
           folder={dialog.folder}
           onCancel={closeDialog}
-          onDeleted={() => {
+          onDeleted={(passwordsLeft) => {
+            sayNotFollowed({ agentsOff: [], passwordsLost: [], passwordsLeft: [...passwordsLeft] });
             closeDialog();
             setSelection(null);
             void reload();
@@ -1206,7 +1233,8 @@ export function Sidebar({
         <ClusterDialog
           mode={dialog.mode}
           onCancel={closeDialog}
-          onSaved={(key) => {
+          onSaved={(key, cleared) => {
+            say(clearedHere(cleared, "cluster"));
             closeDialog();
             if (key.folder !== null) setExpanded((now) => new Set([...now, folderKey(key.folder, "")]));
             setSelection({ kind: "cluster", key });

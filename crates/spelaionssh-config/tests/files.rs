@@ -1,13 +1,18 @@
 //! The files as the documentation shows them, and the JSON Schema the repository keeps.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionKey, FOLDER_SCHEMA_URL, Field, FolderListing,
     KnockProtocol, KnockStep, PasswordRef, Protocol, SERVER_SCHEMA_URL, ServerFile, folder_schema,
-    parse_folder, parse_server, save_personal_server, server_schema, settings_schema,
+    parse_folder, parse_server, server_schema, settings_schema,
 };
+
+use passwords::Saved;
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -87,6 +92,20 @@ fn the_documented_server_files_load() {
     }
 }
 
+/// Saves `server` as the app does: a new one, or the one there edited.
+fn save(personal: &Path, id: &ConnectionId, server: &ServerFile) -> PathBuf {
+    let config = Config::load(personal, &[]);
+    let key = ConnectionKey::personal(id.clone());
+    if config.server(&key).is_some() {
+        config.save_server(&key, server).unwrap()
+    } else {
+        config
+            .create_server(&key, server, &mut Saved::default())
+            .unwrap()
+            .file
+    }
+}
+
 #[test]
 fn the_documented_server_files_round_trip_unchanged() {
     let dir = tempfile::tempdir().unwrap();
@@ -99,13 +118,13 @@ fn the_documented_server_files_round_trip_unchanged() {
             .strip_prefix("servers/")
             .and_then(|p| p.strip_suffix(".toml"))
             .unwrap();
-        save_personal_server(dir.path(), &ConnectionId::new(id), &server).unwrap();
+        save(dir.path(), &ConnectionId::new(id), &server);
         assert_eq!(fs::read_to_string(&file).unwrap(), text, "{path}");
 
         // And one change is one line, the blank lines and order kept.
         let mut changed = server.clone();
         changed.description = Some("Changed".into());
-        save_personal_server(dir.path(), &ConnectionId::new(id), &changed).unwrap();
+        save(dir.path(), &ConnectionId::new(id), &changed);
         let after = fs::read_to_string(&file).unwrap();
         let before_lines: Vec<&str> = text.lines().collect();
         let mut after_lines: Vec<&str> = after.lines().collect();
@@ -362,7 +381,7 @@ fn a_knock_sequence_is_written_inline_and_edited_in_place() {
     ]);
     server.knock_pause_ms = Some(300);
     let id = ConnectionId::new("knocked");
-    let path = save_personal_server(dir.path(), &id, &server).unwrap();
+    let path = save(dir.path(), &id, &server);
     let text = fs::read_to_string(&path).unwrap();
     assert!(
         text.contains(
@@ -376,7 +395,7 @@ fn a_knock_sequence_is_written_inline_and_edited_in_place() {
 
     // A changed pause is that one line.
     server.knock_pause_ms = Some(500);
-    save_personal_server(dir.path(), &id, &server).unwrap();
+    save(dir.path(), &id, &server);
     let after = fs::read_to_string(&path).unwrap();
     assert_eq!(
         after,
@@ -391,7 +410,7 @@ fn a_server_round_trips_through_its_file() {
     server.tags = Some(vec![]);
     server.auth = Some(vec![]);
     server.keepalive_interval = Some(0);
-    let path = save_personal_server(dir.path(), &ConnectionId::new("edge"), &server).unwrap();
+    let path = save(dir.path(), &ConnectionId::new("edge"), &server);
     let text = fs::read_to_string(&path).unwrap();
     assert_eq!(parse_server(&path, &text).unwrap(), server);
 }

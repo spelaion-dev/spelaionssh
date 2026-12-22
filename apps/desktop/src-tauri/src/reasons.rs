@@ -1019,6 +1019,7 @@ pub fn trust(error: TrustError) -> Reasoned {
         TrustError::ChangedSinceShown { item } => {
             Reasoned::Own(CommandError::ChangedSinceShown { item })
         }
+        TrustError::Agents(error) => agents_write(error).into(),
         TrustError::Io { file, source } => io(&file, &source).into(),
     }
 }
@@ -1649,7 +1650,16 @@ fn transfer_file(error: TransferFileError) -> ReasonItem {
             problem: reason.into(),
         },
         TransferFileError::DoesNotLoad(problem) => file_does_not_load(&problem),
-        TransferFileError::Unserializable { detail } => ReasonItem::ItemNotWritten { detail },
+        TransferFileError::Unserializable { detail } | TransferFileError::Step { detail } => {
+            ReasonItem::ItemNotWritten { detail }
+        }
+        // Of one item of an import, which says it in its own outcome.
+        error @ (TransferFileError::Taken { .. } | TransferFileError::NotThere { .. }) => {
+            ReasonItem::ItemNotWritten {
+                detail: error.to_string(),
+            }
+        }
+        TransferFileError::Agents(error) => agents_write(error),
         TransferFileError::Io { file, source } => io(&file, &source),
     }
 }

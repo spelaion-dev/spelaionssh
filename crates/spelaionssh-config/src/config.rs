@@ -3,17 +3,18 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::agents::{AgentTarget, AgentsState, load_agents};
+use crate::agents::{AgentTarget, AgentsState, changing_access, load_agents};
 use crate::clusters::{
     CLUSTERS_DIR, ClusterEntry, ClusterFile, ClusterKey, ClusterState, cluster_label,
     find_clusters, snapshot_of_cluster,
 };
-use crate::folder::{self, SERVERS_DIR, TEAM_DIR};
+use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id, server_path};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::invalid::{
     ConnectionProblem, InvalidConnection, InvalidProfile, Section, ServerProblem, TunnelProblem,
     VariableLabel, VariableProblem,
 };
+use crate::left::clearing;
 use crate::model::PasswordRef;
 use crate::model::{
     FolderFile, ForwardEntry, ForwardKind, Protocol, ServerFile, parse_folder, parse_server,
@@ -34,10 +35,11 @@ use crate::trust::{
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
 use crate::vars::{self, Piece, UserVariables, load_user_variables};
 use crate::{
-    AgentAccess, AgentCluster, AgentServer, AuthMethod, ConnectionId, ConnectionKey, FieldChange,
-    FileOptions, FolderRoot, Knock, KnockProtocol, LocalShellSettings, NetworkOptions, PortKnock,
-    RemoteProtocol, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedLocal,
-    ResolvedRoute, SecretOwner, SecretRef, SessionLog, SessionLogSettings, SessionOptions,
+    Accepted, AgentAccess, AgentCluster, AgentServer, AgentsWriteError, AuthMethod, ConnectionId,
+    ConnectionKey, FieldChange, FileOptions, FolderRoot, ItemPath, Knock, KnockProtocol,
+    LocalShellSettings, NetworkOptions, PortKnock, RemoteProtocol, ResolveError,
+    ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedLocal, ResolvedRoute,
+    SavedPasswords, SecretOwner, SecretRef, SessionLog, SessionLogSettings, SessionOptions,
     TeamKnownHosts, TerminalOptions, secret_reference,
 };
 
@@ -1243,9 +1245,16 @@ impl Config {
     /// Trusts the open team folder `root` as it is now: records a snapshot of every server,
     /// `_folder.toml` and network profile that loads, of `known_hosts` entry by entry and of
     /// the environment types' safeguards, replacing what was recorded before. A file that does
-    /// not load is not recorded: once it loads, it is new, and reviewed. Load the configuration
-    /// again to use it. Returns the trust file.
-    pub fn trust_folder(&self, root: &FolderRoot) -> Result<PathBuf, TrustError> {
+    /// not load is not recorded: once it loads, it is new, and reviewed. Every server and cluster
+    /// with no snapshot yet is new here, and starts with nothing left at its path (ADR-040): when
+    /// agent access left there cannot be removed, nothing is trusted. Load the configuration
+    /// again to use it.
+    pub fn trust_folder(
+        &self,
+        root: &FolderRoot,
+        passwords: &mut dyn SavedPasswords,
+    ) -> Result<Accepted, TrustError> {
+        let _changing = changing_access();
         if !self.team_types.iter().any(|(open, _)| open == root) {
             return Err(TrustError::NotOpen(root.clone()));
         }
@@ -1291,16 +1300,47 @@ impl Config {
         folder.snippets = self.team_snippet_snapshots(root);
         folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
         folder.known_hosts = team_known_hosts_entries(root);
+        let before = trust
+            .folders
+            .iter()
+            .position(|trusted| trusted.root == folder.root)
+            .map(|index| trust.folders.remove(index))
+            .unwrap_or_default();
         trust.folders.retain(|trusted| trusted.root != folder.root);
+        let new = new_in(root, &before, &folder);
         trust.folders.push(folder);
-        save_trust(&self.personal, &trust)
+        self.accept_new(&new, passwords, &trust)
+    }
+
+    /// Records `trust`, in which the servers and clusters `new` are accepted for the first time:
+    /// their paths are cleared first. The caller holds [`changing_access`].
+    fn accept_new(
+        &self,
+        new: &[ItemPath],
+        passwords: &mut dyn SavedPasswords,
+        trust: &TrustFile,
+    ) -> Result<Accepted, TrustError> {
+        let (file, cleared) = clearing(
+            &self.personal,
+            new,
+            passwords,
+            || save_trust(&self.personal, trust),
+            || false,
+        )?;
+        Ok(Accepted { file, cleared })
     }
 
     /// Accepts the change a team server's review showed: records the new snapshots of the
     /// server, every `_folder.toml` above it, its profile in the folder, the environment
-    /// types and the folder's `known_hosts`, and nothing else. Load the configuration again to
-    /// use it.
-    pub fn accept_review(&self, key: &ConnectionKey) -> Result<PathBuf, TrustError> {
+    /// types and the folder's `known_hosts`, and nothing else. One that is new starts with
+    /// nothing left at its path, as in [`accept_items`](Self::accept_items). Load the
+    /// configuration again to use it.
+    pub fn accept_review(
+        &self,
+        key: &ConnectionKey,
+        passwords: &mut dyn SavedPasswords,
+    ) -> Result<Accepted, TrustError> {
+        let _changing = changing_access();
         let Some(root) = &key.folder else {
             return Err(TrustError::NotTrusted(FolderRoot::new("")));
         };
@@ -1315,6 +1355,7 @@ impl Config {
         else {
             return Err(TrustError::NotTrusted(root.clone()));
         };
+        let before = folder.clone();
         let id = key.id.to_string();
         match &entry.state {
             EntryState::Loaded(server) => {
@@ -1353,7 +1394,8 @@ impl Config {
         }
         folder.connection_types = self.team_types(root).and_then(safeguards_snapshot);
         folder.known_hosts = team_known_hosts_entries(root);
-        save_trust(&self.personal, &trust)
+        let new = new_in(root, &before, folder);
+        self.accept_new(&new, passwords, &trust)
     }
 
     /// Where the open team folder `root` stands (TEAM-6): not open, not trusted, or trusted
@@ -1509,12 +1551,16 @@ impl Config {
     /// Accepts the items the person was shown, each exactly as shown: records each one's new
     /// snapshot, and nothing else. If an item is no longer as it was shown (it changed again,
     /// or its change was accepted already), nothing at all is recorded: the person reviews it
-    /// again. Load the configuration again to use what was accepted.
+    /// again. A server or cluster that is new in the review starts with nothing left at its path
+    /// (ADR-040): when agent access left there cannot be removed, nothing is accepted. One that
+    /// changed keeps its own. Load the configuration again to use what was accepted.
     pub fn accept_items(
         &self,
         root: &FolderRoot,
         shown: &[ItemReview],
-    ) -> Result<PathBuf, TrustError> {
+        passwords: &mut dyn SavedPasswords,
+    ) -> Result<Accepted, TrustError> {
+        let _changing = changing_access();
         if !self.team_types.iter().any(|(open, _)| open == root) {
             return Err(TrustError::NotOpen(root.clone()));
         }
@@ -1536,6 +1582,7 @@ impl Config {
                 });
             }
         }
+        let before = folder.clone();
         for item in shown {
             match &item.item {
                 ReviewItem::Server(id) => {
@@ -1599,7 +1646,8 @@ impl Config {
                 }
             }
         }
-        save_trust(&self.personal, &trust)
+        let new = new_in(root, &before, folder);
+        self.accept_new(&new, passwords, &trust)
     }
 
     /// What this person has not given yet for a connection (TEAM-8, ADR-014): the
@@ -2022,6 +2070,15 @@ pub enum LayerError {
     NeedsReview { item: String },
     #[error("{}: a server is already there", file.display())]
     Taken { file: PathBuf },
+    /// An edit of a server or a cluster whose file is gone: a new one is created, never saved.
+    #[error("{}: nothing is there any more", file.display())]
+    NotThere { file: PathBuf },
+    /// A new server would start with agent access left at its path, which was not removed.
+    #[error(
+        "agent access left by an earlier server at this path could not be removed, so nothing \
+         was saved: {0}"
+    )]
+    Agents(#[from] AgentsWriteError),
     #[error("there is no connection {0}")]
     NotFound(ConnectionKey),
     #[error(transparent)]
@@ -2031,6 +2088,41 @@ pub enum LayerError {
         file: PathBuf,
         source: std::io::Error,
     },
+}
+
+pub(crate) fn valid_id(id: &str) -> Result<(), SaveError> {
+    match invalid_id(id) {
+        Some(reason) => Err(SaveError::InvalidId {
+            id: id.to_owned(),
+            reason,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Whether a server's or a cluster's file is written for the first time or changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Writing {
+    /// Only by [`crate::left::create`], which cleared the path.
+    New,
+    Edit,
+}
+
+impl Writing {
+    /// Refuses an edit of `file` when it is not there: written again it would be a new server,
+    /// with whatever was left at its path.
+    fn allows(self, file: &Path) -> Result<(), LayerError> {
+        match self {
+            Self::New => Ok(()),
+            Self::Edit => match crate::left::is_free(file) {
+                Ok(true) => Err(LayerError::NotThere {
+                    file: file.to_path_buf(),
+                }),
+                // Not told whether it is there: writing says why.
+                Ok(false) | Err(_) => Ok(()),
+            },
+        }
+    }
 }
 
 /// Saving servers in any layer (SSH-88, TEAM-10); moving and deleting one is in `folders.rs`, by
@@ -2259,13 +2351,28 @@ impl Config {
         }
     }
 
-    /// Saves `server` as `key`, in its layer: a new file, or an existing one keeping its
-    /// comments and order. In a team folder, the snapshot of what was written is recorded.
+    /// Saves `server` as `key`, which is there already, in its layer, keeping its comments and
+    /// order. In a team folder, the snapshot of what was written is recorded. A new one is
+    /// [`create_server`](Self::create_server)'s: with no file at its path this is refused.
     pub fn save_server(
         &self,
         key: &ConnectionKey,
         server: &ServerFile,
     ) -> Result<PathBuf, LayerError> {
+        self.write_server(key, server, Writing::Edit)
+    }
+
+    pub(crate) fn write_server(
+        &self,
+        key: &ConnectionKey,
+        server: &ServerFile,
+        writing: Writing,
+    ) -> Result<PathBuf, LayerError> {
+        valid_id(key.id.as_str())?;
+        writing.allows(&server_path(
+            &self.servers_dir(key.folder.as_ref()),
+            &key.id,
+        ))?;
         let Some(root) = &key.folder else {
             return Ok(save::save_server(&self.servers_dir(None), &key.id, server)?);
         };
@@ -2273,12 +2380,29 @@ impl Config {
         self.unchanged(&trust, key)?;
         let file = save::save_server(&self.servers_dir(Some(root)), &key.id, server)?;
         Self::record(&mut trust, key, Some(server));
-        save_trust(&self.personal, &trust)?;
+        self.record_written(&trust, &file, writing)?;
         Ok(file)
     }
 
+    /// Records what was written in a team folder. A new file whose snapshot is not recorded does
+    /// not stay: it was not created.
+    fn record_written(
+        &self,
+        trust: &TrustFile,
+        file: &Path,
+        writing: Writing,
+    ) -> Result<(), LayerError> {
+        save_trust(&self.personal, trust).inspect_err(|_| match writing {
+            Writing::New => {
+                let _ = std::fs::remove_file(file);
+            }
+            Writing::Edit => {}
+        })?;
+        Ok(())
+    }
+
     /// Saves `cluster` as `key`, in its layer, as [`save_server`](Self::save_server) saves a
-    /// server (SSH-199): a new file, or an existing one keeping its comments and order. In a
+    /// server (SSH-199): the one that is there, keeping its comments and order. In a
     /// team folder it is refused unless the folder is open, writable and trusted and the entry
     /// is as it was trusted (or new); the snapshot of what was written is recorded, so the
     /// person's own save needs no review.
@@ -2287,6 +2411,20 @@ impl Config {
         key: &ClusterKey,
         cluster: &ClusterFile,
     ) -> Result<PathBuf, LayerError> {
+        self.write_cluster(key, cluster, Writing::Edit)
+    }
+
+    pub(crate) fn write_cluster(
+        &self,
+        key: &ClusterKey,
+        cluster: &ClusterFile,
+        writing: Writing,
+    ) -> Result<PathBuf, LayerError> {
+        valid_id(&key.id)?;
+        writing.allows(&server_path(
+            &self.clusters_dir(key.folder.as_ref()),
+            &ConnectionId::new(key.id.clone()),
+        ))?;
         let Some(root) = &key.folder else {
             return Ok(save::save_cluster(
                 &self.clusters_dir(None),
@@ -2305,7 +2443,7 @@ impl Config {
                 Some(snapshot_of_cluster(cluster)),
             );
         }
-        save_trust(&self.personal, &trust)?;
+        self.record_written(&trust, &file, writing)?;
         Ok(file)
     }
 
@@ -2348,6 +2486,27 @@ impl Config {
             })
         }
     }
+}
+
+/// The servers and clusters of the team folder `root` that `after` records and `before` did not:
+/// new in it, or back after their removal was accepted.
+fn new_in(root: &FolderRoot, before: &TrustedFolder, after: &TrustedFolder) -> Vec<ItemPath> {
+    let servers = after
+        .servers
+        .keys()
+        .filter(|id| !before.servers.contains_key(*id))
+        .map(|id| {
+            ItemPath::Server(ConnectionKey::in_folder(
+                root.clone(),
+                ConnectionId::new(id.clone()),
+            ))
+        });
+    let clusters = after
+        .clusters
+        .keys()
+        .filter(|id| !before.clusters.contains_key(*id))
+        .map(|id| ItemPath::Cluster(ClusterKey::in_folder(root.clone(), id.clone())));
+    servers.chain(clusters).collect()
 }
 
 /// What was trusted of the team folder `root`.

@@ -34,13 +34,14 @@ use crate::agents::{TakenAccess, changing_access, give_access, take_access};
 use crate::clusters::{ClusterState, snapshot_of_cluster};
 use crate::config::{snapshot_of_folder, snapshot_of_server, trusted_in, trusted_in_mut};
 use crate::folder::{SERVERS_DIR, invalid_folder_path, invalid_id, is_under, server_path};
+use crate::left::clearing;
 use crate::model::{FOLDER_FILE, FolderFile, parse_folder, parse_server};
 use crate::naming::id_from_name;
 use crate::save::{self, SaveError};
 use crate::trust::{Snapshot, TrustFile, save_trust, snapshot_of};
 use crate::{
-    AgentTarget, AgentsWriteError, ClusterKey, Config, ConnectionId, ConnectionKey, FileProblem,
-    FolderRoot, IdProblem, LayerError,
+    AgentTarget, AgentsWriteError, ClearedAt, ClusterKey, Config, ConnectionId, ConnectionKey,
+    FileProblem, FolderRoot, IdProblem, ItemPath, LayerError, SavedPasswords,
 };
 
 /// A folder of the connection tree.
@@ -447,12 +448,14 @@ impl Config {
     }
 
     /// Copies `folder`, its servers and the folders below it with their defaults, beside it,
-    /// under `name` or the first name after it that is free. Agents get no access to the copies.
+    /// under `name` or the first name after it that is free. The copies start with nothing left at
+    /// their paths (ADR-040): what was removed there is answered.
     pub fn duplicate_folder(
         &self,
         folder: &TreeFolder,
         name: &str,
-    ) -> Result<(TreeFolder, Vec<ConnectionKey>), FolderError> {
+        passwords: &mut dyn SavedPasswords,
+    ) -> Result<(TreeFolder, Vec<ClearedAt>), FolderError> {
         let _changing = changing_access();
         self.listed(folder)?;
         let mut trust = self.trust_to_write(folder.layer.as_ref())?;
@@ -477,22 +480,33 @@ impl Config {
             path: folder.parent().to_owned(),
         }
         .child(&last);
-        // Nothing the person's file still said of those paths reaches the copies.
-        take_access(self.personal_folder(), &|key| to.holds(key))?;
-        write_new(&into.join(&last), &copy.files)?;
-        if let Some(trust) = &mut trust {
-            copy.record(trust, &to);
-            save_trust(self.personal_folder(), trust)?;
-        }
-        let servers = files
+        // Nothing left at those paths reaches the copies.
+        let copies: Vec<ItemPath> = files
             .servers
             .iter()
-            .map(|id| ConnectionKey {
-                folder: to.layer.clone(),
-                id: ConnectionId::new(format!("{}/{id}", to.path)),
+            .map(|id| {
+                ItemPath::Server(ConnectionKey {
+                    folder: to.layer.clone(),
+                    id: ConnectionId::new(format!("{}/{id}", to.path)),
+                })
             })
             .collect();
-        Ok((to, servers))
+        let target = into.join(&last);
+        let ((), cleared) = clearing(
+            self.personal_folder(),
+            &copies,
+            passwords,
+            || {
+                write_new(&target, &copy.files)?;
+                if let Some(trust) = &mut trust {
+                    copy.record(trust, &to);
+                    save_trust(self.personal_folder(), trust)?;
+                }
+                Ok::<(), FolderError>(())
+            },
+            || target.exists(),
+        )?;
+        Ok((to, cleared))
     }
 
     /// Deletes `folder`: the servers in it and in the folders below, and their `_folder.toml`

@@ -70,7 +70,8 @@ into several of them, and move files between their machines and the servers.
 - **CONN-5** Quick connect: `user@host:port`, `ssh://…` or `telnet://…` opens a session
   without saving a connection; it can be saved afterwards.
 - **CONN-6** Duplicate, move, rename and delete connections and folders; deleting one that
-  others use as a hop is refused, naming them.
+  others use as a hop is refused, naming them. A server that is new at a path starts without a
+  saved password, whatever was there before; when one was removed, or may remain, it is said.
 - **CONN-7** Import from OpenSSH `config`, PuTTY sessions and WinSSHTerm's connections file.
   Anything not imported is reported, never dropped silently.
 - **CONN-8** A server can open in another program, instead of a terminal or beside it: the
@@ -278,7 +279,9 @@ into several of them, and move files between their machines and the servers.
   output, so any MCP client can start it. It uses the connections configured in the app.
 - **MCP-2** A connection is invisible to agents until the user turns agent access on for it.
   Access is granted per capability: run commands, read files, write files, and interactive
-  shells (ADR-028), each turned on alone.
+  shells (ADR-028), each turned on alone. A server or cluster that is new at a path starts
+  without access, whatever was there before. The access given where there is no server is listed,
+  and only the person removes it.
 - **MCP-3** Tools: list the connections it may use; run a command and get its output, error
   output and exit status; list a directory; read a file; write a file; open a shell of the
   agent's own on an SSH server, type into it, read its screen and close it (ADR-028); propose

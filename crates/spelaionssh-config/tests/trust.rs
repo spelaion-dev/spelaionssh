@@ -2,6 +2,9 @@
 //! folder is used until it is trusted and as it was, every change is shown field by field, and
 //! the ways around it are tried.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +12,8 @@ use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Listing, ResolveError,
     ResolvedConnection, ResolvedEndpoint, TRUST_FILE, TeamKnownHosts,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -71,11 +76,15 @@ impl Fixture {
     }
 
     fn trust(&self) {
-        self.config().trust_folder(&self.root()).unwrap();
+        self.config()
+            .trust_folder(&self.root(), &mut Saved::default())
+            .unwrap();
     }
 
     fn accept(&self, id: &str) {
-        self.config().accept_review(&self.key(id)).unwrap();
+        self.config()
+            .accept_review(&self.key(id), &mut Saved::default())
+            .unwrap();
     }
 }
 
@@ -492,7 +501,11 @@ fn trust_lives_in_the_personal_folder_and_a_repository_cannot_write_it() {
         fx.resolve("prod/web"),
         Err(ResolveError::Untrusted { .. })
     ));
-    assert!(config.trust_folder(&fx.root()).is_err());
+    assert!(
+        config
+            .trust_folder(&fx.root(), &mut Saved::default())
+            .is_err()
+    );
     assert_eq!(
         fs::read_to_string(&broken).unwrap(),
         "schema_version = 1\n[[folder\n"
@@ -623,12 +636,16 @@ fn a_personal_server_gets_every_trusted_folders_known_hosts() {
     // Nothing trusted yet: nothing of either folder.
     assert!(resolve(&mine).team_known_hosts.is_empty());
 
-    config().trust_folder(&fx.root()).unwrap();
+    config()
+        .trust_folder(&fx.root(), &mut Saved::default())
+        .unwrap();
     assert_eq!(
         resolve(&mine).team_known_hosts,
         [team_hosts(&known, "web.internal ssh-ed25519 AAAAone\n")]
     );
-    config().trust_folder(&other_root).unwrap();
+    config()
+        .trust_folder(&other_root, &mut Saved::default())
+        .unwrap();
     assert_eq!(
         resolve(&mine).team_known_hosts,
         [

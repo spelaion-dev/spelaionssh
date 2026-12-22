@@ -28,8 +28,8 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   missing `${user.…}` together (`MissingVariables`), then malformed ones and unset `${env:…}`
   (`Invalid`). Never in `password`. `resolve_with` takes the environment, for tests (edition
   2024 makes `set_var` unsafe, which the workspace forbids).
-- `save.rs`: `save_personal_server`, which merges the new values into the file's
-  `toml_edit` document, so only the changed lines change; `atomic.rs` writes it.
+- `save.rs`: merges a server's new values into the file's `toml_edit` document, so only the
+  changed lines change; `atomic.rs` writes it.
   `delete_personal_server` removes a server's file, loaded or not (SSH-21).
 - `settings.rs` (SSH-48): `ssh/settings.toml`, the person's preferences: `Settings`, every
   field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders, a
@@ -257,7 +257,21 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   reference comes from a folder file kept here. Any new inherited field that can carry a
   secret, a program or the machine's environment must be looked at there and in the core's
   `plan`.
-- Writing in any layer (SSH-88): `Config::save_server`, and `delete_server` and `move_server`
+- `left.rs` (SSH-319, ADR-040): nothing new starts with what an earlier server left at its path.
+  `clearing` is the one place: it removes the password and the `agents.toml` entries (a server's
+  and its containers', or a cluster's) of the paths given, writes, and gives everything back if the
+  write fails, all under `changing_access`. `create` is it for one file, and refuses a path that is
+  taken. Everything that puts a server or a cluster where there was none goes through it:
+  `create_server`, `create_cluster`, `save_import`, `create_server_item`, `duplicate_folder`,
+  `trust_folder`, `accept_review`, `accept_items`. A new way must too, with its test in
+  `tests/left_at_a_path.rs`; anything else that names a server by its path and must not survive it
+  is cleared there. Passwords are asked of `SavedPasswords`, which the core implements over the
+  keychain (tests: `tests/support/passwords.rs`). In a team folder "new" means with no trust
+  snapshot, so a server that comes back as it was keeps its access. `access_left` lists the paths
+  with access and no file, looked for on disk; a team folder that is closed or out of reach is
+  `Unavailable`, never one with no servers. `remove_left_access` looks again under the lock.
+- Writing in any layer (SSH-88): `Config::save_server` (an existing server's; a new one is
+  `create_server`'s), and `delete_server` and `move_server`
   (in `folders.rs`), take a `ConnectionKey`. In a team folder they need it open, not read-only
   (`open_folders::is_read_only`, read from disk), reachable and trusted (the trust file on
   disk), and the server as trusted (`unchanged`: a changed or never-reviewed server is
@@ -318,7 +332,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
 
 - `import.rs` (CONN-7): what every import gives, `ConnectionImport { servers, profiles,
   notes }`, `profile_name` (an equal profile is shared, a different one with the same name
-  gets a number) and `save_import`, which writes profiles first, then servers, keeping any
+  gets a number) and `save_import(personal, import, passwords)`, which writes profiles first, then servers, keeping any
   file already there, and skips a server whose profile failed (`ImportWriteError`). Each
   note's `reason` is a `NoteReason` (SSH-248), with its parts (`PathProblem`, `JumpProblem`,
   `ProxyProblem`, `ForwardProblem`, `PuttySetting`, `OpensshBlock`): the source's words as
@@ -361,7 +375,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   field for `check`. `server` is a server of the entry's own layer. Snapshots are in
   `TrustedFolder::clusters`; `ReviewItem::Cluster` in the folder review and `accept_items`;
   `check_team_folder` checks each entry with a stand-in per variable (`CheckReport::clusters`).
-  `Config::save_cluster(key, file)` (SSH-199) writes one as `save_server` does: the same gates
+  `Config::save_cluster(key, file)` (SSH-199; `create_cluster` for a new one) writes one as `save_server` does: the same gates
   in a team folder (open, writable, trusted, the entry `cluster_unchanged`), then that entry's
   snapshot only; `save::save_cluster` keeps the file's comments and writes `selector` and
   `workload` inline. `new_cluster_id_in` picks a free id under the layer's `clusters/`.

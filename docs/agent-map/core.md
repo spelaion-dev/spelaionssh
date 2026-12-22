@@ -388,6 +388,16 @@ answer, the marks and its audit entry in one transaction) and `refuse_proposal`;
 `proposal_origin` and `clear_proposal_origin` read and clear the mark. No adapter but the
 app may call the answers: the MCP crate has no tool for them and the CLI no command.
 
+`src/left.rs` (SSH-319, ADR-040): the core's side of a new server starting with nothing.
+`forget` is the one place that deletes the password saved for a server's path (`folders.rs` uses
+it too); `KeychainPasswords` is what the configuration's `SavedPasswords` asks. With no keychain at
+all it answers that there was none; one that fails is `MayRemain`. `Core::{create_server,
+create_cluster, import_connections, trust_folder, accept_items, access_left, remove_left_access}`
+work on the configuration last loaded: the caller loads it before and after. `import_connections`
+is also a function, for the command line. `tests/left_at_a_path.rs` tries each way of creating one
+with access and a password left first, over a keychain in memory: a test that creates a server, or
+accepts a proposal, never uses `Core::new`, whose keychain is the real one.
+
 `src/transfer/` (SSH-74, ADR-023): `sealed.rs` seals and opens the file (bytes only: Argon2id
 with the cost in the header, bounded on open before any work; AES-256-GCM with the header as
 associated data). `mod.rs` builds the JSON document from `Config::personal_items` and the

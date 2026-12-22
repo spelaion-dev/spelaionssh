@@ -2,6 +2,9 @@
 //! team to copy must pass `spelaionssh check --strict`, load, and resolve once trusted and given
 //! each person's values, so the guide's first connection works as written.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -9,6 +12,8 @@ use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, Listing, ResolveError, check_team_folder,
     set_user_variables, team_folder_root,
 };
+
+use passwords::Saved;
 
 fn template() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../templates/team-repository")
@@ -62,6 +67,9 @@ fn the_template_loads_and_its_first_connection_asks_only_each_persons_values() {
 
 /// Trusts the template folder: the trust file goes to the personal folder, never the template.
 fn trust_in_memory(config: &Config, root: &spelaionssh_config::FolderRoot) {
-    let file = config.trust_folder(root).unwrap();
+    let file = config
+        .trust_folder(root, &mut Saved::default())
+        .unwrap()
+        .file;
     assert!(file.starts_with(config.personal_folder()));
 }

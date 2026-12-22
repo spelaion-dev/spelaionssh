@@ -658,8 +658,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
   `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
 - Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
-  `edit_connection` and `duplicate_connection` (same layer) work in any layer through the
-  configuration's `save_server`; `delete_connection` and `move_connection(key, folder, team)`
+  `edit_connection` and `duplicate_connection` (same layer) work in any layer, a new one through the
+  core's `create_server` and an edit through the configuration's `save_server`; `delete_connection` and `move_connection(key, folder, team)`
   through the core's `delete_server` and `move_server` (SSH-314), which take along or remove what
   names the server by its path. They answer what did not follow, which the side panel says
   (`sayNotFollowed`, as for a folder); a refusal is `server_change_error`'s. `layer_error` (`refusals.rs`) turns a
@@ -669,6 +669,14 @@ only for the personal folder and hides host, route, session, files and forwards 
   lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
   `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
   in a disabled `fieldset`. Dragging moves only within the personal folder.
+- What an earlier server left at a path (SSH-319, ADR-040): the core removes it before anything new
+  is there, and each command that creates answers it as `ClearedItem`s (`src-tauri/src/left.rs`).
+  `src/left.ts` words them (`scripts/left.test.mjs`): `clearedHere` for the one just made, which the
+  side panel says in its notice, and `clearedAtPaths` for several, in an import's or a proposal's
+  result, after trusting a folder and in "Review changes", which says beforehand that accepting an
+  item removes the access at its path (`ReviewItemView::removes_agent_access`). A new command that
+  creates a server answers it too. Security lists `AgentServersItem::left` in two panels, only when
+  they have rows, each removed after one question (`remove_left_access`).
 - The tree's folders (SSH-304): `src-tauri/src/folders.rs` passes what the page asks to the
   configuration (`folder_contents`, `folder_fields`, `create_folder`, `edit_folder`) and the core
   (`rename_folder`, `move_folder`, `duplicate_folder`, `delete_folder`), and emits

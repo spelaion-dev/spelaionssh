@@ -5,6 +5,9 @@
 //! is asked, so a call that reached it at all would be seen; a second one, with the same key, is
 //! where a changed server leads.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,6 +27,8 @@ use spelaionssh_core::approval::{
 };
 use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts};
 use spelaionssh_store::{AuditAction, AuditOutcome, AuditRecord, FILE_NAME, Store};
+
+use passwords::Saved;
 
 const CLIENT: &str = "test-agent 1.0";
 /// In every request: it may be in the entry's request, never in why it was refused.
@@ -269,7 +274,7 @@ impl Fixture {
         open_team_folder(personal.path(), team.path()).unwrap();
         let roots = open_team_folders(personal.path()).unwrap();
         Config::load(personal.path(), &roots)
-            .trust_folder(&roots[0])
+            .trust_folder(&roots[0], &mut Saved::default())
             .unwrap();
         let store = Store::open(personal.path().join("ssh").join(FILE_NAME))
             .await
@@ -618,7 +623,7 @@ async fn a_call_approved_after_its_folder_lost_its_trust_runs_nothing() {
                 fx.server(&server_file(fx.other_port, "asked", &fx.identity, ""));
                 let roots = open_team_folders(fx.personal.path()).unwrap();
                 Config::load(fx.personal.path(), &roots)
-                    .trust_folder(&roots[0])
+                    .trust_folder(&roots[0], &mut Saved::default())
                     .unwrap();
             }),
             ("the folder closed", |fx, _| {

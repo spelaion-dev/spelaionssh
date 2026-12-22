@@ -20,6 +20,7 @@ import type {
   PuttySettingItem,
   RegistryLineItem,
 } from "./bindings";
+import { clearedAtPaths } from "./left.ts";
 import type { StateText } from "./sessionState.ts";
 
 /** A text with its translation key and values. */
@@ -76,6 +77,7 @@ export function writtenTexts(done: ImportWrittenItem, error: ErrorSaid): StateTe
     text("written", { count: String(done.written.length), folder: done.folder }),
     ...done.kept.map((path) => text("kept", { path })),
     ...done.failed.map((failed) => ({ ...text("failed", { path: failed.path }), lists: { why: [error(failed.error)] } })),
+    ...clearedAtPaths(done.cleared),
   ];
 }
 

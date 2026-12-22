@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ConnectionKeyItem_Serialize, HighlightRuleItem, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
+import type { ClearedItem, ConnectionKeyItem_Serialize, HighlightRuleItem, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
 import { commands } from "../bindings";
 import {
   type AuthChoice,
@@ -54,7 +54,8 @@ export type ConnectionDialogMode =
  *  wrong with it; the form only asks for a host, and numbers that are numbers.
  *
  *  `onChanged` is told when the file was saved and the editor stays open (to test it);
- *  `onSaved` when it was saved and the editor closes. */
+ *  `onSaved` when it was saved and the editor closes; `onCleared` before either, when a new
+ *  connection was saved, what was removed from its path first (ADR-040). */
 export function ConnectionDialog({
   mode,
   initial,
@@ -62,6 +63,7 @@ export function ConnectionDialog({
   onCancel,
   onSaved,
   onChanged,
+  onCleared,
 }: {
   mode: ConnectionDialogMode;
   initial: Form;
@@ -71,6 +73,7 @@ export function ConnectionDialog({
   onCancel: () => void;
   onSaved: (key: ConnectionKeyItem_Serialize) => void;
   onChanged: (key: ConnectionKeyItem_Serialize) => void;
+  onCleared: (cleared: readonly ClearedItem[]) => void;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [form, setForm] = useState<Form>(initial);
@@ -216,13 +219,25 @@ export function ConnectionDialog({
     }
     setSaving(true);
     setFailure(null);
-    const result = key === null ? await commands.addConnection(checked.ok, team) : await commands.editConnection(key, checked.ok);
-    setSaving(false);
-    if (result.status === "error") {
-      setFailure(errorText(t, "save", result.error));
-      return null;
+    let savedKey: ConnectionKeyItem_Serialize;
+    if (key === null) {
+      const added = await commands.addConnection(checked.ok, team);
+      setSaving(false);
+      if (added.status === "error") {
+        setFailure(errorText(t, "save", added.error));
+        return null;
+      }
+      savedKey = added.data.key;
+      onCleared(added.data.cleared);
+    } else {
+      const edited = await commands.editConnection(key, checked.ok);
+      setSaving(false);
+      if (edited.status === "error") {
+        setFailure(errorText(t, "save", edited.error));
+        return null;
+      }
+      savedKey = key;
     }
-    const savedKey = key ?? (result.data as ConnectionKeyItem_Serialize);
     setKey(savedKey);
     setSaved(form);
     return savedKey;
