@@ -263,6 +263,7 @@ spelaion/
     ├── team-folders.toml       the team folders you have open
     ├── trusted-folders.toml    the team folders you trust, and what they looked like
     ├── agents.toml             which servers agents may use
+    ├── server-figures.toml     the servers whose CPU, memory and disk you see
     ├── keys.toml               key files you added to the keys page
     ├── settings.toml           your preferences
     ├── schemes/                your own color schemes, one file each
@@ -549,6 +550,42 @@ folder = "/home/ana/work/infra"
 cluster = "shop"                # the pods clusters/shop.toml means
 read_files = true
 ```
+
+### `ssh/server-figures.toml`
+
+Written by the app when you choose **Show CPU, memory and disk** in the menu of a server or a
+folder of the tree (ADR-041, TERM-13). Off by default. Each entry names one thing, and says `on`
+or not:
+
+```toml
+schema_version = 1
+
+[[show]]
+tree_folder = "prod"            # every server under servers/prod/, one added later too
+on = true
+
+[[show]]
+server = "prod/legacy"          # but not this one
+on = false
+
+[[show]]
+folder = '/home/ana/work/infra' # a team folder, by its root
+tree_folder = ""                # everything in it
+on = true
+```
+
+`folder` is the team folder an entry is about, left out for your own servers. An entry has
+either `server`, a server's id, or `tree_folder`, a folder's path under `servers/`, `""` being
+the whole of it. The entry nearest to a server decides: its own, then its folder's, then each
+folder's above. Two entries about the same thing are an error. If the file does not load, no
+server's figures are shown and the app says why; it is never written over.
+
+A server or folder you move or rename in the app takes its entry along, to another layer too, and
+one you delete takes it away. A new server never starts with an entry left at its path; what its
+folder's entry says applies to it.
+
+It is yours alone: a server's file and `_folder.toml` have no field for it, so a team folder
+cannot turn it on for you.
 
 ### `ssh/team-folders.toml`
 

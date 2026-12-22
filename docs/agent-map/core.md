@@ -799,6 +799,32 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   the next request asking again). `tests/sessions.rs` does it with terminals and counts the
   server's connections with its own `netstat`.
 
+## A server's figures (`src/server_figures.rs`, ADR-041, TERM-13)
+- One reader per connection (`reader::run`), shared by the sessions on it. `ServerFigures` is its
+  whole lifecycle and only `run` moves it: every 5 s while one of its panes is in view, the disk
+  once a minute, paused after 10 minutes with nothing typed or printed, its channel closed 30 s
+  after the last pane is hidden. `NoSftp` and `NoProc` are final for the connection;
+  `NoFreeSession` and `NoAnswer` are tried again when a pane next comes into view.
+- `panes.rs` is who sees what: `Core::window_shows` and `Core::reload` change it, a session's
+  actor holds a `Seat` while it is connected (none for a container, a pod, Telnet, a local shell
+  or a quick connection) and says `Seat::active` for a key or output. The locks are taken in one
+  order, the panes' before the directory's.
+- `sftp.rs` opens the three files once and reads them again from 0, at most 4 KB each
+  (`MOST_BYTES`), over `RawSftpSession`; `CutShort` ends a stream that takes nothing. `parse.rs`
+  turns what came into numbers and nothing else: anything else is `None`.
+- **Lent, never held** (`loan.rs`): `Lease::figures()` gives a `FiguresDoor`, whose channel is
+  not a lease, so it keeps no connection open. When the server refuses a session, whoever needs
+  one takes the figures' back and tries again: the route before ADR-021's question
+  (`instead_of_figures`, for the person and the app, never for an agent), and a session's own
+  other channels through `OwnConnection` (`Lease::own`). A new use of a lease's connection that
+  opens a channel goes through `OwnConnection` too, or the figures could cost it a session.
+  While somebody waits for it nothing is lent again, and once it lets go the reader asks again
+  only for a pane shown later (`not_available`). Without that, the figures took the session
+  again at once and a terminal started in another directory (seen in CI).
+- Tests: `reader.rs` with a paused clock and a source of its own, `sftp.rs` with a hostile
+  server, `routes.rs` and `tests/server_figures.rs` against the target, the server without SFTP
+  and the one that allows one session.
+
 ## Keepalive and reconnect (SSH-37)
 - The keep-alives are russh's, from the resolved `NetworkOptions`; a server whose files set
   none gets the settings' interval (`Config::with_keepalive_interval`, applied by the app

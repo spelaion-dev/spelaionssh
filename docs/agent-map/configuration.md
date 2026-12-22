@@ -317,6 +317,16 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   snapshots (host as last trusted), and resolving one is `ResolveError::Unreachable`, before
   the trust gate. `ssh/team-folders.toml` gains `read_only` per folder
   (`set_team_folder_read_only`), SpelaionSSH's own file.
+- `server_figures.rs` (ADR-041): `ssh/server-figures.toml` in the personal folder,
+  `deny_unknown_fields`, whose CPU, memory and disk are shown. `Config::shows_server_figures`
+  gives the nearest entry's word (`nearest`), off for a quick connection and while the file does
+  not load (a problem, `Config::server_figures_problem`). `set_server_figures` keeps the rest as
+  written and writes no entry that says what the folders above already say. A server's file or
+  `_folder.toml` that names it is refused as an unknown field. `follow` is how an entry goes with
+  what it is about, after the servers' files changed and refusing nothing: `folders.rs`
+  (`figures_follow`) for a move, a rename or a deletion, to another layer too, and `left.rs`'s
+  `clearing` for the `server` entry left where a new one goes (ADR-040), a folder's staying.
+  `tests/server_figures.rs`, `tests/server_figures_follow.rs`.
 - `open_folders.rs` (SSH-84): `ssh/team-folders.toml`, the open team folders by canonical
   root (`team_folder_root`: a directory with a `.spelaion` directory, Windows' `\\?\` drive
   prefix dropped). `load` makes each canonical again every time the list is read, since a folder's

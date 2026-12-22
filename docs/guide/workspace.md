@@ -53,6 +53,11 @@ key exchange padlock ([Routes and authentication](routes.md#the-key-exchange-pad
 nothing you typed or ran is ever sent again. Keepalives (**Settings → Connections**, or per
 server in its editor) notice a dead connection.
 
+A server with an environment type shows its name in the tab and in the line under the terminal,
+before the server's name, always.
+**Settings → Terminal** can also draw a border of its color around the pane, or tint the
+terminal's background.
+
 ### Being told when a session finishes
 
 **Tell me when it finishes**, in a connected session's tab menu, is for a long job you leave
@@ -87,10 +92,25 @@ app installed.
 A mark says only what is above, and a notification adds only the session's name: never its output
 nor the command.
 
-A server with an environment type shows its name in the tab and in the line under the terminal,
-before the server's name, always.
-**Settings → Terminal** can also draw a border of its color around the pane, or tint the
-terminal's background.
+### A server's CPU, memory and disk
+
+**Show CPU, memory and disk**, in the menu of a server or a folder of the tree, puts them in the
+line under its terminals, before the state: `CPU 12 % · Memory 5.1 of 15.5 GB · Disk 62 %`. It is
+off until you turn it on. A folder's choice is for every server in it, one added later too, and
+a server's own choice wins; **Hide CPU, memory and disk** turns it off again. It is your choice
+alone, for a team folder's servers as well: the team folder does not know.
+
+- They are for Linux servers over SSH, and are what the server says of itself: in a container
+  they may be the host's. **Disk** is the server's `/`.
+- No command runs on the server. They are read over SFTP, on the connection you already have,
+  every 5 seconds and only while the pane is on screen, whether or not its window has the
+  focus. After 10 minutes with nothing typed or
+  printed they pause, dimmed, and go on with your next key.
+- **No CPU, memory or disk data** says that the server cannot tell; point at it to read why.
+- If a server allows few sessions per connection, they give theirs up when you open something
+  that needs it.
+- In a narrow pane they are the first to go. Nothing of them is stored, and agents do not see
+  them.
 
 ## Panes
 

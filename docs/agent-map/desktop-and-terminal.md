@@ -111,6 +111,15 @@ cut first with an ellipsis and whole in its `title`; the state and the padlock a
 the line's end, in `.session-state`, which the smoke test reads. Before the name, in
 `.session-who`, goes the environment type's badge (SSH-268, `.session-badge`), cut after the
 name down to `--status-badge-min`.
+A server's CPU, memory and disk (ADR-041) go between the name and the state
+(`components/ServerFigures.tsx`, `src/serverFigures.ts`, `scripts/serverFigures.test.mjs`), from
+`SessionEvent::ServerFigures` or the listing. What is announced is `.session-said`
+(`role="status"`, `display: contents`), and they are outside it. They take only the room the
+name and the state leave: `.session-figures` is one line tall and wraps, so a figure that does
+not fit goes whole. `src-tauri/src/server_figures.rs` has the tree's menu's command and
+`InView`: the page says which sessions it shows (`sessions_in_view`, from `tell.ts`'s
+`sessionsInView` whether or not the window has the focus; none while the page is hidden) and the
+window's events say when it is minimised, which WebView2 does not tell its page.
 The connection log (SSH-156): the tab's menu's "Connection log" opens a panel over the status
 line (its text stays as it was: the smoke test reads it), with
 the core's lines (`session_log`, then `SessionEvent::LogLine` as they come) and "Save to a
