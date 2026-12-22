@@ -785,6 +785,7 @@ when no file is named. Servers go to `servers/putty/`, their routes to `tunnels/
 - **A report** names each session it skipped and why, each setting the app has no field for
   that is not PuTTY's default (a remote command, compression, host keys typed by hand, GSSAPI,
   a code page that is not UTF-8), and how many of PuTTY's other settings it did not read.
+- A `$` of a session stays a `$`: it never becomes one of the app's variables.
 
 ## Importing from WinSSHTerm
 
@@ -806,6 +807,7 @@ profiles under `tunnels/winsshterm/`.
 - **A report** names each connection refused and why (no host, a name used twice, a proxy
   that cannot be imported), a custom launch tool, and every attribute it does not read, by
   name and never with its value.
+- A `$` of the file stays a `$`: it never becomes one of the app's variables.
 - The file is read as XML with no document type: a file that declares one is refused.
 
 ## Files

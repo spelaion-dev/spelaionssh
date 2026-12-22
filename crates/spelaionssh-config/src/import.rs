@@ -592,6 +592,21 @@ impl fmt::Display for PuttySetting {
     }
 }
 
+/// A text for a field where the app replaces variables: a `$` of the source stays a `$`.
+pub(crate) fn literal(text: &str) -> String {
+    text.replace('$', "$$")
+}
+
+/// [`literal`] for a server's name. The tree shows a name as its file has it, so one that the
+/// app already reads as itself (`US$ box`) is not escaped.
+pub(crate) fn literal_name(name: &str) -> String {
+    if name.contains("$$") || name.contains("${") {
+        literal(name)
+    } else {
+        name.to_owned()
+    }
+}
+
 /// A name for a file from free text: what a file name cannot have becomes `-`.
 pub(crate) fn file_name(text: &str) -> String {
     let cleaned: String = text
@@ -613,7 +628,9 @@ pub(crate) fn file_name(text: &str) -> String {
 }
 
 /// The name of the profile for `profile`: the one already made for the same profile, or a new
-/// one named `base` (`openssh/via-bastion`), with a number after it when that name is taken.
+/// one named `base` (`openssh/via-bastion`), with a number after it when that name is taken. A
+/// `$` of `base` becomes `-`: a server names its profile in a field where the app replaces
+/// variables, so the name reads the same there and as the file's.
 pub(crate) fn profile_name(
     profiles: &mut Vec<ImportedProfile>,
     base: &str,
@@ -622,7 +639,8 @@ pub(crate) fn profile_name(
     if let Some(same) = profiles.iter().find(|known| known.profile == profile) {
         return same.name.clone();
     }
-    let mut name = base.to_owned();
+    let base = base.replace('$', "-");
+    let mut name = base.clone();
     let mut number = 2;
     while profiles.iter().any(|known| known.name == name) {
         name = format!("{base}-{number}");

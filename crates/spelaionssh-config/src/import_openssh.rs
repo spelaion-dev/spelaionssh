@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashSet};
 use crate::folder::invalid_id;
 use crate::import::{
     ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, JumpProblem,
-    NoteReason, OpensshBlock, PathProblem, file_name, note, profile_name,
+    NoteReason, OpensshBlock, PathProblem, file_name, literal, literal_name, note, profile_name,
 };
 use crate::model::{SCHEMA_VERSION, ServerFile, SessionSection};
 use crate::profiles::{ProfileFile, ProfileHop};
@@ -301,11 +301,6 @@ fn tokens(value: &str, host: &str) -> Option<String> {
         }
     }
     Some(out)
-}
-
-/// A text for a field where the app replaces variables: a `$` of the file stays a `$`.
-fn literal(text: &str) -> String {
-    text.replace('$', "$$")
 }
 
 /// A path of the file (`IdentityFile`, `CertificateFile`): `~` and `%d` become `~/…`; an
@@ -644,7 +639,7 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
         }
         let login = login(&options, alias, &mut notes);
         let mut server = ServerFile::new(literal(&login.host));
-        server.name = Some(alias.clone());
+        server.name = Some(literal_name(alias));
         server.port = login.port;
         server.user = Some(
             login
