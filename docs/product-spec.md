@@ -172,6 +172,9 @@ into several of them, and move files between their machines and the servers.
 - **TERM-12** A connection log, on request: what each hop negotiated, which authentication
   methods were tried and why a connection failed, with no secret in it. It can be saved to a
   file.
+- **TERM-13** When the person turns it on for a server or a folder, off by default, the status
+  line of a Linux server's session shows its CPU, memory and disk in use. They are read over
+  SFTP with no command run, only while the pane is visible, and never stored or given to agents.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.
