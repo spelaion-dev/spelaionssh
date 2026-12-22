@@ -8,9 +8,12 @@
 //!   Unix; the file keeps its name there, so an editor shows it.
 //! - **Watching** is by polling the local file's size and time of change twice a second: no
 //!   dependency and the same on every system. A save is uploaded once it has stopped changing
-//!   for one look.
+//!   for one look. What the app itself writes there is never a save: nothing is looked at while
+//!   the server's copy is taken, which is written over the local one once it has all come, and
+//!   what was written is recorded before the edit is watched again.
 //! - **The server's copy** is known by its size and time of change (whole seconds, as SFTP 3 has
-//!   them), read when downloaded and after each upload. Before an upload they are read again;
+//!   them), read before it is downloaded, so a change made meanwhile is still a change, and after
+//!   each upload. Before an upload they are read again;
 //!   any difference is a conflict. Its permission bits are put back after each upload, which
 //!   replaces the file (`Files::upload` renames a complete copy over it).
 
@@ -182,6 +185,20 @@ fn look(path: &Path) -> Option<Local> {
     })
 }
 
+/// Writes the file `from` over `local`, in place: an editor that has it open keeps it.
+async fn write_over(from: tempfile::TempPath, local: PathBuf) -> Result<(), FilesError> {
+    let path = local.clone();
+    let written = tokio::task::spawn_blocking(move || {
+        let mut input = std::fs::File::open(&from)?;
+        std::io::copy(&mut input, &mut std::fs::File::create(&path)?)
+    })
+    .await
+    .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+    written
+        .map(drop)
+        .map_err(|error| local_error(&local, &error))
+}
+
 impl Edits {
     /// Edits whose local copies go in folders under `root`.
     pub fn new(root: PathBuf) -> Self {
@@ -301,17 +318,12 @@ impl Edits {
             (id, stop)
         };
         self.set(id, EditState::Downloading);
-        let downloaded = async {
-            files.download(&remote, &local).await?;
-            files.stat(&remote).await
-        }
-        .await;
-        match downloaded {
+        match files.download(&remote, &local).await {
             Ok(_) if stop.load(Ordering::SeqCst) => Err(FilesError::Failed {
                 path: remote.display(),
                 message: "the edit was closed during download".into(),
             }),
-            Ok(meta) => {
+            Ok(_) => {
                 self.downloaded(id, &meta, &local);
                 self.set(id, EditState::Watching { uploads: 0 });
                 let edits = self.clone();
@@ -326,7 +338,7 @@ impl Edits {
         }
     }
 
-    /// The server's copy and the local one as they are once downloaded.
+    /// The server's copy as it was just before it was downloaded, and the local one as it is now.
     fn downloaded(&self, id: EditId, meta: &crate::files::Metadata, local: &Path) {
         if let Some(entry) = self.lock().entries.get_mut(&id) {
             entry.seen = Some(Seen {
@@ -347,23 +359,31 @@ impl Edits {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
-            let last = self
-                .lock()
-                .entries
-                .get(&id)
-                .and_then(|entry| entry.local_seen);
-            let now = look(&local);
-            match (pending, now) {
-                // It stopped changing: the save is complete.
-                (Some(waiting), Some(seen)) if waiting == seen => {
-                    pending = None;
-                    if let Some(entry) = self.lock().entries.get_mut(&id) {
-                        entry.local_seen = Some(seen);
+            let complete = {
+                let mut inner = self.lock();
+                let Some(entry) = inner.entries.get_mut(&id) else {
+                    break;
+                };
+                let now = match entry.state {
+                    // The app is writing the local copy, or the window's answer is uploading it.
+                    EditState::Downloading | EditState::Uploading { .. } | EditState::Closed => {
+                        None
                     }
-                    self.upload(id, false).await;
+                    EditState::Watching { .. }
+                    | EditState::Conflict { .. }
+                    | EditState::Failed { .. } => look(&local),
+                };
+                let changed = now.filter(|now| Some(*now) != entry.local_seen);
+                // It stopped changing: the save is complete.
+                let complete = changed.is_some() && changed == pending;
+                if complete {
+                    entry.local_seen = changed;
                 }
-                (_, Some(seen)) if Some(seen) != last => pending = Some(seen),
-                _ => pending = None,
+                pending = changed.filter(|_| !complete);
+                complete
+            };
+            if complete {
+                self.upload(id, false).await;
             }
         }
     }
@@ -383,7 +403,7 @@ impl Edits {
     /// Uploads the local copy, unless the server's changed since it was last seen (and
     /// `overwrite` is not set).
     async fn upload(&self, id: EditId, overwrite: bool) {
-        let Some((files, remote, local, seen, _directory)) =
+        let Some((files, remote, local, seen, _directory, state)) =
             self.lock().entries.get(&id).map(|entry| {
                 (
                     entry.files.clone(),
@@ -391,16 +411,21 @@ impl Edits {
                     entry.local.clone(),
                     entry.seen,
                     entry.directory.clone(),
+                    entry.state.clone(),
                 )
             })
         else {
             return;
         };
-        let uploads = self.uploads(id);
-        if matches!(self.state(id), Some(EditState::Conflict { .. })) && !overwrite {
-            // Waiting for the window's answer: later saves wait with it.
-            return;
-        }
+        let uploads = match state {
+            EditState::Watching { uploads } | EditState::Failed { uploads, .. } => uploads,
+            EditState::Conflict { uploads } if overwrite => uploads,
+            // Waiting for the window's answer, or carrying it out: later saves wait with it.
+            EditState::Conflict { .. }
+            | EditState::Downloading
+            | EditState::Uploading { .. }
+            | EditState::Closed => return,
+        };
         if !overwrite {
             let now = files.stat(&remote).await.ok().map(|meta| Seen {
                 size: meta.size,
@@ -455,7 +480,7 @@ impl Edits {
         match resolution {
             Resolution::Overwrite => self.upload(id, true).await,
             Resolution::TakeServers => {
-                let Some((files, remote, local, _directory)) =
+                let Some((files, remote, local, directory)) =
                     self.lock().entries.get(&id).map(|entry| {
                         (
                             entry.files.clone(),
@@ -469,12 +494,24 @@ impl Edits {
                 };
                 let uploads = self.uploads(id);
                 self.set(id, EditState::Downloading);
-                let downloaded = async {
-                    files.download(&remote, &local).await?;
-                    files.stat(&remote).await
+                let taken = async {
+                    let meta = files.stat(&remote).await?;
+                    // Beside the local copy, which stays as it is unless the whole file comes.
+                    let arrived = tempfile::NamedTempFile::new_in(directory.path())
+                        .map_err(|error| local_error(directory.path(), &error))?
+                        .into_temp_path();
+                    files.download(&remote, &arrived).await?;
+                    let written = write_over(arrived, local.clone()).await;
+                    if written.is_err()
+                        && let Some(entry) = self.lock().entries.get_mut(&id)
+                    {
+                        // What was written of it is not a save.
+                        entry.local_seen = look(&local);
+                    }
+                    written.map(|()| meta)
                 }
                 .await;
-                match downloaded {
+                match taken {
                     Ok(meta) => {
                         self.downloaded(id, &meta, &local);
                         self.set(id, EditState::Watching { uploads });
