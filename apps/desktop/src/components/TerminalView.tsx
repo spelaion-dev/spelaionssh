@@ -2,6 +2,7 @@ import type { EnvironmentNameItem, HighlightRuleItem, ToneItem } from "../bindin
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalColors } from "../schemes";
+import { countedKey } from "../counted";
 import { environmentName } from "../environment";
 import type { Finish } from "../finish";
 import { pastePreview } from "../paste";
@@ -297,7 +298,7 @@ function PasteQuestion({
       <pre className="paste-preview" aria-label={t("pasteQuestion.preview")}>
         {preview.lines.join("\n")}
       </pre>
-      {preview.more > 0 && <p className="field-help">{t("pasteQuestion.more", { count: String(preview.more) })}</p>}
+      {preview.more > 0 && <p className="field-help">{t(countedKey("pasteQuestion.more", preview.more), { count: String(preview.more) })}</p>}
       <div className="dialog-actions">
         <button type="button" className="button" data-autofocus onClick={onCancel}>
           {t("dialog.cancel")}

@@ -744,7 +744,7 @@ async function followThroughStartupFile(page, folder) {
   await waitForNewestTabInFront(page, "Smoke follow", 1);
   await page.waitForStatus("Connected");
   await tabMenu(page, "Smoke follow", "Show files");
-  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
   // Its shell reports nothing: the snippet, with the button.
@@ -788,7 +788,7 @@ async function followThroughStartupFile(page, folder) {
   await waitForNewestTabInFront(page, "Smoke follow", 2);
   await page.waitForStatus("Connected");
   // A duplicated tab keeps its files panel, not following yet.
-  await page.waitFor("the new tab's explorer", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the new tab's explorer", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   const followed = await page.mark("Follow the terminal in the new tab", `${explorer()}?.querySelector('.files-follow input')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(followed)}).click()`);
   await typeUntilAnswered(page, `mkdir -p "${folder}" && cd "${folder}" && echo moved-$((40 + 6))`, "moved-46");
@@ -819,7 +819,7 @@ async function terminalPaths(page) {
   const folder = `/tmp/smoke paths ${process.pid}`;
   const file = `spelaion-smoke-${process.pid}.log`;
   await tabMenu(page, "Smoke password", "Show files");
-  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
   // The shell has said nothing yet: the explorer shows what to add to it, for the shell chosen.
@@ -897,7 +897,7 @@ async function terminalPaths(page) {
 async function filesPanelResize(page) {
   const tab = `document.querySelector('.tab-panel:not([hidden])')`;
   await tabMenu(page, "Smoke password", "Show files");
-  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   const widths = () =>
     driver.evaluate(`(() => { const t = ${tab}; const w = (s) => t.querySelector(s).getBoundingClientRect().width;
       return { terminal: w('.terminal-host'), files: w('.tab-split > .files') }; })()`);
@@ -954,7 +954,7 @@ async function filesPanelResize(page) {
  *  shell is sh: its root is a Unix one, with folders of several letters. */
 async function filesTypeAhead(page) {
   await tabMenu(page, "Smoke password", "Show files");
-  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   const bar = await page.mark("the path bar", `${explorer()}.querySelector('.files-path')`);
   await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(bar)});
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '/');
@@ -988,7 +988,7 @@ async function foldersSynchronised(page) {
   await page.typeInTerminal(`mkdir -p ${remote} && cd ${remote} && echo old > changed.txt && echo gone > gone.txt && echo sync-ready`);
   await page.waitForTerminal("sync-ready");
   await tabMenu(page, "Smoke password", "Show files");
-  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
   await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
@@ -1070,7 +1070,7 @@ async function filesUploadedByKeyboard(page) {
   await page.typeInTerminal(`mkdir -p ${remote} && echo upload-made-$((6*7))`);
   await page.waitForTerminal("upload-made-42");
   await tabMenu(page, "Smoke password", "Show files");
-  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
   await driver.pressEnter(localToggle);
   await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
@@ -1161,7 +1161,7 @@ async function filesPanelClose(page) {
   const terminalWidth = () => driver.evaluate(`${tab}.querySelector('.terminal-host').getBoundingClientRect().width`);
   const alone = await terminalWidth();
   await tabMenu(page, "Smoke password", "Show files");
-  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   // A width of the person's own, for the panel shown again.
   const splitter = await page.mark("the files panel's splitter", `${tab}.querySelector('.files-splitter[role=separator]')`);
   const panel = `${tab}.querySelector('.tab-split > .files').getBoundingClientRect().width`;
@@ -1186,7 +1186,7 @@ async function filesPanelClose(page) {
   log(`the panel's own Hide files closed it: the terminal has the focus and its ${Math.round(alone)} px back`);
 
   await tabMenu(page, "Smoke password", "Show files");
-  await page.waitFor("the explorer shown again", `${explorer()}?.querySelector('.files-status')?.textContent.includes('entries')`);
+  await page.waitFor("the explorer shown again", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
   await page.waitFor("the panel at the width last chosen", `Math.abs(${panel} - ${chosen}) < 2`);
   log(`shown again from the tab's menu, the panel keeps its ${Math.round(chosen)} px`);
   // Left as they were, for the steps after.
@@ -1735,7 +1735,7 @@ async function inputGroupAcrossWindows(page) {
   const other = await page.waitFor("the new window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w[0]?.label)`);
 
   await tabMenu(page, "Smoke password", "New input group with this tab");
-  await page.waitFor("the first member's marker", `${MARKER}?.textContent.includes(' · 1 sessions')`);
+  await page.waitFor("the first member's marker", `${MARKER}?.textContent.includes(' · sessions: 1')`);
 
   await driver.switchTo(other);
   await page.waitFor("the moved copy in the new window", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1`);
@@ -1745,7 +1745,7 @@ async function inputGroupAcrossWindows(page) {
   const join = await page.mark("the menu's Add to input group", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.startsWith('Add to input group'))`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(join)}).click()`);
   // The marker on each member, in each window: its pane says the group's size, its tab the group.
-  const both = `!!(${MARKER}?.textContent.includes('2 sessions') && ${TAB_MARKER}?.textContent.startsWith('Group '))`;
+  const both = `!!(${MARKER}?.textContent.includes('sessions: 2') && ${TAB_MARKER}?.textContent.startsWith('Group '))`;
   await page.waitFor("the marker on the new window's member", both);
   await waitIn("main", "the marker on the first window's member", both);
   await page.shot("05k-input-group");
@@ -1760,7 +1760,7 @@ async function inputGroupAcrossWindows(page) {
   const leave = await driver.evaluate(`${MARKER}.nextElementSibling.getAttribute('aria-label')`);
   await page.clickButton(leave, { label: true });
   await page.waitFor("no marker on the copy", `!${MARKER} && !${TAB_MARKER}`);
-  await waitIn("main", "the first member alone in its group", `!!${MARKER}?.textContent.includes(' · 1 sessions')`);
+  await waitIn("main", "the first member alone in its group", `!!${MARKER}?.textContent.includes(' · sessions: 1')`);
 
   // The copy closes, and its window with it; then the first member leaves too.
   await page.closeTab("Smoke password", { asks: true });
@@ -1997,7 +1997,7 @@ async function openSeveral(page) {
     await page.waitFor("twelve connected panes", READY, 60_000);
     await page.waitFor(
       "the marker on each of the twelve",
-      `${PANES}.filter((p) => /^Input group \\d+ · 12 sessions$/.test(p.querySelector('.group-mark')?.textContent ?? '')).length === 12`,
+      `${PANES}.filter((p) => /^Input group \\d+ · sessions: 12$/.test(p.querySelector('.group-mark')?.textContent ?? '')).length === 12`,
     );
     // The unreachable one is the pane with no marker: in no group, its failure in its status.
     const failed = await page.waitFor(
@@ -2960,7 +2960,7 @@ identity_file = '${key}'
   await page.waitFor(
     "three panes in one tab, each marked as one of an input group of three",
     `${panes}.length === 3 && document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 3 &&
-     [...${panes}].every((p) => /^Input group \\d+ · 3 sessions$/.test(p.querySelector('.group-mark')?.textContent ?? ''))`,
+     [...${panes}].every((p) => /^Input group \\d+ · sessions: 3$/.test(p.querySelector('.group-mark')?.textContent ?? ''))`,
   );
   // What is typed before a pod's shell prints its prompt is lost there: wait for all three.
   await page.waitFor(
@@ -3865,7 +3865,7 @@ async function localKubernetes(page) {
   const panes = `document.querySelectorAll('.tab-panel:not([hidden]) .pane')`;
   await page.waitFor(
     "three panes in one tab, each marked as one of an input group of three",
-    `${panes}.length === 3 && [...${panes}].every((p) => /^Input group \\d+ · 3 sessions$/.test(p.querySelector('.group-mark')?.textContent ?? ''))`,
+    `${panes}.length === 3 && [...${panes}].every((p) => /^Input group \\d+ · sessions: 3$/.test(p.querySelector('.group-mark')?.textContent ?? ''))`,
   );
   const leader = await driver.evaluate(`document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim().match(/trio-[a-z0-9-]+/)?.[0] ?? ''`);
   if (!leader) throw new Error("the workload's tab is not named after a pod");
@@ -4299,7 +4299,7 @@ async function agentProposals(page) {
   const button = MCP_BUTTON;
   await page.waitFor(
     "the activity bar's MCP agents marked with two proposals",
-    `${button}?.querySelector('.activity-count')?.textContent.trim() === '2' && ${button}.getAttribute('aria-label').includes('2 proposals waiting')`,
+    `${button}?.querySelector('.activity-count')?.textContent.trim() === '2' && ${button}.getAttribute('aria-label').includes('proposals waiting: 2')`,
   );
   await driver.evaluate(`${button}.click()`);
   const first = await page.mark(
@@ -5904,7 +5904,7 @@ function steps() {
           await page.noSecretInPage(source.secret);
           await page.shot(`54-import-${source.folder}`);
           await page.clickButton(`Import ${source.count} servers`);
-          await page.waitForDialog(`files written under ${source.folder}/`);
+          await page.waitForDialog(`Files written under ${source.folder}/`);
           await page.noSecretInPage(source.secret);
           await page.clickButton("Close");
           await page.waitFor(`the ${source.folder} import closed`, `!document.querySelector('dialog[open]')`);

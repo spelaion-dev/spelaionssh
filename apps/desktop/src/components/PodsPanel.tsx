@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { type CommandError, type ContainerSessionItem, commands, type WorkloadItem } from "../bindings";
 import { startPod } from "../clusters";
 import { movedSelection } from "../connections";
+import { countedKey } from "../counted";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
@@ -562,11 +563,11 @@ export function PodsPanel({
         />
       )}
       {asking && (
-        <Dialog title={t("pods.ask.title", { count: String(asking.running), name: asking.workload.name })} size="sm" onCancel={() => setAsking(null)}>
-          <p className="dialog-text">{t("pods.ask.body", { count: String(asking.running) })}</p>
+        <Dialog title={t(countedKey("pods.ask.title", asking.running), { count: String(asking.running), name: asking.workload.name })} size="sm" onCancel={() => setAsking(null)}>
+          <p className="dialog-text">{t(countedKey("pods.ask.body", asking.running), { count: String(asking.running) })}</p>
           <p className="dialog-warning" role="alert">
             <Icon name="error" />
-            <span>{t("pods.ask.guarded", { host: hostName, type: guardedType ? environmentName(t, guardedType) : "" })}</span>
+            <span>{t(countedKey("pods.ask.guarded", asking.running), { host: hostName, type: guardedType ? environmentName(t, guardedType) : "" })}</span>
           </p>
           <div className="dialog-actions">
             <button type="button" className="button" data-autofocus onClick={() => setAsking(null)}>
@@ -580,7 +581,7 @@ export function PodsPanel({
                 void openAll(asking.context, asking.namespace, asking.workload, true);
               }}
             >
-              {t("pods.ask.confirm", { count: String(asking.running) })}
+              {t(countedKey("pods.ask.confirm", asking.running), { count: String(asking.running) })}
             </button>
           </div>
         </Dialog>

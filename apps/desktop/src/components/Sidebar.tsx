@@ -30,6 +30,7 @@ import {
   type Section,
   sectionsSaid,
 } from "../connections";
+import { countedKey } from "../counted";
 import { badgeClass, environmentName } from "../environment";
 import { errorText } from "../errorText";
 import { inOrder, onceListening } from "../follow";
@@ -496,7 +497,7 @@ export function Sidebar({
     const result = await commands.forwardsStart(connection.key);
     if (result.status === "error") setNotice(errorText(t, "startForwards", result.error));
     else if (result.data.length === 0) setNotice(t("forwards.none", { name: displayName(connection) }));
-    else setNotice(t("forwards.started", { name: displayName(connection), count: String(result.data.length) }));
+    else setNotice(t(countedKey("forwards.started", result.data.length), { name: displayName(connection), count: String(result.data.length) }));
   };
   /** Opens a server in one of its tools (SSH-128, ADR-018): the core refuses what it must,
    *  saying why here; once started, the tool and its forward are in the Forwards view. */
