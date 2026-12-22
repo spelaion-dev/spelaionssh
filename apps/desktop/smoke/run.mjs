@@ -1166,6 +1166,17 @@ async function dismissDropNotice(page) {
   await page.waitFor("the drop's notice gone", `!${dropNotice()}`);
 }
 
+/** Checks the route of the transfer whose row says `text`: from `from` to `to`, and the same in
+ *  the tooltip, where a route cut short is read whole (SSH-365). */
+async function routeReadsWhole(page, text, from, to) {
+  const route = await page.waitFor(
+    `the route of ${text}`,
+    `(() => { const e = [...document.querySelectorAll('#transfers-panel .transfer-route')].find((r) => r.textContent.includes(${JSON.stringify(text)})); return e && { says: e.textContent, tooltip: e.title }; })()`,
+  );
+  if (!route.says.startsWith(from) || !route.says.endsWith(to)) throw new Error(`the route of ${text} is not from ${from} to ${to}: ${route.says}`);
+  if (route.tooltip !== route.says) throw new Error(`the route of ${text} says ${JSON.stringify(route.says)}, and its tooltip ${JSON.stringify(route.tooltip)}`);
+}
+
 /** Waits until the uploads into the folder `remote` are all done, and returns how many there
  *  were: only those, as an earlier step may leave its own jobs in the queue. Then clears the
  *  finished ones. */
@@ -1249,6 +1260,7 @@ async function dropWhereTheShellIs(page) {
   const show = await page.mark("the notice's Show transfers", `[...(${dropNotice()}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Show transfers')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(show)}).click()`);
   await page.waitFor("the transfers panel", `!!document.getElementById('transfers-panel')`);
+  await routeReadsWhole(page, "a.txt", join(local, "a.txt"), `${remote}/a.txt`);
   const count = await transfersDone(page, remote);
   if (count !== 4) throw new Error(`the queue had ${count} transfers, not 4`);
   await driver.evaluate(`document.querySelector('button[aria-controls="transfers-panel"]').click()`);
@@ -2284,6 +2296,7 @@ async function transfersTwoWindows(page) {
   if (!paused) throw new Error("the download never showed a Pause button");
   const STATE = `[...document.querySelectorAll('#transfers-panel .transfer')].find((e) => e.textContent.includes(${JSON.stringify(BIG_FILE)}))?.textContent ?? ''`;
   await page.waitFor("the download paused in the first window", `(${STATE}).includes('Paused at')`);
+  await routeReadsWhole(page, BIG_FILE, "", local);
 
   await driver.evaluate(`(window.__TAURI_INTERNALS__.invoke('open_window', { tabs: [] }), true)`);
   const others = await page.waitFor("a second window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 1 && w)`);

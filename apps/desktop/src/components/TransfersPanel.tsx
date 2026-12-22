@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { type CommandError, commands, events, type SyncProblemItem } from "../bindings";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
-import { actions, baseName, followQueue, hasProblems, isFinished, problemText, progress, stateText, type Transfer } from "../transfers";
+import { actions, baseName, followQueue, hasProblems, isFinished, problemText, progress, routeText, stateText, type Transfer } from "../transfers";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
 
@@ -86,6 +86,8 @@ export function TransfersPanel({ transfers, onHide }: { transfers: readonly Tran
             const folder = baseName(transfer.remote);
             const name = transfer.sync ? t("transfers.syncName", { name: folder }) : folder;
             const text = stateText(transfer.state, i18n.language);
+            const way = routeText(transfer);
+            const route = t(way.key, { ...way.values });
             const done = progress(transfer.state);
             const can = actions(transfer.state);
             const trouble = transfer.state.kind === "failed";
@@ -131,12 +133,8 @@ export function TransfersPanel({ transfers, onHide }: { transfers: readonly Tran
                     </button>
                   )}
                 </div>
-                <p className="transfer-route" title={`${transfer.remote} → ${transfer.local}`}>
-                  {t(transfer.direction === "download" ? "transfers.downloadRoute" : "transfers.uploadRoute", {
-                    server: transfer.connection.id,
-                    remote: transfer.remote,
-                    local: transfer.local,
-                  })}
+                <p className="transfer-route" title={route}>
+                  {route}
                 </p>
                 {done !== null && !isFinished(transfer.state) && (
                   <progress className="transfer-progress" max={1} value={done} aria-hidden="true" />
