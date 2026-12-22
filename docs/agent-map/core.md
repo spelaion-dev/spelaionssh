@@ -684,10 +684,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   three texts, and its test takes them from the crate, so an update that words one otherwise
   fails there. Every SFTP
   channel keeps an `Ended`: its server's name and its connection's
-  `Connection::state_changes`, which holds nothing open. `Ended::error` gives the connection
-  `CONNECTION_SETTLES` (2 s) to go down, since the route learns it just after the channels end:
-  then `FilesError::ConnectionLost`, else `ChannelClosed`. The explorer (`Files::failed`, the
-  listing) and each transfer (`TransferSession::sftp_failed`/`io_failed`) go through it; a
+  `Connection::state_changes`, which holds nothing open. `Ended::connection_lost` gives the
+  connection `CONNECTION_SETTLES` (2 s) to go down, since the route learns it just after the
+  channels end: then `FilesError::ConnectionLost`, else `ChannelClosed`. Only `Down` is lost:
+  `Closed` is the app's own doing, as when a connection's last channel is gone (SSH-346). So that
+  the app does not close one before its loss is known, `KeepLease::note_end` holds the channel's
+  lease until that is settled, and the answer is kept: it is the same however late it is asked.
+  The explorer (`Files::failed`, the listing) and each transfer (`TransferSession::sftp_failed`/`io_failed`) go through it; a
   queued transfer's `TransferState::Failed` carries a `TransferFailure` that keeps the two
   apart, so the window says them in its language. Nothing reconnects; resuming continues from
   the partial file. `tests/transfer_lost.rs` kills the upload's own `sftp-server`, or its
@@ -699,9 +702,7 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   servers without SFTP close the channel instead of answering (Cisco's IOS XE); a channel that
   dies just then cannot be told from it. Once the server agreed, SCP is not tried:
   `Starting::failed` says `StartLost` or `StartClosed`, or that what arrived is not SFTP when the
-  stream never ended (`KeepLease::closed`). `Starting` holds the channel's lease until that is
-  known: released with the connection's last channel, the route would close the connection itself
-  and it would be taken for a lost one. A transfer says the two as `ConnectionLost` and
+  stream never ended (`KeepLease::closed`). A transfer says the two as `ConnectionLost` and
   `ChannelClosed`, with its path. `tests/sftp_start.rs` has a server of its own for each case.
 - **A finished transfer lets go of its server (SSH-204)**: a job holds its `Arc<Files>` (its
   `Link::Held`), and so its server's connection, only while it has work left: queued, running

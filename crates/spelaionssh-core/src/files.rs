@@ -31,7 +31,7 @@ use spelaion_transport::{
 };
 use spelaionssh_config::{FilesProtocol, ResolvedConnection, ResolvedEndpoint};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OnceCell, mpsc, watch};
 
 use crate::route::{self, Plan, RouteSecrets};
 use crate::routes::{Asker, BeforeRun, Lease, Routes, Unavailable};
@@ -318,20 +318,45 @@ fn io_session_stopped(error: &std::io::Error) -> bool {
 struct Ended {
     server: String,
     connection: watch::Receiver<ConnectionState>,
+    /// Whether the connection was lost, once a channel of it ended: found out once, then kept,
+    /// since what becomes of the connection later says nothing of that end.
+    lost: Arc<OnceCell<bool>>,
 }
 
 impl Ended {
-    /// Whether the connection went with the channel: it is down, or goes down within
-    /// [`CONNECTION_SETTLES`]. Otherwise the server closed only the channel.
+    fn new(server: String, connection: watch::Receiver<ConnectionState>) -> Self {
+        Self {
+            server,
+            connection,
+            lost: Arc::default(),
+        }
+    }
+
+    /// Whether the connection was lost with the channel: it is down, or goes down within
+    /// [`CONNECTION_SETTLES`]. Otherwise the server closed only the channel. Asked while
+    /// something holds the connection ([`KeepLease::note_end`]): let go with its last channel, it
+    /// would be closed from here before its loss is known.
     async fn connection_lost(&self) -> bool {
-        let mut connection = self.connection.clone();
-        tokio::time::timeout(
-            CONNECTION_SETTLES,
-            connection.wait_for(|state| !matches!(state, ConnectionState::Up)),
-        )
-        .await
-        // Down, closed, or gone with every handle of the connection: it ended.
-        .is_ok()
+        *self
+            .lost
+            .get_or_init(|| async {
+                let mut connection = self.connection.clone();
+                let settled = tokio::time::timeout(
+                    CONNECTION_SETTLES,
+                    connection.wait_for(|state| !matches!(state, ConnectionState::Up)),
+                )
+                .await;
+                match settled {
+                    Ok(Ok(state)) => match &*state {
+                        ConnectionState::Down { .. } => true,
+                        // Closed from here: not lost.
+                        ConnectionState::Closed | ConnectionState::Up => false,
+                    },
+                    // Every handle of it is gone, which is to be closed from here; or it is up.
+                    Ok(Err(_)) | Err(_) => false,
+                }
+            })
+            .await
     }
 
     /// The error for `path` once its SFTP session stopped.
@@ -514,10 +539,7 @@ impl Opener {
 
     /// What tells whether `connection` went down once a channel of it stopped.
     fn ended(&self, connection: &spelaion_transport::Connection) -> Ended {
-        Ended {
-            server: self.connection.name.clone(),
-            connection: connection.state_changes(),
-        }
+        Ended::new(self.connection.name.clone(), connection.state_changes())
     }
 
     /// A session channel of the route, as `asker`'s work.
@@ -1841,9 +1863,6 @@ struct Starting {
     ended: Ended,
     /// [`KeepLease::closed`].
     closed: Arc<AtomicBool>,
-    /// Holds the connection until it is known what ended: released with a channel that was its
-    /// last, the connection would be closed from here, and be taken for a lost one.
-    _lease: Arc<Lease>,
 }
 
 impl Starting {
@@ -1875,7 +1894,6 @@ impl KeepLease {
         let starting = Starting {
             ended: channel.ended.clone(),
             closed: closed.clone(),
-            _lease: channel.lease.clone(),
         };
         (Self { channel, closed }, starting)
     }
@@ -1886,9 +1904,23 @@ impl KeepLease {
         polled: std::task::Poll<std::io::Result<T>>,
     ) -> std::task::Poll<std::io::Result<T>> {
         if matches!(polled, std::task::Poll::Ready(Err(_))) {
-            self.closed.store(true, Ordering::SeqCst);
+            self.note_end();
         }
         polled
+    }
+
+    /// The stream ended, and not from here. The connection is held until it is known whether it
+    /// went too, whoever asks and whenever: released with this channel, its last one, it would be
+    /// closed from here, and its loss never seen.
+    fn note_end(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (ended, lease) = (self.channel.ended.clone(), self.channel.lease.clone());
+        tokio::spawn(async move {
+            ended.connection_lost().await;
+            drop(lease);
+        });
     }
 }
 
@@ -1902,7 +1934,7 @@ impl tokio::io::AsyncRead for KeepLease {
         let polled = std::pin::Pin::new(&mut self.channel.stream).poll_read(cx, buf);
         // Nothing read where there was room: the stream's end.
         if polled.is_ready() && room > 0 && buf.filled().len() == before {
-            self.closed.store(true, Ordering::SeqCst);
+            self.note_end();
         }
         self.noting(polled)
     }
@@ -2674,7 +2706,7 @@ mod tests {
     fn ended_with(state: ConnectionState) -> (watch::Sender<ConnectionState>, Ended) {
         let (sender, connection) = watch::channel(state);
         let server = "web".to_owned();
-        (sender, Ended { server, connection })
+        (sender, Ended::new(server, connection))
     }
 
     #[tokio::test(start_paused = true)]
@@ -2714,6 +2746,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_closed_from_here_is_not_a_lost_one_and_what_ended_stays_said() {
+        let down = || ConnectionState::Down {
+            reason: "it went away".into(),
+        };
+        let (connection, ended) = ended_with(ConnectionState::Closed);
+        assert!(!ended.connection_lost().await);
+        drop(connection);
+        // Gone with every handle, without having gone down.
+        let (connection, ended) = ended_with(ConnectionState::Up);
+        drop(connection);
+        assert!(!ended.connection_lost().await);
+        // Only the channel ended; the connection is lost much later, for another reason.
+        let (connection, ended) = ended_with(ConnectionState::Up);
+        assert!(!ended.connection_lost().await);
+        connection.send(down()).unwrap();
+        assert!(!ended.connection_lost().await);
+        // Lost, and then let go.
+        let (connection, ended) = ended_with(down());
+        drop(connection);
+        assert!(ended.connection_lost().await);
     }
 
     #[tokio::test(start_paused = true)]
