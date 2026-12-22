@@ -561,6 +561,7 @@ export function ConnectionDialog({
               value={form.port}
               onChange={(value) => set("port", value)}
               placeholder={placeholder("port", String(defaultPort(form.protocol)))}
+              help={inheritedHelp("port")}
               numeric
               code
             />
