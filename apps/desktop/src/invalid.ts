@@ -352,6 +352,7 @@ export function profileProblemText(problem: ProfileProblemItem): StateText {
     case "proxyNoHost":
     case "proxyPort":
     case "proxyPasswordWithoutUser":
+    case "socks4Password":
     case "commandAndProxy":
       return bare(key);
     case "empty":

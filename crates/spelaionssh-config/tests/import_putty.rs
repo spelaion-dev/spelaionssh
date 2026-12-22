@@ -1,15 +1,15 @@
 //! Import from PuTTY's saved sessions (CONN-7, SSH-70): a registry export written for the tests,
-//! with an SSH jump server that is another saved session, a proxy with a stored password,
-//! proxies the app cannot take, Telnet, a serial line and PuTTY's own defaults, gives the
+//! with an SSH jump server that is another saved session, proxies with a stored password (HTTP
+//! and SOCKS 4), one the app cannot take, Telnet, a serial line and PuTTY's own defaults, gives the
 //! expected servers, network profiles and report, read as the registry editor writes it
 //! (UTF-16) or as text; written to a personal folder, every server resolves. The same sessions
 //! as files of `~/.putty/sessions` give the same servers. No test reads this computer's
 //! registry or anyone's real sessions.
 
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, ForwardKind, Protocol, PuttySessionsError,
-    ResolvedEndpoint, USER_FILE, import_putty, putty_sessions_from_dir, putty_sessions_from_reg,
-    save_import,
+    AuthMethod, Config, ConnectionId, ConnectionKey, ForwardKind, ProfileProxy, ProfileProxyKind,
+    Protocol, PuttySessionsError, ResolvedEndpoint, USER_FILE, import_putty,
+    putty_sessions_from_dir, putty_sessions_from_reg, save_import,
 };
 
 const REG: &str = include_str!("fixtures/putty/sessions.reg");
@@ -65,6 +65,7 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
             "putty/web-1",
             "putty/web2",
             "putty/app-via-proxy",
+            "putty/old-socks",
             "putty/core-switch",
         ]
     );
@@ -142,7 +143,7 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
     assert_eq!(web2.host, "web2.example.test");
     assert_eq!(web2.user.as_deref(), Some("deploy"), "user@host");
     assert_eq!(web2.tunnel.as_deref(), Some("putty/via-bastion"));
-    assert_eq!(import.profiles.len(), 2, "{:#?}", import.profiles);
+    assert_eq!(import.profiles.len(), 3, "{:#?}", import.profiles);
     let jump = &import.profiles[0];
     assert_eq!(jump.name, "putty/via-bastion");
     assert_eq!(jump.profile.hops.len(), 1);
@@ -167,6 +168,22 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
     assert_eq!(
         proxy.password.as_ref().map(|p| p.secret.as_str()),
         Some("keychain")
+    );
+
+    // A SOCKS4 proxy: its user id, and no password, stored or asked, since SOCKS4 has none.
+    assert_eq!(
+        server("putty/old-socks").tunnel.as_deref(),
+        Some("putty/via-socks4-socks.example.test")
+    );
+    assert_eq!(
+        import.profiles[2].profile.proxy,
+        Some(ProfileProxy {
+            kind: ProfileProxyKind::Socks4,
+            host: "socks.example.test".into(),
+            port: 1080,
+            user: Some("ana".into()),
+            password: None,
+        })
     );
 
     let switch = server("putty/core-switch");
@@ -196,7 +213,7 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
         "{report:#?}"
     );
     assert!(
-        has("(old socks): not imported: it goes through a SOCKS 4 proxy"),
+        has("(old socks): the proxy's stored password is not imported: SOCKS4 has none"),
         "{report:#?}"
     );
     assert!(
@@ -240,7 +257,7 @@ fn a_putty_import_written_to_the_personal_folder_resolves_and_holds_no_password(
     let import = import_putty(&sessions, "putty");
     let written = save_import(root, &import);
     assert!(written.failed.is_empty(), "{:?}", written.failed);
-    assert_eq!(written.written.len(), 7, "{:?}", written.written);
+    assert_eq!(written.written.len(), 9, "{:?}", written.written);
 
     let config = Config::load(root, &[]);
     for imported in &import.servers {
@@ -294,6 +311,25 @@ fn the_files_of_putty_sessions_give_the_same_servers_as_the_registry() {
     );
     // A file has no lines to name.
     assert!(import.servers.iter().all(|s| s.line.is_none()));
+}
+
+/// Before PuTTY 0.58 a SOCKS proxy was `ProxyType` 2, with its version apart.
+#[test]
+fn an_old_puttys_socks_version_chooses_the_proxys_protocol() {
+    for (version, kind) in [
+        ("4", ProfileProxyKind::Socks4),
+        ("5", ProfileProxyKind::Socks5),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("old"),
+            format!("HostName=old.example.test\nProtocol=ssh\nProxyType=2\nProxySOCKSVersion={version}\nProxyHost=gw\nProxyPort=1081\n"),
+        )
+        .unwrap();
+        let import = import_putty(&putty_sessions_from_dir(dir.path()).unwrap(), "putty");
+        let proxy = import.profiles[0].profile.proxy.as_ref().unwrap();
+        assert_eq!((proxy.kind, proxy.port), (kind, 1081), "SOCKS {version}");
+    }
 }
 
 #[test]

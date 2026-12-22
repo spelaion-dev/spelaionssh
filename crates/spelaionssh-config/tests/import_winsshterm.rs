@@ -5,7 +5,7 @@
 //! resolves. No test reads anyone's real WinSSHTerm file or key file.
 
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, FilesProtocol, ProfileProxyKind,
+    AuthMethod, Config, ConnectionId, ConnectionKey, FilesProtocol, ProfileProxy, ProfileProxyKind,
     ResolvedEndpoint, USER_FILE, WinSshTermError, import_winsshterm, save_import,
 };
 
@@ -28,6 +28,7 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
             "winsshterm/Production/EU/web-eu-1",
             "winsshterm/Production/EU/web-eu-2",
             "winsshterm/Production/db",
+            "winsshterm/Production/legacy",
             "winsshterm/Desktops/win-desk",
             "winsshterm/Desktops/vnc-box",
             "winsshterm/Desktops/scripted",
@@ -82,7 +83,7 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
         web2.files.as_ref().and_then(|files| files.protocol),
         Some(FilesProtocol::Scp)
     );
-    assert_eq!(import.profiles.len(), 2, "{:#?}", import.profiles);
+    assert_eq!(import.profiles.len(), 3, "{:#?}", import.profiles);
     let jump = &import.profiles[0];
     assert_eq!(jump.name, "winsshterm/via-jump.example.test");
     assert_eq!(jump.profile.hops[0].host, "jump.example.test");
@@ -100,6 +101,21 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
     assert_eq!(
         (socks.host.as_str(), socks.port),
         ("socks.example.test", 1080)
+    );
+    let legacy = server("winsshterm/Production/legacy");
+    assert_eq!(
+        legacy.tunnel.as_deref(),
+        Some("winsshterm/via-socks4-socks4.example.test")
+    );
+    assert_eq!(
+        import.profiles[2].profile.proxy,
+        Some(ProfileProxy {
+            kind: ProfileProxyKind::Socks4,
+            host: "socks4.example.test".into(),
+            port: 1081,
+            user: Some("ops".into()),
+            password: None,
+        })
     );
 
     // RDP and VNC clients: the server's tool of that name, opening instead of a terminal, on
@@ -126,10 +142,7 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
         has("(web-eu-2): its stored password is not imported: WinSSHTerm keeps it encrypted"),
         "{report:#?}"
     );
-    assert!(
-        has("(legacy): not imported: it goes through a SOCKS 4 proxy"),
-        "{report:#?}"
-    );
+    assert!(!has("(legacy)"), "nothing of it was left out: {report:#?}");
     assert!(
         has("(win desk): imported as `winsshterm/Desktops/win-desk`"),
         "{report:#?}"
@@ -178,7 +191,7 @@ fn a_winsshterm_import_written_to_the_personal_folder_resolves() {
     let import = import_winsshterm(XML, "winsshterm").unwrap();
     let written = save_import(root, &import);
     assert!(written.failed.is_empty(), "{:?}", written.failed);
-    assert_eq!(written.written.len(), 9, "{:?}", written.written);
+    assert_eq!(written.written.len(), 11, "{:?}", written.written);
     assert!(
         root.join("servers/winsshterm/Production/EU/web-eu-1.toml")
             .is_file()

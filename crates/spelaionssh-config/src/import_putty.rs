@@ -9,13 +9,13 @@
 //! space). The values' names and meanings are PuTTY's own (its `settings.c` and `conf.h`).
 //!
 //! What is never imported, and why the report says so:
-//! - a session reached through a proxy the app cannot take (SOCKS 4, Telnet, a local command,
-//!   an SSH proxy that runs a command or a subsystem): reaching it directly would go around
+//! - a session reached through a proxy the app cannot take (Telnet, a local command, an SSH
+//!   proxy that runs a command or a subsystem): reaching it directly would go around
 //!   the way its session says to reach it, so it is not imported at all;
 //! - a command the session runs on the server instead of a shell, and the local command of a
 //!   proxy: an imported file never chooses something to run;
 //! - a stored proxy password: the server's profile asks for it the first time, and the
-//!   keychain can keep it then;
+//!   keychain can keep it then (a SOCKS4 proxy has none to ask);
 //! - PuTTY's window, terminal and keyboard settings: the app's own apply.
 
 use std::collections::BTreeMap;
@@ -635,7 +635,6 @@ fn route_of(
     let stored_password = session.said("ProxyPassword").is_some();
     match method {
         ProxyMethod::None => Route::Direct,
-        ProxyMethod::Socks4 => Route::Refused(ProxyProblem::Socks4),
         ProxyMethod::Telnet => Route::Refused(ProxyProblem::Telnet),
         ProxyMethod::Local => Route::Refused(ProxyProblem::LocalCommand {
             command: session
@@ -647,22 +646,34 @@ fn route_of(
             Route::Refused(ProxyProblem::SshCommand)
         }
         ProxyMethod::Unknown(number) => Route::Refused(ProxyProblem::UnknownMethod { number }),
-        ProxyMethod::Socks5 | ProxyMethod::Http => {
+        ProxyMethod::Socks4 | ProxyMethod::Socks5 | ProxyMethod::Http => {
             let Some(host) = host else {
                 return Route::Refused(ProxyProblem::NoHost);
             };
             let kind = match method {
                 ProxyMethod::Http => ProfileProxyKind::Http,
+                ProxyMethod::Socks4 => ProfileProxyKind::Socks4,
                 _ => ProfileProxyKind::Socks5,
             };
-            let default_port = match kind {
-                ProfileProxyKind::Http => 80,
-                ProfileProxyKind::Socks5 => 1080,
+            let (default_port, kind_name) = match kind {
+                ProfileProxyKind::Http => (80, "http"),
+                ProfileProxyKind::Socks4 => (1080, "socks4"),
+                ProfileProxyKind::Socks5 => (1080, "socks"),
             };
-            let password = (stored_password && user.is_some()).then(|| {
-                notes.push(note(line, Some(name), NoteReason::ProxyPassword));
-                PasswordRef::new("keychain")
-            });
+            let password = match kind {
+                ProfileProxyKind::Socks4 => {
+                    if stored_password {
+                        notes.push(note(line, Some(name), NoteReason::Socks4ProxyPassword));
+                    }
+                    None
+                }
+                ProfileProxyKind::Socks5 | ProfileProxyKind::Http => {
+                    (stored_password && user.is_some()).then(|| {
+                        notes.push(note(line, Some(name), NoteReason::ProxyPassword));
+                        PasswordRef::new("keychain")
+                    })
+                }
+            };
             let profile = ProfileFile {
                 schema_version: SCHEMA_VERSION,
                 keepalive_interval: None,
@@ -678,10 +689,6 @@ fn route_of(
                 ssm: None,
                 kubernetes: None,
                 hops: Vec::new(),
-            };
-            let kind_name = match kind {
-                ProfileProxyKind::Http => "http",
-                ProfileProxyKind::Socks5 => "socks",
             };
             Route::Profile(
                 Box::new(profile),

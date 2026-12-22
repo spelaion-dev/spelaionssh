@@ -89,6 +89,7 @@ export function noteReasonText(reason: NoteReasonItem, id: IdSaid): StateText {
     case "noHost":
     case "defaultSettings":
     case "proxyPassword":
+    case "socks4ProxyPassword":
     case "sshProxyPassword":
     case "telnetUser":
     case "packetLog":
@@ -205,7 +206,6 @@ function jumpText(problem: JumpProblemItem): StateText {
 function proxyText(problem: ImportProxyProblemItem): StateText {
   const key = `reason.proxyProblem.${problem.kind}`;
   switch (problem.kind) {
-    case "socks4":
     case "telnet":
     case "sshCommand":
     case "noHost":

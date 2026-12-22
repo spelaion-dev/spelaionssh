@@ -1,7 +1,7 @@
 // The network profile editor's logic that needs no window (src/profiles.ts, SSH-36).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_PROFILE, NEW_HOP, NEW_PROXY, profileFieldsOf, profileFormOf } from "../src/profiles.ts";
+import { EMPTY_PROFILE, NEW_HOP, NEW_PROXY, profileFieldsOf, profileFormOf, proxyHasPassword } from "../src/profiles.ts";
 
 const hop = (host, extra = {}) => ({ ...NEW_HOP, host, user: "ana", ...extra });
 
@@ -28,6 +28,14 @@ test("a profile of a proxy and two hops saves what was typed, in order", () => {
       },
     },
   });
+});
+
+test("a SOCKS4 proxy saves its user id and never a password, even one typed before choosing it", () => {
+  const proxy = { ...NEW_PROXY, host: "proxy.corp", user: " ops ", password: "keychain" };
+  const saved = (kind) => profileFieldsOf({ ...EMPTY_PROFILE, name: "p", hops: [], proxy: { ...proxy, kind } }).ok.fields.proxy;
+  assert.deepEqual(saved("socks4"), { kind: "socks4", host: "proxy.corp", port: 1080, user: "ops", password: null });
+  assert.equal(saved("socks5").password, "keychain", "back to SOCKS5, what was typed is still there");
+  assert.deepEqual(["socks5", "socks4", "http"].map(proxyHasPassword), [true, false, true]);
 });
 
 test("only the first hop keeps a command", () => {

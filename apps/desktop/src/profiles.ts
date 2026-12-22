@@ -67,9 +67,25 @@ export const EMPTY_PROFILE: ProfileForm = {
 export function defaultProxyPort(kind: ProxyKindItem): number {
   switch (kind) {
     case "socks5":
+    case "socks4":
       return 1080;
     case "http":
       return 8080;
+    default: {
+      const unknown: never = kind;
+      return unknown;
+    }
+  }
+}
+
+/** Whether a proxy of `kind` takes a password: SOCKS4 has only a user id. */
+export function proxyHasPassword(kind: ProxyKindItem): boolean {
+  switch (kind) {
+    case "socks5":
+    case "http":
+      return true;
+    case "socks4":
+      return false;
     default: {
       const unknown: never = kind;
       return unknown;
@@ -161,7 +177,7 @@ export function profileFieldsOf(
       host: form.proxy.host.trim(),
       port,
       user: said(form.proxy.user),
-      password: said(form.proxy.password),
+      password: proxyHasPassword(form.proxy.kind) ? said(form.proxy.password) : null,
     };
   }
   if (form.proxy === null && form.hops.length === 0) return { problem: { field: "hops" } };

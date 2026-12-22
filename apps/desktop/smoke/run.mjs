@@ -588,6 +588,38 @@ async function tabMenu(page, name, text) {
   await driver.evaluate(`document.querySelector(${JSON.stringify(item)}).click()`);
 }
 
+/** SSH-316: in the profile editor a SOCKS4 proxy asks for its user id and has no password field,
+ *  even after a password was typed for SOCKS5; its file is the one SpelaionDB writes, and it opens
+ *  again as it was saved. */
+async function socks4Profile(page) {
+  const labels = `[...document.querySelectorAll('dialog[open] label')].map((l) => l.textContent.trim())`;
+  await page.clickButton("Network profiles…", { label: true });
+  await page.waitForDialog("A network profile is a route");
+  await page.clickButton("New profile…");
+  await page.waitForDialog("New network profile");
+  await page.fill("Name", "smoke/socks4");
+  await page.clickButton("Remove hop 1", { label: true });
+  const proxy = await page.mark("the proxy's checkbox", `[...document.querySelectorAll('dialog[open] .check-field')].find((l) => l.textContent.trim() === 'Start the route through a proxy')?.querySelector('input')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(proxy)}).click()`);
+  await page.fill("Host", "proxy.example.test");
+  await page.fill("Proxy user", "ops");
+  await page.fill("Password reference", "keychain");
+  await page.select("Type", "socks4");
+  await page.waitFor("SOCKS4's fields", `(() => { const l = ${labels}; return l.includes('Proxy user ID') && !l.includes('Password reference'); })()`);
+  await page.accessible("the profile editor with a SOCKS4 proxy");
+  await page.shot("55-profile-socks4");
+  await page.clickButton("Create profile");
+  await page.waitForDialog("proxy proxy.example.test:1080");
+  const written = readFileSync(join(dirs.personal, "tunnels", "smoke", "socks4.toml"), "utf8");
+  const expected = 'schema_version = 1\n\n[proxy]\ntype = "socks4"\nhost = "proxy.example.test"\nport = 1080\nuser = "ops"\n';
+  if (written !== expected) throw new Error(`the profile's file is not SpelaionDB's: ${written}`);
+  await page.clickButton("Edit smoke/socks4…", { label: true });
+  await page.waitFor("the profile opened again as SOCKS4", `(() => { const l = ${labels}; return l.includes('Proxy user ID') && !l.includes('Password reference'); })()`);
+  await page.clickButton("Cancel");
+  await page.clickButton("Done");
+  await page.waitFor("the profiles closed", `!document.querySelector('dialog[open]')`);
+}
+
 /** SSH-279: on a login whose `~/.profile` has no snippet (the step's own `rm`, typed as the
  *  person would, in a tab closed before the step's own), "Add to my startup file" shows the shell, the file and the exact text, and
  *  Add writes it over the explorer's file channel: nothing is typed into the terminal for it (a
@@ -4631,8 +4663,8 @@ function steps() {
         // The fixtures are made up: no test reads this computer's registry or a real WinSSHTerm file.
         const fixtures = join(root, "crates", "spelaionssh-config", "tests", "fixtures");
         const imports = [
-          { menu: "Import from PuTTY…", field: "PuTTY's saved sessions", file: join(fixtures, "putty", "sessions.reg"), count: 5, folder: "putty", said: "the proxy's stored password is not imported", secret: "made-up-proxy-password" },
-          { menu: "Import from WinSSHTerm…", field: "WinSSHTerm's connections file", file: join(fixtures, "winsshterm", "connections.xml"), count: 7, folder: "winsshterm", said: "its stored password is not imported", secret: "bWFkZS11cC1lbmNyeXB0ZWQ=" },
+          { menu: "Import from PuTTY…", field: "PuTTY's saved sessions", file: join(fixtures, "putty", "sessions.reg"), count: 6, folder: "putty", said: "the proxy's stored password is not imported", secret: "made-up-proxy-password" },
+          { menu: "Import from WinSSHTerm…", field: "WinSSHTerm's connections file", file: join(fixtures, "winsshterm", "connections.xml"), count: 8, folder: "winsshterm", said: "its stored password is not imported", secret: "bWFkZS11cC1lbmNyeXB0ZWQ=" },
         ];
         for (const [index, source] of imports.entries()) {
           await page.clickButton("More ways to add a connection", { label: true });
@@ -4664,6 +4696,12 @@ function steps() {
         }
         // The tree shows their folders once the files are read.
         await page.waitFor("the imports' folders in the tree", `["putty", "winsshterm"].every((name) => [...document.querySelectorAll('[role=tree] .tree-folder .connection-name')].some((e) => e.textContent === name))`, 6000);
+      },
+    },
+    {
+      name: "a network profile of a SOCKS4 proxy has a user id and no password (SSH-316)",
+      run: async (page) => {
+        await socks4Profile(page);
       },
     },
     {
