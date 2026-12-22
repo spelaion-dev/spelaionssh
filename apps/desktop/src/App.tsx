@@ -89,6 +89,7 @@ import {
   localShellTab,
 } from "./connections";
 import { badgeClass, environmentName } from "./environment";
+import { followChanges, onceListening } from "./follow";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
 import { rulesInUse } from "./highlight";
@@ -357,12 +358,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // again whenever the files change (an edit, a pull).
   const schemeKeys = tabs.tabs.map((tab) => `${tab.id} ${tab.key.folder ?? ""} ${tab.key.id}`).join("\n");
   const [filesChanged, setFilesChanged] = useState(0);
-  useEffect(() => {
-    const listening = events.connectionsChanged.listen(() => setFilesChanged((n) => n + 1));
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+  // Counted once more when this window listens: what was read before may have changed since.
+  useEffect(() => onceListening((changed) => events.connectionsChanged.listen(changed), () => setFilesChanged((n) => n + 1)), []);
   // A server was moved, or a folder of the tree renamed or moved, from any window: this one's tabs
   // of its servers follow, and with them the layout it is restored with.
   useEffect(() => {
@@ -815,19 +812,21 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
    *  view only then. Asked again when the settings change, since they name it. */
   const [localKubectl, setLocalKubectl] = useState(false);
   /** The agents' proposals of connections waiting for the person's review (ADR-035, SSH-276):
-   *  read at start and whenever the app hears they changed, which it notices while it runs. */
+   *  read once this window listens and whenever the app hears they changed, which it notices
+   *  while it runs. */
   const [proposals, setProposals] = useState<readonly WaitingProposalItem[]>([]);
-  useEffect(() => {
-    const read = () =>
-      void commands.waitingProposals().then((result) => {
-        if (result.status === "ok") setProposals(result.data);
-      });
-    read();
-    const listening = events.proposalsChanged.listen(read);
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+  useEffect(
+    () =>
+      followChanges(
+        (changed) => events.proposalsChanged.listen(changed),
+        async () => {
+          const result = await commands.waitingProposals();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setProposals,
+      ),
+    [],
+  );
   /** A view's button or shortcut pressed. The MCP agents page opens on its Activity while
    *  proposals wait, since the button's mark counts them. */
   const pressView = (view: View) => {
@@ -1337,7 +1336,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   };
 
   // This window's part of several (SSH-41): the tabs moved to it, the other windows a tab can
-  // go to, and closing it once its tabs are closed.
+  // go to, and closing it once its tabs are closed. Each is asked for once its listener has
+  // registered; the tabs that arrive are given once, so no answer of theirs is dropped.
   useEffect(() => {
     const take = async () => {
       const result = await commands.takeArrivingTabs();
@@ -1347,18 +1347,19 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     };
     const others = async () => {
       const result = await commands.otherWindows();
-      if (result.status === "ok") setWindows(result.data);
+      return result.status === "ok" ? result.data : undefined;
     };
-    void commands.pageClosesWindow();
-    void take();
-    void others();
-    const listening = [
-      events.tabsArriving.listen(() => void take()),
-      events.windowsChanged.listen(() => void others()),
-      events.windowCloseRequested.listen(() => closeWindowRef.current()),
+    const following = [
+      onceListening((changed) => events.tabsArriving.listen(changed), () => void take()),
+      followChanges((changed) => events.windowsChanged.listen(changed), others, setWindows),
     ];
+    // From then on the core leaves closing this window to the page: said before the page hears
+    // it, a click on Close would be lost.
+    const closing = events.windowCloseRequested.listen(() => closeWindowRef.current());
+    void closing.then(() => commands.pageClosesWindow());
     return () => {
-      for (const unlisten of listening) void unlisten.then((stop) => stop());
+      for (const stop of following) stop();
+      void closing.then((stop) => stop());
     };
   }, []);
 

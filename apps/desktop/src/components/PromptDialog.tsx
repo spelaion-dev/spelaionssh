@@ -3,7 +3,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type AnswerItem, commands, events, type PromptItem } from "../bindings";
 import { errorText } from "../errorText";
-import { NO_PROMPTS, type PromptQueue, promptTexts, withEvent, withoutPrompt, withPending } from "../prompts";
+import { followPrompts, NO_PROMPTS, type PromptQueue, promptTexts, withoutPrompt } from "../prompts";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -13,18 +13,18 @@ import { Icon } from "./Icons";
 export function Prompts() {
   const [queue, setQueue] = useState<PromptQueue>(NO_PROMPTS);
 
-  useEffect(() => {
-    const listening = events.promptEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
-      setQueue((current) => withEvent(current, payload));
-    });
-    // A page that starts again (reloaded) still owes the core its answers.
-    void commands.pendingPrompts().then((result) => {
-      if (result.status === "ok") setQueue((current) => withPending(current, result.data));
-    });
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+  useEffect(
+    () =>
+      followPrompts(
+        (heard) => events.promptEvent(getCurrentWebviewWindow()).listen(({ payload }) => heard(payload)),
+        async () => {
+          const result = await commands.pendingPrompts();
+          return result.status === "ok" ? result.data : null;
+        },
+        setQueue,
+      ),
+    [],
+  );
 
   const first = queue[0];
   if (!first) return null;

@@ -3,39 +3,33 @@ import { useTranslation } from "react-i18next";
 import { type CommandError, commands, events, type SyncProblemItem } from "../bindings";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
-import { actions, baseName, hasProblems, isFinished, problemText, progress, QueueKeeper, stateText, type Transfer } from "../transfers";
+import { actions, baseName, followQueue, hasProblems, isFinished, problemText, progress, stateText, type Transfer } from "../transfers";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
 
-/** The core's transfer queue, as this window shows it: listed once, then kept as the core
- *  announces every change to every window (SSH-55). A transfer this window has not listed yet
- *  lists the queue again; only the answer to the latest listing is kept, and the changes that
- *  arrived while it was out are applied to it again, in order, so an answer never brings back
- *  an older state. */
+/** The core's transfer queue, as this window shows it: listed once it listens, then kept as
+ *  the core announces every change to every window (SSH-55, `followQueue`). A transfer this
+ *  window has not listed yet lists the queue again; only the answer to the latest listing is
+ *  kept, and the changes that arrived while it was out are applied to it again, in order, so an
+ *  answer never brings back an older state. */
 export function useTransfers(): readonly Transfer[] {
   const [list, setList] = useState<readonly Transfer[]>([]);
-  useEffect(() => {
-    let gone = false;
-    const keeper = new QueueKeeper();
-    const reload = () => {
-      const listing = keeper.asking();
-      void commands.transfersList().then((result) => {
-        if (!gone && result.status === "ok" && keeper.answered(listing, result.data)) setList(keeper.list);
-      });
-    };
-    reload();
-    const listening = events.transferChanged.listen(({ payload }) => {
-      if (keeper.changed(payload.id, payload.state) === "list") reload();
-      else setList(keeper.list);
-    });
-    // Clearing in any window forgets the finished ones everywhere.
-    const clearing = events.transfersCleared.listen(() => reload());
-    return () => {
-      gone = true;
-      void listening.then((unlisten) => unlisten());
-      void clearing.then((unlisten) => unlisten());
-    };
-  }, []);
+  useEffect(
+    () =>
+      followQueue<Transfer>(
+        (changed, cleared) => [
+          events.transferChanged.listen(({ payload }) => changed(payload.id, payload.state)),
+          // Clearing in any window forgets the finished ones everywhere.
+          events.transfersCleared.listen(cleared),
+        ],
+        async () => {
+          const result = await commands.transfersList();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setList,
+      ),
+    [],
+  );
   return list;
 }
 

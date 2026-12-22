@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { actions, activeCount, baseName, hasProblems, isFinished, problemText, progress, QueueKeeper, speedText, stateText, withChange } from "../src/transfers.ts";
+import { actions, activeCount, baseName, followQueue, hasProblems, isFinished, problemText, progress, QueueKeeper, speedText, stateText, withChange } from "../src/transfers.ts";
 
 const STATES = [
   { kind: "queued", waiting: { kind: "inLine" } },
@@ -115,4 +115,83 @@ test("listings and changes that cross never bring back an older state", () => {
   // Once listed, a change is applied where it is.
   assert.equal(keeper.changed(4, STATES[9]), "changed");
   assert.equal(keeper.list[0].state.kind, "cancelled");
+});
+
+const settled = () => new Promise((done) => setImmediate(done));
+
+/** A core's queue and a window following it: what changes reaches the window only through a
+ *  listener that has registered (`register`), and a listing is taken when it is asked, its answer
+ *  let through by hand (`answerAll`). */
+function followedQueue(queue) {
+  const core = { queue, heard: {}, registrations: {}, answers: [], stopped: 0, shown: null };
+  const listening = (name, callback) =>
+    new Promise((registered) => {
+      core.registrations[name] = () => {
+        core.heard[name] = callback;
+        registered(() => (core.stopped += 1));
+      };
+    });
+  core.register = async (name) => {
+    core.registrations[name]();
+    await settled();
+  };
+  core.answerAll = async () => {
+    while (core.answers.length > 0) {
+      core.answers.shift()();
+      await settled();
+    }
+  };
+  core.change = (id, state) => {
+    core.queue = core.queue.map((job) => (job.id === id ? { ...job, state } : job));
+    core.heard.changed?.(id, state);
+  };
+  core.clear = () => {
+    core.queue = [];
+    core.heard.cleared?.();
+  };
+  core.stop = followQueue(
+    (changed, cleared) => [listening("changed", changed), listening("cleared", cleared)],
+    () => {
+      const taken = core.queue;
+      return new Promise((answered) => core.answers.push(() => answered(taken)));
+    },
+    (list) => (core.shown = list.map((job) => `${job.id} ${job.state.kind}`)),
+  );
+  return core;
+}
+
+test("a transfer that ended while the window was starting to listen is shown ended", async () => {
+  const core = followedQueue([{ id: 4, state: STATES[2] }]);
+  await core.answerAll();
+  core.change(4, STATES[9]); // Announced to nobody here: no listener is registered yet.
+  await core.register("changed");
+  await core.register("cleared");
+  await core.answerAll();
+  assert.deepEqual(core.shown, ["4 cancelled"]);
+});
+
+test("a queue cleared before that listener was registered, with the other already there, is shown empty", async () => {
+  const core = followedQueue([{ id: 4, state: STATES[9] }]);
+  await core.answerAll();
+  await core.register("changed");
+  await core.answerAll();
+  core.clear();
+  await core.register("cleared");
+  await core.answerAll();
+  assert.deepEqual(core.shown, []);
+});
+
+test("once a window follows the queue, a change that crosses a listing still wins, and stopping lets both listeners go", async () => {
+  const core = followedQueue([{ id: 4, state: STATES[2] }]);
+  await core.register("changed");
+  await core.register("cleared");
+  core.change(4, STATES[9]);
+  await core.answerAll();
+  assert.deepEqual(core.shown, ["4 cancelled"]);
+  core.clear();
+  await core.answerAll();
+  assert.deepEqual(core.shown, []);
+  core.stop();
+  await settled();
+  assert.equal(core.stopped, 2);
 });

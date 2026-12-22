@@ -1,5 +1,24 @@
 // How the page follows something the core keeps and announces only as "changed" (a run of the
-// command runner). No window needed, so it is tested in scripts/.
+// command runner, the approvals waiting). No window needed, so it is tested in scripts/.
+
+/**
+ * Calls `read` once `listen` has registered, and again at every change it hears. For a read that
+ * something else asks for too, or whose every answer counts (the tabs moved to a window are given
+ * once); `followChanges` is for the rest.
+ *
+ * `listen` resolves to what stops it. Returns what stops following.
+ */
+export function onceListening(listen: (changed: () => void) => Promise<() => void>, read: () => void): () => void {
+  let live = true;
+  const listening = listen(read);
+  void listening.then(() => {
+    if (live) read();
+  });
+  return () => {
+    live = false;
+    void listening.then((stop) => stop());
+  };
+}
 
 /**
  * Keeps the page on what `read` gives: read once `listen` has registered, and again at every
@@ -30,12 +49,9 @@ export function followChanges<T>(
       apply(now);
     });
   };
-  const listening = listen(ask);
-  void listening.then(() => {
-    if (live) ask();
-  });
+  const stop = onceListening(listen, ask);
   return () => {
     live = false;
-    void listening.then((stop) => stop());
+    stop();
   };
 }
