@@ -7,7 +7,7 @@ How to use SpelaionSSH, one page per part of the app. It describes the app as it
 | --- | --- |
 | [Connections](connections.md) | The side panel's tree, folders and what they pass down, the server editor and its tabs, environment types, the filter and its terms (`tag:`, `env:`), opening several servers at once, login commands, quick connect, importing from OpenSSH, PuTTY and WinSSHTerm, moving your personal servers to another machine |
 | [Routes and authentication](routes.md) | Network profiles: hops, proxies, a command that reaches a hop, port knocking; testing a route; passwords and where they are kept, keys, agents and passphrases; host keys and the known hosts page; legacy algorithms; the key exchange padlock; the connection log |
-| [Terminal and workspace](workspace.md) | Tabs, panes and windows, typing in several sessions at once, being told when a session finishes, the command bar, snippets, the command palette and the shortcut map, search, copy and paste, color schemes, highlighting, the session log, X11 forwarding, a shell of this computer, what comes back at the next start, running a command on several servers |
+| [Terminal and workspace](workspace.md) | Tabs, panes and windows, typing in several sessions at once, being told when a session finishes, a server's CPU, memory and disk, the command bar, snippets, the command palette and the shortcut map, search, copy and paste, color schemes, highlighting, the session log, X11 forwarding, a shell of this computer, what comes back at the next start, running a command on several servers |
 | [Files](files.md) | A server's file explorer, beside its terminal or in a tab of its own; this computer's files beside it; comparing and synchronising two folders; dropping files on a terminal; downloads and the Transfers view; editing a server's file in your own editor |
 | [Containers](containers.md) | A host's containers beside its session, this machine's containers, their shells, logs and files, starting and stopping them; Kubernetes, a server's and your own clusters', and cluster entries; a container saved as a connection; typing at a shell's first prompt |
 | [Port forwards](forwards.md) | Local, remote and dynamic forwards, started from the tree with no terminal, and the Forwards view |
@@ -41,7 +41,6 @@ part. What each one says is missing is not in the app:
   for it.
 - **CONT-9**, in part: a port of a pod of your own clusters can be forwarded; a service's port, and a
   pod's reached through a server's `kubectl`, cannot.
-- **TERM-13**: a server's CPU, memory and disk beside its terminal.
 - **TEAM-4**, in part: a password read from a secret manager (`op://`, `cmd:`) works only in
   your personal files; a team folder's file cannot run one. A shared password is a named
   secret each person types once, or `prompt`.
