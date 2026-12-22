@@ -27,11 +27,12 @@ amber one while it connects.
   the right**, **Split down**, **Local shell beside**, **Tile panes** (a split tab),
   **Containers** and **Kubernetes** ([Containers](containers.md)), **Reconnect** (a session that
   is disconnected or failed), **Tell me when it finishes**
-  ([below](#being-told-when-a-session-finishes)), **Move to new window**, **Move to** each other window by its title,
-  **Connection log** ([Routes and authentication](routes.md#the-connection-log)), **Show files**
-  or **Hide files** ([Files](files.md)), **Close other tabs** and **Close**. It also has what puts
-  its sessions in an input group ([below](#typing-in-several-sessions-at-once)) and what turns
-  tabs into a grid and back ([Panes](#panes)).
+  ([below](#being-told-when-a-session-finishes)), **Move to new window**, **Move to** each other
+  window by its title, **Connection log** ([Routes and
+  authentication](routes.md#the-connection-log)), **Show files** or **Hide files**
+  ([Files](files.md)), **Close other tabs** and **Close**. It also has what puts its sessions in
+  an input group ([below](#typing-in-several-sessions-at-once)) and what turns tabs into a grid
+  and back ([Panes](#panes)).
 - **Keys:** Ctrl+W closes the tab in front, Ctrl+PageDown and Ctrl+PageUp go to the next and
   previous tab. With the tab strip focused, ← → move between tabs, Shift+← → move the tab, and
   Home End go to the first and last.
@@ -259,10 +260,10 @@ your Kubernetes clusters** (only where it has `kubectl`), **Show or hide the ser
 Kubernetes**, **New connection…**, **Quick connect**, **Servers menu**, **Open a team folder…**,
 **Network profiles…**, **Import from OpenSSH…**, **Import from PuTTY…**, **Import from
 WinSSHTerm…**, **Rename the tab…**, **Duplicate the tab**, **Reconnect the tab**, **Tell me when
-the session finishes, or stop**, **Tile the panes**, **Gather all tabs into a grid**, **Spread the grid into tabs**, **New input group with
-the tab**, **Leave the input group**, **Show or hide the command bar**, **Run a command on several
-servers**, **Show or hide the server's files**, **Keys and agents**, **Known hosts**, **New local
-shell** and **Local shell beside the pane**.
+the session finishes, or stop**, **Tile the panes**, **Gather all tabs into a grid**, **Spread the
+grid into tabs**, **New input group with the tab**, **Leave the input group**, **Show or hide the
+command bar**, **Run a command on several servers**, **Show or hide the server's files**, **Keys
+and agents**, **Known hosts**, **New local shell** and **Local shell beside the pane**.
 
 **Settings → Shortcuts** changes them: **Change…**, then press the new keys (Escape cancels);
 **No shortcut** takes a command's keys away; **Default** puts them back. They are saved in

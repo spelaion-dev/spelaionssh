@@ -219,6 +219,9 @@ hops. **It weakens the connection**, and the editor says so: someone on its path
 those algorithms could read or change it. Turn it on only for equipment that speaks nothing
 newer.
 
+Turning it off does not cut what is already open; whatever you open next on that server connects
+again, without them.
+
 A session that ends up using one names it above its terminal for as long as it lasts. A server
 that has nothing in common with the app is refused with what it offered. Quick connect has the
 same switch for one session ([Connections](connections.md#quick-connect)). In a team folder,

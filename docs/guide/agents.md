@@ -121,7 +121,9 @@ variables or start directory. SpelaionSSH types no password into it: a program t
 gets what the agent types.
 
 There are at most 2 on a server and 4 in all. One is closed after 10 minutes with nothing typed or
-read, and at the agent's next call once you turn it off for the server.
+read. It is also closed, and the agent refused without asking you, at the agent's next call after you
+turn **Interactive shells** off for the server, make every agent read-only, or change the server's
+address, login or route.
 
 ## Every agent read-only
 
@@ -169,9 +171,7 @@ refused, saying why. An approval is for that call alone: there is no "approve al
 shell's screen changes before you answer, the input is not sent, and the agent is told. If
 you take the server's access away, change the server or stop trusting its folder while a call
 waits, approving it runs nothing: the agent is told to call again, and if it was typing into
-its shell, the shell is closed. The same happens to a shell left open when you change its server's
-address, login or route with no call waiting: at the agent's next call it is refused, without
-asking you, and the shell is closed. Reading files and screens is not asked. Each question and
+its shell, the shell is closed. Reading files and screens is not asked. Each question and
 your answer are in the audit, as **Approve in the app**. It is written to your
 `ssh/agents.toml` as `approve_in_app = true`; a production server asks twice before you turn
 it off.

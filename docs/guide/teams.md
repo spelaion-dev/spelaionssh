@@ -78,7 +78,9 @@ saves them and connects. A second connection that names the same values asks not
 **Settings → Variables and secrets** lists your **Variables**, to **Change** or **Remove**, and
 the **Named secrets** your connections use, each **Kept** or **Not given**, to change or remove.
 A secret's value is never shown again. Changing a named secret once changes it for every
-connection that names it.
+connection that names it. SpelaionDB, from its version 0.22 on, finds the same ones for the same
+folder, and the passwords of the folder's bastions and proxies, so each is typed once for both
+products.
 
 ## Host keys
 

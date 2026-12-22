@@ -241,7 +241,8 @@ running or changing things, as `prod` does, is **guarded**. On a guarded server:
 - files dropped on its terminal, and deletions when synchronising folders, ask first;
 - starting, stopping or restarting one of its containers, and installing a key on it, ask a second
   time;
-- turning agents on for it asks twice.
+- turning agents on for it asks twice, and so does turning off what holds them back there
+  ([Agents](agents.md#every-agent-read-only)).
 
 A session always shows its type's name above its terminal and in its tab. Its tone can also
 border the pane and tint the terminal (**Settings → Terminal**). A server whose type no file
@@ -300,11 +301,13 @@ WinSSHTerm…** reads WinSSHTerm's `connections.xml`, the one in `Documents\WinS
 when the field is left empty, with its folders.
 
 As with OpenSSH, **Read** shows what it found and a report of everything **Not imported**, and
-nothing is written until **Import N servers**: into `servers/putty/` or `servers/winsshterm/`,
-and each proxy or jump server becomes a network profile. No stored password is imported: a
-server or proxy that had one asks the first time, and the keychain keeps it if you want. A
-connection reached through a local command or a Telnet proxy is not imported at all.
-The command line does the same: `spelaionssh import putty|winsshterm [--write] [<file>]`.
+nothing is written until **Import N servers**: into `servers/putty/` or `servers/winsshterm/`, and
+each proxy or jump server becomes a network profile. A PuTTY session that jumps through another
+one brings that one's own proxy or jump too, and so on to the first. No stored password is
+imported: a server or proxy that had one asks the first time, and the keychain keeps it if you
+want. A connection reached through a local command or a Telnet proxy, or that jumps through a
+session that cannot be imported or is not SSH, is not imported at all. The command line does the
+same: `spelaionssh import putty|winsshterm [--write] [<file>]`.
 [`../configuration.md`](../configuration.md#importing-from-putty) says what each one reads.
 
 ## Moving to another machine
