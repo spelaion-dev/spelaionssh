@@ -2276,16 +2276,30 @@ export type ConnectionTree_Serialize = {
 /**  A file of the connections changed on disk: every window reads the tree again. */
 export type ConnectionsChanged = null;
 
-/**  Servers are at other paths now, one or a folder's: a window's tabs of them follow. */
+/**
+ *  Servers are at other paths now, one or a folder's: a window's tabs of them follow. Numbered
+ *  in the order they were made, so a window tells which its restored layout has already
+ *  (`RestoredWindowItem::moves`).
+ */
 export type ConnectionsMoved = ConnectionsMoved_Serialize | ConnectionsMoved_Deserialize;
 
-/**  Servers are at other paths now, one or a folder's: a window's tabs of them follow. */
+/**
+ *  Servers are at other paths now, one or a folder's: a window's tabs of them follow. Numbered
+ *  in the order they were made, so a window tells which its restored layout has already
+ *  (`RestoredWindowItem::moves`).
+ */
 export type ConnectionsMoved_Deserialize = {
+	number: number,
 	moves: ConnectionMoveItem_Deserialize[],
 };
 
-/**  Servers are at other paths now, one or a folder's: a window's tabs of them follow. */
+/**
+ *  Servers are at other paths now, one or a folder's: a window's tabs of them follow. Numbered
+ *  in the order they were made, so a window tells which its restored layout has already
+ *  (`RestoredWindowItem::moves`).
+ */
 export type ConnectionsMoved_Serialize = {
+	number: number,
 	moves: ConnectionMoveItem_Serialize[],
 };
 
@@ -5093,6 +5107,13 @@ export type RestoredWindowItem = RestoredWindowItem_Serialize | RestoredWindowIt
 /**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
 export type RestoredWindowItem_Deserialize = {
 	window: SavedWindowItem_Deserialize,
+	/**  The connections its panes name, of the same moment; one that is not here is gone. */
+	connections: ConnectionItem_Deserialize[],
+	/**
+	 *  The last move of servers both have (`ConnectionsMoved::number`): only a later one is
+	 *  still to be applied. 0: none in this run.
+	 */
+	moves: number,
 	/**
 	 *  They connect, as when opened: the person asked for it and the last run ended cleanly.
 	 *  Otherwise each waits for the person.
@@ -5103,6 +5124,13 @@ export type RestoredWindowItem_Deserialize = {
 /**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
 export type RestoredWindowItem_Serialize = {
 	window: SavedWindowItem_Serialize,
+	/**  The connections its panes name, of the same moment; one that is not here is gone. */
+	connections: ConnectionItem_Serialize[],
+	/**
+	 *  The last move of servers both have (`ConnectionsMoved::number`): only a later one is
+	 *  still to be applied. 0: none in this run.
+	 */
+	moves: number,
 	/**
 	 *  They connect, as when opened: the person asked for it and the last run ended cleanly.
 	 *  Otherwise each waits for the person.

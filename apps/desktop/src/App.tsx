@@ -70,7 +70,6 @@ import {
   sessionOf,
   type Tab,
   type Tabs,
-  withMovedServers,
   withSession,
   filesInside,
   hasFiles,
@@ -132,7 +131,7 @@ import { checksOnStart, type Offer, offered, type UpdateState } from "./updates"
 import { asksValues } from "./values";
 import { isWatched, seen, sessionsInView, tabTell, type Tells, toldByState, type Told, withTold, withWatch, without } from "./tell";
 import { movedOf, tabOfMoved } from "./windows";
-import { type Moves, restoreWindow, savedOf, waitingPanes } from "./workspace";
+import { restoreWindow, savedOf, waitingPanes, WindowMoves } from "./workspace";
 import type { Finish } from "./finish";
 import { filesSizes, restoredSizes } from "./filesPanel";
 
@@ -363,14 +362,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // A server was moved, or a folder of the tree renamed or moved, from any window: this one's tabs
   // of its servers follow, and with them the layout it is restored with. Kept too, for the
   // saved tabs still on their way (`restoreWindow`).
-  const movesHeard = useRef<{ listening: Promise<unknown>; readonly moves: Moves[] }>({ listening: Promise.resolve(), moves: [] });
+  const [moves] = useState(() => new WindowMoves());
   useEffect(() => {
-    const listening = events.connectionsMoved.listen(({ payload }) => {
-      const moves = payload.moves as ConnectionsMoved_Serialize["moves"];
-      movesHeard.current.moves.push(moves);
-      setTabs((now) => withMovedServers(now, moves));
-    });
-    movesHeard.current.listening = listening;
+    const listening = events.connectionsMoved.listen(({ payload }) => setTabs(moves.hear(payload as ConnectionsMoved_Serialize)));
+    moves.listening = listening;
     return () => {
       void listening.then((unlisten) => unlisten());
     };
@@ -1310,17 +1305,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   useEffect(() => {
     const restore = async () => {
       await restoreWindow(
-        movesHeard.current,
+        moves,
         async () => {
           const result = await commands.restoreWorkspace();
           const saved = result.status === "ok" ? result.data : null;
           // The files panel's sizes the window had (SSH-266), for every tab it shows them in.
           if (saved) filesSizes.set(restoredSizes(saved.window));
           return saved;
-        },
-        async () => {
-          const listing = await commands.listConnections();
-          return listing.status === "ok" ? listing.data.connections : null;
         },
         newTabId,
         (back, saved) => {
