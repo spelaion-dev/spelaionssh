@@ -180,7 +180,8 @@ waits, approving it runs nothing: the agent is told to call again, and if it was
 its shell, the shell is closed. Reading files and screens is not asked. Each question and
 your answer are in the audit, as **Approve in the app**. It is written to your
 `ssh/agents.toml` as `approve_in_app = true`; a production server asks twice before you turn
-it off.
+it off: **Turn off your approval on a guarded server?**, then **Confirm again**, naming what
+agents may do there.
 
 When a call waits and no SpelaionSSH window is in front, your system shows a notification, such
 as "Claude Code asks to run a command on web-1". It never says the command, the file or the

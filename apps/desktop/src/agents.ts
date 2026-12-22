@@ -11,6 +11,7 @@ import type {
   AgentTargetItem,
   EnvironmentNameItem,
 } from "./bindings";
+import type { StateText } from "./sessionState.ts";
 
 /** One thing agents may be allowed to do on a server, turned on alone. */
 export type Capability = "runCommands" | "readFiles" | "writeFiles" | "interactiveShells";
@@ -131,6 +132,58 @@ export function isGuarded(about: About): boolean {
       return about.cluster.guarded;
     default: {
       const unknown: never = about;
+      return unknown;
+    }
+  }
+}
+
+/** A change to something guarded, as the person is asked about it twice (MCP-8). */
+export type GuardedChange = {
+  readonly about: About;
+  readonly next: AgentAccessItem;
+  /** It turns off the person's approval of each call in the app (ADR-034), and turns nothing on. */
+  readonly endsApproval: boolean;
+  readonly step: "first" | "second";
+};
+
+/** What a dialog about a guarded change says: its title, its paragraphs and the button that goes
+ *  on. Turning agents on and turning the person's approval off are different questions
+ *  (SSH-353). `named` is the server or cluster and its environment type as the page names them. */
+export function guardedQuestion(
+  { about, next, endsApproval, step }: GuardedChange,
+  named: { readonly server: string; readonly environment: string },
+): { readonly title: StateText; readonly body: readonly StateText[]; readonly confirm: StateText } {
+  const text = (key: string): StateText => ({ key: `agents.${key}`, values: {} });
+  const allowed = capabilitiesOf(next);
+  const body = (key: string): StateText => ({
+    key: `agents.${key}`,
+    values: { ...named },
+    lists: { capabilities: allowed.map(text) },
+  });
+  const cluster = about.kind === "cluster";
+  switch (step) {
+    case "first":
+      return endsApproval
+        ? {
+            title: text(cluster ? "endApprovalTitleCluster" : "endApprovalTitle"),
+            body: [body(allowed.length === 0 ? "endApprovalBodyNothing" : "endApprovalBody"), text("confirmEndsApproval")],
+            confirm: text("confirmContinue"),
+          }
+        : {
+            title: text(cluster ? "confirmTitleCluster" : "confirmTitle"),
+            body: [body("confirmBody")],
+            confirm: text("confirmContinue"),
+          };
+    case "second":
+      return endsApproval
+        ? {
+            title: text("confirmAgainTitle"),
+            body: [body(allowed.length === 0 ? "endApprovalAgainBodyNothing" : "endApprovalAgainBody")],
+            confirm: text("endApprovalConfirm"),
+          }
+        : { title: text("confirmAgainTitle"), body: [body("confirmAgainBody")], confirm: text("confirmTurnOn") };
+    default: {
+      const unknown: never = step;
       return unknown;
     }
   }
