@@ -1,7 +1,9 @@
 # ADR-042: A team folder's keychain entries have SpelaionDB's names, and end the folder in `//`
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
+- **Accepted by the owner:** 2026-12-22, through the coordinator ("Accept all five", for
+  ADR-038 to ADR-042: the four answers below, as recommended)
 - **Amends:** ADR-017 (how a team folder's keychain entries are named, and that
   `trusted-workspaces.toml` is never read)
 - **Builds on:** ADR-008 (an entry carries its folder's path, which no file can choose),
@@ -66,7 +68,7 @@ names here have the same problem. On Windows it cannot happen: a folder's path t
 | **D. Change both, and move an old entry when it can only be this folder's.** | A check before an old entry is read. Almost nobody is asked anything. |
 | **E. Have SpelaionDB change instead.** | It released these names a week ago, and they are the ones without the hole. |
 
-## Recommendation
+## Decision
 **D.**
 
 ### The names
@@ -122,7 +124,6 @@ and trusts nothing because of it: each product still asks for its own trust (ADR
 that is there and cannot be read counts as "not certain".
 
 ## What would be built
-The item exists already ("A team folder's keychain entries follow SpelaionDB's new names").
 - **Configuration crate:** the names, the check, and the list of old names a reference may read.
 - **Core:** one function each to read (and move), to ask whether there is one, and to delete.
   They replace the direct calls in `secrets.rs:352`, `folders.rs:222` to `256` and
@@ -170,12 +171,16 @@ The item exists already ("A team folder's keychain entries follow SpelaionDB's n
 - Support for versions before this one ends: the old names, and the check, go away.
 
 ## What the owner decides
-1. Should a team's bastions, proxies and named passwords use **SpelaionDB's names**, so that each
-   is typed once for both products? *Recommended: **yes**.*
-2. Should the passwords of a team's servers change **the same way**, so that no team folder can
-   reach another's? *Recommended: **yes**.*
-3. Passwords already saved: **move them by themselves** when it is certain whose they are;
-   otherwise ask once more, and delete nothing? *Recommended: **yes**.*
-4. To be certain, may SpelaionSSH read **SpelaionDB's list of trusted folders**, only the paths and
-   without changing it? *Recommended: **yes**. With no, one rare case stays open: a folder inside
-   another, known only to SpelaionDB and on a disk that is not connected.*
+Decided on 2026-12-22: all four, as recommended.
+
+1. A team's bastions, proxies and named passwords use **SpelaionDB's names**, so that each is
+   typed once for both products.
+2. The passwords of a team's servers change **the same way**, so that no team folder can reach
+   another's.
+3. Passwords already saved **move by themselves** when it is certain whose they are; otherwise
+   the password is asked once more, and nothing is deleted.
+4. To be certain, SpelaionSSH **may read SpelaionDB's list of trusted folders**, only the paths and
+   without ever changing it.
+
+## Items that follow
+- SSH-313, the implementation, as decided.

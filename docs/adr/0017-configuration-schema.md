@@ -6,6 +6,9 @@
 - **Amends:** ADR-008 (the personal directory, and the schema it left to SSH-6), ADR-006 (how
   a connection names its route), and the wording of ADR-009, ADR-011, ADR-014 and ADR-015
   about production (what asks first)
+- **Amended by:** ADR-042 (a team folder's keychain entries end the folder in `//` and write its
+  path as SpelaionDB does; the folders' paths in `trusted-workspaces.toml` are read, for that
+  alone)
 
 ## Context
 ADR-008 decided the model: files shared through git in SpelaionDB's `.spelaion/` folder,
