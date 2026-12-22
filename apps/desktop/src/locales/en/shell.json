@@ -2120,8 +2120,11 @@
         "noHost": "its proxy names no host",
         "sshProxyNoHost": "its SSH proxy names no host",
         "sessionNoHost": "its SSH proxy is the session {{session}}, which names no host",
-        "jumpServerNoHost": "its jump server names no host"
+        "jumpServerNoHost": "its jump server names no host",
+        "circle": "its SSH proxies go round in a circle through the session {{session}}",
+        "tooManyJumps": "it goes through more than {{most}} jumps, one inside another"
       },
+      "jumpSession": "not imported: it goes through the session {{session}}, and this is why that one cannot be reached: {{problem}}",
       "deletesKey": "[{{key}}] deletes a key: nothing is deleted by an import",
       "insideSession": "[{{key}}] is inside a session's key: not read",
       "notASession": "[{{key}}] is not one of PuTTY's saved sessions: not read",

@@ -81,6 +81,8 @@ const PROXIES = [
   { kind: "sshProxyNoHost" },
   { kind: "sessionNoHost", session: "gw session" },
   { kind: "jumpServerNoHost" },
+  { kind: "circle", session: "loop session" },
+  { kind: "tooManyJumps", most: 16 },
 ];
 const FORWARDS = [
   { kind: "notAForward" },
@@ -123,6 +125,7 @@ const REASONS = [
   [{ kind: "renamed", id: "putty/web-1" }, ["putty/web-1"]],
   [{ kind: "noHost" }, []],
   ...PROXIES.map((problem) => [{ kind: "proxy", problem }, Object.values(problem).slice(1).map(String)]),
+  ...PROXIES.map((problem) => [{ kind: "jumpSession", session: "outer gw", problem }, ["outer gw", ...Object.values(problem).slice(1).map(String)]]),
   [{ kind: "deletesKey", key: "-HKEY_CURRENT_USER\\Software\\X" }, ["-HKEY_CURRENT_USER\\Software\\X"]],
   [{ kind: "insideSession", key: "HKEY_CURRENT_USER\\S\\web\\Sub" }, ["HKEY_CURRENT_USER\\S\\web\\Sub"]],
   [{ kind: "notASession", key: "HKEY_CURRENT_USER\\Other" }, ["HKEY_CURRENT_USER\\Other"]],

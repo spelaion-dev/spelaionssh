@@ -151,6 +151,12 @@ pub enum NoteReason {
     NoHost,
     /// A server not imported, because of the way to it its proxy says.
     Proxy { problem: ProxyProblem },
+    /// A PuTTY session not imported, because of the proxy of `session`, a saved one it jumps
+    /// through.
+    JumpSession {
+        session: String,
+        problem: ProxyProblem,
+    },
 
     // PuTTY's registry export.
     /// A `[-key]`, which deletes a key: nothing is deleted.
@@ -296,6 +302,11 @@ impl fmt::Display for NoteReason {
             ),
             Self::NoHost => f.write_str("not imported: it names no host"),
             Self::Proxy { problem } => write!(f, "not imported: {problem}"),
+            Self::JumpSession { session, problem } => write!(
+                f,
+                "not imported: it goes through the session `{session}`, and this is why that \
+                 one cannot be reached: {problem}"
+            ),
             Self::DeletesKey { key } => write!(
                 f,
                 "`[{key}]` deletes a key: nothing is deleted by an import"
@@ -476,6 +487,10 @@ pub enum ProxyProblem {
     SessionNoHost { session: String },
     /// The jump server names no host.
     JumpServerNoHost,
+    /// PuTTY's SSH proxies, each a saved session with its own, come back to `session`.
+    Circle { session: String },
+    /// More SSH proxies, each inside another, than the `most` an import follows.
+    TooManyJumps { most: usize },
 }
 
 impl fmt::Display for ProxyProblem {
@@ -508,6 +523,14 @@ impl fmt::Display for ProxyProblem {
                 "its SSH proxy is the session `{session}`, which names no host"
             ),
             Self::JumpServerNoHost => f.write_str("its jump server names no host"),
+            Self::Circle { session } => write!(
+                f,
+                "its SSH proxies go round in a circle through the session `{session}`"
+            ),
+            Self::TooManyJumps { most } => write!(
+                f,
+                "it goes through more than {most} jumps, one inside another"
+            ),
         }
     }
 }

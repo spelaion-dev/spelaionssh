@@ -130,6 +130,8 @@ export function noteReasonText(reason: NoteReasonItem, id: IdSaid): StateText {
       return text(key, { id: reason.id });
     case "proxy":
       return { ...text(key), lists: { problem: [proxyText(reason.problem)] } };
+    case "jumpSession":
+      return { ...text(key, { session: reason.session }), lists: { problem: [proxyText(reason.problem)] } };
     case "deletesKey":
     case "insideSession":
     case "notASession":
@@ -221,7 +223,10 @@ function proxyText(problem: ImportProxyProblemItem): StateText {
     case "unknownType":
       return text(key, { written: problem.written });
     case "sessionNoHost":
+    case "circle":
       return text(key, { session: problem.session });
+    case "tooManyJumps":
+      return text(key, { most: String(problem.most) });
     default: {
       const unknown: never = problem;
       return unknown;
