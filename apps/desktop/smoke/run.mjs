@@ -1042,9 +1042,9 @@ async function foldersSynchronised(page) {
     const at = { clientX: b.left + b.width / 2, clientY: b.bottom - 8 };
     row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: a.left + 20, clientY: a.top + a.height / 2 }));
     window.dispatchEvent(new PointerEvent('pointermove', at)); window.dispatchEvent(new PointerEvent('pointerup', at)); return true; })()`);
-  await page.waitFor("the choices for a file already there", `['Replace', 'Newer only', 'Rename'].every((text) => [...document.querySelectorAll('dialog[open] button')].some((b) => b.textContent.trim() === text))`);
+  await page.waitFor("the choices for a file already there", `['Replace', 'Replace if newer', 'Keep both', 'Continue the partial file', 'Skip what exists'].every((text) => [...document.querySelectorAll('dialog[open] button')].some((b) => b.textContent.trim() === text))`);
   await page.shot("05he-already-there");
-  await press("Rename", `[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Rename')`);
+  await press("Keep both", `[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Keep both')`);
   await page.waitFor("the file saved under another name", `[...${explorer()}.querySelectorAll('.files-remote .files-name')].some((n) => n.textContent === 'changed (2).txt')`);
   log("a file already on the server uploaded beside it, as changed (2).txt");
 
