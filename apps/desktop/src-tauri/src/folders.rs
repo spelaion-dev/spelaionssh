@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    FolderContents, FolderFile, FolderRoot, Protocol, SCHEMA_VERSION, ServerFile, TreeFolder,
+    ConnectionKey, FolderContents, FolderFile, FolderRoot, Protocol, SCHEMA_VERSION, ServerFile,
+    TreeFolder,
 };
 use spelaionssh_core::folders::FolderChanged;
 use spelaionssh_desktop_macros::command;
@@ -68,6 +69,8 @@ pub struct FolderMovedItem {
     pub agents_off: Vec<String>,
     /// The servers, by their new ids, whose saved password the keychain did not move.
     pub passwords_lost: Vec<String>,
+    /// The ids where the keychain may still hold a password that is not of the server there.
+    pub passwords_left: Vec<String>,
 }
 
 /// A server that is now at another path.
@@ -77,13 +80,13 @@ pub struct ConnectionMoveItem {
     pub to: ConnectionKeyItem,
 }
 
-/// A folder's servers are at other paths now: a window's tabs of them follow.
+/// Servers are at other paths now, one or a folder's: a window's tabs of them follow.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct ConnectionsMoved {
     pub moves: Vec<ConnectionMoveItem>,
 }
 
-fn sessions<'a>(state: &'a State<'_, Option<Sessions>>) -> CmdResult<&'a Sessions> {
+pub(crate) fn sessions<'a>(state: &'a State<'_, Option<Sessions>>) -> CmdResult<&'a Sessions> {
     state.as_ref().ok_or(CommandError::NoPersonalFolder)
 }
 
@@ -166,7 +169,7 @@ pub async fn rename_folder(
         .reloaded_core()?
         .rename_folder(&folder.into(), &name);
     sessions.reloaded_core()?;
-    Ok(follow(&app, changed.map_err(folder_change_error)?).await)
+    Ok(folder_moved(&app, changed.map_err(folder_change_error)?).await)
 }
 
 /// Moves a folder, with all that is in it, into `parent`, in the same layer or another.
@@ -182,7 +185,7 @@ pub async fn move_folder(
         .reloaded_core()?
         .move_folder(&folder.into(), &parent.into());
     sessions.reloaded_core()?;
-    Ok(follow(&app, changed.map_err(folder_change_error)?).await)
+    Ok(folder_moved(&app, changed.map_err(folder_change_error)?).await)
 }
 
 /// Copies a folder beside it, under `name` or the first free name after it; where the copy is.
@@ -223,28 +226,34 @@ pub async fn delete_folder(
     Ok(())
 }
 
-/// A folder moved: the pinned and recent servers follow it, then every window's tabs and tree.
-async fn follow(app: &AppHandle, changed: FolderChanged) -> FolderMovedItem {
+async fn folder_moved(app: &AppHandle, changed: FolderChanged) -> FolderMovedItem {
     let FolderChanged {
         moved,
         passwords_lost,
+        passwords_left,
     } = changed;
-    let moves = moved
-        .servers
+    follow(app, moved.servers).await;
+    FolderMovedItem {
+        folder: (&moved.folder).into(),
+        agents_off: ids(&moved.agents_off),
+        passwords_lost: ids(&passwords_lost),
+        passwords_left: ids(&passwords_left),
+    }
+}
+
+/// Servers moved, one or a folder's: the pinned and recent ones follow, then every window's tabs
+/// and tree.
+pub(crate) async fn follow(app: &AppHandle, servers: Vec<(ConnectionKey, ConnectionKey)>) {
+    let moves = servers
         .iter()
         .map(|(from, to)| ConnectionMoveItem {
             from: from.into(),
             to: to.into(),
         })
         .collect();
-    crate::at_hand::record(app, Change::Moved(moved.servers)).await;
+    crate::at_hand::record(app, Change::Moved(servers)).await;
     let _ = ConnectionsMoved { moves }.emit(app);
     changed_here(app);
-    FolderMovedItem {
-        folder: (&moved.folder).into(),
-        agents_off: ids(&moved.agents_off),
-        passwords_lost: ids(&passwords_lost),
-    }
 }
 
 /// A folder's defaults as a server that says the same, for the editor's fields. Every field is

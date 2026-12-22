@@ -100,7 +100,7 @@ pub use folder::{
     IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder,
     invalid_folder_path, invalid_id, invalid_id_reason, personal_folder,
 };
-pub use folders::{FolderContents, FolderError, FolderMoved, TreeFolder};
+pub use folders::{FolderContents, FolderError, FolderMoved, ServersMoved, TreeFolder};
 pub use import::{
     ConnectionImport, ForwardProblem, ImportNote, ImportWriteError, ImportWritten, ImportedProfile,
     ImportedServer, JumpProblem, NoteReason, OpensshBlock, PathProblem, ProxyProblem, PuttySetting,
@@ -148,7 +148,7 @@ pub use proposals::{
 };
 pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};
-pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
+pub use save::{SaveError, save_personal_server};
 pub use schema::{folder_schema, server_schema};
 pub use schemes::{
     AnsiColors, SCHEMES_DIR, SYSTEM_SCHEME, Scheme, SchemeChoice, SchemeError, SchemeFile,
@@ -186,7 +186,7 @@ pub use transfer::{
     CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
     personal_item_exists, personal_item_path, used_item, write_item,
 };
-pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
+pub use tree::EnvironmentBadge;
 pub use trust::{TRUST_FILE, TrustError};
 pub use types::CONNECTION_TYPES_FILE;
 pub use vars::{

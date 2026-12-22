@@ -20,10 +20,13 @@ use spelaionssh_config::{
     TrustError, open_team_folder_entries, open_team_folders, personal_folder,
 };
 use spelaionssh_desktop_macros::command;
+use tauri::State;
 
 use crate::error::{CmdResult, CommandError};
+use crate::folders::sessions;
 use crate::problems::FileProblemItem;
-use crate::refusals::layer_error;
+use crate::refusals::{ids, layer_error, server_change_error};
+use crate::sessions::Sessions;
 
 /// What identifies a connection: its team folder (`null` for a personal one) and its id, the
 /// path of its file under `servers/` without the extension.
@@ -1020,17 +1023,31 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
     })
 }
 
+/// Where a connection that moved is, and what the person must know did not follow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionMovedItem {
+    pub key: ConnectionKeyItem,
+    /// It, by its new id, when agents had access to it and have no more.
+    pub agents_off: Vec<String>,
+    /// It, by its new id, when the keychain did not move its saved password.
+    pub passwords_lost: Vec<String>,
+    /// The ids where the keychain may still hold a password that is not of the server there.
+    pub passwords_left: Vec<String>,
+}
+
 /// Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
-/// the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
-/// there is never overwritten; into a team folder it is one new file there.
+/// the layer `team` (`null`: personal), keeping its file's name. A server already there is never
+/// overwritten; into a team folder it is one new file there. What names it by its place follows
+/// it, or the move is refused (SSH-314).
 #[command]
 pub async fn move_connection(
     key: ConnectionKeyItem,
     folder: String,
     team: Option<String>,
     app: tauri::AppHandle,
-) -> CmdResult<ConnectionKeyItem> {
-    let config = load()?;
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ConnectionMovedItem> {
     let key = ConnectionKey::from(key);
     let file_name = key.id.as_str().rsplit('/').next().unwrap_or_default();
     let folder = folder.trim_matches('/');
@@ -1043,10 +1060,17 @@ pub async fn move_connection(
         folder: team.map(|root| FolderRoot::new(PathBuf::from(root))),
         id: to,
     };
-    config.move_server(&key, &to).map_err(layer_error)?;
-    let moved = ConnectionKeyItem::from(&to);
-    crate::at_hand::record(&app, crate::at_hand::Change::Moved(vec![(key, to)])).await;
-    Ok(moved)
+    let sessions = sessions(&state)?;
+    let changed = sessions.reloaded_core()?.move_server(&key, &to);
+    sessions.reloaded_core()?;
+    let changed = changed.map_err(server_change_error)?;
+    crate::folders::follow(&app, changed.moved.servers).await;
+    Ok(ConnectionMovedItem {
+        key: (&to).into(),
+        agents_off: ids(&changed.moved.agents_off),
+        passwords_lost: ids(&changed.passwords_lost),
+        passwords_left: ids(&changed.passwords_left),
+    })
 }
 
 /// The values the dialog edits, from the connection's own file.
@@ -1144,14 +1168,21 @@ pub async fn duplicate_connection(
     save_new(&config, key.folder, &name, &server)
 }
 
-/// Deletes a connection's file, in its layer, whether it loads or not.
+/// Deletes a connection's file, in its layer, whether it loads or not, with its saved password
+/// and what agents could do on it; its id when the keychain may still hold that password.
 #[command]
-pub async fn delete_connection(key: ConnectionKeyItem, app: tauri::AppHandle) -> CmdResult<()> {
-    let config = load()?;
+pub async fn delete_connection(
+    key: ConnectionKeyItem,
+    app: tauri::AppHandle,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<String>> {
+    let sessions = sessions(&state)?;
     let key = ConnectionKey::from(key);
-    config.delete_server(&key).map_err(layer_error)?;
+    let left = sessions.reloaded_core()?.delete_server(&key);
+    sessions.reloaded_core()?;
+    let left = left.map_err(server_change_error)?;
     crate::at_hand::record(&app, crate::at_hand::Change::Deleted(vec![key])).await;
-    Ok(())
+    Ok(ids(&left))
 }
 
 /// Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,

@@ -124,7 +124,8 @@
     "deleteBody": "{{name}} se elimina con todo lo que contiene. Servidores: {{servers}}. Carpetas que contiene: {{folders}}. No se puede deshacer.",
     "deleteConfirm": "Eliminar la carpeta",
     "agentsOff": "Los agentes ya no tienen acceso a estos servidores, cuya configuración no es la misma allí. Vuelve a activarlo en la página de agentes MCP si lo quieres: {{servers}}.",
-    "passwordsLost": "El llavero del sistema no movió la contraseña guardada de estos servidores, así que se volverá a pedir: {{servers}}."
+    "passwordsLost": "El llavero del sistema no movió la contraseña guardada de estos servidores, así que se volverá a pedir: {{servers}}.",
+    "passwordsLeft": "El llavero del sistema no eliminó lo que pueda guardar para estos lugares, y un servidor que esté ahí recibiría esa contraseña. Bórrala en el llavero: {{servers}}."
   },
   "dialog": {
     "cancel": "Cancelar",
@@ -237,7 +238,9 @@
       "folderHasLink": "{{file}} es un enlace, y una carpeta con un enlace no se cambia desde aquí.",
       "folderUsedByClusters": "a estos clústeres se llega a través de un servidor que contiene: {{clusters}}. Edítalos antes.",
       "folderChanged": "ya no es lo que se te mostró, así que no se eliminó nada. Servidores que contiene ahora: {{servers}}. Carpetas: {{folders}}.",
-      "folderInUse": "hay algo abierto en estos servidores que contiene (una sesión, una transferencia, un reenvío o un fichero en edición): {{servers}}. Ciérralo antes."
+      "folderInUse": "hay algo abierto en estos servidores que contiene (una sesión, una transferencia, un reenvío o un fichero en edición): {{servers}}. Ciérralo antes.",
+      "usedByClusters": "a estos clústeres se llega a través de él: {{clusters}}. Edítalos antes.",
+      "inUse": "tiene algo abierto (una sesión, una transferencia, un reenvío o un fichero en edición). Ciérralo antes."
     },
     "idProblem": {
       "empty": "está vacío",

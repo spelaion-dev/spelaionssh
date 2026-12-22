@@ -18,6 +18,7 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -234,12 +235,21 @@ pub enum AgentsWriteError {
     },
 }
 
+/// Held by whoever changes `ssh/agents.toml`, from reading it to its last write: a move takes
+/// entries out and writes them back later, and what another change took out or turned off
+/// meanwhile would come back with them. In this process; the app is the only one that writes it.
+pub(crate) fn changing_access() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Turns on or off whether agents may propose new connections (ADR-035), as
 /// `propose_connections` at the top of the person's `ssh/agents.toml`, created if missing.
 /// Every entry and every comment is kept as written; a file that does not load is refused,
 /// never overwritten. Turning it on writes nothing else and asks nothing: every proposal is
 /// reviewed by the person in the app before any file is written.
 pub fn set_propose_connections(personal: &Path, on: bool) -> Result<(), AgentsWriteError> {
+    let _changing = changing_access();
     let file = personal.join(AGENTS_FILE);
     let io_error = |source| AgentsWriteError::Io {
         file: file.clone(),
@@ -287,32 +297,29 @@ fn editable(personal: &Path, file: &Path) -> Result<toml_edit::DocumentMut, Agen
     Ok(document)
 }
 
-/// The person's `ssh/agents.toml` as it was before a change of a whole folder of servers took
-/// out what it said of them ([`take_folder_access`]).
+/// The person's `ssh/agents.toml` as it was before a move or a deletion of servers took out what
+/// it said of them ([`take_access`]).
 #[derive(Debug)]
-pub(crate) struct FolderAccess {
+pub(crate) struct TakenAccess {
     before: String,
 }
 
-/// Takes out of the person's `ssh/agents.toml` every entry of a server, or of its containers,
-/// in one of `folders` (a layer and a path under its `servers/`), before the folders change:
-/// whatever fails afterwards, no entry is left naming a path where another server could be.
-/// `None` when it says nothing of them, and then nothing is written. A file that does not load
-/// is refused, and with it the change: what it would give once it loads cannot be told.
-pub(crate) fn take_folder_access(
+/// Takes out of the person's `ssh/agents.toml` every entry of a server that is one of `theirs`,
+/// or of its containers, before the servers' files change: whatever fails afterwards, no entry is
+/// left naming a path where another server could be. `None` when it says nothing of them, and
+/// then nothing is written. A file that does not load is refused, and with it the change: what
+/// it would give once it loads cannot be told. The caller holds [`changing_access`] until its
+/// change is done.
+pub(crate) fn take_access(
     personal: &Path,
-    folders: &[(Option<&FolderRoot>, &str)],
-) -> Result<Option<FolderAccess>, AgentsWriteError> {
+    theirs: &dyn Fn(&ConnectionKey) -> bool,
+) -> Result<Option<TakenAccess>, AgentsWriteError> {
     let file = personal.join(AGENTS_FILE);
     let mut document = editable(personal, &file)?;
     let before = document.to_string();
     let mut taken = false;
     each_access(&mut document, &mut |entry| {
-        let named = server_named(entry).is_some_and(|key| {
-            folders.iter().any(|(layer, path)| {
-                key.folder.as_ref() == *layer && crate::folder::is_under(key.id.as_str(), path)
-            })
-        });
+        let named = server_named(entry).is_some_and(|key| theirs(&key));
         taken |= named;
         !named
     });
@@ -320,15 +327,15 @@ pub(crate) fn take_folder_access(
         return Ok(None);
     }
     write_document(&file, &document)?;
-    Ok(Some(FolderAccess { before }))
+    Ok(Some(TakenAccess { before }))
 }
 
-/// Writes back what [`take_folder_access`] took out, each entry as `place` says: at the server
+/// Writes back what [`take_access`] took out, each entry as `place` says: at the server
 /// it now names, or not at all (`None`). Every other entry, and every comment, is as it was
 /// written.
-pub(crate) fn give_folder_access(
+pub(crate) fn give_access(
     personal: &Path,
-    access: &FolderAccess,
+    access: &TakenAccess,
     place: &dyn Fn(&ConnectionKey) -> Option<ConnectionId>,
 ) -> Result<(), AgentsWriteError> {
     let file = personal.join(AGENTS_FILE);
@@ -423,6 +430,7 @@ pub fn set_agent_target_access(
     target: &AgentTarget,
     access: AgentAccess,
 ) -> Result<(), AgentsWriteError> {
+    let _changing = changing_access();
     let file = personal.join(AGENTS_FILE);
     let io_error = |source| AgentsWriteError::Io {
         file: file.clone(),

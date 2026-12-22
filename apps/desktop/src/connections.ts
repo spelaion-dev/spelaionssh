@@ -962,7 +962,7 @@ export function quickForm(target: QuickItem): Form {
   };
 }
 
-/** Servers are at other paths now, their folder renamed or moved (CONN-6): the tabs of each are
+/** Servers are at other paths now, moved or their folder renamed or moved (CONN-6): the tabs of each are
  *  the same server's still. */
 export function withMovedServers(tabs: Tabs, moves: readonly { readonly from: ConnectionKey; readonly to: ConnectionKey }[]): Tabs {
   const now = new Map(moves.map((move) => [keyText(move.from), move.to]));
@@ -1061,6 +1061,10 @@ export function refusalSaid(reason: RefusalItem): StateText {
       return { key: "errors.refusal.folderChanged", values: { servers: String(reason.servers), folders: String(reason.folders) } };
     case "folderInUse":
       return { key: "errors.refusal.folderInUse", values: { servers: reason.servers.join(", ") } };
+    case "usedByClusters":
+      return { key: "errors.refusal.usedByClusters", values: { clusters: reason.clusters.join(", ") } };
+    case "inUse":
+      return { key: "errors.refusal.inUse", values: {} };
     default: {
       const unknown: never = reason;
       return unknown;

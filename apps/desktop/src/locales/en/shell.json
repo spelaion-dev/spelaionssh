@@ -124,7 +124,8 @@
     "deleteBody": "{{name}} is deleted with everything in it. Servers: {{servers}}. Folders inside it: {{folders}}. This cannot be undone.",
     "deleteConfirm": "Delete folder",
     "agentsOff": "Agents no longer have access to these servers, whose settings are not the same there. Turn it on again on the MCP agents page if you want it: {{servers}}.",
-    "passwordsLost": "The system keychain did not move the saved password of these servers, so it is asked for again: {{servers}}."
+    "passwordsLost": "The system keychain did not move the saved password of these servers, so it is asked for again: {{servers}}.",
+    "passwordsLeft": "The system keychain did not remove what it may hold for these places, and a server there would be given that password. Delete it in the keychain: {{servers}}."
   },
   "dialog": {
     "cancel": "Cancel",
@@ -237,7 +238,9 @@
       "folderHasLink": "{{file}} is a link, and a folder with a link is not changed from here.",
       "folderUsedByClusters": "these clusters are reached through a server in it: {{clusters}}. Edit them first.",
       "folderChanged": "it is not what you were shown any more, so nothing was deleted. Servers in it now: {{servers}}. Folders: {{folders}}.",
-      "folderInUse": "something is open on these servers in it (a session, a transfer, a forward or an edited file): {{servers}}. Close it first."
+      "folderInUse": "something is open on these servers in it (a session, a transfer, a forward or an edited file): {{servers}}. Close it first.",
+      "usedByClusters": "these clusters are reached through it: {{clusters}}. Edit them first.",
+      "inUse": "something is open on it (a session, a transfer, a forward or an edited file). Close it first."
     },
     "idProblem": {
       "empty": "it is empty",

@@ -32,7 +32,11 @@ load**, with the reason.
 - **Moving**: **Move to…** picks a folder, your personal folder's or a team folder's you trust
   and may save in; the server's file moves there and takes that folder's defaults. A personal
   server can also be dragged onto a personal folder, or onto the tree's empty space for the top.
-- **Deleting** asks first: the server is removed and its file deleted. It cannot be undone.
+  What named it by its place follows it, by the rules of [a folder that
+  moves](#what-follows-a-server-that-moves).
+- **Deleting** asks first: the server is removed and its file deleted, with its saved password and
+  what agents could do on it. It cannot be undone. It is refused, naming them, while a cluster is
+  reached through the server.
 - **Choosing several servers**: Ctrl+click (⌘+click on macOS) adds a server to the ones
   chosen, with the one selected before, or takes it away; Shift+click chooses every server from
   the last one clicked to this one. The menu of any of them opens them all at once: **Open all
@@ -109,14 +113,16 @@ A folder is a directory under `servers/`, with an optional `_folder.toml`. From 
 - **Delete…** says first how many servers and folders go with it. It cannot be undone. Files in
   it that the app does not read are left where they are.
 
-What named a server by its place follows it when its folder is renamed or moved: the pinned and
-recent servers, its saved passwords, its open tabs and the clusters reached through it. Some
-changes are refused, saying why, and then nothing changes:
+### What follows a server that moves
 
-- deleting a folder, or moving it between your personal folder and a team folder, while a
-  cluster outside it is reached through one of its servers: the message names the clusters;
-- renaming or moving a folder while one of its servers has something open (a session, a
-  transfer, a forward or a file being edited);
+What named a server by its place follows it when it is moved, or its folder is renamed or moved:
+the pinned and recent servers, its saved password, its tabs and the clusters reached through it.
+Some changes are refused, saying why, and then nothing changes:
+
+- deleting a server or a folder, or moving it between your personal folder and a team folder, while
+  a cluster is reached through the server, or one in the folder: the message names the clusters;
+- moving a server, or renaming or moving its folder, while the server has something open (a
+  session, a transfer, a forward or a file being edited);
 - renaming, moving or duplicating a folder that holds a link to another place;
 - any change in a team folder that is not trusted, is read-only or out of reach, or where
   something in the folder has changes you have not reviewed.
@@ -124,6 +130,10 @@ changes are refused, saying why, and then nothing changes:
 **What agents may do** follows a server only when it stays the same server: if the folders above
 it in its new place change any of its settings, or it goes to or from a team folder, its agent
 access is turned off and the app says so. A copy never has any ([Agents](agents.md)).
+
+If the system keychain does not move a saved password, the app says so and asks for it again. If
+it does not remove one from the place a server left, the app names that place: delete the entry in
+the keychain, or a server put there later is given that password.
 
 ## The server editor
 

@@ -5,8 +5,8 @@
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    ClusterKey, ConnectionKey, DeleteError, FolderError, FolderRoot, IdProblem, LayerError,
-    MoveError, SaveError, TrustError,
+    ClusterKey, ConnectionKey, FolderError, FolderRoot, IdProblem, LayerError, SaveError,
+    TrustError,
 };
 
 use spelaionssh_core::folders::FolderChangeError;
@@ -88,6 +88,10 @@ pub enum RefusalItem {
     FolderChanged { servers: u32, folders: u32 },
     /// Something is open of these servers in the folder: their ids.
     FolderInUse { servers: Vec<String> },
+    /// Clusters are reached through the connection, by its path: their ids (CONN-6).
+    UsedByClusters { clusters: Vec<String> },
+    /// Something is open of the connection to move.
+    InUse,
 }
 
 fn root_text(root: &FolderRoot) -> String {
@@ -134,22 +138,14 @@ pub fn layer_error(error: LayerError) -> CommandError {
             detail: source.to_string(),
         }),
         LayerError::NeedsReview { item } => refused(RefusalItem::NeedsReview { item }),
-        LayerError::Taken { file } | LayerError::Move(MoveError::Taken { file }) => {
-            refused(RefusalItem::Taken {
-                file: file_text(&file),
-            })
-        }
-        LayerError::NotFound(_)
-        | LayerError::Delete(DeleteError::NotFound { .. })
-        | LayerError::Move(MoveError::NotFound { .. }) => CommandError::NotFound,
-        LayerError::Save(SaveError::InvalidId { id, reason })
-        | LayerError::Delete(DeleteError::InvalidId { id, reason })
-        | LayerError::Move(MoveError::InvalidId { id, reason }) => {
-            refused(RefusalItem::InvalidId {
-                id,
-                problem: reason.into(),
-            })
-        }
+        LayerError::Taken { file } => refused(RefusalItem::Taken {
+            file: file_text(&file),
+        }),
+        LayerError::NotFound(_) => CommandError::NotFound,
+        LayerError::Save(SaveError::InvalidId { id, reason }) => refused(RefusalItem::InvalidId {
+            id,
+            problem: reason.into(),
+        }),
         LayerError::Save(SaveError::WrongVersion { found }) => refused(RefusalItem::WrongVersion {
             expected: spelaionssh_config::SCHEMA_VERSION,
             found,
@@ -163,13 +159,12 @@ pub fn layer_error(error: LayerError) -> CommandError {
                 detail,
             })
         }
-        LayerError::Save(SaveError::Io { file, source })
-        | LayerError::Delete(DeleteError::Io { file, source })
-        | LayerError::Move(MoveError::Io { file, source })
-        | LayerError::Io { file, source } => refused(RefusalItem::Io {
-            file: file_text(&file),
-            detail: source.to_string(),
-        }),
+        LayerError::Save(SaveError::Io { file, source }) | LayerError::Io { file, source } => {
+            refused(RefusalItem::Io {
+                file: file_text(&file),
+                detail: source.to_string(),
+            })
+        }
     }
 }
 
@@ -189,10 +184,7 @@ pub fn folder_error(error: FolderError) -> CommandError {
             file: file_text(&file),
         }),
         FolderError::UsedByClusters { clusters } => refused(RefusalItem::FolderUsedByClusters {
-            clusters: clusters
-                .into_iter()
-                .map(|ClusterKey { id, .. }| id)
-                .collect(),
+            clusters: cluster_ids(clusters),
         }),
         FolderError::Agents(error) => {
             crate::reasons::not_saved(crate::reasons::agents_write(error))
@@ -212,6 +204,26 @@ pub fn folder_change_error(error: FolderChangeError) -> CommandError {
             servers: ids(&servers),
         }),
     }
+}
+
+/// [`folder_change_error`], for one connection moved or deleted.
+pub fn server_change_error(error: FolderChangeError) -> CommandError {
+    match error {
+        FolderChangeError::Folder(FolderError::UsedByClusters { clusters }) => {
+            refused(RefusalItem::UsedByClusters {
+                clusters: cluster_ids(clusters),
+            })
+        }
+        FolderChangeError::InUse { .. } => refused(RefusalItem::InUse),
+        FolderChangeError::Folder(error) => folder_error(error),
+    }
+}
+
+fn cluster_ids(clusters: Vec<ClusterKey>) -> Vec<String> {
+    clusters
+        .into_iter()
+        .map(|ClusterKey { id, .. }| id)
+        .collect()
 }
 
 /// The servers' ids, for the page to name them.
@@ -264,7 +276,7 @@ mod tests {
                 }),
             ),
             (
-                LayerError::Move(MoveError::Taken { file: file.clone() }),
+                LayerError::Taken { file: file.clone() },
                 refused(RefusalItem::Taken {
                     file: file_text(&file),
                 }),
@@ -287,10 +299,10 @@ mod tests {
                 }),
             ),
             (
-                LayerError::Delete(DeleteError::Io {
+                LayerError::Io {
                     file: file.clone(),
                     source: io(),
-                }),
+                },
                 refused(RefusalItem::Io {
                     file: file_text(&file),
                     detail: "Access is denied. (os error 5)".into(),
@@ -367,6 +379,28 @@ mod tests {
             CommandError::TeamFolderReadOnly {
                 folder: root_text(&root()),
             }
+        );
+    }
+
+    /// One connection's say it of the connection, never of a folder.
+    #[test]
+    fn a_refusal_of_one_connection_does_not_speak_of_a_folder() {
+        let used = FolderError::UsedByClusters {
+            clusters: vec![ClusterKey {
+                folder: None,
+                id: "shop".into(),
+            }],
+        };
+        assert_eq!(
+            server_change_error(FolderChangeError::Folder(used)),
+            refused(RefusalItem::UsedByClusters {
+                clusters: vec!["shop".into()],
+            })
+        );
+        let web = ConnectionKey::personal(ConnectionId::new("web"));
+        assert_eq!(
+            server_change_error(FolderChangeError::InUse { servers: vec![web] }),
+            refused(RefusalItem::InUse)
         );
     }
 

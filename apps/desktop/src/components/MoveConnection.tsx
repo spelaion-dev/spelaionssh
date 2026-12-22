@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ConnectionKeyItem_Serialize, FolderMovedItem_Serialize } from "../bindings";
+import type { ConnectionMovedItem_Serialize, FolderMovedItem_Serialize } from "../bindings";
 import { commands } from "../bindings";
 import { type Connection, displayName } from "../connections";
 import { errorText } from "../errorText";
@@ -26,7 +26,7 @@ export function MoveConnection({
   /** Every folder it can go to, in every layer the app may save in. */
   targets: readonly MoveTarget[];
   onCancel: () => void;
-  onMoved: (key: ConnectionKeyItem_Serialize) => void;
+  onMoved: (moved: ConnectionMovedItem_Serialize) => void;
 }) {
   const { t } = useTranslation("shell");
   return (

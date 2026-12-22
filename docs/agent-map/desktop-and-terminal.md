@@ -626,9 +626,11 @@ only for the personal folder and hides host, route, session, files and forwards 
   `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
   `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
 - Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
-  `edit_connection`, `duplicate_connection` (same layer), `delete_connection` and
-  `move_connection(key, folder, team)` work in any layer through the configuration's
-  `save_server`, `delete_server` and `move_server`; `layer_error` (`refusals.rs`) turns a
+  `edit_connection` and `duplicate_connection` (same layer) work in any layer through the
+  configuration's `save_server`; `delete_connection` and `move_connection(key, folder, team)`
+  through the core's `delete_server` and `move_server` (SSH-314), which take along or remove what
+  names the server by its path. They answer what did not follow, which the side panel says
+  (`sayNotFollowed`, as for a folder); a refusal is `server_change_error`'s. `layer_error` (`refusals.rs`) turns a
   read-only or unreachable folder into `CommandError::TeamFolderReadOnly` /
   `TeamFolderUnreachable`, and any other refusal into `CommandError::Refused`.
   `set_team_folder_read_only` is the group menu's "Open read-only". The editor's "Save in"

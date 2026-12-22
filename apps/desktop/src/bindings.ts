@@ -31,14 +31,18 @@ export const commands = {
 	 *  the copy's key.
 	 */
 	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_connection", { key, name })),
-	/**  Deletes a connection's file, in its layer, whether it loads or not. */
-	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_connection", { key })),
+	/**
+	 *  Deletes a connection's file, in its layer, whether it loads or not, with its saved password
+	 *  and what agents could do on it; its id when the keychain may still hold that password.
+	 */
+	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("delete_connection", { key })),
 	/**
 	 *  Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
-	 *  the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
-	 *  there is never overwritten; into a team folder it is one new file there.
+	 *  the layer `team` (`null`: personal), keeping its file's name. A server already there is never
+	 *  overwritten; into a team folder it is one new file there. What names it by its place follows
+	 *  it, or the move is refused (SSH-314).
 	 */
-	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_connection", { key, folder, team })),
+	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_connection", { key, folder, team })),
 	/**  How many servers and folders are in `folder`. */
 	folderContents: (folder: TreeFolderItem_Deserialize) => typedError<FolderContentsItem, CommandError_Serialize>(__TAURI_INVOKE("folder_contents", { folder })),
 	/**
@@ -1926,6 +1930,31 @@ export type ConnectionMoveItem_Serialize = {
 	to: ConnectionKeyItem_Serialize,
 };
 
+/**  Where a connection that moved is, and what the person must know did not follow. */
+export type ConnectionMovedItem = ConnectionMovedItem_Serialize | ConnectionMovedItem_Deserialize;
+
+/**  Where a connection that moved is, and what the person must know did not follow. */
+export type ConnectionMovedItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	/**  It, by its new id, when agents had access to it and have no more. */
+	agentsOff: string[],
+	/**  It, by its new id, when the keychain did not move its saved password. */
+	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
+};
+
+/**  Where a connection that moved is, and what the person must know did not follow. */
+export type ConnectionMovedItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	/**  It, by its new id, when agents had access to it and have no more. */
+	agentsOff: string[],
+	/**  It, by its new id, when the keychain did not move its saved password. */
+	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
+};
+
 /**  One problem of a server's file; `from` is the folder file a value was inherited from. */
 export type ConnectionProblemItem = ConnectionProblemItem_Serialize | ConnectionProblemItem_Deserialize;
 
@@ -1986,15 +2015,15 @@ export type ConnectionTree_Serialize = {
 /**  A file of the connections changed on disk: every window reads the tree again. */
 export type ConnectionsChanged = null;
 
-/**  A folder's servers are at other paths now: a window's tabs of them follow. */
+/**  Servers are at other paths now, one or a folder's: a window's tabs of them follow. */
 export type ConnectionsMoved = ConnectionsMoved_Serialize | ConnectionsMoved_Deserialize;
 
-/**  A folder's servers are at other paths now: a window's tabs of them follow. */
+/**  Servers are at other paths now, one or a folder's: a window's tabs of them follow. */
 export type ConnectionsMoved_Deserialize = {
 	moves: ConnectionMoveItem_Deserialize[],
 };
 
-/**  A folder's servers are at other paths now: a window's tabs of them follow. */
+/**  Servers are at other paths now, one or a folder's: a window's tabs of them follow. */
 export type ConnectionsMoved_Serialize = {
 	moves: ConnectionMoveItem_Serialize[],
 };
@@ -2420,6 +2449,8 @@ export type FolderMovedItem_Deserialize = {
 	agentsOff: string[],
 	/**  The servers, by their new ids, whose saved password the keychain did not move. */
 	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
 };
 
 /**  Where a folder that moved is, and what the person must know did not follow. */
@@ -2429,6 +2460,8 @@ export type FolderMovedItem_Serialize = {
 	agentsOff: string[],
 	/**  The servers, by their new ids, whose saved password the keychain did not move. */
 	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
 };
 
 /**
@@ -4454,7 +4487,11 @@ export type RefusalItem_Deserialize =
 /**  The folder does not hold what the person was told: how much is in it now. */
 { kind: "folderChanged"; servers: number; folders: number } | 
 /**  Something is open of these servers in the folder: their ids. */
-{ kind: "folderInUse"; servers: string[] };
+{ kind: "folderInUse"; servers: string[] } | 
+/**  Clusters are reached through the connection, by its path: their ids (CONN-6). */
+{ kind: "usedByClusters"; clusters: string[] } | 
+/**  Something is open of the connection to move. */
+{ kind: "inUse" };
 
 /**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
 export type RefusalItem_Serialize = 
@@ -4499,7 +4536,11 @@ export type RefusalItem_Serialize =
 /**  The folder does not hold what the person was told: how much is in it now. */
 { kind: "folderChanged"; servers: number; folders: number } | 
 /**  Something is open of these servers in the folder: their ids. */
-{ kind: "folderInUse"; servers: string[] };
+{ kind: "folderInUse"; servers: string[] } | 
+/**  Clusters are reached through the connection, by its path: their ids (CONN-6). */
+{ kind: "usedByClusters"; clusters: string[] } | 
+/**  Something is open of the connection to move. */
+{ kind: "inUse" };
 
 /**  A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245). */
 export type RefusedServerItem = RefusedServerItem_Serialize | RefusedServerItem_Deserialize;

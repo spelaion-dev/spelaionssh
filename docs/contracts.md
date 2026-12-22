@@ -1139,7 +1139,14 @@ create_folder}` read and write one; renaming, moving, duplicating and deleting o
 `Core::{rename_folder, move_folder, duplicate_folder, delete_folder}`, never of `Config` by an
 adapter, because the core refuses while a server in it is in use and takes the saved passwords
 along. They answer `FolderChanged`: each server's old and new key, the servers agents no longer
-reach, and those whose password did not move. A refusal changes nothing.
+reach, those whose password did not move, and the paths where the keychain may still hold one that
+is not of the server there. A refusal changes nothing.
+
+**One server** (SSH-314) is moved and deleted by the same rules, asked of
+`Core::{move_server, delete_server}`, never of `Config` by an adapter. `move_server` answers
+`ServerChanged`, with the same as `FolderChanged`; `delete_server` answers the server when the
+keychain did not remove its password. A move is refused while something of the server is open, and
+both while a cluster that cannot follow is reached through it.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
   never changed, and an agent's call is written before its result is returned.

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    Config, ConnectionId, ConnectionKey, FolderRoot, FolderTrust, LayerError, Listing,
+    Config, ConnectionId, ConnectionKey, FolderError, FolderRoot, FolderTrust, LayerError, Listing,
     ResolveError, ServerFile, open_team_folder, open_team_folder_entries, open_team_folders,
     set_team_folder_read_only,
 };
@@ -156,14 +156,14 @@ fn saving_over_a_change_nobody_reviewed_is_refused() {
     // Nor can it be deleted, or moved out, to get rid of the review.
     assert!(matches!(
         config.delete_server(&fx.key(1, "web")),
-        Err(LayerError::NeedsReview { .. })
+        Err(FolderError::Layer(LayerError::NeedsReview { .. }))
     ));
     assert!(matches!(
         config.move_server(
             &fx.key(1, "web"),
             &ConnectionKey::personal(ConnectionId::new("web"))
         ),
-        Err(LayerError::NeedsReview { .. })
+        Err(FolderError::Layer(LayerError::NeedsReview { .. }))
     ));
     // And a new server the pull added, never reviewed, cannot be saved over either.
     write(
@@ -197,14 +197,14 @@ fn nothing_is_saved_in_an_untrusted_read_only_or_closed_folder() {
     ));
     assert!(matches!(
         fx.config().delete_server(&fx.key(1, "web")),
-        Err(LayerError::ReadOnly(_))
+        Err(FolderError::Layer(LayerError::ReadOnly(_)))
     ));
     assert!(matches!(
         fx.config().move_server(
             &ConnectionKey::personal(ConnectionId::new("mine")),
             &fx.key(1, "mine")
         ),
-        Err(LayerError::ReadOnly(_))
+        Err(FolderError::Layer(LayerError::ReadOnly(_)))
     ));
     assert!(fx.file(1, "web").exists() && !fx.file(1, "db").exists());
     // A folder loaded but no longer open.
@@ -241,7 +241,7 @@ fn a_connection_moved_from_personal_to_a_team_folder_is_one_new_file_there() {
     // Never over another server.
     assert!(matches!(
         fx.config().move_server(&mine, &fx.key(1, "web")),
-        Err(LayerError::Taken { .. })
+        Err(FolderError::Layer(LayerError::Taken { .. }))
     ));
 }
 

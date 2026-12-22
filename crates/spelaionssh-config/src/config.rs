@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::agents::{AgentTarget, AgentsState, load_agents};
-use crate::atomic;
 use crate::clusters::{
     CLUSTERS_DIR, ClusterEntry, ClusterFile, ClusterKey, ClusterState, cluster_label,
     find_clusters, snapshot_of_cluster,
@@ -22,13 +21,12 @@ use crate::model::{
 use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
-use crate::save::{self, DeleteError, SaveError};
+use crate::save::{self, SaveError};
 use crate::team_snippets::{
     TEAM_SNIPPETS_DIR, TeamSnippetEntry, find_team_snippets, snapshot_of_team_snippet,
     team_snippet_label,
 };
 use crate::tools::{ToolsState, load_tools};
-use crate::tree::{MoveError, move_personal_server};
 use crate::trust::{
     Snapshot, TrustError, TrustFile, TrustState, TrustedFolder, changes, known_hosts_changes,
     known_hosts_entries, load_trust, save_trust, snapshot_of, trusted_text,
@@ -2018,10 +2016,6 @@ pub enum LayerError {
     NotFound(ConnectionKey),
     #[error(transparent)]
     Save(#[from] SaveError),
-    #[error(transparent)]
-    Delete(#[from] DeleteError),
-    #[error(transparent)]
-    Move(#[from] MoveError),
     #[error("{}: {source}", file.display())]
     Io {
         file: PathBuf,
@@ -2029,7 +2023,8 @@ pub enum LayerError {
     },
 }
 
-/// Saving, moving and deleting servers in any layer (SSH-88, TEAM-10). In a team folder, only
+/// Saving servers in any layer (SSH-88, TEAM-10); moving and deleting one is in `folders.rs`, by
+/// the rules of a folder's. In a team folder, only
 /// one that is open and not read-only, reachable and trusted; and a server there only while it
 /// is as it was trusted. What the app writes there is the person's own: its snapshot is
 /// recorded, so it needs no review (ADR-014), and nothing else's is.
@@ -2343,94 +2338,10 @@ impl Config {
             })
         }
     }
-
-    /// Deletes server `key`'s file, in its layer; in a team folder, its snapshot too.
-    pub fn delete_server(&self, key: &ConnectionKey) -> Result<PathBuf, LayerError> {
-        let Some(root) = &key.folder else {
-            return Ok(save::delete_server(&self.servers_dir(None), &key.id)?);
-        };
-        let mut trust = self.writable(root)?;
-        self.unchanged(&trust, key)?;
-        let file = save::delete_server(&self.servers_dir(Some(root)), &key.id)?;
-        Self::record(&mut trust, key, None);
-        save_trust(&self.personal, &trust)?;
-        Ok(file)
-    }
-
-    /// Moves server `from` to `to`, in the same layer or another: its file as it is, comments
-    /// and all, never over another server. Into a team folder it is one new file there, its
-    /// snapshot recorded; out of one, its file and snapshot are gone.
-    pub fn move_server(
-        &self,
-        from: &ConnectionKey,
-        to: &ConnectionKey,
-    ) -> Result<PathBuf, LayerError> {
-        let Some(first) = from.folder.as_ref().or(to.folder.as_ref()) else {
-            return Ok(move_personal_server(&self.personal, &from.id, &to.id)?);
-        };
-        for id in [&from.id, &to.id] {
-            if let Some(reason) = folder::invalid_id(id.as_str()) {
-                return Err(SaveError::InvalidId {
-                    id: id.as_str().to_owned(),
-                    reason,
-                }
-                .into());
-            }
-        }
-        let mut trust = self.writable(first)?;
-        if let (Some(source), Some(target)) = (&from.folder, &to.folder)
-            && source != target
-        {
-            self.writable(target)?;
-        }
-        self.unchanged(&trust, from)?;
-        let source = crate::folder::server_path(&self.servers_dir(from.folder.as_ref()), &from.id);
-        let target = crate::folder::server_path(&self.servers_dir(to.folder.as_ref()), &to.id);
-        if self.entry(to).is_some() || target.exists() {
-            return Err(LayerError::Taken { file: target });
-        }
-        let io_error = |file: &Path| {
-            let file = file.to_path_buf();
-            move |source| LayerError::Io { file, source }
-        };
-        let text = match std::fs::read_to_string(&source) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(LayerError::NotFound(from.clone()));
-            }
-            Err(error) => return Err(io_error(&source)(error)),
-        };
-        // Into a team folder, only a file that loads: its snapshot is what is recorded.
-        let parsed = parse_server(&target, &text).ok();
-        if to.folder.is_some() && parsed.is_none() {
-            return Err(LayerError::Save(SaveError::Refused(
-                parse_server(&source, &text).err().unwrap_or_else(|| {
-                    FileProblem::new(
-                        &source,
-                        crate::problem::ProblemKind::Invalid,
-                        "it does not load".to_owned(),
-                    )
-                }),
-            )));
-        }
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(io_error(&target))?;
-        }
-        atomic::replace(&target, text.as_bytes()).map_err(io_error(&target))?;
-        if let Err(error) = std::fs::remove_file(&source) {
-            // The new file is there: take it back, so the server is in one place only.
-            let _ = std::fs::remove_file(&target);
-            return Err(io_error(&source)(error));
-        }
-        Self::record(&mut trust, from, None);
-        Self::record(&mut trust, to, parsed.as_ref());
-        save_trust(&self.personal, &trust)?;
-        Ok(target)
-    }
 }
 
 /// What was trusted of the team folder `root`.
-fn trusted_in<'a>(trust: &'a TrustFile, root: &FolderRoot) -> Option<&'a TrustedFolder> {
+pub(crate) fn trusted_in<'a>(trust: &'a TrustFile, root: &FolderRoot) -> Option<&'a TrustedFolder> {
     let text = root.as_path().display().to_string();
     trust.folders.iter().find(|folder| folder.root == text)
 }

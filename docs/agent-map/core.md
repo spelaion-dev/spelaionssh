@@ -98,10 +98,12 @@ skip trust or review.
 The tree's folders (SSH-304, `src/folders.rs`): the configuration changes the files; the core
 refuses first when a server in the folder is in use (`InUse`: a session, even an ended one whose
 tab is open, a transfer that is not over, a forward, a file being edited), because each holds the
-server's old key. Deleting is not refused for that, as deleting a server is not. The saved
-passwords go to the new keys once the files have moved; an entry already at a new key is removed
-first, so a server never gets another's password, and one that could not be moved is reported
-(`FolderChanged::passwords_lost`), not undone (`tests/folders.rs`).
+server's old key. Deleting is not refused for that. The saved passwords go to the new keys once the
+files have moved; an entry already at a new key is replaced or removed, so a server never gets
+another's password. One the keychain does not move is reported (`FolderChanged::passwords_lost`),
+not undone, and removed from the old path too: another server may be put there. Where the keychain
+does not remove one either, `passwords_left` names the path (`tests/folders.rs`). One server moved
+or deleted (`Core::{move_server, delete_server}`, SSH-314) follows the same rules with the same code.
 
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
