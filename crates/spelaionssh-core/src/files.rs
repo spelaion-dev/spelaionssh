@@ -268,12 +268,17 @@ pub enum FilesError {
 }
 
 /// Whether `error` says the SFTP session stopped: its channel ended, so the requests waiting
-/// lost their reply ("sender dropped") and later ones are refused ("session closed"). The
-/// `russh-sftp` crate says it only in these words.
+/// lost their reply ("sender dropped"), later ones are refused ("session closed"), and one sent
+/// just as it stopped finds its queue gone ("SendError: channel closed"). The `russh-sftp` crate
+/// says it only in these words, with no type of their own; what a server says of a file is a
+/// `Status`, never one of them.
 fn session_stopped(error: &SftpError) -> bool {
     match error {
         SftpError::UnexpectedBehavior(message) => {
-            message == "sender dropped" || message == "session closed"
+            matches!(
+                message.as_str(),
+                "sender dropped" | "session closed" | "SendError: channel closed"
+            )
         }
         SftpError::Status(_)
         | SftpError::IO(_)
@@ -2506,6 +2511,100 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every way `russh-sftp` says its session stopped, each made by the crate itself: a version
+    /// that words one otherwise fails here, and not in front of a person.
+    async fn stopped_session_says() -> [SftpError; 3] {
+        use tokio::io::AsyncReadExt;
+        let (ours, mut servers) = tokio::io::duplex(1024);
+        let raw = RawSftpSession::new(ours);
+        // The server's end goes while a request waits for its reply...
+        let (waiting, ()) = tokio::join!(raw.init(), async move {
+            servers.read_u8().await.unwrap();
+        });
+        // ...and one more is asked of the session once it stopped.
+        let refused = raw.init().await;
+        // A session that stops just after a request found it open fails that request with its
+        // queue's own error, through this conversion of the crate's. No test can stop it there.
+        let queue = SftpError::from(mpsc::error::SendError(()));
+        [waiting.unwrap_err(), refused.unwrap_err(), queue]
+    }
+
+    /// An `Ended` of the server `web`, whose connection is in `state`.
+    fn ended_with(state: ConnectionState) -> (watch::Sender<ConnectionState>, Ended) {
+        let (sender, connection) = watch::channel(state);
+        let server = "web".to_owned();
+        (sender, Ended { server, connection })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stopped_session_says_what_ended_however_the_crate_words_it() {
+        let path = RemotePath::from("/srv/big.bin");
+        let (path_said, server) = (path.display(), "web".to_owned());
+        let closed = FilesError::ChannelClosed {
+            path: path_said.clone(),
+            server: server.clone(),
+        };
+        let lost = FilesError::ConnectionLost {
+            path: path_said,
+            server,
+        };
+        let down = ConnectionState::Down {
+            reason: "it went away".into(),
+        };
+        for (state, expected) in [(ConnectionState::Up, closed), (down, lost)] {
+            let (_connection, ended) = ended_with(state);
+            for error in stopped_session_says().await {
+                let said = error.to_string();
+                // Of a request, and of reading or writing a file of the session.
+                let of_a_file = std::io::Error::from(error.clone());
+                for told in [
+                    ended.sftp(&path, error).await,
+                    ended.io(&path, &of_a_file).await,
+                ] {
+                    assert_eq!(told.to_string(), expected.to_string(), "{said}");
+                    // Work through many files stops here, instead of failing one by one.
+                    assert!(told.ends_the_work(), "{said}");
+                    // And a transfer's window can say it in the person's language.
+                    let failure = crate::transfers::TransferFailure::from(told);
+                    assert!(
+                        !matches!(failure, crate::transfers::TransferFailure::Other { .. }),
+                        "{said}: {failure:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_a_server_says_of_a_file_is_never_a_stopped_session() {
+        let path = RemotePath::from("/srv/big.bin");
+        let (_connection, ended) = ended_with(ConnectionState::Up);
+        for error in stopped_session_says().await {
+            let SftpError::UnexpectedBehavior(words) = error else {
+                panic!("the crate gives it a type now: {error:?}");
+            };
+            // The server's own words, even the very same: a status, which a file's write or read
+            // passes on as plain text.
+            let status = SftpError::Status(russh_sftp::protocol::Status {
+                id: 1,
+                status_code: StatusCode::Failure,
+                error_message: words.clone(),
+                language_tag: "en-US".into(),
+            });
+            let of_a_file = std::io::Error::other(words.clone());
+            let around = SftpError::UnexpectedBehavior(format!("no file: {words}"));
+            for told in [
+                ended.io(&path, &std::io::Error::from(status.clone())).await,
+                ended.sftp(&path, status).await,
+                ended.io(&path, &of_a_file).await,
+                ended.sftp(&path, around).await,
+            ] {
+                assert!(matches!(told, FilesError::Failed { .. }), "{told:?}");
+                assert!(!told.ends_the_work());
+            }
+        }
+    }
 
     #[test]
     fn a_listing_that_is_cut_or_has_a_name_with_a_line_break_is_not_whole() {

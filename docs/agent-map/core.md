@@ -655,8 +655,11 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   as another account acting at the worst moment would; testing/docker's target has a setgid
   team folder on a tmpfs of its own (`/srv/team`).
 - **A stopped SFTP session says what ended (SSH-198)**: when a channel ends under it,
-  `russh-sftp` answers the waiting requests "sender dropped" and later ones "session closed"
-  (`UnexpectedBehavior`, also inside the `io::Error` of a file's read or write). Every SFTP
+  `russh-sftp` answers the waiting requests "sender dropped", later ones "session closed", and one
+  sent just as it stops "SendError: channel closed" (`UnexpectedBehavior`, also inside the
+  `io::Error` of a file's read or write). It has no type for them: `session_stopped` knows the
+  three texts, and its test takes them from the crate, so an update that words one otherwise
+  fails there. Every SFTP
   channel keeps an `Ended`: its server's name and its connection's
   `Connection::state_changes`, which holds nothing open. `Ended::error` gives the connection
   `CONNECTION_SETTLES` (2 s) to go down, since the route learns it just after the channels end:
