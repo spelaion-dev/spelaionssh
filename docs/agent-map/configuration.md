@@ -48,7 +48,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `ConnectionTypesFile` (every field, `deny_unknown_fields`, its `validate_type` but for the
   masking patterns) and merged as its `types.rs`: looks personal, then the first team, then
   built-in; `guarded` is any layer's `confirm_execution || confirm_data_changes`, never turned
-  off. Waivers are SpelaionDB's editor's only and never loosen `guarded`. The personal layer
+  off. Waivers are SpelaionDB's editor's only and never loosen `guarded`. The mirror is of its
+  v0.23.0 (SSH-312): when SpelaionDB adds a field, the whole file stops loading here until this
+  type has it, so add it with its line in `SPELAIONDB_FIELDS` or `SPELAIONDB_WAIVERS` of
+  `tests/environment_types.rs`. A new safeguard goes in `safeguards_snapshot` only when it is
+  on, or every folder already trusted would ask for a review. The personal layer
   is loaded; team layers are not, because no folder is trusted yet: SSH-39 loads them and
   passes the trusted ones to `resolve_type`, and a trusted folder's broken file then holds
   back the typed servers it touches. A type's name is an `EnvironmentName` (ADR-027, SSH-187):

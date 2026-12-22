@@ -208,6 +208,12 @@ safeguard only adds up, so `confirm_data_changes = false` never makes `prod` ung
 no file defines is an error that names it, and while a `connection-types.toml` does not load,
 no server with an `env` is used. A team folder's types count once you trust the folder.
 
+What only SpelaionDB uses is accepted and changes nothing here: `close_idle_after`,
+`close_idle_transaction_after`, `manual_commit`, `smart_commit`, `confirm_agent_writes`,
+`mask_columns`, and the waivers of your own file (`waive_confirm_data_changes`,
+`waive_confirm_execution`, `waive_smart_commit`). A waiver in a team's file is an error, as in
+SpelaionDB, and in yours it never makes a type unguarded here. Any other field is an error.
+
 ### `clusters/payments.toml`
 
 A Kubernetes entry (CONT-11, ADR-015): which context, which namespace and which of its pods.

@@ -342,6 +342,53 @@ fn environment_types_are_pinned_by_their_safeguards_not_their_looks() {
     );
 }
 
+/// `confirm_agent_writes` (SpelaionDB's ADR-071) is a safeguard, so taking it away or adding it
+/// is reviewed. It is recorded only when it is on: a folder trusted by a version that did not
+/// know the field has nothing to review because of it.
+#[test]
+fn a_types_approval_of_agents_writes_is_pinned_only_when_it_is_on() {
+    let with = "schema_version = 1\n[types.critical]\nconfirm_execution = true\nconfirm_agent_writes = true\n";
+    let without = "schema_version = 1\n[types.critical]\nconfirm_execution = true\n";
+    let field = "connection-types.toml: types.critical.confirm_agent_writes";
+    let fx = Fixture::new();
+    fx.team_file("connection-types.toml", without);
+    fx.team_file(
+        "servers/prod/web.toml",
+        "schema_version = 1\nhost = \"web.internal\"\nenv = \"critical\"\n",
+    );
+    fx.trust();
+    let recorded = fs::read_to_string(fx.personal.path().join(TRUST_FILE)).unwrap();
+    assert!(
+        recorded.contains("types.critical.smart_commit"),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("confirm_agent_writes"), "{recorded}");
+
+    // Off, written out, is what was trusted.
+    fx.team_file(
+        "connection-types.toml",
+        &with.replace(
+            "confirm_agent_writes = true",
+            "confirm_agent_writes = false",
+        ),
+    );
+    fx.resolve("prod/web").unwrap();
+
+    fx.team_file("connection-types.toml", with);
+    assert_eq!(
+        review(fx.resolve("prod/web")),
+        [change(field, None, Some("true"))]
+    );
+    fx.accept("prod/web");
+    fx.resolve("prod/web").unwrap();
+
+    fx.team_file("connection-types.toml", without);
+    assert_eq!(
+        review(fx.resolve("prod/web")),
+        [change(field, Some("true"), None)]
+    );
+}
+
 #[test]
 fn a_team_folder_never_chooses_a_program_to_run_even_trusted() {
     let fx = Fixture::new();
