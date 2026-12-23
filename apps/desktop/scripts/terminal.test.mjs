@@ -28,8 +28,12 @@ test("a batch is its offset, little-endian, then its bytes, as a buffer or as an
   assert.throws(() => parseBatch([1, 2, 3]));
 });
 
-/** A feed whose terminal draws when told to, and whose tasks run when told to. */
-function harness() {
+/** The view a feed's harness is attached as. */
+const VIEW = 7;
+
+/** A feed whose terminal draws when told to, and whose tasks run when told to; its view attached,
+ *  unless the test says when. */
+function harness({ attached = true } = {}) {
   const written = [];
   const pendingDraws = [];
   const tasks = [];
@@ -41,11 +45,13 @@ function harness() {
       pendingDraws.push(drawn);
     },
     nextTask: (task) => tasks.push(task),
-    acknowledge: (offset) => {
+    acknowledge: (view, offset) => {
+      assert.equal(view, VIEW);
       acks.push(offset);
       return new Promise((done) => pendingAcks.push(done));
     },
   });
+  if (attached) feed.attached(VIEW);
   return { feed, written, pendingDraws, tasks, acks, pendingAcks };
 }
 
@@ -118,6 +124,53 @@ test("nothing is acknowledged until the core's drawing of the screen is drawn (A
   assert.equal(parsed.offset, 0);
   const all = new Uint8Array([255, 255, 255, 255, 255, 255, 255, 255, 7]);
   assert.deepEqual(parseBatch(all), { offset: null, bytes: all.subarray(8) });
+});
+
+test("a screen drawn before the core names the view is acknowledged once it does (SSH-391)", async () => {
+  const h = harness({ attached: false });
+  const draw = () => {
+    h.pendingDraws.shift()();
+    h.tasks.shift()();
+  };
+  // A shell at its prompt: its output, the screen, and nothing after them.
+  h.feed.push({ offset: 0, bytes: new Uint8Array(100) });
+  h.feed.push({ offset: null, bytes: new Uint8Array(40) });
+  draw();
+  draw();
+  assert.deepEqual(h.acks, [], "there is no view to acknowledge for yet");
+  h.feed.attached(VIEW);
+  assert.deepEqual(h.acks, [100], "sent without waiting for more output, which may never come");
+  // One in flight at a time, and never back, as with any other.
+  h.feed.push({ offset: 100, bytes: new Uint8Array(5) });
+  draw();
+  assert.deepEqual(h.acks, [100]);
+  h.pendingAcks.shift()();
+  await flush();
+  assert.deepEqual(h.acks, [100, 105]);
+});
+
+test("a view named before its screen is drawn still waits for the drawing (ADR-020, SSH-391)", () => {
+  const h = harness({ attached: false });
+  h.feed.push({ offset: 0, bytes: new Uint8Array(100) });
+  h.feed.push({ offset: null, bytes: new Uint8Array(40) });
+  h.pendingDraws.shift()();
+  h.tasks.shift()();
+  h.feed.attached(VIEW);
+  assert.deepEqual(h.acks, [], "the screen is not drawn: the view must not speak yet");
+  h.pendingDraws.shift()();
+  assert.deepEqual(h.acks, [100]);
+});
+
+test("a feed stopped before its view was named acknowledges nothing (SSH-391)", () => {
+  const h = harness({ attached: false });
+  h.feed.push({ offset: 0, bytes: new Uint8Array(100) });
+  h.feed.push({ offset: null, bytes: new Uint8Array(0) });
+  h.pendingDraws.shift()();
+  h.tasks.shift()();
+  h.pendingDraws.shift()();
+  h.feed.stop();
+  h.feed.attached(VIEW);
+  assert.deepEqual(h.acks, []);
 });
 
 const stored = { host: "web-1", file: "/home/ops/.ssh/known_hosts", line: 7 };

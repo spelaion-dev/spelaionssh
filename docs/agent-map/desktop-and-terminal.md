@@ -1194,6 +1194,11 @@ only for the personal folder and hides host, route, session, files and forwards 
   replay the recent output, then `ViewSink::screen`, the core's copy drawn on top, raw bytes
   with no offset (on the channel, the offset 2^64 − 1). The page writes the copy after the
   replay, and acknowledges where the live stream starts only once the copy is drawn.
+- **`attach_view`'s answer, with the view's number, can come after that drawing** (SSH-391): a small
+  channel message is handed to the page directly, an answer goes by `fetch`, and nothing orders
+  them. `Feed` counts nothing as acknowledged until `attached` tells it the view, and then
+  acknowledges what is drawn: taken as sent before that, a shell that writes nothing more leaves its
+  terminal deaf to the keys for good. What is typed before the answer is dropped, never kept.
 - A window that loses focus sends `ESC[O` when the program asked for focus reports (vim
   does): with several windows on one session, only the owner's counts.
 - The terminals in the experiment had a fixed size (120x40): moving to a window of another

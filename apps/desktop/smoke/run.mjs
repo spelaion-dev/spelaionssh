@@ -3,7 +3,8 @@
 // cancels each question a session asks (SSH-22): an unknown server's key, a password, a key's
 // passphrase; and checks that a changed key is a blocking error with no way to accept it. A
 // running top moves to a new window and back with no reconnect, and a question opens in the
-// window that asked (SSH-41). An input group across two windows types into both its members,
+// window that asked (SSH-41); a moved tab takes what is typed however late the core's answer to its
+// view comes (SSH-391). An input group across two windows types into both its members,
 // each showing the marker, and one action leaves it (SSH-43). A folder of twelve servers and an
 // unreachable one opens as a grid in one input group, the production one asking first, and the
 // grid spreads into tabs and gathers back with its sessions (SSH-138). Each pane's status line
@@ -567,6 +568,79 @@ function pressCtrlShift(key) {
   );
 }
 
+/** Watches, in the window `label`, the view its next terminal attaches as, from the page's own calls
+ *  to the core (Tauri sends each with `fetch`, its command the last part of the address). With
+ *  `hold`, the page gets the core's answer to `attach_view` only once `released` is set, however
+ *  soon the core gave it. Called before the tab goes there: a page tells nobody what it called
+ *  before. */
+async function watchViews(label, { hold = false } = {}) {
+  await driver.evaluateIn(label, `(() => {
+    const watched = window.smokeViews !== undefined;
+    window.smokeViews = { released: ${!hold}, attached: false, acknowledged: false };
+    if (watched) return true;
+    const real = window.fetch;
+    window.fetch = async function (address, ...rest) {
+      const command = String(address?.url ?? address).split('/').pop();
+      const views = window.smokeViews;
+      const response = await real.call(this, address, ...rest);
+      if (command === 'acknowledge_view') views.acknowledged = true;
+      if (command === 'attach_view') {
+        views.attached = true;
+        while (!views.released) await new Promise((done) => setTimeout(done, 20));
+      }
+      return response;
+    };
+    return true;
+  })()`);
+}
+
+/** Waits until the core takes what is typed in the terminal that just came to this window, which
+ *  `watchViews` watches: until its view has acknowledged its rebuilt screen, what is typed is
+ *  dropped (ADR-020). Never by typing until something answers: a line typed again hides one that
+ *  was lost (SSH-391). */
+function waitUntilHeard(page) {
+  return page.waitFor("the moved terminal taking what is typed", "window.smokeViews.acknowledged");
+}
+
+/** The tab in front goes to the other open window, by its menu, and that window is driven. */
+async function moveToOtherWindow(page, label) {
+  await page.openMenu("the tab in front", `document.querySelector('[role=tab][aria-selected=true]')`);
+  await page.act("the menu's Move to the other window", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.startsWith('Move to ') && !e.textContent.includes('new window'))`, "(e) => e.click()");
+  await driver.switchTo(label);
+  await page.waitFor("the moved tab's terminal", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host .xterm').length === 1`);
+}
+
+/** SSH-391: the core's answer to `attach_view`, with the view's number, can reach the page after
+ *  the terminal has drawn its screen: nothing orders them. Here it always does. What is typed
+ *  before it is dropped and never sent later (ADR-020); a line typed once after it is answered,
+ *  though the shell wrote nothing in between. */
+async function movedTabTakesKeys(page) {
+  const second = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('open_window', { tabs: [] })`);
+  await page.waitFor("a second window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 1)`);
+  await watchViews(second, { hold: true });
+  await moveToOtherWindow(page, second);
+  await page.waitFor("the core's answer, held back", "window.smokeViews.attached");
+  await page.waitFor("the shell's prompt drawn", `/[$#>]$/.test((${rows()}.filter((r) => r.trim() !== '').at(-1) ?? '').trim())`);
+  await page.typeInTerminal(SHELL.ready(3911));
+  // Long enough for the screen to be drawn whole, which nothing on the page says.
+  await new Promise((done) => setTimeout(done, 500));
+  if (await driver.evaluate("window.smokeViews.acknowledged")) throw new Error("the page acknowledged a view the core had not named to it");
+  await driver.evaluate("(window.smokeViews.released = true)");
+  await waitUntilHeard(page);
+  await page.typeInTerminal(SHELL.ready(3912));
+  await page.waitForTerminal("ready-3912-42");
+  if (await driver.evaluate(`${rows()}.some((r) => r.includes('ready-3911'))`)) throw new Error("what was typed before the view was named was sent later");
+  log("a line typed once in the moved tab was answered, though the core's answer came after its screen");
+
+  await watchViews("main");
+  await moveToOtherWindow(page, "main");
+  await driver.evaluateIn(second, `(window.__TAURI_INTERNALS__.invoke('close_window'), true)`);
+  await page.waitFor("the second window closed", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 0)`);
+  await waitUntilHeard(page);
+  await page.typeInTerminal(SHELL.ready(3913));
+  await page.waitForTerminal("ready-3913-42");
+}
+
 /** SSH-41 (WORK-3, ADR-004): a tab moves to a new window and back with its session, never a
  *  reconnect; its screen is rebuilt there; and a question is asked in the window that asked. */
 async function moveTopAndBack(page) {
@@ -595,6 +669,7 @@ async function moveTopAndBack(page) {
   await page.closeTab("Smoke key");
 
   // Back, by the tab's menu: "Move to" the first window, named by its title.
+  await watchViews("main");
   const tab = await page.mark("the moved tab", `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.includes('Smoke password'))`);
   await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(tab)}).getBoundingClientRect();
     document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
@@ -609,6 +684,7 @@ async function moveTopAndBack(page) {
   await page.waitFor(`"${SHELL.program}" rebuilt and running in the first window`, `${rows()}.some((r) => ${SHELL.running}.test(r.trim()))`);
   await page.shot("05d-moved-back");
   // The program stops; the same shell is there, with the mark set before the moves.
+  await waitUntilHeard(page);
   const input = await page.mark("the terminal's input", `document.querySelector('.tab-panel:not([hidden]) .xterm-helper-textarea')`);
   await driver.typeInto(input, SHELL.stop);
   // busybox's top leaves its last screen where it was: the shell's prompt comes after it.
@@ -2095,22 +2171,24 @@ async function inputGroupAcrossWindows(page) {
   );
   // The core lists the copy's session before the page's tab holds it (the tab learns it from
   // `open_session`'s reply, which comes after the core has recorded the server as recent), and
-  // Ctrl+Shift+M leaves a tab that has no session yet where it is. The pane in front says
+  // a tab that has no session yet stays where it is. The pane in front says
   // "Connected" only once its tab holds its session.
   await page.waitFor(
     "the copy's tab holding its session",
     `document.querySelectorAll('[role=tab]').length === 2 && document.querySelector('[role=tab][aria-selected=true]') === document.querySelectorAll('[role=tab]')[1] && (document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText ?? '').includes('Connected')`,
   );
-  // Ctrl+Shift+M: the copy, in front, to a new window.
-  await pressCtrlShift("M");
+  // The copy, in front, to a new window: opened first, to watch its view from the start.
+  const other = await driver.evaluate(`window.__TAURI_INTERNALS__.invoke('open_window', { tabs: [] })`);
+  await page.waitFor("the new window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w.length === 1)`);
+  await watchViews(other);
+  await moveToOtherWindow(page, other);
+  await driver.switchTo("main");
   await page.waitFor("one tab left in the first window", `document.querySelectorAll('[role=tab]').length === 1`);
-  const other = await page.waitFor("the new window", `window.__TAURI_INTERNALS__.invoke('other_windows').then((w) => w[0]?.label)`);
 
   await tabMenu(page, "Smoke password", "New input group with this tab");
   await page.waitFor("the first member's marker", `${MARKER}?.textContent.includes(' · sessions: 1')`);
 
   await driver.switchTo(other);
-  await page.waitFor("the moved copy in the new window", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1`);
   const tab = await page.mark("the copy's tab", `document.querySelector('[role=tab]')`);
   await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(tab)}).getBoundingClientRect();
     document.querySelector(${JSON.stringify(tab)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 5, clientY: b.top + 5 })); })()`);
@@ -2124,6 +2202,7 @@ async function inputGroupAcrossWindows(page) {
   await page.shot("05k-input-group");
 
   // Typed once here, answered by both shells: the core wrote it to every member.
+  await waitUntilHeard(page);
   await page.typeInTerminal(SHELL.groupLine);
   await page.waitForTerminal("group-43");
   await waitIn("main", "the line's answer in the other member", `${rows()}.some((r) => r.trim() === 'group-43')`);
@@ -6264,6 +6343,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await moveTopAndBack(page);
+      },
+    },
+    {
+      name: "a tab moved to another window takes what is typed, however late the core names its view (SSH-391)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await movedTabTakesKeys(page);
       },
     },
     {

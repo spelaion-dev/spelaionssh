@@ -181,7 +181,7 @@ export class TerminalController {
         });
       },
       nextTask,
-      acknowledge: (offset) => (this.view === null ? Promise.resolve() : commands.acknowledgeView(this.view, offset)),
+      acknowledge: (view, offset) => commands.acknowledgeView(view, offset),
     });
     this.term.onData((data) => this.send(encoder.encode(data)));
     this.term.onBinary((data) => this.send(Uint8Array.from(data, (c) => c.charCodeAt(0))));
@@ -234,6 +234,7 @@ export class TerminalController {
       return;
     }
     this.view = result.view;
+    this.feed.attached(result.view);
     this.lastSize = { cols: 0, rows: 0 };
     this.refit();
     if (this.visible) void commands.focusView(this.view);
