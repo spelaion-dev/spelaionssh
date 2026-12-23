@@ -543,6 +543,7 @@ async function environments(page) {
   const BACKGROUND = `['.xterm', '.xterm-viewport', '.xterm-screen', '.xterm-rows', '.xterm-scrollable-element']
     .map((part) => document.querySelector('.tab-panel:not([hidden]) ' + part))
     .filter((e) => e).map((e) => getComputedStyle(e).backgroundColor).join(' ')`;
+  await page.waitFor("the open terminal", terminalsThere(1));
   const plain = await driver.evaluate(BACKGROUND);
   await saveSettings({ environmentBorder: false, environmentTint: true });
   await page.waitFor("no border on the open session", `!${PANE}.hasAttribute('data-environment-border')`);
@@ -1540,7 +1541,6 @@ async function filesBarMenuInSplitPanes(page) {
     await connections();
     await page.waitFor("the side panel", `!!${SIDE}`);
   }
-  const terminals = `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')`;
   const focusTerminal = (n) => driver.evaluate(`(${PANES}[${n}].querySelector('.xterm-helper-textarea').focus(), true)`);
   try {
     // Shown before the split, the new pane has them too.
@@ -1548,7 +1548,7 @@ async function filesBarMenuInSplitPanes(page) {
     await page.waitFor("the files beside the terminal", `${paneFiles(0)}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
     await focusTerminal(0);
     await pressAlt("+", true);
-    await page.waitFor("two panes, both connected", `${terminals}.length === 2 && [...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')].filter((s) => s.innerText.includes('Connected')).length === 2`);
+    await page.waitFor("two panes, both connected", `${terminalsThere(2)} && [...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')].filter((s) => s.innerText.includes('Connected')).length === 2`);
     await page.waitFor("the new pane's files", `${paneFiles(1)}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
     await sized(least);
     for (const [language, words] of [
@@ -1637,7 +1637,7 @@ async function filesBarMenuInSplitPanes(page) {
   await focusTerminal(1);
   await page.waitFor("the focus in pane 2", `${PANES}[1].dataset.focused === 'true'`);
   await closedAndTyped(page, 0);
-  await page.waitFor("one terminal again", `${terminals}.length === 1`);
+  await page.waitFor("one terminal again", terminalsThere(1));
   if (sideHidden) {
     await connections();
     await page.waitFor("the side panel hidden again", `!${SIDE}`);
@@ -1901,7 +1901,7 @@ async function panesFill(page) {
   for (const [key, row] of [["+", true], ["-", false]]) {
     await pressAlt(key, true);
     await page.waitFor("two panes and a divider", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && !!document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
-    await page.waitFor("the second pane connected", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+    await page.waitFor("the second pane's terminal", terminalsThere(2));
     const [split, one, other] = await boxes();
     for (const half of [one, other]) {
       const along = row ? half.w / split.w : half.h / split.h;
@@ -1913,7 +1913,7 @@ async function panesFill(page) {
     await page.shot(row ? "05g-split-right" : "05h-split-down");
     await viewsKept([1, null], "the first split");
     await closedAndTyped(page, 0);
-    await page.waitFor("one terminal again", `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 1 && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
+    await page.waitFor("one terminal again", `${terminalsThere(1)} && !document.querySelector('.tab-panel:not([hidden]) .pane-divider')`);
     await viewsKept([1], "the last split closed");
     const [again, alone] = await boxes();
     if (!(alone && alone.h >= again.h * 0.85)) throw new Error(`the terminal does not fill its tab again: ${JSON.stringify({ again, alone })}`);
@@ -1921,21 +1921,20 @@ async function panesFill(page) {
   log(`a terminal fills its tab (${Math.round(terminal.h)} of ${Math.round(panel.h)} px high), and each pane its half`);
 
   // A split inside a split: the second pane split down, closed, then closed itself.
-  const TERMINALS = `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length`;
   await pressAlt("+", true);
-  await page.waitFor("the second pane's terminal", `${TERMINALS} === 2`);
+  await page.waitFor("the second pane's terminal", terminalsThere(2));
   await markViews();
   await pressAlt("-", true);
-  await page.waitFor("the third pane's terminal, inside the second's split", `${TERMINALS} === 3`);
+  await page.waitFor("the third pane's terminal, inside the second's split", terminalsThere(3));
   await viewsKept([1, 2, null], "a split inside a split");
   await page.shot("05ha-split-nested");
   await closedAndTyped(page, 1);
-  await page.waitFor("two terminals again", `${TERMINALS} === 2`);
+  await page.waitFor("two terminals again", terminalsThere(2));
   await viewsKept([1, 2], "the inner split closed");
   await pressAlt("ArrowRight", false);
   await page.waitFor("the focus in the second pane", `!!document.activeElement?.closest('.pane[data-focused]') && document.querySelectorAll('.tab-panel:not([hidden]) .pane')[1]?.dataset.focused === 'true'`);
   await closedAndTyped(page, 0);
-  await page.waitFor("one terminal again", `${TERMINALS} === 1`);
+  await page.waitFor("one terminal again", terminalsThere(1));
   await viewsKept([1], "both splits closed");
   log("splits opened and closed, one inside the other, and no pane that stayed was attached again");
 }
@@ -1947,11 +1946,24 @@ function pressAlt(key, shift) {
   );
 }
 
+/** An expression: the tab in front has `count` terminals, each with what xterm.js puts in it. A
+ *  `.terminal-host` is in the page a moment before that, so counting the hosts is not enough for
+ *  a step that then uses what is inside one. */
+function terminalsThere(count) {
+  return `((hosts) => hosts.length === ${count} && hosts.every((e) => e.querySelector('.xterm')))([...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')])`;
+}
+
 /** Numbers the terminals of the tab in front, from 1 in their order, for `viewsKept`. The number
  *  is on what xterm.js puts in the page, which lives as long as the view: it goes when the view
- *  detaches, and a view attached anew has none. */
-function markViews() {
-  return driver.evaluate(`document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host .xterm').forEach((e, at) => { e.dataset.smokeView = String(at + 1); })`);
+ *  detaches, and a view attached anew has none. Wait for `terminalsThere` first: one left with no
+ *  number would pass for one attached again, so it fails here. */
+async function markViews() {
+  const missing = await driver.evaluate(`(() => {
+    const views = [...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')].map((e) => e.querySelector('.xterm'));
+    views.forEach((e, at) => { if (e) e.dataset.smokeView = String(at + 1); });
+    return views.flatMap((e, at) => (e ? [] : [at + 1]));
+  })()`);
+  if (missing.length > 0) throw new Error(`the terminals cannot be numbered: xterm.js has put nothing yet in number ${missing.join(", ")} of the tab in front`);
 }
 
 /** The terminals of the tab in front are those `markViews` numbered so, in this order (`null`:
@@ -2218,7 +2230,7 @@ async function cleanExitClosesPane(page) {
   await page.waitForStatus("Connected");
   // Alt+Shift+Plus: a second session of the server, in a pane to the right, with the focus.
   await driver.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', altKey: true, shiftKey: true, bubbles: true }))`);
-  await page.waitFor("two panes, both connected", `${PANES}.length === 2 && ${STATUSES}.length === 2 && ${STATUSES}.every((t) => t.includes('Connected'))`);
+  await page.waitFor("two panes, both connected", `${terminalsThere(2)} && ${STATUSES}.length === 2 && ${STATUSES}.every((t) => t.includes('Connected'))`);
   const SESSIONS = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length)`;
   const open = await driver.evaluate(SESSIONS);
 
@@ -3413,7 +3425,7 @@ async function containersPanel(page) {
   // The list has the focus: "app" is the first, Enter opens its shell beside.
   const list = await page.mark("the containers' list", `document.querySelector('.containers-list')`);
   await driver.pressEnter(list);
-  await page.waitFor("the container's shell in a second pane", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host').length === 2`);
+  await page.waitFor("the container's shell in a second pane", `document.querySelectorAll('.tab-panel:not([hidden]) .pane').length === 2 && ${terminalsThere(2)}`);
   // The split leaves the panel as it was, its containers still listed (SSH-290), and the new
   // shell has the focus. Taken back by the list, what was being typed into the shell went to
   // the list (SSH-260: "echo in" ran, the rest of the line lost).
