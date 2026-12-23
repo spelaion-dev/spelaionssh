@@ -59,6 +59,8 @@ GitHub does not enforce that approval yet: the owner and the agents share one ac
 requiring it would only force merges with `--admin` (`.github/branch-protection/README.md`).
 It is a rule the agents keep (ADR-016, `AGENTS.md`), and `CODEOWNERS` marks those pull
 requests for the owner. It becomes enforced once agents have an account of their own.
+(Since ADR-045, 2026-12-23, there are two owners: the one who is not the author approves, and
+`dev`'s protection requires it.)
 
 ### Findings
 None is blocking: no realistic path takes a secret to a log, a message, an event, the audit, an

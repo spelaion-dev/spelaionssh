@@ -1136,7 +1136,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   alone. The brand's lamp amber is the terminal's cursor and nothing else.
 - Every text has a key in English and Spanish.
 - A Content Security Policy as strict as SpelaionDB's: Tauri's IPC origin, and inline styles
-  for xterm.js. Changing it is a security change that waits for the owner (ADR-016).
+  for xterm.js. Changing it is a security change that waits for the other owner (ADR-045).
 - The build fails on a text missing in a language, a text written in a component, or a color
   or size outside the token blocks (`docs/ui-guidelines.md`, "Checks in the build").
 

@@ -55,7 +55,7 @@ Never commit the `[patch]` nor that `Cargo.lock`: CI's `deny` job refuses both.
    and the only ones that run it with our `Cargo.lock`, whose versions of its dependencies can
    differ from the ones `spelaion-common` tested it with.
 4. The pull request says what changed between the two tags. It is an ordinary one: the change was
-   approved there. Changing `deny.toml` or the check in CI waits for the owner.
+   approved there. Changing `deny.toml` or the check in CI waits for the other owner (ADR-045).
 
 CI's check is `.github/scripts/check-spelaion-common.py`. It fails unless `Cargo.lock` names one
 tag of `spelaion-common`, with the commit that tag names there, which is on its `main`, and no
