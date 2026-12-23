@@ -1248,6 +1248,9 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
   and acts on it in one (`Page.act`, `openMenu`), and `mark` is only for what the driver types in.
   A dialog can close before the list behind it is read again: after a move a step waits for the
   row at its new path (`movedInTree`), or it acts on the old one (SSH-348).
+- A pane's `.terminal-host` is in the page a moment before xterm.js puts its element in it: a step
+  that then uses what is inside a new terminal (its number, its focus) waits for `terminalsThere`,
+  not for the number of hosts (SSH-392).
 - `scripts/full-smoke.ps1` (SSH-194, after SpelaionDB's): the whole Windows smoke with one
   command that builds, starts the testing/docker services whose host ports `run.mjs` names,
   runs it with every argument it does not know, and always removes only the containers,
