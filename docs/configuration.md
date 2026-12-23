@@ -214,13 +214,16 @@ A server's `env` is read as SpelaionDB reads it: case does not matter, and `prod
 `prod`. Its name and tone come from your file, then the team's, then the built-in type; a
 safeguard only adds up, so `confirm_data_changes = false` never makes `prod` unguarded. A type
 no file defines is an error that names it, and while a `connection-types.toml` does not load,
-no server with an `env` is used. A team folder's types count once you trust the folder.
+no server with an `env` is used, and while a trusted team folder's does not, none of its servers
+and clusters is. A team folder's types count once you trust the folder.
 
 What only SpelaionDB uses is accepted and changes nothing here: `close_idle_after`,
 `close_idle_transaction_after`, `manual_commit`, `smart_commit`, `confirm_agent_writes`,
 `mask_columns`, and the waivers of your own file (`waive_confirm_data_changes`,
-`waive_confirm_execution`, `waive_smart_commit`). A waiver in a team's file is an error, as in
-SpelaionDB, and in yours it never makes a type unguarded here. Any other field is an error.
+`waive_confirm_execution`, `waive_smart_commit`). Its masking patterns are checked as SpelaionDB
+checks them: at most 100 in a type, each a column's name of up to 128 characters, not empty and
+with no hidden ones. A waiver in a team's file is an error, as in SpelaionDB, and in yours it never
+makes a type unguarded here. Any other field is an error.
 
 ### `clusters/payments.toml`
 
@@ -1411,12 +1414,12 @@ variable never chooses what it names. `description` and `tags` are shown as writ
 | `op://…` | 1Password, read with its command |
 | `cmd:<command>` | A command's output: your team's secret manager |
 
-The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run
-a program: only from your personal files, never from a team folder's, trusted or not (a
-repository's file never chooses a program to run, nor does a profile hop's `command`). A
-command's output is never
-shown, nor the command itself when it fails: only how it ended and what it said on its error
-output. Variables are not replaced in a reference: it is read as written.
+The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run a
+program: only from your personal files, never from a team folder's, trusted or not (a repository's
+file never chooses a program to run, nor does a profile hop's `command`). One that has not ended
+after 30 seconds is stopped, with everything it started. A command's output is never shown, nor the
+command itself when it fails: only how it ended and what it said on its error output. Variables are
+not replaced in a reference: it is read as written.
 
 Which keychain entry a reference reads, all in the keychain service `Spelaion`, shared with
 SpelaionDB:

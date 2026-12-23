@@ -345,6 +345,7 @@ export function profileProblemText(problem: ProfileProblemItem): StateText {
   switch (problem.kind) {
     case "kubernetesWithOthers":
     case "kubernetesSshSettings":
+    case "kubernetesResource":
     case "noWay":
     case "ssmAndProxy":
     case "commandAndSsm":

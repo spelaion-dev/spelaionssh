@@ -1,0 +1,23 @@
+schema_version = 1
+name = "Web"
+description = "Not pinned"
+tags = ["web", "eu"]
+host = "web.internal"
+port = 2222
+auth = ["key", "keyboard-interactive"]
+identity_file = "~/.ssh/id_work"
+password = { secret = "env:WEB_PASSWORD" }
+legacy_algorithms = false
+knock_pause_ms = 100
+forwards = [{ type = "local", port = 8080, to_host = "db.internal", to_port = 5432 }, { type = "dynamic", port = 1080 }]
+tools = [{ name = "browser", port = 8443, scheme = "https" }]
+
+[terminal]
+type = "xterm"
+
+[session]
+env = { secret = "alone in a server" }
+login_commands = ["cd /srv", "ls"]
+
+[files]
+protocol = "scp"

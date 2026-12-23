@@ -13,7 +13,7 @@ use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, FieldChange, FiguresTarget, FolderRoot, FolderTrust,
     ItemReview, OPEN_FOLDERS_FILE, OpenFolderError, ResolveError, ReviewItem, TreeFolder,
     TrustError, UnreadFiles, close_team_folder, files_fingerprint, open_team_folder,
-    open_team_folders, set_server_figures, team_folder_root,
+    open_team_folders, set_server_figures, team_folder_root, weakens_connection,
 };
 
 use passwords::Saved;
@@ -613,7 +613,7 @@ fn a_pull_that_turns_the_legacy_algorithms_on_is_marked() {
         .review()
         .iter()
         .flat_map(|item| item.changes.iter())
-        .map(|change| (change.field.clone(), change.weakens_connection()))
+        .map(|change| (change.field.clone(), weakens_connection(change)))
         .collect();
     assert_eq!(
         marked,
@@ -629,17 +629,16 @@ fn a_pull_that_turns_the_legacy_algorithms_on_is_marked() {
         "{marked:#?}"
     );
     // The same name in a file that is not a server's or a folder's means nothing.
-    assert!(
-        !change("tunnels/jump.toml: legacy_algorithms", None, Some("true")).weakens_connection()
-    );
-    assert!(
-        !change(
-            "servers/prod/web.toml: legacy_algorithms",
-            Some("true"),
-            Some("true")
-        )
-        .weakens_connection()
-    );
+    assert!(!weakens_connection(&change(
+        "tunnels/jump.toml: legacy_algorithms",
+        None,
+        Some("true")
+    )));
+    assert!(!weakens_connection(&change(
+        "servers/prod/web.toml: legacy_algorithms",
+        Some("true"),
+        Some("true")
+    )));
 }
 
 /// SSH-242: the window asks for the folder's review when a server of it is opened, straight

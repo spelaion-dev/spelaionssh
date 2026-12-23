@@ -445,6 +445,7 @@ pub enum SecretProgramItem {
 pub enum ProgramHowItem {
     NotRun { program: String, detail: String },
     Exited { program: String, status: String },
+    TimedOut { program: String, seconds: u32 },
     NotText { program: String },
     NoPassword,
 }
@@ -514,6 +515,10 @@ impl From<SecretFailure> for SecretFailureItem {
                     ProgramHow::Exited { program, status } => {
                         ProgramHowItem::Exited { program, status }
                     }
+                    ProgramHow::TimedOut { program, seconds } => ProgramHowItem::TimedOut {
+                        program,
+                        seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
+                    },
                     ProgramHow::NotText { program } => ProgramHowItem::NotText { program },
                     ProgramHow::NoPassword => ProgramHowItem::NoPassword,
                 },

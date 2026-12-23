@@ -752,7 +752,7 @@
       ]
     },
     "Tone": {
-      "description": "The fixed palette of an environment type's badge. Only a color: what asks first is\n[`Environment::guarded`].",
+      "description": "A badge's tone: a fixed palette each interface draws in its themes.",
       "type": "string",
       "enum": [
         "neutral",

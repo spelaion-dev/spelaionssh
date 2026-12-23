@@ -1,0 +1,5 @@
+schema_version = 1
+context = "prod"
+namespace = "shop"
+server = "plain"
+workload = { kind = "deployment", name = "orders" }

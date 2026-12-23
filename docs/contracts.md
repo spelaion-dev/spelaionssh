@@ -25,19 +25,22 @@ Several agents build these crates at the same time; this is what lets their work
       └─────────────────────────────────────────┘
 
  outside this repository, by version tag:  spelaion-transport ─► spelaion-secret
+                                           spelaion-files ─────► spelaion-secret
+ spelaionssh-config and spelaionssh-core depend on spelaion-files; the core alone with `secrets`
 ```
 
-`spelaion-transport`, and `spelaion-secret` under it, are the code the three Spelaion products
-share, in [`spelaion-common`](https://github.com/spelaion-dev/spelaion-common) (ADR-043). Their
-version is a tag, written once: `[workspace.dependencies]` of the root `Cargo.toml`. CI's `deny`
-job checks that the commit in `Cargo.lock` is that tag's.
+`spelaion-transport` and `spelaion-files`, and `spelaion-secret` under both, are the code the three
+Spelaion products share, in [`spelaion-common`](https://github.com/spelaion-dev/spelaion-common)
+(ADR-043). Their version is a tag, written once: `[workspace.dependencies]` of the root
+`Cargo.toml`. CI's `deny` job checks that the commit in `Cargo.lock` is that tag's.
 
 | Crate | Depends on | Never |
 |---|---|---|
-| `spelaionssh-config` | nothing of ours | the network; a secret's value |
+| `spelaionssh-config` | `spelaion-files`, without its feature `secrets` | the network; a secret's value |
 | `spelaion-transport` (`spelaion-common`) | `spelaion-secret`, beside it there | the configuration, Tauri, any product |
+| `spelaion-files` (`spelaion-common`) | `spelaion-secret`, beside it there | the network, Tauri, any product; without `secrets`, the keychain and running a program |
 | `spelaionssh-store` | nothing of ours | secrets, session output |
-| `spelaionssh-core` | config, transport, store | Tauri, an adapter |
+| `spelaionssh-core` | config, transport, store, `spelaion-files` with `secrets` | Tauri, an adapter |
 | `spelaionssh-mcp` | core, config, store | the transport directly |
 | `apps/desktop` | core, config; mcp, for its executable started as `<app> mcp` alone | the transport or the store directly |
 | `apps/cli` | mcp, config | the core for `check` |
@@ -54,7 +57,9 @@ job checks that the commit in `Cargo.lock` is that tag's.
 - Tests that need a real server read its address through `spelaionssh-testing`, which skips
   them loudly when the variable is not set (`testing/docker/README.md`).
 - `spelaionssh check` uses only `spelaionssh-config`, which cannot read a secret: that is why
-  it can run anywhere.
+  it can run anywhere. What reads one (the keychain, a password's program) is behind the feature
+  `secrets` of `spelaion-files`, which only the core turns on. A build of the whole workspace
+  turns it on for every crate, so CI also builds `spelaionssh-config` by itself.
 
 ## Configuration → core
 
@@ -186,6 +191,21 @@ Rules:
   character, a tab included. Trust pins every field but the description; a folder's review has
   a `ReviewItem::Snippet(id)` per snippet that changed, is new or is gone. `check_team_folder`
   counts them (`CheckReport::snippets`) and fails each one that does not load.
+
+## Shared files → configuration and core
+
+`spelaion-files` (ADR-043) has the formats SpelaionDB and SpelaionAPI read too: network profiles,
+`connection-types.toml`, the `[vars]` of `user.toml`, the text of a secret reference and the names
+of the keychain entries both products read, how two snapshots of an item are compared, the
+entries of a `known_hosts`, atomic writes, and a file's problem (`FileProblem`). With `secrets`, the
+system keychain and the programs that give a password. Its guide is
+[`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.2.0/docs/files.md).
+
+An adapter never depends on it: it takes those types from `spelaionssh_config`, and the keychain's
+from `spelaionssh_core::secrets`. What it does not decide, and stays here: how the layers add up,
+the file of trust, which items it has and how a snapshot is taken, the names only SpelaionSSH gave
+entries, which layer may name a program, and what a person reads when something fails
+(`docs/agent-map/configuration.md`).
 
 ## Transport → core
 
@@ -1478,6 +1498,6 @@ A pull request that changes a public type of a crate, or a rule above, changes t
 in the same pull request and says so in its description. If the change goes against an ADR,
 the new ADR comes first (ADR-016).
 
-A change to the transport's comes first in `spelaion-common`, with its tests, and is a version
-there; then a pull request here takes that version, with this document and whatever the core has
-to change (`docs/agent-map/transport.md`, "Taking a new version").
+A change to the transport's or the shared files' comes first in `spelaion-common`, with its tests,
+and is a version there; then a pull request here takes that version, with this document and
+whatever the core has to change (`docs/agent-map/transport.md`, "Taking a new version").

@@ -1,89 +1,22 @@
-//! Per-person variables (ADR-017), as SpelaionDB's: `${user.<name>}` from the `[vars]` of the
-//! personal `user.toml`, `${env:<NAME>}` from the app's environment, and `$$` for a `$`.
-//!
-//! `user.toml` is SpelaionDB's file. This module reads only its `schema_version` and `[vars]`,
-//! and edits only `[vars]`, keeping everything else and its comments
-//! ([`set_user_variables`]). A variable is replaced once: a value that holds `${…}` is sent as
-//! it is, never read again as a variable.
+//! Per-person variables (ADR-017): `${user.<name>}` from the `[vars]` of the personal
+//! `user.toml`, `${env:<NAME>}` from the app's environment, and `$$` for a `$`. Reading them and
+//! editing the file, which SpelaionDB shares, are `spelaion-files`' (ADR-043). What this product
+//! decides is here: an empty value of `[vars]` counts as missing, and `${env:<NAME>}` takes the
+//! names `${user.<name>}` does.
 
 use std::collections::BTreeMap;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use toml_edit::DocumentMut;
+use spelaion_files::user;
+pub use spelaion_files::user::{
+    USER_FILE, UserFileError, remove_user_variable, set_user_variables,
+};
+pub(crate) use spelaion_files::vars::Variable;
+pub use spelaion_files::vars::valid_variable_name;
+use spelaion_files::vars::{self, VariableError as SharedError};
 
-use crate::atomic;
 use crate::invalid::VariableError;
-use crate::model::SCHEMA_VERSION;
-use crate::problem::{FileProblem, ProblemKind};
-
-/// The personal file that holds each person's values, shared with SpelaionDB.
-pub const USER_FILE: &str = "user.toml";
-
-/// Whether `name` can name a variable: letters, digits, `_`, `-` and `.`, as SpelaionDB's.
-pub fn valid_variable_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-}
-
-/// One piece of a text value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Piece<'a> {
-    Text(&'a str),
-    /// `${user.<name>}`.
-    User(&'a str),
-    /// `${env:<NAME>}`.
-    Env(&'a str),
-}
-
-/// A text value cut into its pieces, or why it is malformed. `$$` is a `$`; a `$` followed by
-/// anything but `{` or `$` is itself, as SpelaionDB reads it.
-pub(crate) fn parse(text: &str) -> Result<Vec<Piece<'_>>, VariableError> {
-    let mut pieces = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('$') {
-        if at > 0 {
-            pieces.push(Piece::Text(&rest[..at]));
-        }
-        rest = &rest[at..];
-        if rest.starts_with("$$") {
-            pieces.push(Piece::Text("$"));
-            rest = &rest[2..];
-        } else if let Some(after) = rest.strip_prefix("${") {
-            let end = after.find('}').ok_or(VariableError::Unclosed)?;
-            let inside = &after[..end];
-            let piece = if let Some(name) = inside.strip_prefix("user.") {
-                Piece::User(name)
-            } else if let Some(name) = inside.strip_prefix("env:") {
-                Piece::Env(name)
-            } else {
-                return Err(VariableError::NotAVariable {
-                    inside: inside.to_owned(),
-                });
-            };
-            let name = match piece {
-                Piece::User(name) | Piece::Env(name) => name,
-                Piece::Text(_) => unreachable!("a variable was just made"),
-            };
-            if !valid_variable_name(name) {
-                return Err(VariableError::InvalidName {
-                    inside: inside.to_owned(),
-                });
-            }
-            pieces.push(piece);
-            rest = &after[end + 1..];
-        } else {
-            pieces.push(Piece::Text("$"));
-            rest = &rest[1..];
-        }
-    }
-    if !rest.is_empty() {
-        pieces.push(Piece::Text(rest));
-    }
-    Ok(pieces)
-}
+use crate::problem::FileProblem;
 
 /// The `[vars]` of `user.toml`, as loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,298 +31,78 @@ pub(crate) enum UserVariables {
 
 /// Reads the `[vars]` of `personal/user.toml`. No file is no values.
 pub(crate) fn load_user_variables(personal: &Path) -> UserVariables {
-    let file = personal.join(USER_FILE);
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return UserVariables::Loaded(BTreeMap::new());
+    match user::load_user_variables(personal) {
+        Ok(mut values) => {
+            values.retain(|_, value| !value.trim().is_empty());
+            UserVariables::Loaded(values)
         }
-        Err(error) => {
-            return UserVariables::Broken(FileProblem::unreadable(&file, &error));
-        }
-    };
-    match parse_user_variables(&file, &text) {
-        Ok(vars) => UserVariables::Loaded(vars),
         Err(problem) => UserVariables::Broken(problem),
     }
 }
 
-/// The `[vars]` of a `user.toml`'s text. The rest of the file is SpelaionDB's and is not
-/// judged here, but a newer `schema_version` is refused: its `[vars]` may mean something else.
-fn parse_user_variables(file: &Path, text: &str) -> Result<BTreeMap<String, String>, FileProblem> {
-    #[derive(serde::Deserialize)]
-    struct UserText {
-        schema_version: Option<toml::Spanned<toml::Value>>,
-        vars: Option<toml::Spanned<toml::Value>>,
-    }
-    // Only the message and position of an error: a line of this file may hold anything.
-    let read: UserText =
-        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
-    if let Some(version) = read.schema_version {
-        let span = Some(version.span());
-        match version.into_inner() {
-            toml::Value::Integer(found) if found > i64::from(SCHEMA_VERSION) => {
-                return Err(FileProblem::at(
-                    file,
-                    text,
-                    span,
-                    ProblemKind::NewerVersion { found },
-                    format!(
-                        "a newer version wrote this file (schema_version {found}); this one \
-                         reads up to {SCHEMA_VERSION}, and leaves the file as it is"
-                    ),
-                )
-                .because(crate::problem::ProblemReason::NewerVersion {
-                    found,
-                    reads: SCHEMA_VERSION,
-                }));
+/// The variables `text` names, each once, in order, or why it is malformed.
+pub(crate) fn variables(text: &str) -> Result<Vec<Variable>, VariableError> {
+    let found = vars::variables(text).map_err(malformed)?;
+    for variable in &found {
+        match variable {
+            Variable::Env(name) if !valid_variable_name(name) => {
+                return Err(VariableError::InvalidName {
+                    inside: format!("env:{name}"),
+                });
             }
-            toml::Value::Integer(found) if found >= 1 => {}
-            _ => {
-                return Err(FileProblem::at(
-                    file,
-                    text,
-                    span,
-                    ProblemKind::Invalid,
-                    format!("`schema_version` is {SCHEMA_VERSION}"),
-                )
-                .because(crate::problem::ProblemReason::WrongSchemaVersion {
-                    expected: SCHEMA_VERSION,
-                    found: None,
-                }));
-            }
+            Variable::Env(_) | Variable::User(_) => {}
         }
     }
-    let Some(vars) = read.vars else {
-        return Ok(BTreeMap::new());
-    };
-    let span = Some(vars.span());
-    let toml::Value::Table(table) = vars.into_inner() else {
-        return Err(FileProblem::at(
-            file,
-            text,
-            span,
-            ProblemKind::Invalid,
-            "`vars` is a table: `[vars]`, then `name = \"value\"` lines",
-        ));
-    };
-    let mut values = BTreeMap::new();
-    for (name, value) in table {
-        let toml::Value::String(value) = value else {
-            // Never the value: it may be anything.
-            return Err(FileProblem::at(
-                file,
-                text,
-                span.clone(),
-                ProblemKind::Invalid,
-                format!("the value of `{name}` in `[vars]` is text: write it in quotes"),
-            ));
+    Ok(found)
+}
+
+/// `text` with its variables replaced, once: a value is never read again as a variable. The
+/// caller has a value for each of [`variables`].
+pub(crate) fn expand(
+    text: &str,
+    user: &BTreeMap<String, String>,
+    environment: &BTreeMap<String, String>,
+) -> Result<String, VariableError> {
+    vars::expand(text, user, &|name| environment.get(name).cloned()).map_err(malformed)
+}
+
+/// `text` with a word that every field accepts in place of each variable, and whether it had
+/// any: `check` has no person's values.
+pub(crate) fn with_stand_ins(text: &str) -> Result<(String, bool), VariableError> {
+    let (mut user, mut environment) = (BTreeMap::new(), BTreeMap::new());
+    let found = variables(text)?;
+    let has_variables = !found.is_empty();
+    for variable in found {
+        let (values, name) = match variable {
+            Variable::User(name) => (&mut user, name),
+            Variable::Env(name) => (&mut environment, name),
         };
-        if !value.trim().is_empty() {
-            values.insert(name, value);
-        }
+        values.insert(name, "value".to_owned());
     }
-    Ok(values)
+    Ok((expand(text, &user, &environment)?, has_variables))
 }
 
-/// Why `user.toml` was not changed. Its file, if it had one, is as it was.
-#[derive(Debug, thiserror::Error)]
-pub enum UserFileError {
-    #[error("`{name}` cannot name a variable: letters, digits, `_`, `-` and `.`")]
-    InvalidName { name: String },
-
-    #[error("the value of `${{user.{name}}}` cannot be empty")]
-    EmptyValue { name: String },
-
-    /// The file as it is does not load: it is never rewritten, so nothing in it is lost.
-    #[error("not saved, the file as it is does not load: {0}")]
-    Refused(FileProblem),
-
-    #[error("{}: {source}", file.display())]
-    Io { file: PathBuf, source: io::Error },
-
-    /// What would be written does not read back as the values given: a fault of this
-    /// program, refused rather than written.
-    #[error("{}: not saved, the new file would not read back as saved: {detail}", file.display())]
-    WouldNotReadBack { file: PathBuf, detail: String },
-}
-
-/// Sets `values` in the `[vars]` of `personal/user.toml`, creating the file if there is none:
-/// what the person types when a server needs a value they have not given yet. Only those
-/// entries change; every other line, comment and table of the file stays as it was (it is
-/// SpelaionDB's file too). A value is written without its surrounding spaces. Returns the file.
-///
-/// Variables are not for secrets: a password is a reference (`password = { secret = … }`).
-pub fn set_user_variables(
-    personal: &Path,
-    values: &BTreeMap<String, String>,
-) -> Result<PathBuf, UserFileError> {
-    for (name, value) in values {
-        if !valid_variable_name(name) {
-            return Err(UserFileError::InvalidName { name: name.clone() });
-        }
-        if value.trim().is_empty() {
-            return Err(UserFileError::EmptyValue { name: name.clone() });
-        }
+fn malformed(error: SharedError) -> VariableError {
+    match error {
+        SharedError::Unclosed => VariableError::Unclosed,
+        SharedError::NotAVariable { inside } => VariableError::NotAVariable { inside },
+        SharedError::InvalidName { inside } => VariableError::InvalidName { inside },
+        // Only of a variable the caller did not ask for: it is not replaced by anything.
+        SharedError::Missing { variables } => VariableError::NotAVariable {
+            inside: variables
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+        },
     }
-    let file = personal.join(USER_FILE);
-    let io_error = |source| UserFileError::Io {
-        file: file.clone(),
-        source,
-    };
-    let existing = match std::fs::read_to_string(&file) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(io_error(error)),
-    };
-    let mut document = match &existing {
-        Some(text) => {
-            parse_user_variables(&file, text).map_err(UserFileError::Refused)?;
-            text.parse::<DocumentMut>()
-                .map_err(|error| UserFileError::WouldNotReadBack {
-                    file: file.clone(),
-                    detail: error.message().to_owned(),
-                })?
-        }
-        None => {
-            let mut document = DocumentMut::new();
-            document["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
-            document
-        }
-    };
-    if !document.contains_key("vars") {
-        document["vars"] = toml_edit::Item::Table(toml_edit::Table::new());
-    }
-    let vars = document["vars"].as_table_like_mut().ok_or_else(|| {
-        // `parse_user_variables` refused any other shape already.
-        UserFileError::WouldNotReadBack {
-            file: file.clone(),
-            detail: "`vars` is not a table".into(),
-        }
-    })?;
-    let mut added = false;
-    for (name, value) in values {
-        let value = value.trim();
-        let unchanged = vars
-            .get(name)
-            .and_then(|item| item.as_str())
-            .is_some_and(|old| old == value);
-        if !unchanged {
-            match vars.get_mut(name).and_then(|item| item.as_value_mut()) {
-                // Keeps the comment after the old value, and the key as it was written.
-                Some(old) => {
-                    let decor = old.decor().clone();
-                    *old = toml_edit::Value::from(value);
-                    *old.decor_mut() = decor;
-                }
-                None => {
-                    vars.insert(name, toml_edit::value(value));
-                    added = true;
-                }
-            }
-        }
-    }
-    // An inline `vars = { … }` is one line: re-spaced whole, so a key added at its end does
-    // not keep the old last value's trailing space before the comma.
-    if added && let Some(inline) = document["vars"].as_inline_table_mut() {
-        inline.fmt();
-    }
-    let text = document.to_string();
-    let read_back =
-        parse_user_variables(&file, &text).map_err(|problem| UserFileError::WouldNotReadBack {
-            file: file.clone(),
-            detail: problem.message,
-        })?;
-    for (name, value) in values {
-        if read_back.get(name).map(String::as_str) != Some(value.trim()) {
-            return Err(UserFileError::WouldNotReadBack {
-                file,
-                detail: format!("`{name}` differs"),
-            });
-        }
-    }
-    if existing.as_deref() == Some(text.as_str()) {
-        return Ok(file);
-    }
-    std::fs::create_dir_all(personal).map_err(io_error)?;
-    // A new file is the owner's only (on Unix); an existing one keeps its mode.
-    atomic::replace(&file, text.as_bytes()).map_err(io_error)?;
-    Ok(file)
-}
-
-/// Removes `${user.<name>}`'s value from `personal/user.toml`, keeping everything else the
-/// file says, its comments and its order (it is SpelaionDB's file too). A file that does not
-/// load is never rewritten; a variable that is not there changes nothing.
-pub fn remove_user_variable(personal: &Path, name: &str) -> Result<PathBuf, UserFileError> {
-    let file = personal.join(USER_FILE);
-    let io_error = |source| UserFileError::Io {
-        file: file.clone(),
-        source,
-    };
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(file),
-        Err(error) => return Err(io_error(error)),
-    };
-    parse_user_variables(&file, &text).map_err(UserFileError::Refused)?;
-    let mut document =
-        text.parse::<DocumentMut>()
-            .map_err(|error| UserFileError::WouldNotReadBack {
-                file: file.clone(),
-                detail: error.message().to_owned(),
-            })?;
-    let removed = document
-        .get_mut("vars")
-        .and_then(toml_edit::Item::as_table_like_mut)
-        .and_then(|vars| vars.remove(name))
-        .is_some();
-    if !removed {
-        return Ok(file);
-    }
-    let after = document.to_string();
-    let read_back =
-        parse_user_variables(&file, &after).map_err(|problem| UserFileError::WouldNotReadBack {
-            file: file.clone(),
-            detail: problem.message,
-        })?;
-    if read_back.contains_key(name) {
-        return Err(UserFileError::WouldNotReadBack {
-            file,
-            detail: format!("`{name}` is still there"),
-        });
-    }
-    atomic::replace(&file, after.as_bytes()).map_err(io_error)?;
-    Ok(file)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_text_is_cut_into_its_variables() {
-        assert_eq!(
-            parse("${user.name}@db-${env:REGION}").unwrap(),
-            [
-                Piece::User("name"),
-                Piece::Text("@db-"),
-                Piece::Env("REGION")
-            ]
-        );
-        assert_eq!(parse("plain").unwrap(), [Piece::Text("plain")]);
-        assert_eq!(
-            parse("cost $$5 and $x").unwrap(),
-            [
-                Piece::Text("cost "),
-                Piece::Text("$"),
-                Piece::Text("5 and "),
-                Piece::Text("$"),
-                Piece::Text("x")
-            ]
-        );
-        assert_eq!(parse("").unwrap(), []);
-    }
-
+    /// The shared reader takes any name the system may have; the files here never could.
     #[test]
     fn a_malformed_variable_says_what_to_write() {
         for (text, expected) in [
@@ -400,19 +113,32 @@ mod tests {
             ("${env:}", "no valid name"),
             ("${user.a b}", "no valid name"),
             ("${user.ä}", "no valid name"),
+            ("${env:a b}", "`${env:a b}` has no valid name"),
+            ("${env:ProgramFiles(x86)}", "no valid name"),
+            ("${user.fine}${env:a=b}", "no valid name"),
         ] {
-            let error = parse(text).unwrap_err().to_string();
+            let error = variables(text).unwrap_err().to_string();
             assert!(error.contains(expected), "{text}: {error}");
+            assert_eq!(with_stand_ins(text).unwrap_err().to_string(), error);
         }
     }
 
     #[test]
-    fn names_are_letters_digits_and_three_signs() {
-        for good in ["name", "deploy_key", "kube-context", "a.b", "X1"] {
-            assert!(valid_variable_name(good), "{good}");
+    fn stand_ins_are_plain_words() {
+        for (text, expected, any) in [
+            ("${user.name}@db-${env:REGION}", "value@db-value", true),
+            ("cost $$5 and $x", "cost $5 and $x", false),
+            ("", "", false),
+        ] {
+            assert_eq!(with_stand_ins(text), Ok((expected.to_owned(), any)));
         }
-        for bad in ["", "a b", "a/b", "a:b", "ñ", "a$"] {
-            assert!(!valid_variable_name(bad), "{bad}");
-        }
+    }
+
+    /// A variable with no value is refused, never left out of the text.
+    #[test]
+    fn a_variable_nobody_gave_a_value_is_never_replaced_by_nothing() {
+        let none = BTreeMap::new();
+        assert!(expand("a${env:B}", &none, &none).is_err());
+        assert!(expand("a${user.b}", &none, &none).is_err());
     }
 }

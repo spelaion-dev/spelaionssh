@@ -1,0 +1,12 @@
+schema_version = 1
+
+[types.critical]
+name = "Critical"
+tone = "red"
+confirm_execution = true
+close_idle_after = 600
+mask_columns = ["*password*", "iban"]
+confirm_agent_writes = true
+
+[types.quiet]
+tone = "blue"

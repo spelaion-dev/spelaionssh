@@ -1,104 +1,35 @@
 //! Environment types (ADR-017 here, ADR-029 in SpelaionDB): the built-in `dev`, `test` and
 //! `prod`, and those of the shared `connection-types.toml`.
 //!
-//! The file is SpelaionDB's, in its format: [`ConnectionTypesFile`] mirrors its
-//! `crates/spelaion-config/src/model.rs` field for field, so this program refuses what it
-//! refuses and reads what it writes, and never writes a field of its own. How the layers merge
-//! is its `types.rs`: looks come from the personal layer, then the team's, then the built-in
-//! type; safeguards only add up, so no file turns one off. SpelaionSSH reads its own meaning
-//! into them: a type that asks before running or changing data is **guarded**.
+//! The file's format and checks are `spelaion-files`' (ADR-043), so this program refuses what
+//! SpelaionDB refuses and reads what it writes. What is here is this product's: the built-in
+//! types, and how the layers merge, as SpelaionDB's `types.rs` does it: looks come from the
+//! personal layer, then the team's, then the built-in type; safeguards only add up, so no file
+//! turns one off. SpelaionSSH reads its own meaning into them: a type that asks before running or
+//! changing data is **guarded**. The agents' writes a person approves in SpelaionDB (its ADR-071)
+//! are not one of those questions, and no waiver makes a type less guarded here.
 //!
-//! A team folder's types count only once the folder is trusted (SSH-39). No folder is trusted
-//! yet, so today a server sees the built-in types and the personal file's.
+//! A team folder's types count only once the folder is trusted (SSH-39).
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
 use serde::Deserialize;
+pub use spelaion_files::types::CONNECTION_TYPES_FILE;
+use spelaion_files::types::{
+    self, MAX_MASK_PATTERN, MAX_MASK_PATTERNS, TypeConfig, TypesFile, type_id,
+};
+use spelaion_files::{FileOf, is_hidden_char};
 
-use crate::model::SCHEMA_VERSION;
-use crate::problem::{FileProblem, ProblemKind};
-use crate::{BuiltInType, Environment, EnvironmentName, Tone};
+use crate::problem::{FileProblem, ProblemKind, ProblemReason};
+use crate::{
+    BuiltInType, Environment, EnvironmentName, MaskPatternFault, MaskPatternProblem, Tone,
+};
 
-/// The file of environment types, in the personal folder and a team folder's `.spelaion/`.
-pub const CONNECTION_TYPES_FILE: &str = "connection-types.toml";
-
-/// Production's id. `production` is another name of it, as in SpelaionDB.
-const PRODUCTION: &str = "prod";
-const PRODUCTION_ALIAS: &str = "production";
-
-/// Longest name and description, in characters; longest idle times, in seconds (SpelaionDB's
-/// `ConnectionTypeConfig` constants).
-const MAX_NAME: usize = 40;
-const MAX_DESCRIPTION: usize = 200;
-const MAX_CLOSE_IDLE_AFTER: u32 = 86_400;
-const MIN_CLOSE_IDLE_TRANSACTION_AFTER: u32 = 60;
-
-/// SpelaionDB's `ConnectionTypesFile`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ConnectionTypesFile {
-    #[serde(default = "current_version")]
-    schema_version: u32,
-    #[serde(default)]
-    types: BTreeMap<String, ConnectionTypeConfig>,
-}
-
-fn current_version() -> u32 {
-    SCHEMA_VERSION
-}
-
-/// SpelaionDB's `ConnectionTypeConfig`, as of its v0.23.0. What SpelaionSSH does not use (idle
-/// times, commit modes, agents' writes to a database, masking, waivers) is read only so that a
-/// file SpelaionDB accepts loads here too.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ConnectionTypeConfig {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    tone: Option<Tone>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    confirm_execution: bool,
-    #[serde(default)]
-    confirm_data_changes: bool,
-    #[serde(default)]
-    close_idle_after: Option<u32>,
-    #[serde(default)]
-    close_idle_transaction_after: Option<u32>,
-    #[serde(default)]
-    manual_commit: bool,
-    #[serde(default)]
-    smart_commit: bool,
-    /// A person approves each write an agent makes through SpelaionDB (its ADR-071). It is not
-    /// one of the questions that make a type guarded here (ADR-017).
-    #[serde(default)]
-    confirm_agent_writes: bool,
-    #[serde(default)]
-    mask_columns: Vec<String>,
-    /// The waivers: the personal file only, and only for SpelaionDB's editor (its ADR-098 and
-    /// ADR-101). None makes a type less guarded here.
-    #[serde(default)]
-    waive_confirm_data_changes: bool,
-    #[serde(default)]
-    waive_confirm_execution: bool,
-    #[serde(default)]
-    waive_smart_commit: bool,
-}
-
-impl ConnectionTypeConfig {
-    /// Whether it asks before running or changing data.
-    fn guarded(&self) -> bool {
-        self.confirm_execution || self.confirm_data_changes
-    }
-
-    /// Whether it waives something for the person whose file it is in.
-    fn waives(&self) -> bool {
-        self.waive_confirm_data_changes || self.waive_confirm_execution || self.waive_smart_commit
-    }
+/// Whether a type asks before running or changing data.
+fn guarded(config: &TypeConfig) -> bool {
+    config.confirm_execution || config.confirm_data_changes
 }
 
 struct BuiltIn {
@@ -127,30 +58,20 @@ const BUILT_IN: [BuiltIn; 3] = [
     },
 ];
 
-/// The type id a server's `env` names: trimmed and lowercase, and `production` is `prod`.
-pub(crate) fn type_id(label: &str) -> String {
-    let id = label.trim().to_ascii_lowercase();
-    if id == PRODUCTION_ALIAS {
-        PRODUCTION.to_owned()
-    } else {
-        id
-    }
-}
-
 /// One layer of types, as loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TypesLayer {
     /// No file: the layer adds nothing.
     Absent,
-    Loaded(Box<ConnectionTypesFile>),
+    Loaded(Box<TypesFile>),
     /// The file does not load: no server with a type is resolved until it does, since the
     /// safeguards it may add are unknown.
     Broken(FileProblem),
 }
 
-/// Reads `connection-types.toml` in `dir`. `team` refuses the waivers SpelaionDB keeps for a
-/// person's own file.
-pub(crate) fn load_types(dir: &Path, team: bool) -> TypesLayer {
+/// Reads `connection-types.toml` in `dir`. A team's may not hold the waivers SpelaionDB keeps
+/// for a person's own file.
+pub(crate) fn load_types(dir: &Path, of: FileOf) -> TypesLayer {
     let file = dir.join(CONNECTION_TYPES_FILE);
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
@@ -159,119 +80,134 @@ pub(crate) fn load_types(dir: &Path, team: bool) -> TypesLayer {
             return TypesLayer::Broken(FileProblem::unreadable(&file, &error));
         }
     };
-    match parse_types(&file, &text, team) {
+    match parse_types(&file, &text, of) {
         Ok(types) => TypesLayer::Loaded(Box::new(types)),
         Err(problem) => TypesLayer::Broken(problem),
     }
 }
 
-/// A `connection-types.toml`'s text, checked as SpelaionDB checks it when it loads (its
-/// `load.rs`: `validate_types`, `refuse_team_waivers`).
-pub(crate) fn parse_types(
-    file: &Path,
-    text: &str,
-    team: bool,
-) -> Result<ConnectionTypesFile, FileProblem> {
-    let types: ConnectionTypesFile =
-        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
-    if types.schema_version > SCHEMA_VERSION {
-        return Err(FileProblem::new(
-            file,
-            ProblemKind::NewerVersion {
-                found: i64::from(types.schema_version),
-            },
-            format!(
-                "a newer version wrote this file (schema_version {}); this one reads up to \
-                 {SCHEMA_VERSION}, and leaves the file as it is",
-                types.schema_version
-            ),
-        )
-        .because(crate::problem::ProblemReason::NewerVersion {
-            found: i64::from(types.schema_version),
-            reads: SCHEMA_VERSION,
-        }));
-    }
-    if types.schema_version == 0 {
-        return Err(FileProblem::new(
-            file,
-            ProblemKind::Invalid,
-            format!("`schema_version` is {SCHEMA_VERSION}"),
-        )
-        .because(crate::problem::ProblemReason::WrongSchemaVersion {
-            expected: SCHEMA_VERSION,
-            found: Some(0),
-        }));
-    }
-    for (id, config) in &types.types {
-        let invalid = |message: String| FileProblem::new(file, ProblemKind::Invalid, message);
-        validate_type(id, config).map_err(invalid)?;
-        if team && config.waives() {
-            return Err(invalid(format!(
-                "type `{id}`: `waive_confirm_data_changes`, `waive_confirm_execution` and \
-                 `waive_smart_commit` belong in a person's own connection-types.toml, never in \
-                 a team's"
-            )));
+/// A `connection-types.toml`'s text, read and checked for every product. A masking pattern that
+/// is not one is said with its type, its place and its text: only SpelaionDB masks by them, so a
+/// person of SpelaionSSH may never have seen one.
+fn parse_types(file: &Path, text: &str, of: FileOf) -> Result<TypesFile, FileProblem> {
+    types::parse_types(file, text, of).map_err(|problem| {
+        match mask_pattern_problem(file, text) {
+            // The types are checked in order: the file's first problem may be another.
+            Some((type_id, found))
+                if problem
+                    .message
+                    .starts_with(&format!("type `{type_id}`: `mask_columns`")) =>
+            {
+                found
+            }
+            Some(_) | None => problem,
         }
-    }
-    Ok(types)
+    })
 }
 
-/// SpelaionDB's `validate_type`, but for the masking patterns, which only it reads.
-fn validate_type(id: &str, config: &ConnectionTypeConfig) -> Result<(), String> {
-    let valid_id = !id.is_empty()
-        && id.len() <= 40
-        && id
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
-    if !valid_id {
-        return Err(format!(
-            "type `{id}`: an id is lowercase letters, digits, `-` and `_` (at most 40)"
-        ));
+/// The type with the first masking pattern of `text` that is not one, and the problem, at the
+/// pattern's place in the file.
+fn mask_pattern_problem(file: &Path, text: &str) -> Option<(String, FileProblem)> {
+    #[derive(Deserialize)]
+    struct Types {
+        types: BTreeMap<String, Masks>,
     }
-    if id == PRODUCTION_ALIAS {
-        return Err(format!(
-            "type `{id}` is another name of Production: define `[types.{PRODUCTION}]` instead"
-        ));
+    #[derive(Deserialize)]
+    struct Masks {
+        #[serde(default)]
+        mask_columns: Vec<toml::Spanned<String>>,
     }
-    if let Some(name) = &config.name {
-        let length = name.trim().chars().count();
-        if length == 0 || length > MAX_NAME {
-            return Err(format!(
-                "type `{id}`: the name needs 1 to {MAX_NAME} characters"
-            ));
+    let read: Types = toml::from_str(text).ok()?;
+    read.types.into_iter().find_map(|(type_id, masks)| {
+        let (fault, span) = mask_pattern_fault(&masks.mask_columns)?;
+        let message = MaskPatternProblem {
+            type_id: type_id.clone(),
+            fault,
         }
+        .to_string();
+        let problem = FileProblem::at(file, text, Some(span), ProblemKind::Invalid, message);
+        Some((type_id, problem))
+    })
+}
+
+fn mask_pattern_fault(
+    patterns: &[toml::Spanned<String>],
+) -> Option<(MaskPatternFault, std::ops::Range<usize>)> {
+    /// The characters shown of a pattern that is too long.
+    const SHOWN: usize = 40;
+    if let Some(one_too_many) = patterns.get(MAX_MASK_PATTERNS) {
+        let max = MAX_MASK_PATTERNS;
+        return Some((MaskPatternFault::TooMany { max }, one_too_many.span()));
     }
-    if config
-        .description
-        .as_ref()
-        .is_some_and(|d| d.chars().count() > MAX_DESCRIPTION)
-    {
-        return Err(format!(
-            "type `{id}`: the description is at most {MAX_DESCRIPTION} characters"
-        ));
+    patterns.iter().enumerate().find_map(|(index, pattern)| {
+        let number = index + 1;
+        let text = pattern.get_ref();
+        let length = text.trim().chars().count();
+        let fault = if length == 0 {
+            MaskPatternFault::Empty { number }
+        } else if length > MAX_MASK_PATTERN {
+            let start: String = text.trim().chars().take(SHOWN).collect();
+            MaskPatternFault::TooLong {
+                number,
+                pattern: format!("{}…", start.escape_debug()),
+                max: MAX_MASK_PATTERN,
+            }
+        } else if text.chars().any(is_hidden_char) {
+            MaskPatternFault::HiddenCharacters {
+                number,
+                pattern: text.escape_debug().to_string(),
+            }
+        } else {
+            return None;
+        };
+        Some((fault, pattern.span()))
+    })
+}
+
+impl MaskPatternProblem {
+    /// The masking pattern `problem` is about, if it is about one: a file's problem has no reason
+    /// of its own for it, and the window words this one in its language. Found again from the
+    /// sentence [`parse_types`] wrote.
+    pub fn of(problem: &FileProblem) -> Option<Self> {
+        let ProblemReason::Other { detail } = &*problem.reason else {
+            return None;
+        };
+        let (type_id, rest) = detail.strip_prefix("type `")?.split_once("`: ")?;
+        let fault = if rest.starts_with("`mask_columns` has more than ") {
+            MaskPatternFault::TooMany {
+                max: MAX_MASK_PATTERNS,
+            }
+        } else {
+            let (number, rest) = rest
+                .strip_prefix("pattern ")?
+                .split_once(" of `mask_columns`")?;
+            let number = number.parse().ok()?;
+            // The pattern may say anything: what follows it is looked for from the end.
+            let shown = |after: &str| {
+                let (pattern, _) = rest.strip_prefix(", `")?.rsplit_once(after)?;
+                Some(pattern.to_owned())
+            };
+            if rest.starts_with(" is empty") {
+                MaskPatternFault::Empty { number }
+            } else if let Some(pattern) = shown("`, has more than ") {
+                MaskPatternFault::TooLong {
+                    number,
+                    pattern,
+                    max: MAX_MASK_PATTERN,
+                }
+            } else {
+                MaskPatternFault::HiddenCharacters {
+                    number,
+                    pattern: shown("`, has hidden characters")?,
+                }
+            }
+        };
+        let found = Self {
+            type_id: type_id.to_owned(),
+            fault,
+        };
+        (found.to_string() == *detail).then_some(found)
     }
-    if config
-        .close_idle_after
-        .is_some_and(|s| s > MAX_CLOSE_IDLE_AFTER)
-    {
-        return Err(format!(
-            "type `{id}`: `close_idle_after` is in seconds, at most {MAX_CLOSE_IDLE_AFTER} (0 \
-             turns it off)"
-        ));
-    }
-    if config.close_idle_transaction_after.is_some_and(|s| {
-        s != 0 && !(MIN_CLOSE_IDLE_TRANSACTION_AFTER..=MAX_CLOSE_IDLE_AFTER).contains(&s)
-    }) {
-        return Err(format!(
-            "type `{id}`: `close_idle_transaction_after` is in seconds, from \
-             {MIN_CLOSE_IDLE_TRANSACTION_AFTER} to {MAX_CLOSE_IDLE_AFTER} (0 turns it off)"
-        ));
-    }
-    Ok(())
 }
 
 /// Why a server's environment type was not resolved.
@@ -311,7 +247,7 @@ pub(crate) fn resolve_type(
 
     let id = type_id(label);
     let built_in = BUILT_IN.iter().find(|b| b.kind.id() == id);
-    let team_configs: Vec<&ConnectionTypeConfig> = team_files
+    let team_configs: Vec<&TypeConfig> = team_files
         .iter()
         .filter_map(|file| file.types.get(&id))
         .collect();
@@ -341,8 +277,8 @@ pub(crate) fn resolve_type(
         .unwrap_or_default();
     // Safeguards add up: any layer that asks makes it asked. `false` turns nothing off.
     let guarded = built_in.is_some_and(|b| b.guarded)
-        || team_configs.iter().any(|c| c.guarded())
-        || personal_config.is_some_and(ConnectionTypeConfig::guarded);
+        || team_configs.iter().any(|c| guarded(c))
+        || personal_config.is_some_and(guarded);
     Ok(Some(Environment {
         id,
         name,
@@ -409,9 +345,9 @@ pub(crate) fn safeguards_snapshot(layer: &TypesLayer) -> Option<BTreeMap<String,
 mod tests {
     use super::*;
 
-    fn layer(text: &str, team: bool) -> TypesLayer {
+    fn layer(text: &str, of: FileOf) -> TypesLayer {
         TypesLayer::Loaded(Box::new(
-            parse_types(Path::new(CONNECTION_TYPES_FILE), text, team).unwrap(),
+            parse_types(Path::new(CONNECTION_TYPES_FILE), text, of).unwrap(),
         ))
     }
 
@@ -446,11 +382,11 @@ mod tests {
         // `false` in a file turns nothing off: Production stays guarded.
         let personal = layer(
             "schema_version = 1\n[types.prod]\nname = \"Prod EU\"\ntone = \"green\"\nconfirm_data_changes = false\nwaive_confirm_data_changes = true\n",
-            false,
+            FileOf::Person,
         );
         let team = layer(
             "schema_version = 1\n[types.prod]\nconfirm_data_changes = false\n[types.critical]\nconfirm_execution = true\nname = \"Critical\"\n",
-            true,
+            FileOf::Team,
         );
         let prod = resolve_type("prod", &[&team], &personal).unwrap().unwrap();
         assert_eq!(
@@ -463,7 +399,7 @@ mod tests {
         assert!(critical.guarded);
         assert_eq!(critical.tone, Tone::Neutral);
         // A personal layer adds a safeguard to a type a team left unguarded.
-        let personal = layer("[types.dev]\nconfirm_execution = true\n", false);
+        let personal = layer("[types.dev]\nconfirm_execution = true\n", FileOf::Person);
         assert!(
             resolve_type("dev", &[], &personal)
                 .unwrap()
@@ -488,9 +424,9 @@ mod tests {
         // A layer that repeats the English name (trimmed), to change only the tone.
         let personal = layer(
             "[types.prod]\nname = \" Production \"\ntone = \"amber\"\n[types.dev]\nname = \"Development\"\n",
-            false,
+            FileOf::Person,
         );
-        let team = layer("[types.test]\nname = \"Test\"\n", true);
+        let team = layer("[types.test]\nname = \"Test\"\n", FileOf::Team);
         assert_eq!(name("prod", &[], &personal), built_in(BuiltInType::Prod));
         assert_eq!(name("dev", &[], &personal), built_in(BuiltInType::Dev));
         assert_eq!(
@@ -498,20 +434,20 @@ mod tests {
             built_in(BuiltInType::Test)
         );
         // Only exactly the English name: another case is the file's own word.
-        let personal = layer("[types.prod]\nname = \"PRODUCTION\"\n", false);
+        let personal = layer("[types.prod]\nname = \"PRODUCTION\"\n", FileOf::Person);
         assert_eq!(name("prod", &[], &personal), written("PRODUCTION"));
         // A layer with its own name: the personal one first, then the team's.
-        let personal = layer("[types.prod]\nname = \"Producción EU\"\n", false);
+        let personal = layer("[types.prod]\nname = \"Producción EU\"\n", FileOf::Person);
         let team = layer(
             "[types.prod]\nname = \"Live\"\n[types.dev]\nname = \"Sandbox\"\n",
-            true,
+            FileOf::Team,
         );
         assert_eq!(name("prod", &[&team], &personal), written("Producción EU"));
         assert_eq!(name("dev", &[&team], &personal), written("Sandbox"));
         // A team type named like a built-in one is the team's: `qa` named "Test" is written.
         let team = layer(
             "[types.qa]\nname = \"Test\"\n[types.staging]\ntone = \"blue\"\n",
-            true,
+            FileOf::Team,
         );
         assert_eq!(name("qa", &[&team], &TypesLayer::Absent), written("Test"));
         // A type of the files' own with no name is written as its id.
@@ -524,35 +460,83 @@ mod tests {
         assert_eq!(written("Test").to_string(), "Test");
     }
 
-    #[test]
-    fn a_team_may_not_waive() {
-        let problem = parse_types(
-            Path::new("x"),
-            "[types.prod]\nwaive_confirm_execution = true\n",
-            true,
-        )
-        .unwrap_err();
-        assert!(problem.message.contains("never in a team's"), "{problem}");
+    fn faulty(text: &str) -> FileProblem {
+        parse_types(Path::new(CONNECTION_TYPES_FILE), text, FileOf::Team).unwrap_err()
     }
 
+    /// The type, the pattern by its place and its text, and where it is in the file.
     #[test]
-    fn a_file_is_checked_as_spelaiondb_checks_it() {
-        for (text, expected) in [
-            ("[types.\"Bad Id\"]\n", "an id is lowercase"),
-            ("[types.x]\ntone = \"purple\"\n", "unknown variant"),
-            ("[types.x]\ncolor = \"#aa0000\"\n", "unknown field"),
-            ("[types.x]\nname = \"  \"\n", "the name needs"),
-            ("[types.x]\nclose_idle_after = 100000\n", "close_idle_after"),
+    fn a_wrong_masking_pattern_is_named() {
+        let long = "x".repeat(MAX_MASK_PATTERN + 1);
+        let many = vec!["\"a\""; MAX_MASK_PATTERNS + 1].join(", ");
+        for (patterns, expected, fault) in [
             (
-                "[types.x]\nclose_idle_transaction_after = 5\n",
-                "close_idle_transaction_after",
+                "\"iban\", \" \"".to_owned(),
+                "pattern 2 of `mask_columns` is empty: write a column's name, or remove it",
+                MaskPatternFault::Empty { number: 2 },
             ),
-            ("[types.production]\nname = \"No\"\n", "another name"),
-            ("schema_version = 99\n", "newer version"),
-            ("schema_version = 0\n", "schema_version"),
+            (
+                format!("\"{long}\""),
+                "pattern 1 of `mask_columns`, `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…`, has more \
+                 than 128 characters",
+                MaskPatternFault::TooLong {
+                    number: 1,
+                    pattern: format!("{}…", "x".repeat(40)),
+                    max: 128,
+                },
+            ),
+            (
+                "\"a`, has hidden characters\\u200B\"".to_owned(),
+                "pattern 1 of `mask_columns`, `a`, has hidden characters\\u{200b}`, has hidden \
+                 characters: write it without them",
+                MaskPatternFault::HiddenCharacters {
+                    number: 1,
+                    pattern: "a`, has hidden characters\\u{200b}".to_owned(),
+                },
+            ),
+            (
+                many,
+                "`mask_columns` has more than 100 patterns",
+                MaskPatternFault::TooMany { max: 100 },
+            ),
         ] {
-            let problem = parse_types(Path::new("x"), text, false).unwrap_err();
-            assert!(problem.message.contains(expected), "{text}: {problem}");
+            let problem = faulty(&format!(
+                "[types.dev]\nmask_columns = [\"fine\"]\n[types.live]\nmask_columns = [{patterns}]\n"
+            ));
+            assert_eq!(problem.message, format!("type `live`: {expected}"));
+            assert_eq!(
+                (problem.kind, problem.line),
+                (ProblemKind::Invalid, Some(4))
+            );
+            assert_eq!(
+                MaskPatternProblem::of(&problem),
+                Some(MaskPatternProblem {
+                    type_id: "live".into(),
+                    fault,
+                })
+            );
+        }
+    }
+
+    /// Every other problem is said as the shared reader says it.
+    #[test]
+    fn a_problem_that_comes_before_a_pattern_is_the_one_said() {
+        let problem = faulty(
+            "[types.a]\nname = \" \"\nmask_columns = [\"\"]\n[types.b]\nmask_columns = [\"\"]\n",
+        );
+        assert!(problem.message.contains("the name needs"), "{problem}");
+        assert_eq!(MaskPatternProblem::of(&problem), None);
+    }
+
+    /// The shared reader and [`mask_pattern_fault`] agree on what a pattern is: at each limit.
+    #[test]
+    fn a_pattern_at_the_limit_loads() {
+        let longest = "x".repeat(MAX_MASK_PATTERN);
+        let most = vec!["\"a\""; MAX_MASK_PATTERNS].join(", ");
+        for patterns in [format!("\" {longest} \""), most] {
+            let text = format!("[types.live]\nmask_columns = [{patterns}]\n");
+            assert!(parse_types(Path::new("x"), &text, FileOf::Team).is_ok());
+            assert!(mask_pattern_problem(Path::new("x"), &text).is_none());
         }
     }
 }

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use spelaion_transport::Secret;
 use spelaionssh_config::{Config, ConnectionId, ConnectionKey, ResolveError, ResolvedConnection};
@@ -58,16 +59,16 @@ struct FakePrograms {
 }
 
 impl Programs for FakePrograms {
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, ProgramFailure> {
+    fn run(&self, program: &str, args: &[&str]) -> Result<Secret, ProgramFailure> {
         self.ran
             .lock()
             .unwrap()
             .push(format!("{program} {}", args.join(" ")));
-        Ok("from-1password".into())
+        Ok(Secret::new("from-1password"))
     }
-    fn run_shell(&self, command: &str) -> Result<String, ProgramFailure> {
+    fn run_shell(&self, command: &str) -> Result<Secret, ProgramFailure> {
         self.ran.lock().unwrap().push(format!("shell {command}"));
-        Ok("from-command".into())
+        Ok(Secret::new("from-command"))
     }
 }
 
@@ -277,7 +278,7 @@ fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
     let error = read(
         &resolve(&config, "failing").unwrap(),
         &keychain,
-        &SystemPrograms,
+        &SystemPrograms::default(),
     )
     .unwrap_err();
     let message = error.to_string();
@@ -302,7 +303,7 @@ fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
     let error = read(
         &resolve(&config, "silent").unwrap(),
         &keychain,
-        &SystemPrograms,
+        &SystemPrograms::default(),
     )
     .unwrap_err();
     assert!(error.to_string().contains("printed no password"), "{error}");
@@ -310,11 +311,11 @@ fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
     // A program that is not there.
     struct Missing;
     impl Programs for Missing {
-        fn run(&self, program: &str, _args: &[&str]) -> Result<String, ProgramFailure> {
-            SystemPrograms.run(&format!("{program}-that-does-not-exist-here"), &[])
+        fn run(&self, program: &str, _args: &[&str]) -> Result<Secret, ProgramFailure> {
+            SystemPrograms::default().run(&format!("{program}-that-does-not-exist-here"), &[])
         }
-        fn run_shell(&self, command: &str) -> Result<String, ProgramFailure> {
-            SystemPrograms.run_shell(command)
+        fn run_shell(&self, command: &str) -> Result<Secret, ProgramFailure> {
+            SystemPrograms::default().run_shell(command)
         }
     }
     server(dir.path(), "op", "op://Infra/web/password");
@@ -332,10 +333,44 @@ fn a_command_that_works_gives_what_it_printed_without_the_line_end() {
     let value = read(
         &resolve(&config, "works").unwrap(),
         &MemoryKeychain::default(),
-        &SystemPrograms,
+        &SystemPrograms::default(),
     )
     .unwrap();
     assert_eq!(value.as_deref(), Some("s3cret"));
+}
+
+/// One that never ends (it waits for an answer nobody can see) is stopped, and the message says
+/// so: the connection used to wait for ever.
+#[test]
+fn a_command_that_never_ends_is_stopped_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let hangs = if cfg!(windows) {
+        "echo hunter2 && ping -n 60 127.0.0.1 >nul"
+    } else {
+        "echo hunter2; sleep 60; true"
+    };
+    server(dir.path(), "hangs", &format!("cmd:{hangs}"));
+    let config = Config::load(dir.path(), &[]);
+    let limit = Duration::from_secs(2);
+    let started = Instant::now();
+    let error = read(
+        &resolve(&config, "hangs").unwrap(),
+        &MemoryKeychain::default(),
+        &SystemPrograms { limit },
+    )
+    .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let shell = if cfg!(windows) { "cmd" } else { "sh" };
+    assert_eq!(
+        error.for_person(),
+        format!(
+            "hop 1 (h): the password's command failed: {shell} did not finish within 2 seconds \
+             and was stopped"
+        )
+    );
+    assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+    // What the app gives every one.
+    assert_eq!(SystemPrograms::default().limit, Duration::from_secs(30));
 }
 
 /// A password program that fails while an agent's command is being opened: what it wrote to its

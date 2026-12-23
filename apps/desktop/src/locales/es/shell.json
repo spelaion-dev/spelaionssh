@@ -670,6 +670,7 @@
       "profileProblem": {
         "kubernetesWithOthers": "un perfil de Kubernetes llega a su destino con kubectl: no tiene [[hops]], [proxy] ni [ssm]",
         "kubernetesSshSettings": "keepalive_interval, keepalive_count y connect_timeout son ajustes de SSH: un perfil de Kubernetes no tiene ninguno",
+        "kubernetesResource": "kubernetes.resource tiene que ser svc/…, pod/… o deployment/… y un nombre",
         "empty": "{{value}} está vacío: mejor quítalo",
         "hiddenCharacters": "{{value}} tiene caracteres ocultos",
         "noWay": "un perfil de red necesita al menos un salto en [[hops]], un [proxy], [ssm] o [kubernetes]",
@@ -728,6 +729,10 @@
     "newerVersion": "lo escribió una versión más nueva de SpelaionSSH (schema_version {{found}}); esta lee hasta la {{reads}} y deja el archivo como está",
     "wrongSchemaVersion": "`schema_version` debe ser {{expected}}",
     "wrongSchemaVersionFound": "`schema_version` debe ser {{expected}}, no {{found}}",
+    "maskTooMany": "el tipo de entorno `{{type}}` tiene más de {{max}} patrones en `mask_columns`: quita alguno",
+    "maskEmpty": "en el tipo de entorno `{{type}}`, el patrón {{number}} de `mask_columns` está vacío: escribe el nombre de una columna o quítalo",
+    "maskTooLong": "en el tipo de entorno `{{type}}`, el patrón {{number}} de `mask_columns` (`{{pattern}}`) tiene más de {{max}} caracteres: acórtalo",
+    "maskHiddenCharacters": "en el tipo de entorno `{{type}}`, el patrón {{number}} de `mask_columns` (`{{pattern}}`) tiene caracteres ocultos: escríbelo sin ellos",
     "other": "{{detail}}"
   },
   "sessions": {
@@ -1185,6 +1190,7 @@
       "programHow": {
         "notRun": "no se pudo ejecutar {{program}}: {{detail}}",
         "exited": "{{program}} terminó con {{status}}",
+        "timedOut": "{{program}} no terminó en {{seconds}} segundos y se detuvo",
         "notText": "{{program}} escribió algo que no es texto",
         "noPassword": "no escribió ninguna contraseña"
       },

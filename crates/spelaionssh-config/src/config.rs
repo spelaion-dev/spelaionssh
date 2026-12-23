@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use spelaion_files::FileOf;
+
 use crate::agents::{AgentRules, AgentTarget, AgentsState, changing_access, load_agents};
 use crate::clusters::{
     CLUSTERS_DIR, ClusterEntry, ClusterFile, ClusterKey, ClusterState, cluster_label,
@@ -34,7 +36,7 @@ use crate::trust::{
     known_hosts_entries, load_trust, save_trust, snapshot_of, trusted_text,
 };
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
-use crate::vars::{self, Piece, UserVariables, load_user_variables};
+use crate::vars::{self, UserVariables, Variable, load_user_variables};
 use crate::{
     Accepted, AgentAccess, AgentCluster, AgentServer, AgentsWriteError, AuthMethod, ConnectionId,
     ConnectionKey, FieldChange, FileOptions, FolderRoot, ItemPath, Knock, KnockProtocol,
@@ -315,7 +317,7 @@ impl Config {
             folders: Vec::new(),
             problems: Vec::new(),
             user: load_user_variables(personal),
-            types: load_types(personal, false),
+            types: load_types(personal, FileOf::Person),
             profiles: Vec::new(),
             network_defaults: NetworkOptions::default(),
             session_log: SessionLogSettings::default(),
@@ -348,7 +350,7 @@ impl Config {
             config.problems.extend(problems);
             config
                 .team_types
-                .push((root.clone(), load_types(&team, true)));
+                .push((root.clone(), load_types(&team, FileOf::Team)));
         }
         config
             .profiles
@@ -2774,56 +2776,73 @@ impl<'a> Replacer<'a> {
         from: Option<PathBuf>,
         text: &str,
     ) -> Option<String> {
-        let pieces = match vars::parse(text) {
-            Ok(pieces) => pieces,
+        let malformed = |error| VariableProblem::Malformed {
+            label: label.clone(),
+            from: from.clone(),
+            error,
+        };
+        let variables = match vars::variables(text) {
+            Ok(variables) => variables,
             Err(error) => {
-                self.problems
-                    .push(VariableProblem::Malformed { label, from, error });
+                self.problems.push(malformed(error));
                 return None;
             }
         };
-        let mut out = String::with_capacity(text.len());
+        let no_values = BTreeMap::new();
+        let user = match self.user {
+            UserVariables::Loaded(values) => values,
+            UserVariables::Broken(_) => &no_values,
+        };
+        let mut environment = BTreeMap::new();
         let mut complete = true;
-        for piece in pieces {
-            match piece {
-                Piece::Text(text) => out.push_str(text),
-                Piece::User(name) => match self.user {
-                    UserVariables::Loaded(vars) => match vars.get(name) {
-                        Some(value) => out.push_str(value),
-                        None => {
-                            complete = false;
-                            let name = format!("user.{name}");
-                            if !self.missing.contains(&name) {
-                                self.missing.push(name);
-                            }
+        for variable in variables {
+            match variable {
+                Variable::User(name) => match self.user {
+                    UserVariables::Loaded(values) if values.contains_key(&name) => {}
+                    UserVariables::Loaded(_) => {
+                        complete = false;
+                        let name = format!("user.{name}");
+                        if !self.missing.contains(&name) {
+                            self.missing.push(name);
                         }
-                    },
+                    }
                     UserVariables::Broken(problem) => {
                         complete = false;
                         self.problems.push(VariableProblem::UserFileDoesNotLoad {
                             label: label.clone(),
                             from: from.clone(),
-                            name: name.to_owned(),
+                            name,
                             problem: Box::new(problem.clone()),
                         });
                     }
                 },
-                Piece::Env(name) => {
-                    match (self.environment)(name).filter(|value| !value.is_empty()) {
-                        Some(value) => out.push_str(&value),
+                Variable::Env(name) => {
+                    match (self.environment)(&name).filter(|value| !value.is_empty()) {
+                        Some(value) => {
+                            environment.insert(name, value);
+                        }
                         None => {
                             complete = false;
                             self.problems.push(VariableProblem::NotInEnvironment {
                                 label: label.clone(),
                                 from: from.clone(),
-                                name: name.to_owned(),
+                                name,
                             });
                         }
                     }
                 }
             }
         }
-        complete.then_some(out)
+        if !complete {
+            return None;
+        }
+        match vars::expand(text, user, &environment) {
+            Ok(replaced) => Some(replaced),
+            Err(error) => {
+                self.problems.push(malformed(error));
+                None
+            }
+        }
     }
 }
 

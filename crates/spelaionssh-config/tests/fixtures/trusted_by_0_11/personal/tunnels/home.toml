@@ -1,0 +1,15 @@
+schema_version = 1
+connect_timeout = 5
+
+[proxy]
+type = "socks5"
+host = "proxy.lan"
+port = 1080
+user = "ana"
+password = { secret = "keychain" }
+
+[[hops]]
+host = "jump.lan"
+user = "${user.name}"
+auth = ["agent", "password"]
+password = { secret = "cmd: pass show jump" }

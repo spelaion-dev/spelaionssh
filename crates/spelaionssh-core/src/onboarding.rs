@@ -17,7 +17,7 @@ use spelaionssh_config::{
 };
 
 use crate::entries;
-use crate::secrets::{Keychain, KeychainError, remember};
+use crate::secrets::{Keychain, KeychainError, keychain_said, remember};
 
 /// What a connection needs that this person has not given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub enum OnboardingError {
     NotAsked { what: String },
     #[error("the variables were not saved: {0}")]
     Variables(#[from] UserFileError),
-    #[error("the secret {name} was not saved: {source}")]
+    #[error("the secret {name} was not saved: {}", keychain_said(source))]
     Keychain { name: String, source: KeychainError },
     /// The entry is not a named secret of any connection this person can use.
     #[error("{entry} is not a named secret of your connections")]

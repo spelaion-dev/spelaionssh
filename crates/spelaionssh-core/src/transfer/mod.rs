@@ -29,7 +29,7 @@ use spelaionssh_config::{
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::left::KeychainPasswords;
-use crate::secrets::{Keychain, KeychainError, remember};
+use crate::secrets::{Keychain, KeychainError, keychain_said, remember};
 pub use crate::transfer::sealed::{Cost, MIN_PASSPHRASE_CHARS, SealError};
 
 /// The decrypted document. Not `Debug`: its secrets are zeroed when it is dropped.
@@ -74,7 +74,7 @@ pub enum TransferError {
     PassphrasesDiffer,
     #[error("{0}")]
     Files(#[from] spelaionssh_config::TransferFileError),
-    #[error("the keychain could not be read: {0}")]
+    #[error("the keychain could not be read: {}", keychain_said(.0))]
     Keychain(KeychainError),
     #[error("{}: {source}", file.display())]
     Io {
@@ -683,7 +683,7 @@ fn write_whole(
     for (entry, value) in steps {
         if !keychain.available() {
             undo(&changed);
-            return Err(KeychainError::Unavailable.to_string());
+            return Err(keychain_said(&KeychainError::Unavailable));
         }
         let old = match keychain.get(entry) {
             Ok(old) => old,

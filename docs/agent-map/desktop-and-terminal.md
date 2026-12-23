@@ -915,7 +915,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   whole; a refusal because the files changed again reads the review again. A change that
   turns `legacy_algorithms` on carries an amber "Weakens the connection" mark (SSH-158): its
   `FieldChangeItem::weakens_connection` is the configuration's
-  `FieldChange::weakens_connection`, never a list in the page, and is not read back when
+  `weakens_connection`, never a list in the page, and is not read back when
   accepting. In `src/tree.ts`
   each open team folder is a `Team` whose root folder is its group row, after the personal
   rows; folders are told apart across layers by `folderKey`.

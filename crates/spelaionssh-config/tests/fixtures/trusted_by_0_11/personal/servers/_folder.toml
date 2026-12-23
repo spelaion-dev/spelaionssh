@@ -1,0 +1,3 @@
+schema_version = 1
+user = "${user.name}"
+password = { secret = "keychain:directory" }

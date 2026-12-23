@@ -670,6 +670,7 @@
       "profileProblem": {
         "kubernetesWithOthers": "a Kubernetes profile reaches its target through kubectl: it has no [[hops]], [proxy] or [ssm]",
         "kubernetesSshSettings": "keepalive_interval, keepalive_count and connect_timeout are SSH settings: a Kubernetes profile has none",
+        "kubernetesResource": "kubernetes.resource must be svc/…, pod/… or deployment/… and a name",
         "empty": "{{value}} is empty: leave it out instead",
         "hiddenCharacters": "{{value}} has hidden characters",
         "noWay": "a network profile needs at least one hop in [[hops]], a [proxy], [ssm] or [kubernetes]",
@@ -728,6 +729,10 @@
     "newerVersion": "a newer version of SpelaionSSH wrote it (schema_version {{found}}); this one reads up to {{reads}} and leaves the file as it is",
     "wrongSchemaVersion": "`schema_version` must be {{expected}}",
     "wrongSchemaVersionFound": "`schema_version` must be {{expected}}, not {{found}}",
+    "maskTooMany": "the environment type `{{type}}` has more than {{max}} patterns in `mask_columns`: remove some",
+    "maskEmpty": "in the environment type `{{type}}`, pattern {{number}} of `mask_columns` is empty: write a column's name, or remove it",
+    "maskTooLong": "in the environment type `{{type}}`, pattern {{number}} of `mask_columns` (`{{pattern}}`) has more than {{max}} characters: shorten it",
+    "maskHiddenCharacters": "in the environment type `{{type}}`, pattern {{number}} of `mask_columns` (`{{pattern}}`) has hidden characters: write it without them",
     "other": "{{detail}}"
   },
   "sessions": {
@@ -1185,6 +1190,7 @@
       "programHow": {
         "notRun": "{{program}} could not be run: {{detail}}",
         "exited": "{{program}} exited with {{status}}",
+        "timedOut": "{{program}} did not finish within {{seconds}} seconds and was stopped",
         "notText": "{{program}} printed something that is not text",
         "noPassword": "it printed no password"
       },

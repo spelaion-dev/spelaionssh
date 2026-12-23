@@ -22,6 +22,10 @@
 /crates/**/*secret*                         @petilolz @frglez
 /crates/**/*redact*                         @petilolz @frglez
 /crates/**/*keychain*                       @petilolz @frglez
+# Which entry of the keychain a password is read from, moved to and deleted in (ADR-042).
+/crates/spelaionssh-config/src/references.rs   @petilolz @frglez
+/crates/spelaionssh-config/src/old_entries.rs  @petilolz @frglez
+/crates/spelaionssh-core/src/entries.rs        @petilolz @frglez
 
 # The trust of team folders and its snapshots (ADR-014).
 /crates/**/*trust*                          @petilolz @frglez

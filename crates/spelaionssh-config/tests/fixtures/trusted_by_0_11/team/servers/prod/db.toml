@@ -1,0 +1,6 @@
+schema_version = 1
+host = "db.internal"
+password = { secret = "keychain" }
+
+[session]
+env = { "a.b" = "dots", password = "a variable's name", nested = "x" }

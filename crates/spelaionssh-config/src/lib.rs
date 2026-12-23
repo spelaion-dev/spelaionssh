@@ -63,7 +63,6 @@ mod model;
 mod naming;
 mod old_entries;
 mod open_folders;
-mod problem;
 mod profiles;
 mod proposals;
 mod quick;
@@ -125,7 +124,7 @@ pub use import_winsshterm::{WinSshTermError, import_winsshterm};
 pub use inherit::{Field, InheritedServer};
 pub use invalid::{
     ArgumentProblem, ClusterProblem, ConnectionProblem, InvalidCluster, InvalidConnection,
-    InvalidProfile, ProfileProblem, ProfileText, ProfileValue, RouteProblem, SchemeProblem,
+    InvalidProfile, MaskPatternFault, MaskPatternProblem, ProfileText, RouteProblem, SchemeProblem,
     SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem,
     VariableError, VariableLabel, VariableProblem, WebPathProblem,
 };
@@ -154,7 +153,7 @@ pub use open_folders::{
     files_fingerprint, open_team_folder, open_team_folder_entries, open_team_folders,
     set_team_folder_read_only, team_folder_root,
 };
-pub use problem::{FileProblem, ProblemKind, ProblemReason};
+// The files the Spelaion products share: their formats, checks and errors (ADR-043).
 pub use profiles::{
     ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
     ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
@@ -196,6 +195,13 @@ pub use snippets::{
     export_snippets, import_snippets, load_snippets, parse_snippet, save_snippet, snippet_fields,
     snippet_schema, snippets_export_schema, value_refusal,
 };
+pub use spelaion_files::keychain_names::KEYCHAIN_SERVICE;
+use spelaion_files::problem;
+pub use spelaion_files::profiles::{AuthMethod, ProfileProblem, ProfileValue};
+pub use spelaion_files::reference::SecretSource as SecretRef;
+pub use spelaion_files::trust::FieldChange;
+pub use spelaion_files::types::Tone;
+pub use spelaion_files::{FileProblem, ProblemKind, ProblemReason};
 pub use team_snippets::{
     TEAM_SNIPPET_SCHEMA_URL, TEAM_SNIPPETS_DIR, TeamSnippet, TeamSnippetError, TeamSnippetFile,
     TeamSnippetKey, parse_team_snippet, team_snippet_schema,
@@ -289,21 +295,6 @@ impl fmt::Display for ConnectionKey {
             Some(folder) => write!(f, "{} (in {folder})", self.id),
         }
     }
-}
-
-/// The fixed palette of an environment type's badge. Only a color: what asks first is
-/// [`Environment::guarded`].
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Tone {
-    #[default]
-    Neutral,
-    Green,
-    Blue,
-    Amber,
-    Red,
 }
 
 /// One of the built-in environment types, which need no file (ADR-017).
@@ -604,9 +595,6 @@ pub struct AgentCluster {
     pub environment: Option<EnvironmentName>,
 }
 
-/// The keychain service of every entry: the brand's, shared with SpelaionDB (ADR-017).
-pub const KEYCHAIN_SERVICE: &str = "Spelaion";
-
 /// The name of a server's own entry in the keychain ([`KEYCHAIN_SERVICE`]), for
 /// `password = { secret = "keychain" }`: `ssh~/<id>/password` for a personal server and
 /// `ssh-repo:<folder>//<id>/password` for a team folder's, apart from any SpelaionDB
@@ -620,34 +608,6 @@ pub fn server_password_entry(key: &ConnectionKey) -> String {
 /// canonicalized, never text a file writes; no file can name a `key:` entry.
 pub fn key_passphrase_entry(canonical: &std::path::Path) -> String {
     format!("key:{}", canonical.display())
-}
-
-/// Where a secret's value is, never the value (ADR-008).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum SecretRef {
-    /// An entry of the system's keychain. `entry` is its full name, already made unique: a
-    /// team folder's entries carry that folder's path, so two repositories never share one.
-    Keychain { entry: String },
-    /// Asked every time, never stored.
-    Prompt,
-    /// An environment variable of the app's own process.
-    Env { variable: String },
-    /// A 1Password reference (`op://…`), read with its command.
-    OnePassword { reference: String },
-    /// A command whose output is the secret. Only from the personal layer or a trusted folder.
-    Command { command: String },
-}
-
-/// A way to authenticate on a hop. The transport has the same list; the core translates one
-/// into the other, so a method added to one fails to compile until the other has it. In a file
-/// it is written `agent`, `key`, `password` or `keyboard-interactive`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum AuthMethod {
-    Agent,
-    Key,
-    Password,
-    KeyboardInteractive,
 }
 
 /// How a port is knocked (ROUTE-7). In a file it is written `tcp` or `udp`.
@@ -839,28 +799,18 @@ impl ResolvedConnection {
     }
 }
 
-/// One field of a team folder's item that is not as it was when the folder was trusted
-/// (ADR-014). `before` is `None` for a new field or item, `after` for a removed one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FieldChange {
-    pub field: String,
-    pub before: Option<String>,
-    pub after: Option<String>,
-}
-
-impl FieldChange {
-    /// Whether this change turns on a field of a server or folder file that weakens the
-    /// connection ([`Field::weakens_connection`], ADR-019): the review marks it as such.
-    pub fn weakens_connection(&self) -> bool {
-        let Some((item, name)) = self.field.split_once(": ") else {
-            return false;
-        };
-        let turned_on =
-            self.after.as_deref() == Some("true") && self.before.as_deref() != Some("true");
-        turned_on
-            && item.starts_with("servers/")
-            && Field::named(name).is_some_and(|field| field.weakens_connection())
-    }
+/// Whether `change`, one of a team folder's review, turns on a field of a server or folder file
+/// that weakens the connection ([`Field::weakens_connection`], ADR-019): the review marks it as
+/// such.
+pub fn weakens_connection(change: &FieldChange) -> bool {
+    let Some((item, name)) = change.field.split_once(": ") else {
+        return false;
+    };
+    let turned_on =
+        change.after.as_deref() == Some("true") && change.before.as_deref() != Some("true");
+    turned_on
+        && item.starts_with("servers/")
+        && Field::named(name).is_some_and(|field| field.weakens_connection())
 }
 
 /// Why a connection was not resolved. None of these is a failure of the program: each is

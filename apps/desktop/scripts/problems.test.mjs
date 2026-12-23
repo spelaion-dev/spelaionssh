@@ -27,6 +27,10 @@ const reasons = [
   { kind: "newerVersion", found: "2", reads: 1 },
   { kind: "wrongSchemaVersion", expected: 1, found: null },
   { kind: "wrongSchemaVersion", expected: 1, found: "0" },
+  { kind: "maskTooMany", type_id: "critical", max: 100 },
+  { kind: "maskEmpty", type_id: "critical", number: 2 },
+  { kind: "maskTooLong", type_id: "critical", number: 2, pattern: "xxx…", max: 128 },
+  { kind: "maskHiddenCharacters", type_id: "critical", number: 2, pattern: "a\\u{200b}" },
   { kind: "other", detail: "a folder has no `host`" },
 ];
 
