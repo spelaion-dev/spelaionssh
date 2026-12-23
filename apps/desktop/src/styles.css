@@ -1112,6 +1112,8 @@ button {
   max-height: 100vh;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Menu.tsx keeps the focused item in place when the items change. */
+  overflow-anchor: none;
   padding: var(--space-xs);
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-lg);
@@ -1137,6 +1139,8 @@ button {
 .menu-item:hover {
   background: var(--hover);
 }
+/* The menu has it itself when its focused item is gone. */
+.menu:focus-visible,
 .menu-item:focus-visible {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: calc(-1 * var(--focus-ring));

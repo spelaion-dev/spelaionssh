@@ -3643,6 +3643,115 @@ async function tallMenu(page) {
   await page.waitFor("the step's servers gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => /^(Zz menu|menu-folder)/.test(e.textContent))`);
 }
 
+/** SSH-376: a menu whose items change while it is open (a file of the connections is written) stays
+ *  whole inside the window, and so does its submenu, beside its folder. The focused item keeps the
+ *  focus and its place in sight, though items come before it; when it is gone, no other takes the
+ *  focus, so Enter opens nothing, and the arrows go on from its place. A pointer at rest opens
+ *  nothing either. */
+async function menuGrows(page) {
+  const servers = join(dirs.personal, "servers");
+  const two = (n) => String(n).padStart(2, "0");
+  const written = [];
+  const write = (path) => {
+    const file = join(servers, ...path.split("/"));
+    if (!path.includes("/")) written.push(file);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `schema_version = 1\nname = "${path.split("/").at(-1).replace(".toml", "")}"\nhost = "smoke-menu.invalid"\n`);
+  };
+  const MENU = `document.querySelector('.title-bar > .menu')`;
+  const SUB = `${MENU}?.querySelector(':scope > .menu')`;
+  const item = (name, menu = MENU) => `[...(${menu}?.querySelectorAll(':scope > [role=menuitem]') ?? [])].find((e) => e.textContent === ${JSON.stringify(name)})`;
+  const press = (key) => driver.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
+  /** As it is when `shown` appears, with no wait after it. */
+  const state = (what, shown) =>
+    page.waitFor(
+      what,
+      `(() => { if (!(${shown})) return false;
+        const box = (e) => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
+        const inside = (b) => b.top >= -1 && b.left >= -1 && b.bottom <= innerHeight + 1 && b.right <= innerWidth + 1;
+        const m = ${MENU}; const s = ${SUB}; const f = document.activeElement; const own = f.closest('.menu');
+        const folder = m.querySelector(':scope > [aria-expanded=true]');
+        return { menu: box(m), menuInside: inside(box(m)), scrolls: m.scrollHeight > m.clientHeight, focused: own ? f.textContent : null, at: box(f).top, inSight: !!own && box(f).top >= box(own).top - 1 && box(f).bottom <= box(own).bottom + 1,
+          sub: s && box(s), subInside: !!s && inside(box(s)), folder: folder && box(folder) }; })()`,
+      10_000,
+    );
+  const must = (ok, what, seen) => {
+    if (!ok) throw new Error(`${what}: ${JSON.stringify(seen)}`);
+  };
+  try {
+    write("mm-chosen.toml");
+    write("mm-gone.toml");
+    write("mm-folder/inside-02.toml");
+    await page.waitFor("the step's servers in the tree", `['mm-chosen', 'mm-gone', 'mm-folder'].every((name) => [...document.querySelectorAll('[role=treeitem] .connection-name')].some((e) => e.textContent === name))`);
+    await page.clickButton("Servers");
+    await page.waitFor("the Servers menu", `!!${item("mm-chosen")}`);
+    await driver.evaluate(`(${item("mm-chosen")}.focus(), true)`);
+    const small = await state("the menu with few items", "true");
+    must(small.menuInside && !small.scrolls, "the menu is not small to begin with, so the step checks nothing", small);
+
+    // Folders before the focused server, and servers before and after it.
+    for (let n = 1; n <= 20; n += 1) write(`aa-folder-${two(n)}/one.toml`);
+    for (let n = 1; n <= 25; n += 1) write(`zz-grow-${two(n)}.toml`);
+    const grown = await state("the menu with every item", `${item("aa-folder-20")} && ${item("zz-grow-25")}`);
+    must(grown.menuInside, "grown while it was open, the menu is not inside the window", grown);
+    must(grown.scrolls, "the menu has nothing to scroll, so the step checks nothing", grown);
+    must(grown.focused === "mm-chosen" && grown.inSight, "the focused item lost the focus, or is out of sight", grown);
+
+    // In the middle of a menu that scrolls, its place on the screen stays.
+    write("aa-before.toml");
+    write("ab-before/one.toml");
+    const kept = await state("two items more before it", `${item("aa-before")} && ${item("ab-before")}`);
+    must(kept.focused === "mm-chosen" && Math.abs(kept.at - grown.at) <= 1, "the focused item moved as items came before it", { before: grown, now: kept });
+
+    // A pointer at rest, over another item each time, opens nothing.
+    const rests = (name) => driver.evaluate(`(${item(name)}.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, screenX: 5, screenY: 5 })), true)`);
+    await rests("aa-folder-19");
+    await rests("aa-folder-20");
+    must(!(await driver.evaluate(`!!(${SUB})`)), "a pointer at rest opened a submenu", kept);
+
+    // A folder at the bottom edge, whose submenu grows.
+    await driver.evaluate(`(() => { const e = ${item("mm-folder")}; e.scrollIntoView({ block: 'end' }); e.focus({ preventScroll: true }); return true; })()`);
+    await press("ArrowRight");
+    await state("the submenu, its item focused", `${item("inside-02", SUB)} && document.activeElement === ${item("inside-02", SUB)}`);
+    write("mm-folder/inside-01.toml");
+    for (let n = 3; n <= 14; n += 1) write(`mm-folder/inside-${two(n)}.toml`);
+    write("ac-before.toml");
+    write("ad-before/one.toml");
+    const sub = await state("the submenu with every item", `${item("inside-14", SUB)} && ${item("ad-before")}`);
+    must(sub.subInside && sub.menuInside, "grown while it was open, the submenu is not inside the window", sub);
+    must(sub.focused === "inside-02" && sub.inSight, "the submenu's focused item lost the focus, or is out of sight", sub);
+    must(sub.folder && Math.abs(sub.sub.left - sub.folder.right) <= 2 && sub.sub.top <= sub.folder.bottom && sub.sub.bottom >= sub.folder.top, "the submenu is not beside its folder", sub);
+    await page.shot("01f-menu-grown");
+    await press("ArrowLeft");
+    await page.waitFor("the focus back on the folder", `!(${SUB}) && document.activeElement === ${item("mm-folder")}`);
+
+    // The focused item's server deleted: Enter opens no other, and the arrows go on from there.
+    await driver.evaluate(`(${item("mm-chosen")}.focus(), true)`);
+    await press("ArrowDown");
+    const next = await driver.evaluate(`(document.activeElement.textContent === 'mm-gone' && ${MENU}.querySelectorAll(':scope > [role=menuitem]')[[...${MENU}.querySelectorAll(':scope > [role=menuitem]')].indexOf(document.activeElement) + 1].textContent)`);
+    if (!next) throw new Error("the arrow did not reach the server to delete");
+    rmSync(join(servers, "mm-gone.toml"));
+    const gone = await state("the deleted server out of the menu", `!${item("mm-gone")}`);
+    must(gone.menuInside && (await driver.evaluate(`document.activeElement === ${MENU}`)), "with its focused item gone, the focus is not the menu's own", gone);
+    await driver.pressEnter(await page.mark("the menu", MENU));
+    await new Promise((done) => setTimeout(done, 300));
+    if (!(await driver.evaluate(`!!${MENU} && !document.querySelector('[role=tab]')`))) throw new Error("Enter opened something with the focused server gone");
+    await press("ArrowDown");
+    const after = await driver.evaluate(`document.activeElement.textContent`);
+    if (after !== next) throw new Error(`the arrow went to ${after}, not to ${next}, after the server that is gone`);
+    await press("ArrowUp");
+    if ((await driver.evaluate(`document.activeElement.textContent`)) !== "mm-chosen") throw new Error("the arrows do not go on from the place of the server that is gone");
+    await press("Escape");
+    await page.waitFor("the menu closed", `!document.querySelector('.menu')`);
+    log("a menu and its submenu stay inside the window as their items change, and the focused item keeps its place");
+  } finally {
+    await driver.evaluate(`(window.dispatchEvent(new Event('blur')), true)`).catch(() => {});
+    for (const path of written) rmSync(path, { force: true });
+    for (const name of readdirSync(servers)) if (/^(aa-folder-\d\d|ab-before|ad-before|mm-folder)$/.test(name)) rmSync(join(servers, name), { recursive: true, force: true });
+  }
+  await page.waitFor("the step's servers gone from the tree", `![...document.querySelectorAll('[role=treeitem] .connection-name')].some((e) => /^(a[a-d]-|mm-|zz-grow)/.test(e.textContent))`);
+}
+
 /** SSH-354: the palette's selected option is always in sight: after ↓ past the visible part, after
  *  ↑ from the first to the last, and back round to the first. A new search starts at the top of
  *  the list, and one with no match names no list. The focus never leaves the field. */
@@ -5028,6 +5137,12 @@ function steps() {
       name: "a menu taller than the window scrolls, and its focused item has the ring (SSH-355, SSH-358)",
       run: async (page) => {
         await tallMenu(page);
+      },
+    },
+    {
+      name: "a menu whose items change while it is open stays inside the window (SSH-376)",
+      run: async (page) => {
+        await menuGrows(page);
       },
     },
     {
