@@ -9,6 +9,7 @@ import {
   AppWindow,
   ArrowUp,
   Bell,
+  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -72,6 +73,7 @@ const LockAlert = createLucideIcon("lock-alert", [
 
 const ICONS = {
   add: Plus,
+  check: Check,
   agents: Plug,
   // A connection added from an agent's proposal (ADR-035 §8): the agents' own icon.
   fromAgent: Plug,

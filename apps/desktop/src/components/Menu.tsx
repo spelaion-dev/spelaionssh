@@ -10,6 +10,8 @@ export type MenuItem = {
   readonly label: string;
   readonly danger?: boolean;
   readonly disabled?: boolean;
+  /** Of an option, whether it is on: a mark before its label says so, and a screen reader. */
+  readonly checked?: boolean;
   /** A second line, quieter: why it is disabled, for one. */
   readonly detail?: string;
   /** A line above it, keeping it apart from the items before. */
@@ -17,7 +19,7 @@ export type MenuItem = {
 } & ({ readonly onSelect: () => void; readonly items?: undefined } | { readonly items: readonly MenuItem[]; readonly onSelect?: undefined });
 
 /** The menu's own items that can be chosen, not its submenu's. */
-const OWN_ENABLED = ':scope > [role="menuitem"]:not([aria-disabled="true"])';
+const OWN_ENABLED = ':scope > [role^="menuitem"]:not([aria-disabled="true"])';
 
 /** What stays where it is when the items change: an item, and how far it is below the menu's top. */
 type Anchor = { readonly item: HTMLElement; readonly below: number };
@@ -63,7 +65,7 @@ export function Menu({
     setSub({ id, x: box.right, y: box.top, scrolled: ref.current?.scrollTop ?? 0 });
   };
 
-  const own = () => [...(ref.current?.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]') ?? [])];
+  const own = () => [...(ref.current?.querySelectorAll<HTMLElement>(':scope > [role^="menuitem"]') ?? [])];
   // The item the keyboard is on: the focused one, or the one whose submenu has the focus.
   const onItem = () => own().find((item) => item === document.activeElement || (sub !== null && item.dataset.submenu === sub.id));
   const anchor = useRef<Anchor | null>(null);
@@ -198,7 +200,8 @@ export function Menu({
           {item.separatorBefore && <div role="separator" className="menu-separator" />}
           <button
             type="button"
-            role="menuitem"
+            role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+            aria-checked={item.checked}
             className={[item.danger ? "menu-item menu-item-danger" : "menu-item", item.detail === undefined ? "" : "menu-item-detailed"].join(" ").trim()}
             aria-disabled={item.disabled === true}
             aria-haspopup={item.items === undefined ? undefined : "menu"}
@@ -224,6 +227,7 @@ export function Menu({
               item.onSelect();
             }}
           >
+            {item.checked !== undefined && <span className="menu-item-check">{item.checked && <Icon name="check" />}</span>}
             {item.detail === undefined ? (
               item.label
             ) : (
