@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, FieldChange, FiguresTarget, FolderRoot, FolderTrust,
     ItemReview, OPEN_FOLDERS_FILE, OpenFolderError, ResolveError, ReviewItem, TreeFolder,
-    TrustError, close_team_folder, files_fingerprint, open_team_folder, open_team_folders,
-    set_server_figures, team_folder_root,
+    TrustError, UnreadFiles, close_team_folder, files_fingerprint, open_team_folder,
+    open_team_folders, set_server_figures, team_folder_root,
 };
 
 use passwords::Saved;
@@ -509,6 +509,82 @@ fn the_fingerprint_changes_when_a_file_is_written_added_or_removed() {
     });
     set_server_figures(personal, &everything, true).unwrap();
     assert_ne!(before, files_fingerprint(personal, &folders));
+}
+
+/// A file another program holds is left out of what is read, and has the same fingerprint once it
+/// can be read: it is noticed by itself, once, and only then (SSH-374).
+#[test]
+fn a_file_that_could_not_be_read_is_noticed_once_it_can() {
+    let fx = Fixture::new();
+    let personal = fx.personal.path();
+    let folders = [fx.root()];
+    let file = fx.team.path().join(".spelaion/servers/prod/web.toml");
+    let unread = UnreadFiles::new();
+    unread.keep(&Config::load(personal, &folders).problems());
+    assert!(!unread.any_readable(), "everything was read");
+
+    let Some(held) = hold(&file) else {
+        eprintln!("NOT TESTED: this user reads a file without its permission");
+        return;
+    };
+    let before = files_fingerprint(personal, &folders);
+    unread.keep(&Config::load(personal, &folders).problems());
+    assert!(!unread.any_readable(), "it is still held");
+    assert!(!unread.any_readable(), "and still kept");
+    held();
+    assert_eq!(before, files_fingerprint(personal, &folders));
+    assert!(unread.any_readable());
+    assert!(!unread.any_readable(), "noticed once");
+}
+
+/// A file that is not valid, or not text, is held by nobody: the tree is not read again at every
+/// look because of it.
+#[test]
+fn a_file_that_is_not_valid_is_not_waited_for() {
+    let fx = Fixture::new();
+    let personal = fx.personal.path();
+    let folders = [fx.root()];
+    fx.team_file("servers/prod/web.toml", "");
+    fs::write(
+        fx.team.path().join(".spelaion/servers/prod/bytes.toml"),
+        [0xff, 0xfe, 0x00],
+    )
+    .unwrap();
+    let problems = Config::load(personal, &folders).problems();
+    assert!(problems.len() >= 2, "{problems:?}");
+    let unread = UnreadFiles::new();
+    unread.keep(&problems);
+    assert!(!unread.any_readable());
+}
+
+/// Makes `file` one that cannot be read, its size and time the same, until what this gives is
+/// called: opened sharing nothing on Windows, without its permission elsewhere. `None` where that
+/// does not stop a read (root).
+fn hold(file: &Path) -> Option<Box<dyn FnOnce()>> {
+    #[cfg(windows)]
+    let release: Box<dyn FnOnce()> = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(file)
+            .unwrap();
+        Box::new(move || drop(handle))
+    };
+    #[cfg(unix)]
+    let release: Box<dyn FnOnce()> = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+        let file = file.to_path_buf();
+        Box::new(move || {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+        })
+    };
+    if fs::read(file).is_ok() {
+        release();
+        return None;
+    }
+    Some(release)
 }
 
 /// A pull that turns `legacy_algorithms` on, in a server or in a folder file above it, is

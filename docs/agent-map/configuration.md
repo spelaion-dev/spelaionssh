@@ -338,6 +338,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   and is not written over. `files_fingerprint` hashes names, sizes and times of every file
   the configuration reads (the personal ones and each open folder's `.spelaion/`), never their
   text: the app compares it every two seconds to notice a pull or a share's change.
+  `UnreadFiles` (SSH-374) keeps the files a read could not open: another program holding one (an
+  antivirus, one that synchronises folders) changes neither its size nor its time, so the
+  fingerprint does not notice when it lets go. One that is not valid or not text is not waited for.
 
 - `FieldChange::weakens_connection` (SSH-158): a change of a server's or folder file's key
   that `Field::named` reads as a field whose `weakens_connection()` is true, turned on

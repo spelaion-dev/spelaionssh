@@ -106,7 +106,7 @@
 //                         never show there nor take the focus (smoke/offscreen.mjs, SSH-326)
 import { execFile, execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -3410,6 +3410,48 @@ async function keepsSelected(page) {
   await page.waitFor("the step's rows gone from the tree", `!(${row("kept-into")}) && !(${row("kept-cluster")})`);
 }
 
+/** SSH-374: a file that is whole but cannot be read for a moment (an antivirus, a program that
+ *  synchronises folders) has the same size and time once it can, and its server comes back all the
+ *  same. Held here with no sharing on Windows, and without its permission elsewhere. */
+async function heldFileComesBack(page) {
+  if (process.getuid?.() === 0) return log("NOT TESTED: root reads a file without its permission");
+  const servers = join(dirs.personal, "servers");
+  const file = join(servers, "held.toml");
+  const other = join(servers, "held-other.toml");
+  const text = (host) => `schema_version = 1\nhost = "${host}.example.test"\n`;
+  const pinned = `[...document.querySelectorAll('.at-hand [role=option] .connection-name')].some((e) => e.textContent === 'held')`;
+  const pin = (command) => driver.evaluate(`window.__TAURI_INTERNALS__.invoke('${command}', { key: { folder: null, id: 'held' } }).then(() => true)`);
+  const hold = () => {
+    if (process.platform === "win32") {
+      // libuv's UV_FS_O_EXLOCK, which Node has no name for: opened sharing nothing.
+      const handle = openSync(file, constants.O_RDWR | 0x10000000);
+      return () => closeSync(handle);
+    }
+    chmodSync(file, 0o000);
+    return () => chmodSync(file, 0o644);
+  };
+  let release = null;
+  try {
+    writeFileSync(file, text("held"));
+    await pin("pin_connection");
+    await page.waitFor("the server among the pinned ones", pinned, 10_000);
+    release = hold();
+    // Another file's change has the tree read meanwhile.
+    writeFileSync(other, text("other"));
+    await page.waitFor("the held file's server gone from the pinned ones", `!(${pinned})`, 10_000);
+    release();
+    release = null;
+    await page.waitFor("the server back among the pinned ones", pinned, 10_000);
+    log("a pinned server came back once its file could be read, with nothing written");
+  } finally {
+    release?.();
+    await pin("unpin_connection").catch(() => {});
+    rmSync(file, { force: true });
+    rmSync(other, { force: true });
+  }
+  await page.waitFor("the step's servers gone from the tree", `![...document.querySelectorAll('.connection-tree .connection-name')].some((e) => e.textContent.startsWith('held'))`, 10_000);
+}
+
 /** SSH-314: a server moved from `smoke-live/deep` to `smoke-live` keeps what agents may do, and the
  *  cluster reached through it follows; that cluster stops its deletion, named; at the top, without
  *  the folder's user, it is another server for agents and the window says so; deleted, nothing is
@@ -5537,8 +5579,13 @@ function steps() {
           `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
         );
         await page.waitForDialog("Show all commands");
-        const first = await driver.evaluate(`document.querySelector('dialog[open] .palette-item-selected')?.innerText ?? ''`);
-        if (!first.startsWith("Open Team web")) throw new Error(`the palette does not start with the pinned server: ${first}`);
+        // The file is written in place: read while it was empty, the server is left out until the
+        // files are looked at again, two seconds later (SSH-374).
+        await page.waitFor(
+          "the pinned server first in the palette, selected",
+          `document.querySelector('dialog[open] .palette-item')?.matches('.palette-item-selected') &&
+           document.querySelector('dialog[open] .palette-item-selected').innerText.startsWith('Open Team web')`,
+        );
         await page.shot("11c-palette-pinned");
         await driver.pressEnter("dialog[open] .palette-search");
         // The dialog reads the review after it opens: wait for its item.
@@ -5564,6 +5611,12 @@ function steps() {
         await page.waitForStatus("Connected");
         log("the title bar's Servers menu opened the pinned server");
         await page.closeTab("Team web", { asks: true });
+      },
+    },
+    {
+      name: "a pinned server whose file another program holds comes back once the file can be read (SSH-374)",
+      run: async (page) => {
+        await heldFileComesBack(page);
       },
     },
     {

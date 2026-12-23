@@ -731,7 +731,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   `team_folder_review` and `accept_team_changes` pass the person's choice and the items they
   were shown to the configuration, which decides. `watch` compares the configuration's
   `files_fingerprint` every two seconds on a thread of its own and emits
-  `ConnectionsChanged` to every window when it differs. A command that changes the open team
+  `ConnectionsChanged` to every window when it differs, or when a file that a read of the tree
+  could not open can be read (`UnreadFiles`, SSH-374). A command that changes the open team
   folders or their trust (`open_team_folder`, `close_team_folder`, `set_team_folder_read_only`,
   `trust_team_folder`, `accept_team_changes`) emits it itself once it succeeds: the main
   window's own copy of the tree (`useAtHand`, which names the folder a cluster's review shows)

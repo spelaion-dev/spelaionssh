@@ -6,10 +6,12 @@
 //! someone changed a folder (a pull, a share) while it is open, with no watcher of its own (a
 //! share's changes reach no watcher).
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +19,7 @@ use crate::atomic;
 use crate::clusters::CLUSTERS_DIR;
 use crate::folder::{SERVERS_DIR, TEAM_DIR};
 use crate::model::SCHEMA_VERSION;
-use crate::problem::FileProblem;
+use crate::problem::{FileProblem, ProblemReason};
 use crate::profiles::TUNNELS_DIR;
 use crate::server_figures::SERVER_FIGURES_FILE;
 use crate::trust::TRUST_FILE;
@@ -302,6 +304,59 @@ fn walk(dir: &Path, hasher: &mut DefaultHasher) {
             Ok(kind) if kind.is_dir() => walk(&path, hasher),
             Ok(_) | Err(_) => stamp(&path, hasher),
         }
+    }
+}
+
+/// The files the configuration was asked for and could not read, until each can be read again
+/// (SSH-374). A program that holds a file for a moment (an antivirus, one that synchronises
+/// folders) changes neither its size nor its time, so [`files_fingerprint`] is the same once it
+/// lets go, and what was read meanwhile would stay without that file.
+#[derive(Debug, Default)]
+pub struct UnreadFiles(Mutex<BTreeSet<PathBuf>>);
+
+impl UnreadFiles {
+    pub const fn new() -> Self {
+        Self(Mutex::new(BTreeSet::new()))
+    }
+
+    /// Keeps the files that `problems` says could not be read; one that is not valid is only
+    /// noticed again once it is written.
+    pub fn keep(&self, problems: &[FileProblem]) {
+        let unread = problems
+            .iter()
+            .filter(|problem| {
+                matches!(
+                    *problem.reason,
+                    ProblemReason::CouldNotRead { .. } | ProblemReason::FolderCouldNotRead { .. }
+                )
+            })
+            .map(|problem| problem.file.clone());
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(unread);
+    }
+
+    /// Whether any of them can be read now, or is gone: those are kept no longer, and what was
+    /// read without them is to be read again.
+    pub fn any_readable(&self) -> bool {
+        let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = files.len();
+        files.retain(|file| !readable_or_gone(file));
+        files.len() < before
+    }
+}
+
+fn readable_or_gone(path: &Path) -> bool {
+    let read = if path.is_dir() {
+        std::fs::read_dir(path).map(drop)
+    } else {
+        // As the configuration reads it: one that is not text does not become readable.
+        std::fs::read_to_string(path).map(drop)
+    };
+    match read {
+        Ok(()) => true,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
 }
 

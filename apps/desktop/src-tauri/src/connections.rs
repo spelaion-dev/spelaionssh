@@ -17,7 +17,7 @@ use spelaionssh_config::{
     EnvironmentName, Field, FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot,
     FolderTrust, InheritedServer, ItemPath, ItemReview, KnockProtocol, KnockStep, Listing,
     OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile, SessionSection,
-    TerminalSection, Tone, TrustError, open_team_folder_entries, open_team_folders,
+    TerminalSection, Tone, TrustError, UnreadFiles, open_team_folder_entries, open_team_folders,
     personal_folder,
 };
 use spelaionssh_desktop_macros::command;
@@ -962,15 +962,23 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
     connection_tree()
 }
 
+/// What a read of the tree left out because its file could not be read: `watch` has it read again
+/// once it can be.
+static UNREAD: UnreadFiles = UnreadFiles::new();
+
 /// The tree, from the files as they are now.
 pub(crate) fn connection_tree() -> CmdResult<ConnectionTree> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let (entries, teams_problem) = match open_team_folder_entries(&personal) {
         Ok(entries) => (entries, None),
-        Err(problem) => (Vec::new(), Some((&problem).into())),
+        Err(problem) => {
+            UNREAD.keep(std::slice::from_ref(&problem));
+            (Vec::new(), Some((&problem).into()))
+        }
     };
     let roots: Vec<FolderRoot> = entries.iter().map(|entry| entry.root.clone()).collect();
     let config = Config::load(&personal, &roots);
+    UNREAD.keep(&config.problems());
     let teams = entries
         .iter()
         .map(|entry| (&entry.root, entry.read_only))
@@ -1462,7 +1470,8 @@ pub async fn accept_team_changes(
 
 /// Every few seconds, tells every window when a file of the connections changed on disk (a
 /// pull, a share, another program), so the tree and its team folders' state are read again
-/// without a restart. Only names, sizes and times are compared.
+/// without a restart. Only names, sizes and times are compared; a file that could not be read is
+/// tried again too, as those are the same once it can be (SSH-374).
 pub fn watch(app: tauri::AppHandle) {
     use tauri_specta::Event as _;
     let Some(personal) = personal_folder() else {
@@ -1477,7 +1486,7 @@ pub fn watch(app: tauri::AppHandle) {
             loop {
                 std::thread::sleep(WATCH_INTERVAL);
                 let now = fingerprint();
-                if now != last {
+                if UNREAD.any_readable() || now != last {
                     last = now;
                     let _ = ConnectionsChanged.emit(&app);
                 }
