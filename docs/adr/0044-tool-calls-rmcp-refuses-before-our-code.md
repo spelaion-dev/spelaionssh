@@ -1,10 +1,12 @@
 # ADR-044: Tool calls `rmcp` refuses before our code stay unaudited until `rmcp` is updated
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
+- **Accepted by the owner:** 2026-12-23, through the coordinator ("Acepto los dos", for this one
+  and ADR-043: the two answers below, as recommended)
 - **Amends:** ADR-036 (its rule that every `tools/call` answered with its id is in the audit, and
   its rejection of a transport of our own) and ADR-011 (what a call is). The exact texts are
-  under "What changes in other documents"; none is changed until this is accepted.
+  under "What changes in other documents"; they come with the item that builds point 1.
 
 ## Context
 ADR-036 decided that every `tools/call` the server answers with its id is in the audit, once. Our
@@ -85,7 +87,7 @@ to an id still noted is a call `rmcp` refused by itself.
 | **4. Leave them now, and build the `Transport` wrapper with the `rmcp` update.** | The hole stays until then. The code arrives when it protects calls that matter. |
 | **5. Wait for `rmcp`.** | Its middleware is a draft (its pull request 1669) at the `Service`'s level: as in 2, it would see neither C nor a bad shape. |
 
-## Decision (proposed)
+## Decision
 **Option 4.**
 
 1. **A to D stay unaudited for now**, said under "Not covered", D included, each with a test.
@@ -102,7 +104,7 @@ to an id still noted is a call `rmcp` refused by itself.
 If a security fix in `rmcp` forces the update, the wrapper comes with it, not after.
 
 ## What changes in other documents
-On acceptance, with the item that builds point 1:
+With the item that builds point 1:
 
 - **ADR-011**, "Every call writes an audit entry…": *"except one whose `_meta` `rmcp` refuses
   before our code"* becomes *"except one `rmcp` refuses before our code, for its `_meta` or for
@@ -126,11 +128,13 @@ On acceptance, with the item that builds point 1:
 turns out to send A to D in normal use; or `rmcp` has to be updated.
 
 ## What the owner decides
-1. The four calls stay unaudited for now, documented (recommended), or the `Transport` wrapper is
-   built now (option 3).
-2. The `Transport` wrapper is a condition of updating `rmcp` past 3.12 (recommended), or not.
+Decided on 2026-12-23: both, as recommended.
 
-## Items that would follow
+1. The four calls **stay unaudited for now, documented** (option 4; the `Transport` wrapper is not
+   built now, option 3).
+2. The `Transport` wrapper **is a condition of updating `rmcp` past 3.12**.
+
+## Items that follow
 - **Say that a call of over 16 MiB is not audited**, with its test and the texts above. Size S.
 - **Update `rmcp` with the `Transport` wrapper**, when there is a reason to update. Size M: the
   wrapper, its use in `McpServer::serve`, the tests of `undecodable.rs`, and a run against the
