@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import type { AuditEntryItem, WaitingProposalItem } from "../bindings";
 import { commands } from "../bindings";
+import { showWholeField } from "../wholeField";
 import { McpActivity } from "./McpActivity";
 import { McpConfiguration } from "./McpConfiguration";
 import { McpSecurity } from "./McpSecurity";
@@ -70,7 +71,7 @@ export function McpPage({
     }
   };
   return (
-    <section id="agents-panel" className="full-page mcp-page" aria-labelledby={`${id}-title`}>
+    <section id="agents-panel" className="full-page mcp-page" onFocus={showWholeField} aria-labelledby={`${id}-title`}>
       <PageHeader titleId={`${id}-title`} title={t("mcpPage.title")} description={t("mcpPage.intro")} state={<ServerStateChip state={state} />} />
       <Segmented<McpSection>
         className="page-sections"

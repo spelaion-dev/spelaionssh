@@ -1167,6 +1167,76 @@ async function typeAheadIn(page, list, what, required) {
   log(`"${letter}" typed in ${what} selected "${expected}" (${got}), the first of its ${names.length} entries that starts with it, announced and shown`);
 }
 
+/** SSH-369: the focus given to every control of `root` (an expression), forth and back, and none
+ *  with a part of its ring cut by a box around it, whichever way the focus scrolled there. WebKitGTK
+ *  scrolls to what has the focus with the next frame, not at once: each is looked at after one. */
+async function ringsWhole(page, what, root) {
+  const seen = await driver.evaluate(`(async () => { const cut = []; let rings = 0; let scrolled = 0; const root = ${root};
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const all = [...root.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')];
+    for (const e of [...all, ...all.toReversed()]) {
+      if (e.disabled || e.offsetParent === null) continue;
+      e.focus({ focusVisible: true });
+      await drawn();
+      const s = getComputedStyle(e);
+      if (document.activeElement !== e || s.outlineStyle !== 'solid') continue;
+      rings += 1;
+      const out = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth); const b = e.getBoundingClientRect();
+      for (let box = e.parentElement; box && box !== document.body; box = box.parentElement) {
+        if (getComputedStyle(box).overflowY === 'visible') continue;
+        const r = box.getBoundingClientRect(); const left = r.left + box.clientLeft; const top = r.top + box.clientTop;
+        scrolled = Math.max(scrolled, box.scrollTop);
+        const lost = Math.max(left - (b.left - out), top - (b.top - out), b.right + out - (left + box.clientWidth), b.bottom + out - (top + box.clientHeight));
+        if (lost > 0.6) cut.push((e.getAttribute('aria-label') ?? (e.textContent.trim() || e.className)).slice(0, 40) + ': ' + lost.toFixed(1) + ' px by ' + box.className);
+      }
+    }
+    return { controls: all.length, rings, scrolled, cut }; })()`);
+  if (seen.rings === 0 || seen.scrolled === 0) throw new Error(`${what}: no ring seen, or nothing scrolled, so the step checks nothing: ${JSON.stringify(seen)}`);
+  if (seen.cut.length > 0) throw new Error(`focus rings cut in ${what}: ${JSON.stringify(seen.cut.slice(0, 6))}, ${seen.cut.length} in all`);
+  log(`${what}: the ${seen.rings} focus rings are seen whole`);
+}
+
+/** SSH-369: the pages and the list that scroll show whole the focus ring of each control. */
+async function ringsWhereItScrolls(page) {
+  const names = Array.from({ length: 14 }, (_, n) => `rings-${String(n + 1).padStart(2, "0")}`);
+  const file = (name) => join(dirs.personal, "servers", `${name}.toml`);
+  const TREE = `[...document.querySelectorAll('.connection-tree .connection-name')].map((e) => e.textContent)`;
+  const DIALOG = `document.querySelector('dialog[open]')`;
+  const close = async () => {
+    await driver.evaluate(`(${DIALOG}.dispatchEvent(new Event('cancel', { cancelable: true })), true)`);
+    await page.waitFor("the dialog closed", `!${DIALOG}`);
+  };
+  try {
+    for (const name of names) writeFileSync(file(name), 'schema_version = 1\nhost = "smoke-rings.invalid"\n');
+    await page.waitFor("the step's servers in the tree", `${JSON.stringify(names)}.every((name) => ${TREE}.includes(name))`, 10_000);
+
+    await page.clickButton("Settings", { label: true });
+    for (const category of ["Terminal", "Shortcuts"]) {
+      await page.act(category, `[...document.querySelectorAll('.settings-nav-item')].find((e) => e.textContent.trim() === '${category}')`, "(e) => e.click()");
+      await page.waitFor(`Settings' ${category}`, `document.querySelector('.settings-content h3')?.textContent.trim() === '${category}'`);
+      await ringsWhole(page, `Settings' ${category}`, `document.querySelector('.settings-content')`);
+    }
+    await close();
+
+    await driver.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+    );
+    await page.waitForDialog("Show all commands");
+    await page.act("the runner", `[...document.querySelectorAll('.palette-item')].find((e) => e.textContent.startsWith('Run a command on several servers'))`, "(e) => e.click()");
+    await page.waitFor("the runner's servers", `document.querySelectorAll('.runner-server').length >= ${names.length}`);
+    await ringsWhole(page, "the command runner", DIALOG);
+    await close();
+
+    await openMcpPage(page, "Security");
+    await page.waitFor("the step's servers in the agents' page", `${JSON.stringify(names)}.every((name) => document.querySelector('#agents-panel').innerText.includes(name))`, 10_000);
+    await ringsWhole(page, "the agents' page", `document.querySelector('#agents-panel')`);
+    await leaveMcpPage(page);
+  } finally {
+    for (const name of names) rmSync(file(name), { force: true });
+  }
+  await page.waitFor("the step's servers gone from the tree", `!${TREE}.some((name) => name.startsWith('rings-'))`, 10_000);
+}
+
 /** SSH-277: the files panel beside a terminal closes from the × at the end of its own bar,
  *  named "Hide files" as the tab's menu's item: the panel goes, the terminal takes its whole
  *  width back and the keys, and the files shown again keep the width last dragged (SSH-266).
@@ -1191,6 +1261,11 @@ async function filesPanelClose(page) {
   );
   const last = await driver.evaluate(`[...${explorer()}.querySelectorAll('.files-bar > *')].at(-1) === document.querySelector(${JSON.stringify(close)})`);
   if (!last) throw new Error("the panel's Hide files button is not at the end of its bar");
+  // SSH-369: the bar's last buttons reach the pane's edge when it is narrow, which would cut a ring
+  // drawn around them.
+  const around = await driver.evaluate(`[...${explorer()}.querySelectorAll('.files-bar .icon-button:not(:disabled)')].filter((b) => { b.focus({ focusVisible: true });
+    const s = getComputedStyle(b); return s.outlineStyle !== 'solid' || parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth) > 0; }).map((b) => b.getAttribute('aria-label') + ' (' + getComputedStyle(b).outline + ')')`);
+  if (around.length > 0) throw new Error(`focus rings not drawn inside the buttons of the panel's bar: ${around.join(", ")}`);
   await page.shot("05hc-files-panel-close");
   await driver.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(close)}); b.focus(); b.click(); return true; })()`);
   await page.waitFor("the explorer hidden", `!${explorer()}`);
@@ -5385,6 +5460,12 @@ function steps() {
       name: "the window's own title bar: no menu bar, its buttons, no New connection, and the search (SSH-235, SSH-271)",
       run: async (page) => {
         await titleBar(page);
+      },
+    },
+    {
+      name: "the focus rings of the pages and lists that scroll are seen whole (SSH-369)",
+      run: async (page) => {
+        await ringsWhereItScrolls(page);
       },
     },
     {

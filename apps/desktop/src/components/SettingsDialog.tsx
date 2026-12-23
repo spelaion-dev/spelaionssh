@@ -23,6 +23,7 @@ import { Segmented } from "./Segmented";
 import { MoveConnections } from "./MoveConnections";
 import { KeysPage } from "./KeysPage";
 import type { Offer, UpdateState } from "../updates";
+import { showWholeField } from "../wholeField";
 import { UpdateStatus } from "./Updates";
 import { SchemeEditor } from "./SchemeEditor";
 import { UserValues } from "./UserValues";
@@ -659,7 +660,7 @@ export function SettingsDialog({
             </button>
           ))}
         </div>
-        <section id={`${id}-panel`} className="settings-content" role="tabpanel" aria-labelledby={`${id}-tab-${category}`}>
+        <section id={`${id}-panel`} className="settings-content" onFocus={showWholeField} role="tabpanel" aria-labelledby={`${id}-tab-${category}`}>
           <h3 id={`${id}-category`} className="settings-heading">
             {categoryName(category)}
           </h3>
