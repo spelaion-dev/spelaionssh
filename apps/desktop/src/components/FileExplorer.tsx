@@ -36,7 +36,7 @@ import { resolvedPath, SNIPPET_SHELLS, textAsPath } from "../terminalPath";
 import { cssPoint, type DragSource, type DropTarget, dragAction, dropTargetOf, startsDrag } from "../fileDrag";
 import { draggedShare, filesSizes, localShare, pixels, shareSeparator, steppedShare } from "../filesPanel";
 import { Dialog } from "./Dialog";
-import { BarToggle, useNarrowBar } from "./filesBar";
+import { type BarControl, FilesBar } from "./filesBar";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
 import { CompareDialog } from "./CompareDialog";
@@ -228,7 +228,6 @@ export function FileExplorer({
   const sharePressed = useRef(0.5);
   const shareMoving = useRef<number | null>(null);
   const columns = useFittingColumns(list, 3);
-  const { bar, narrow } = useNarrowBar(i18n.language);
   /** Bumped when a download into the local pane ends: it lists its folder again. */
   const [localReload, setLocalReload] = useState(0);
   const [dragging, setDragging] = useState<Dragging | null>(null);
@@ -748,6 +747,50 @@ export function FileExplorer({
   const remoteShare = 1 - share;
   const keepShare = (next: number | null) => filesSizes.set({ ...filesSizes.get(), localShare: next });
 
+  const noNewFolder = lacking("makeFolder");
+  const hideKeys = shownKeys("toggle_files");
+  const barControls: readonly BarControl[] = [
+    { id: "up", kind: "action", icon: "moveUp", label: t("files.up"), onSelect: () => go(parent(path)) },
+    { id: "hidden", kind: "tickBox", icon: "show", label: t("files.hidden"), on: showHidden, onChange: setShowHidden },
+    ...(terminal ? [{ id: "follow", kind: "tickBox", icon: "follow", label: t("files.follow"), on: terminal.follow, onChange: terminal.onFollow } as const] : []),
+    {
+      id: "new-folder",
+      kind: "action",
+      icon: "add",
+      label: t("files.newFolder"),
+      disabled: noNewFolder !== null,
+      lacks: noNewFolder === null ? null : t("files.lacks", { program: noNewFolder }),
+      onSelect: () => setAsk({ kind: "newFolder" }),
+    },
+    { id: "local-toggle", kind: "switch", icon: "connections", label: t("files.localToggle"), on: localShown, onChange: setLocalShown },
+    ...(localShown
+      ? [
+          {
+            id: "compare",
+            kind: "action",
+            icon: "compare",
+            label: t("files.compare"),
+            disabled: handle === null || localFolder === null,
+            onSelect: () => {
+              if (localFolder !== null) setComparing({ local: localFolder, remote: path });
+            },
+          } as const,
+        ]
+      : []),
+    ...(terminal
+      ? [
+          {
+            id: "hide",
+            kind: "action",
+            icon: "close",
+            label: t("tabs.hideFiles"),
+            tooltip: hideKeys === "" ? t("tabs.hideFiles") : t("withShortcut", { label: t("tabs.hideFiles"), shortcut: hideKeys }),
+            onSelect: terminal.onHide,
+          } as const,
+        ]
+      : []),
+  ];
+
   const header = (column: SortColumn, label: string) => (
     <button
       type="button"
@@ -762,18 +805,7 @@ export function FileExplorer({
 
   return (
     <section ref={section} className="files" aria-label={t("files.label", { name })} style={width === null ? undefined : { width }}>
-      <form
-        ref={bar}
-        className="files-bar"
-        data-narrow={narrow ? "" : undefined}
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault();
-          void reach(typed.trim() === "" ? "/" : typed, "open");
-        }}
-      >
-        <button type="button" className="icon-button" aria-label={t("files.up")} title={t("files.up")} onClick={() => go(parent(path))}>
-          <Icon name="moveUp" />
-        </button>
+      <FilesBar controls={barControls} onSubmit={() => void reach(typed.trim() === "" ? "/" : typed, "open")}>
         <input
           className="input input-code files-path"
           aria-label={t("files.path")}
@@ -792,56 +824,7 @@ export function FileExplorer({
             void reach(pasted, "open");
           }}
         />
-        <BarToggle which="hidden" icon="show" label={t("files.hidden")} on={showHidden} narrow={narrow} onChange={setShowHidden} />
-        {terminal && (
-          <BarToggle which="follow" icon="follow" label={t("files.follow")} on={terminal.follow} narrow={narrow} onChange={terminal.onFollow} />
-        )}
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={t("files.newFolder")}
-          title={lacking("makeFolder") === null ? t("files.newFolder") : t("files.lacks", { program: lacking("makeFolder") ?? "" })}
-          disabled={lacking("makeFolder") !== null}
-          onClick={() => setAsk({ kind: "newFolder" })}
-        >
-          <Icon name="add" />
-        </button>
-        <button
-          type="button"
-          className="icon-button files-local-toggle"
-          aria-label={t("files.localToggle")}
-          aria-pressed={localShown}
-          title={t("files.localToggle")}
-          onClick={() => setLocalShown((now) => !now)}
-        >
-          <Icon name="connections" />
-        </button>
-        {localShown && (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t("files.compare")}
-            title={t("files.compare")}
-            disabled={handle === null || localFolder === null}
-            onClick={() => {
-              if (localFolder !== null) setComparing({ local: localFolder, remote: path });
-            }}
-          >
-            <Icon name="compare" />
-          </button>
-        )}
-        {terminal && (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t("tabs.hideFiles")}
-            title={shownKeys("toggle_files") === "" ? t("tabs.hideFiles") : t("withShortcut", { label: t("tabs.hideFiles"), shortcut: shownKeys("toggle_files") })}
-            onClick={terminal.onHide}
-          >
-            <Icon name="close" />
-          </button>
-        )}
-      </form>
+      </FilesBar>
       {lackingPrograms.length > 0 && (
         <p className="files-note" role="note">
           <Icon name="info" />

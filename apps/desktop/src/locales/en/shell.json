@@ -2442,6 +2442,7 @@
     "uploadTo": "Upload to {{folder}}",
     "uploadQueued": "{{remote}} is queued to upload: Transfers shows it.",
     "uploadQueuedMany": "{{count}} items are queued to upload to {{folder}}: Transfers shows them.",
+    "more": "More",
     "localToggle": "This computer's files",
     "localLabel": "This computer's files",
     "localPath": "Path on this computer",

@@ -2442,6 +2442,7 @@
     "uploadTo": "Subir a {{folder}}",
     "uploadQueued": "{{remote}} está en cola para subirse: lo verás en Transferencias.",
     "uploadQueuedMany": "{{count}} elementos están en cola para subirse a {{folder}}: los verás en Transferencias.",
+    "more": "Más",
     "localToggle": "Archivos de este equipo",
     "localLabel": "Archivos de este equipo",
     "localPath": "Ruta en este equipo",

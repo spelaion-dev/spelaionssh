@@ -1,10 +1,10 @@
-import { type FormEvent, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import { type Entry, dateText, movedSelection, rowWindow, sizeText, sorted, visible } from "../explorer";
 import type { DragSource } from "../fileDrag";
-import { BarToggle, useNarrowBar } from "./filesBar";
+import { FilesBar } from "./filesBar";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
 import { Menu } from "./Menu";
@@ -56,7 +56,6 @@ export function LocalPane({
   const [menu, setMenu] = useState<{ readonly entry: Entry; readonly folder: string; readonly x: number; readonly y: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const columns = useFittingColumns(list, 2);
-  const { bar, narrow } = useNarrowBar(i18n.language);
 
   useEffect(() => {
     void commands.localHome().then((result) => {
@@ -153,18 +152,15 @@ export function LocalPane({
   return (
     // Its share of the room beside the server's list: data, not a size of the design.
     <section className="files files-local" aria-label={t("files.localLabel")} data-columns={columns} style={{ flexGrow: share }}>
-      <form
-        ref={bar}
-        className="files-bar"
-        data-narrow={narrow ? "" : undefined}
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault();
+      <FilesBar
+        controls={[
+          { id: "up", kind: "action", icon: "moveUp", label: t("files.up"), onSelect: () => void up() },
+          { id: "hidden", kind: "tickBox", icon: "show", label: t("files.hidden"), on: showHidden, onChange: setShowHidden },
+        ]}
+        onSubmit={() => {
           if (typed.trim() !== "") go(typed.trim());
         }}
       >
-        <button type="button" className="icon-button" aria-label={t("files.up")} title={t("files.up")} onClick={() => void up()}>
-          <Icon name="moveUp" />
-        </button>
         <input
           className="input input-code files-path"
           aria-label={t("files.localPath")}
@@ -172,8 +168,7 @@ export function LocalPane({
           spellCheck={false}
           onChange={(event) => setTyped(event.target.value)}
         />
-        <BarToggle which="hidden" icon="show" label={t("files.hidden")} on={showHidden} narrow={narrow} onChange={setShowHidden} />
-      </form>
+      </FilesBar>
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />

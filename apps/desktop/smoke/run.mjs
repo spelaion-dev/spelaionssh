@@ -1287,6 +1287,44 @@ async function filesPanelClose(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** That every files panel's bar of the tab in front holds its controls: each in sight, under the
+ *  pointer and with room for its text, and no box around the bars slid. `what` says when. */
+async function filesBarsRight(page, what) {
+  // The bar takes a frame to change, and WebKitGTK scrolls to the focus with the next one.
+  await driver.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(true)))))`);
+  const wrong = await driver.evaluate(`(() => { const wrong = [];
+    for (const bar of document.querySelectorAll('.tab-panel:not([hidden]) .files-bar')) {
+      const r = bar.getBoundingClientRect(); const p = bar.closest('.pane-body').getBoundingClientRect();
+      for (const e of bar.querySelectorAll('button, input')) {
+        const b = e.getBoundingClientRect(); const s = getComputedStyle(e);
+        const name = e.getAttribute('aria-label') ?? e.closest('label')?.textContent ?? e.className;
+        const out = Math.max(b.right - Math.min(r.right, p.right), Math.max(r.left, p.left) - b.left);
+        if (out > 0.6) wrong.push(name + ' is ' + out.toFixed(1) + ' px out');
+        else if (e.matches('.files-path') && b.width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) < 3) wrong.push(name + ' has no room for its text');
+        else { const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); if (!at || !(e.contains(at) || at.contains(e))) wrong.push(name + ' is covered'); }
+      }
+      for (let box = bar; box; box = box.parentElement) if (box.scrollLeft !== 0) wrong.push(box.className + ' slid ' + box.scrollLeft + ' px');
+    }
+    return wrong; })()`);
+  if (wrong.length > 0) throw new Error(`the files panel's bar, ${what}: ${wrong.join("; ")}`);
+}
+
+/** Tab from the first control of the files panel's `bar`, an expression, to its last, and Shift+Tab
+ *  back: each control has the focus in turn, and every bar is right all along. */
+async function tabThroughFilesBar(page, bar, what) {
+  const CONTROLS = `[...${bar}.querySelectorAll(':is(button, input):not(:disabled)')]`;
+  const all = await driver.evaluate(`${CONTROLS}.length`);
+  await driver.evaluate(`(${CONTROLS}[0].focus(), true)`);
+  for (const shift of [false, true]) {
+    for (let i = 1; i < all; i += 1) {
+      await driver.pressKey(await page.mark("what has the focus", "document.activeElement"), "Tab", { shift });
+      await filesBarsRight(page, `${what}, ${shift ? "Shift+Tab" : "Tab"} pressed ${i} times`);
+    }
+    const there = await driver.evaluate(`${CONTROLS}.indexOf(document.activeElement)`);
+    if (there !== (shift ? 0 : all - 1)) throw new Error(`${what}: ${shift ? "Shift+Tab" : "Tab"} left the focus on the bar's control ${there + 1} of ${all}`);
+  }
+}
+
 /** SSH-380: at the window's least size the bar of the files panel shows its two tick boxes as icon
  *  buttons, and holds every control: each in sight, under the pointer and reached with Tab and
  *  Shift+Tab, which never slide the pane over the terminal's text. In English and Spanish, with and
@@ -1301,40 +1339,8 @@ async function filesBarHoldsItsControls(page) {
     if (!(await driver.viewport({ width, height }))) await driver.resizeWindow(width, height);
     await page.waitFor(`a page ${width} px wide`, `Math.abs(innerWidth - ${width}) < 20`);
   };
-  // What of the bars is out of sight or under something else, and any box around them that slid.
-  const WRONG = `(() => { const wrong = [];
-    for (const bar of ${E}.querySelectorAll('.files-bar')) {
-      const r = bar.getBoundingClientRect(); const p = bar.closest('.pane-body').getBoundingClientRect();
-      for (const e of bar.querySelectorAll('button, input')) {
-        const b = e.getBoundingClientRect(); const s = getComputedStyle(e);
-        const name = e.getAttribute('aria-label') ?? e.closest('label')?.textContent ?? e.className;
-        const out = Math.max(b.right - Math.min(r.right, p.right), Math.max(r.left, p.left) - b.left);
-        if (out > 0.6) wrong.push(name + ' is ' + out.toFixed(1) + ' px out');
-        else if (e.matches('.files-path') && b.width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) < 3) wrong.push(name + ' has no room for its text');
-        else { const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); if (!at || !(e.contains(at) || at.contains(e))) wrong.push(name + ' is covered'); }
-      }
-    }
-    for (let box = ${E}; box; box = box.parentElement) if (box.scrollLeft !== 0) wrong.push(box.className + ' slid ' + box.scrollLeft + ' px');
-    return wrong; })()`;
-  const right = async (what) => {
-    // The bar takes a frame to change, and WebKitGTK scrolls to the focus with the next one.
-    await driver.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(true)))))`);
-    const wrong = await driver.evaluate(WRONG);
-    if (wrong.length > 0) throw new Error(`the files panel's bar, ${what}: ${wrong.join("; ")}`);
-  };
-  const focused = () => page.mark("what has the focus", "document.activeElement");
-  const tabThrough = async (what) => {
-    const all = await driver.evaluate(`[...${E}.querySelectorAll(':scope > .files-bar :is(button, input):not(:disabled)')].length`);
-    await driver.evaluate(`(${E}.querySelector(':scope > .files-bar button').focus(), true)`);
-    for (const shift of [false, true]) {
-      for (let i = 1; i < all; i += 1) {
-        await driver.pressKey(await focused(), "Tab", { shift });
-        await right(`${what}, ${shift ? "Shift+Tab" : "Tab"} pressed ${i} times`);
-      }
-      const there = await driver.evaluate(`[...${E}.querySelectorAll(':scope > .files-bar :is(button, input):not(:disabled)')].indexOf(document.activeElement)`);
-      if (there !== (shift ? 0 : all - 1)) throw new Error(`${what}: ${shift ? "Shift+Tab" : "Tab"} left the focus on the bar's control ${there + 1} of ${all}`);
-    }
-  };
+  const right = (what) => filesBarsRight(page, what);
+  const tabThrough = (what) => tabThroughFilesBar(page, `${E}.querySelector(':scope > .files-bar')`, what);
   const HIDDEN = `${E}.querySelector(':scope > .files-bar .files-hidden')`;
   const FOLLOW = `${E}.querySelector(':scope > .files-bar .files-follow')`;
   const ticks = (e) => `${e}?.querySelector('input[type=checkbox]')`;
@@ -1397,6 +1403,165 @@ async function filesBarHoldsItsControls(page) {
   await page.waitFor("the window's own size again", `innerWidth !== 900`);
   await tabMenu(page, "Smoke password", "Hide files");
   await page.waitFor("the explorer hidden", `!${E}`);
+  if (sideHidden) {
+    await connections();
+    await page.waitFor("the side panel hidden again", `!${SIDE}`);
+  }
+}
+
+/** SSH-385: at the window's least size, with two panes side by side and each one's files shown, what
+ *  does not fit in a bar as an icon is in its "…" menu, and nothing is out of the pane. In English
+ *  and Spanish: Tab and Shift+Tab go through each bar and slide neither pane; the menu opens with
+ *  the pointer and with Enter, stays inside the window, tells what is ticked, and gives the focus
+ *  back to "…"; this computer's files, shown from it, have a bar that holds its controls too. The
+ *  focus of a control that goes to the menu passes to "…" and comes back with it, and "Hide files"
+ *  from the menu leaves it in that pane's terminal. The server's shell must be sh or bash. */
+async function filesBarMenuInSplitPanes(page) {
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane')]`;
+  const paneFiles = (n) => `${PANES}[${n}]?.querySelector('.files')`;
+  const bar = (n, local = false) => `${paneFiles(n)}?.querySelector('${local ? ".files-local" : ":scope >"} .files-bar')`;
+  const more = (n, local = false) => `${bar(n, local)}?.querySelector('button[aria-haspopup=menu]')`;
+  const before = await driver.windowSize();
+  const sized = async ({ width, height }) => {
+    if (!(await driver.viewport({ width, height }))) await driver.resizeWindow(width, height);
+    await page.waitFor(`a page ${width} px wide`, `Math.abs(innerWidth - ${width}) < 20`);
+  };
+  const least = { width: 900, height: 600 };
+  const wide = { width: 1900, height: 800 };
+  const MENU = `document.querySelector('.menu')`;
+  const ITEMS = `[...(${MENU}?.querySelectorAll(':scope > [role^=menuitem]') ?? [])]`;
+  const item = (name) => `${ITEMS}.find((e) => e.textContent.trim() === ${JSON.stringify(name)})`;
+  const menuOpen = async (what) => {
+    await page.waitFor(`${what}'s menu, its first item with the focus`, `${ITEMS}.length > 0 && document.activeElement === ${ITEMS}[0]`);
+    const wrong = await driver.evaluate(`(() => { const m = ${MENU}.getBoundingClientRect(); return m.left < 0 || m.top < 0 || m.right > innerWidth || m.bottom > innerHeight ? 'the menu leaves the window' : ${ITEMS}.map((e) => { const b = e.getBoundingClientRect(); const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return e.contains(at) ? '' : e.textContent + ' is covered'; }).join(''); })()`);
+    if (wrong !== "") throw new Error(`${what}: ${wrong}`);
+  };
+  const byPointer = async (n, local = false) => {
+    await page.act(`pane ${n + 1}'s "…"`, more(n, local), "(e) => (e.focus(), e.click())");
+    await menuOpen(`pane ${n + 1}`);
+  };
+  const byKeyboard = async (n) => {
+    await driver.pressEnter(await page.mark(`pane ${n + 1}'s "…"`, more(n)));
+    await menuOpen(`pane ${n + 1}`);
+  };
+  /** Down to the item `name` with the arrows, and Enter. */
+  const chooseByKeyboard = async (name) => {
+    for (let i = 0; i < 12 && !(await driver.evaluate(`document.activeElement === ${item(name)}`)); i += 1) {
+      await driver.pressKey(await page.mark("the menu's focused item", "document.activeElement"), "ArrowDown");
+    }
+    await driver.pressEnter(await page.mark(`the menu's "${name}", reached with the arrows`, `document.activeElement === ${item(name)} ? document.activeElement : null`));
+  };
+  const click = (name) => page.act(`the menu's "${name}"`, item(name), "(e) => e.click()");
+  const onMore = (n, what) => page.waitFor(`the focus on pane ${n + 1}'s "…" ${what}`, `!${MENU} && document.activeElement === ${more(n)}`);
+  const ticked = async (name, on) => {
+    const told = await driver.evaluate(`(() => { const e = ${item(name)}; return [e?.getAttribute('role'), e?.getAttribute('aria-checked'), !!e?.querySelector('svg')].join(); })()`);
+    if (told !== ["menuitemcheckbox", on, on].join()) throw new Error(`the menu's "${name}" does not say it is ${on ? "ticked" : "not ticked"}: ${told}`);
+  };
+  const connections = () => page.act("the side panel's button", `[...document.querySelectorAll('.activity-button')].find((b) => b.getAttribute('aria-label') === 'Connections')`, "(e) => e.click()");
+  const SIDE = `document.querySelector('.activity-button[aria-pressed=true]')`;
+  const sideHidden = !(await driver.evaluate(`!!${SIDE}`));
+  if (sideHidden) {
+    await connections();
+    await page.waitFor("the side panel", `!!${SIDE}`);
+  }
+  const terminals = `document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')`;
+  const focusTerminal = (n) => driver.evaluate(`(${PANES}[${n}].querySelector('.xterm-helper-textarea').focus(), true)`);
+  try {
+    // Shown before the split, the new pane has them too.
+    await tabMenu(page, "Smoke password", "Show files");
+    await page.waitFor("the files beside the terminal", `${paneFiles(0)}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
+    await focusTerminal(0);
+    await pressAlt("+", true);
+    await page.waitFor("two panes, both connected", `${terminals}.length === 2 && [...document.querySelectorAll('.tab-panel:not([hidden]) .session-status')].filter((s) => s.innerText.includes('Connected')).length === 2`);
+    await page.waitFor("the new pane's files", `${paneFiles(1)}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
+    await sized(least);
+    for (const [language, words] of [
+      ["en", { more: "More", up: "Folder above", newFolder: "New folder…", hidden: "Hidden files", follow: "Follow the terminal", local: "This computer's files", hide: "Hide files" }],
+      ["es", { more: "Más", up: "Carpeta superior", newFolder: "Nueva carpeta…", hidden: "Archivos ocultos", follow: "Seguir al terminal", local: "Archivos de este equipo", hide: "Ocultar archivos" }],
+    ]) {
+      await saveSettings({ language });
+      await page.waitFor(`the panel in "${language}"`, `${bar(0)}.querySelector('.files-path').getAttribute('aria-label') === ${JSON.stringify(language === "en" ? "Path" : "Ruta")}`);
+      const what = `two panes in "${language}" at 900 × 600`;
+      await filesBarsRight(page, what);
+      for (const n of [0, 1]) await tabThroughFilesBar(page, bar(n), `${what}, pane ${n + 1}`);
+      await page.shot(`05he-files-bar-split-${language}`);
+      for (const n of [0, 1]) {
+        const told = await driver.evaluate(`(() => { const e = ${more(n)}; return e && [e.getAttribute('aria-label'), e.title, e.getAttribute('aria-expanded')].join(); })()`);
+        if (told !== [words.more, words.more, "false"].join()) throw new Error(`${what}: pane ${n + 1}'s "…" does not have its name and tooltip: ${told}`);
+        // Every control is in the bar or in the menu, and in one of them only.
+        await byKeyboard(n);
+        const names = await driver.evaluate(`[...${ITEMS}.map((e) => e.textContent.trim()), ...[...${bar(n)}.querySelectorAll('button')].filter((e) => e !== ${more(n)}).map((e) => e.getAttribute('aria-label'))].sort().join(' | ')`);
+        const wanted = [words.up, words.newFolder, words.hidden, words.follow, words.local, words.hide].sort();
+        const same = await driver.evaluate(`${JSON.stringify(wanted)}.sort().join(' | ')`);
+        if (names !== same) throw new Error(`${what}: pane ${n + 1}'s bar and menu have ${names}, not ${same}`);
+        await driver.pressKey(await page.mark("the menu's focused item", "document.activeElement"), "Escape");
+        await onMore(n, "after Escape");
+        // On from the keyboard, off with the pointer.
+        await byKeyboard(n);
+        await ticked(words.hidden, false);
+        await chooseByKeyboard(words.hidden);
+        await onMore(n, "after an item chosen with Enter");
+        await byPointer(n);
+        await ticked(words.hidden, true);
+        await ticked(words.local, false);
+        if (n === 0) await page.shot(`05hf-files-bar-menu-${language}`);
+        await click(words.hidden);
+        await onMore(n, "after an item clicked");
+      }
+      await byPointer(0);
+      await click(words.local);
+      await page.waitFor("this computer's files in pane 1", `(${paneFiles(0)}?.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
+      await page.waitFor(`the focus still in pane 1's bar`, `${bar(0)}.contains(document.activeElement)`);
+      await filesBarsRight(page, `${what}, with this computer's files`);
+      await tabThroughFilesBar(page, bar(0, true), `${what}, this computer's side`);
+      await tabThroughFilesBar(page, bar(0), `${what}, the server's side with this computer's files`);
+      await page.shot(`05hg-files-bar-split-two-lists-${language}`);
+      await byPointer(0, true);
+      await ticked(words.hidden, false);
+      await driver.pressKey(await page.mark("the menu's focused item", "document.activeElement"), "Escape");
+      await page.waitFor(`the focus on "…" of this computer's side`, `!${MENU} && document.activeElement === ${more(0, true)}`);
+      await byPointer(0);
+      await click(words.local);
+      await page.waitFor("this computer's files hidden", `!${paneFiles(0)}.querySelector('.files-local')`);
+    }
+    await saveSettings({ language: "en" });
+    await page.waitFor("the panel in English", `${more(0)}?.title === 'More'`);
+    log("two panes' files bars hold every control at 900 × 600, in the bar or in its menu, by keyboard and by pointer, and Tab slides neither pane");
+
+    // The focus goes with its control: to "…" when it goes to the menu, and back with it.
+    const HIDDEN = `${bar(1)}?.querySelector('.files-hidden')`;
+    await sized(wide);
+    await page.waitFor("pane 2's hidden files' tick box", `!!${HIDDEN}?.querySelector('input') && !${more(1)}`);
+    await driver.evaluate(`(${HIDDEN}.querySelector('input').focus(), true)`);
+    await sized(least);
+    await onMore(1, "when the control that had it went to the menu");
+    await filesBarsRight(page, "narrow again");
+    await sized(wide);
+    await page.waitFor("the focus back on the tick box", `document.activeElement === ${HIDDEN}?.querySelector('input')`);
+    // The window made wide with the menu open: the menu and its button go, the focus stays in the bar.
+    await sized(least);
+    await onMore(1, "again");
+    await byKeyboard(1);
+    await sized(wide);
+    await page.waitFor("the menu closed with its button, and the focus in the bar", `!${MENU} && !${more(1)} && ${bar(1)}.contains(document.activeElement)`);
+    await sized(least);
+
+    await byKeyboard(1);
+    await chooseByKeyboard("Hide files");
+    await page.waitFor("pane 2's files hidden, and the focus in its terminal", `!${paneFiles(1)} && document.activeElement === ${PANES}[1].querySelector('.xterm-helper-textarea')`);
+    await byPointer(0);
+    await click("Hide files");
+    await page.waitFor("pane 1's files hidden, and the focus in its terminal", `!${paneFiles(0)} && document.activeElement === ${PANES}[0].querySelector('.xterm-helper-textarea')`);
+    log("a control's focus passes to its menu's button and back, and Hide files from the menu leaves it in the terminal");
+  } finally {
+    await saveSettings({ language: "en" });
+    if (!(await driver.viewport(null)) && before) await driver.resizeWindow(before.width, before.height);
+  }
+  await page.waitFor("the window's own size again", `innerWidth !== 900`);
+  await focusTerminal(1);
+  await page.waitFor("the focus in pane 2", `${PANES}[1].dataset.focused === 'true'`);
+  await closedAndTyped(page, 0);
+  await page.waitFor("one terminal again", `${terminals}.length === 1`);
   if (sideHidden) {
     await connections();
     await page.waitFor("the side panel hidden again", `!${SIDE}`);
@@ -6036,6 +6201,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await filesBarHoldsItsControls(page);
+      },
+    },
+    {
+      name: "what the files panel's bar cannot hold in a split pane is in its menu, and Tab never slides either pane (SSH-385)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await filesBarMenuInSplitPanes(page);
       },
     },
     {

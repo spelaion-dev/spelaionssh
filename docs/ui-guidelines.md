@@ -267,7 +267,10 @@ the tab strip over the sessions.
   ambiguous. The files panel's bar shows its tick boxes ("Hidden files", "Follow the terminal")
   as icon buttons only where their texts do not fit (SSH-380): pressed (`aria-pressed`), with the
   text as name and tooltip, and what is on has a line around it (`--shadow-pressed`), not only
-  another color.
+  another color. Where its icon buttons do not fit either (a pane of a split), what is left out is
+  in the menu of a "More" button (…) before "Hide files", never out of the pane (SSH-385): the path
+  field keeps `--files-path-min-w`, "Hide files" is the first to have its place in the bar, then
+  "Folder above" and the options, and the focus of a control that goes to the menu passes to "…".
 - **Tabs** are chips (SpelaionDB's ADR-099): `--control-md` tall with `--radius-md`; the
   active one is `--panel` inside a `--line` border, the others have no surface (`--hover` under
   the pointer). Every tab keeps its border's width, so none moves when it becomes active. The
@@ -377,7 +380,8 @@ the tab strip over the sessions.
   closes its submenu (SSH-355). When its items or the window's size change while it is open, it
   stays inside, and the focused item keeps the focus and its place; when that item is gone, no
   other takes the focus: the menu has it until an arrow moves it (SSH-376). The focused item has the focus ring, drawn inside it; `--hover` is
-  the pointer's only (SSH-358). A label that wraps makes its item taller.
+  the pointer's only (SSH-358). A label that wraps makes its item taller. An option that is on or
+  off is a `menuitemcheckbox` with a check mark before its label when it is on (SSH-385).
 - **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
   title, one sentence and at most one primary action. No illustrations.
 - **The welcome screen** (SSH-197, SpelaionDB's ADR-100 point 3 and ADR-106 point 3) is the
@@ -413,7 +417,7 @@ in. A new action is added to this table in the same change.
 | A server's files (SSH-53), an entry or the folder | what acts on that entry, or on the folder | Open, Edit, Download, Rename…, Permissions…, Upload files… and Upload a folder… (SSH-357: the system's dialog, which chooses one or the other; into the folder whose menu it is, else into the one shown), New folder…, Refresh, Delete… |
 | This computer's files beside a server's, an entry (right click, the menu key, Shift+F10) | that entry | Upload to … (SSH-357: into the folder the server's side shows) |
 | A server's files with this computer's beside them, the panel's header (FILE-11) | the two folders shown | Compare the two folders…: a dialog with what differs, the direction, the deletions (off until ticked) and a box per entry; Synchronise |
-| A server's files beside its terminal, the panel's header (SSH-277) | the panel itself | Hide files (×, at the right end; the same as the tab's menu's, and the focus goes back to the terminal). A server's files in a tab of their own close with the tab |
+| A server's files beside its terminal, the panel's header (SSH-277) | the panel itself | Hide files (×, at the right end, or in the bar's … menu in a pane too narrow for it (SSH-385); the same as the tab's menu's, and the focus goes back to the terminal). A server's files in a tab of their own close with the tab |
 | A server's files beside a terminal, following it before its shell has said where it is (SSH-58) | the snippet that makes the shell report its directory | Copy; Add to my startup file (SSH-279: a server's own files only; a confirmation with the shell, which can be switched, the file and the exact text, then Add; the result inline under the snippet) |
 | The side panel, over the tree | quick connect (SSH-38) | the field, once chosen: Enter opens a tab, Escape clears it and then puts it away |
 | A quick connection's tab | that connection | Save connection… (the connection editor, filled with what was typed) |

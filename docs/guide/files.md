@@ -26,6 +26,9 @@ files** shows the entries whose names start with a dot. The line under the list 
 entries there are and which connection they come through. A folder of tens of thousands of
 entries scrolls as one of fifty.
 
+In a narrow pane the options of the bar are icons, and what has no room is in its **More** button
+(**…**): in a split window, for one, **Hidden files**, **New folder…** or **Hide files**.
+
 An entry's menu (right click, the menu key, Shift+F10) has **Open** (a folder), **Edit** (a
 file), **Download**, **Rename…**, **Permissions…** (three or four octal digits, such as `755` or
 `0644`), **Upload files…**, **Upload a folder…**, **New folder…**, **Refresh** and **Delete…**. Deleting asks first, naming what goes

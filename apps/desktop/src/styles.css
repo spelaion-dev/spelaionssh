@@ -174,9 +174,11 @@
   /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
   --files-panel-w: 520px;
   /* Beside a terminal (SSH-266): the narrowest the terminal and a list of files get, and the
-     room a list's name keeps before its other columns are hidden from the right. */
+     room a list's name keeps before its other columns are hidden from the right; and what its
+     path field keeps beside the menu of a bar too narrow for its controls (SSH-385). */
   --terminal-min-w: 240px;
   --files-list-min-w: 160px;
+  --files-path-min-w: 56px;
   --files-name-min-w: 120px;
   --files-col-size: 80px;
   --files-col-date: 132px;
@@ -1179,6 +1181,14 @@ button {
   margin-inline-start: auto;
   padding-inline-start: var(--space-lg);
   color: var(--muted);
+}
+/* The mark of an item that is on, and its place in one that is off (SSH-385). */
+.menu-item-check {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon-md);
+  margin-inline-end: var(--space-sm);
+  color: var(--accent);
 }
 /* An item with a second line (a tool that cannot start here, and why: SSH-128). */
 .menu-item-detailed {
