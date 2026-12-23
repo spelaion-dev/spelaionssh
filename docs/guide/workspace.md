@@ -124,6 +124,11 @@ A tab splits into panes, each with its own session. **Split to the right** and *
 open a second session of the same server beside the first; **Local shell beside** opens a shell
 of this computer there instead. A divider is dragged to resize; a click gives a pane the focus.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/workspace-panes-dark.png">
+  <img src="images/workspace-panes-light.png" alt="A split tab, with a session of a server in each pane" width="1280">
+</picture>
+
 | Keys | In a split tab, a terminal focused or not |
 | --- | --- |
 | Shift+Alt+= | split to the right |
@@ -395,11 +400,6 @@ A local shell can also be saved in the tree: a **New connection…** with **Prot
 shell**, a program and its arguments, for example `wsl.exe` with `-d Ubuntu`. Only your personal
 folder can hold one: a team folder cannot name a program to run. Agents never get a local
 shell, and it has no files or forwards.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/workspace-panes-dark.png">
-  <img src="images/workspace-panes-light.png" alt="A split tab with a server and a local shell" width="1280">
-</picture>
 
 ## Running a command on several servers
 
