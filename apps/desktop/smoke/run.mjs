@@ -440,6 +440,19 @@ function saveSettings(changes) {
     window.__TAURI_INTERNALS__.invoke('save_settings', { settings: { ...s.settings, ...${JSON.stringify(changes)} } }))`);
 }
 
+/** SSH-371: every tab shows its name, cut only past its own limit, and nothing of its label lies
+ *  under its close button, whatever badges and state it has. */
+async function tabNamesInSight() {
+  const wrong = await driver.evaluate(`[...document.querySelectorAll('.tab')].map((tab) => {
+    const name = tab.querySelector('.tab-name');
+    const last = tab.querySelector('.tab-label').lastElementChild.getBoundingClientRect().right;
+    return { says: tab.querySelector('.tab-label').textContent, name: name.clientWidth,
+      whole: name.scrollWidth, max: parseFloat(getComputedStyle(name).maxWidth),
+      under: last - tab.querySelector('.tab-close').getBoundingClientRect().left };
+  }).filter((tab) => tab.name < Math.min(tab.whole, tab.max || Infinity) - 1 || tab.under > 0)`);
+  if (wrong.length > 0) throw new Error(`a tab does not show its name, or something lies under its close button: ${JSON.stringify(wrong)}`);
+}
+
 /** SSH-131 (CONN-3): two sessions of different environment types are told apart by their text,
  *  never by color alone; the border is on by default, and each setting changes the open ones. */
 async function environments(page) {
@@ -454,6 +467,7 @@ async function environments(page) {
   const tabs = await driver.evaluate(`[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`);
   if (!tabs.some((t) => t.includes("Smoke changed") && t.includes("Test"))) throw new Error(`no "Test" in its tab: ${tabs}`);
   if (!tabs.some((t) => t.includes("Smoke key") && t.includes("Production"))) throw new Error(`no "Production" in its tab: ${tabs}`);
+  await tabNamesInSight();
   // SSH-268: the type is the status line's badge, before the name; no header above the terminal.
   const line = await driver.evaluate(`(() => {
     const line = document.querySelector('.tab-panel:not([hidden]) .session-status');
@@ -516,6 +530,7 @@ async function environments(page) {
     `${TABS}.some((t) => t.includes('Smoke key') && t.includes('Producción')) && ${TABS}.some((t) => t.includes('Smoke changed') && t.includes('Pruebas'))`,
   );
   await page.waitFor("the status line's badge in Spanish", `${HEADER}.includes('Producción')`);
+  await tabNamesInSight();
   await page.shot("05e-environments-es");
   await saveSettings({ language: "en" });
   await page.waitFor("the tree's badge in English again", `${TREE_BADGE} === 'Production' && ${HEADER}.includes('Production')`);
@@ -1749,6 +1764,7 @@ async function inputGroupAcrossWindows(page) {
   const both = `!!(${MARKER}?.textContent.includes('sessions: 2') && ${TAB_MARKER}?.textContent.startsWith('Group '))`;
   await page.waitFor("the marker on the new window's member", both);
   await waitIn("main", "the marker on the first window's member", both);
+  await tabNamesInSight();
   await page.shot("05k-input-group");
 
   // Typed once here, answered by both shells: the core wrote it to every member.

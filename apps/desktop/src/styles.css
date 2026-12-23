@@ -161,7 +161,8 @@
   --titlebar-search-w: 360px;
   --activity-button-h: 44px;
   --sidebar-w: 280px;
-  --tab-label-max: 200px;
+  /* A tab's name (SSH-371): what stands beside it, its badges and its state, never takes its room. */
+  --tab-name-max: 138px;
   /* The command palette (SSH-47): how tall its list grows before it scrolls. */
   --palette-list-max-h: 360px;
   /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
@@ -1742,7 +1743,6 @@ button {
   flex: none;
   align-items: center;
   height: var(--control-md);
-  max-width: var(--tab-label-max);
   padding-right: var(--space-2xs);
   border: var(--hairline) solid transparent;
   border-radius: var(--radius-md);
@@ -1778,7 +1778,8 @@ button {
   outline-offset: calc(-1 * var(--focus-ring));
 }
 .tab-name {
-  min-width: 0;
+  flex: none;
+  max-width: var(--tab-name-max);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

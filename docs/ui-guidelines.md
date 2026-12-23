@@ -212,8 +212,10 @@ the tab strip over the sessions.
   (`--sidebar` inside a `--line` border, `--radius-panel`, 6px from the window's edges); while
   there is none it draws neither border nor surface, keeps its height so nothing moves when the
   first tab opens, and has no tablist (an empty tablist is a list of nothing to a screen
-  reader). A banner over it (a newer version, SSH-76) is a soft fill at `--radius-panel` with
-  the same 6px.
+  reader). A tab's name keeps up to `--tab-name-max`: its environment type, input group and state
+  stand beside it and make the tab wider, never the name shorter (SSH-371), and the strip scrolls
+  when the tabs do not fit. A banner over it (a newer version, SSH-76) is a soft fill at
+  `--radius-panel` with the same 6px.
 - **The workspace** holds the tab in front: each of its panes a panel (see "Shape, depth and
   size"), with 6px between two panes. That gap is the divider: transparent, the accent under
   the pointer, dragged to resize, and Alt+Shift+arrows resize the focused pane from the
