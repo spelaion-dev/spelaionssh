@@ -3843,6 +3843,107 @@ async function paletteScrolls(page) {
   log(`the palette keeps the selected one of its ${first.last + 1} options in sight, both ways and round the ends`);
 }
 
+/** SSH-377: with the palette open, servers come and go before its selected entry. That one stays
+ *  selected and in sight, and Enter runs it. When it is gone nothing is selected and Enter runs
+ *  nothing; back, it is selected again; else the arrows go on from its place. */
+async function paletteListChanges(page) {
+  const servers = join(dirs.personal, "servers");
+  const names = ["pp-before", "pp-chosen", "pp-gone"];
+  const file = (name) => join(servers, `${name}.toml`);
+  const write = (name) => writeFileSync(file(name), `schema_version = 1\nhost = "127.0.0.1"\nport = 1\n`);
+  const pin = (command, name) => driver.evaluate(`window.__TAURI_INTERNALS__.invoke('${command}', { key: { folder: null, id: '${name}' } }).then(() => true)`);
+  const PINNED = `[...document.querySelectorAll('.at-hand [role=option] .connection-name')].map((e) => e.textContent)`;
+  const OPTIONS = `[...document.querySelectorAll('.palette-list [role=option]')]`;
+  const entry = (name) => `${OPTIONS}.find((o) => o.querySelector('.palette-title').textContent === 'Open ${name}')`;
+  const open = async () => {
+    await driver.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
+    );
+    await page.waitForDialog("Show all commands");
+    return page.mark("the palette's field", `document.querySelector('dialog[open] .palette-search')`);
+  };
+  /** As it is when `shown` appears, with no wait after it. */
+  const state = (what, shown) =>
+    page.waitFor(
+      what,
+      `(() => { if (!(${shown})) return false;
+        const list = document.querySelector('.palette-list'); const l = list.getBoundingClientRect(); const options = ${OPTIONS};
+        const on = options.filter((o) => o.getAttribute('aria-selected') === 'true'); const o = on[0]?.getBoundingClientRect();
+        return { selected: on.map((e) => e.querySelector('.palette-title').textContent), at: options.indexOf(on[0]), scrolled: list.scrollTop,
+          visible: options.filter((e) => e.getBoundingClientRect().bottom <= l.bottom + 1).length, inSight: !!o && o.top >= l.top - 1 && o.bottom <= l.bottom + 1,
+          named: document.querySelector('dialog[open] .palette-search').getAttribute('aria-activedescendant') === (on[0]?.id ?? null) }; })()`,
+      10_000,
+    );
+  const must = (ok, what, seen) => {
+    if (!ok) throw new Error(`${what}: ${JSON.stringify(seen)}`);
+  };
+  const selects = (now, title) => now.selected.length === 1 && now.selected[0] === title && now.inSight && now.named;
+  const down = async (field, times) => {
+    for (let n = 0; n < times; n += 1) await driver.pressKey(field, "ArrowDown");
+  };
+  try {
+    names.forEach(write);
+    for (const name of names) await pin("pin_connection", name);
+    await page.waitFor("the step's servers among the pinned ones", `${JSON.stringify(names)}.every((name) => ${PINNED}.includes(name))`, 10_000);
+    rmSync(file("pp-before"));
+    await page.waitFor("the first of them gone", `!${PINNED}.includes('pp-before')`, 10_000);
+
+    // The last entry in sight of a list not scrolled yet: one more before it pushes it out.
+    let field = await open();
+    const opened = await state("the palette just opened", `${entry("pp-chosen")}`);
+    must(opened.at === 0 && opened.scrolled === 0, "the palette does not open with its first entry selected", opened);
+    await down(field, opened.visible - 1);
+    const last = await state("the last entry in sight", "true");
+    must(last.at === opened.visible - 1 && last.scrolled === 0 && last.inSight, "the last entry in sight is not selected, so the step checks nothing", last);
+    write("pp-before");
+    const pushed = await state("a server more before it", `${entry("pp-before")}`);
+    must(pushed.at === last.at + 1 && selects(pushed, last.selected[0]), "the selected entry is another, or out of sight, once a server came before it", { last, pushed });
+    await page.shot("16c-palette-list-changed");
+    await driver.evaluate(`document.querySelector('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+    await page.waitFor("the palette closed", `!document.querySelector('dialog[open]')`);
+
+    // The selected server goes: nothing is selected, and Enter runs nothing.
+    field = await open();
+    await down(field, await driver.evaluate(`${OPTIONS}.indexOf(${entry("pp-gone")})`));
+    must(selects(await state("the server to delete", "true"), "Open pp-gone"), "the arrows did not reach the server to delete", null);
+    const after = await driver.evaluate(`${OPTIONS}[${OPTIONS}.indexOf(${entry("pp-gone")}) + 1].querySelector('.palette-title').textContent`);
+    rmSync(file("pp-gone"));
+    const gone = await state("the deleted server out of the palette", `!${entry("pp-gone")}`);
+    must(gone.selected.length === 0 && gone.named, "with the selected server gone, another entry is selected", gone);
+    await driver.pressEnter(field);
+    await new Promise((done) => setTimeout(done, 300));
+    if (!(await driver.evaluate(`!!document.querySelector('dialog[open] .palette-list') && !document.querySelector('[role=tab]')`))) throw new Error("Enter ran something with the selected server gone");
+    write("pp-gone");
+    const back = await state("the server back in the palette", `${entry("pp-gone")}`);
+    must(selects(back, "Open pp-gone"), "the server that came back is not selected again", back);
+    rmSync(file("pp-gone"));
+    await state("the server out of the palette again", `!${entry("pp-gone")}`);
+    await driver.pressKey(field, "ArrowDown");
+    const next = await state("↓ after the server that is gone", "true");
+    must(selects(next, after), `↓ does not go to ${after}, the entry now at its place`, next);
+    await driver.pressKey(field, "ArrowUp");
+    const chosen = await state("↑ to the server before", "true");
+    must(selects(chosen, "Open pp-chosen"), "↑ does not go to the server before the one that is gone", chosen);
+
+    // A server before the selected one goes: Enter opens the selected one.
+    rmSync(file("pp-before"));
+    const moved = await state("the server before it gone", `!${entry("pp-before")}`);
+    must(selects(moved, "Open pp-chosen"), "the selected server is another once one before it went", moved);
+    await driver.pressEnter(field);
+    const tab = await page.waitFor("the tab that Enter opened", `document.querySelector('[role=tab][aria-selected=true]')?.textContent`);
+    if (!tab.includes("pp-chosen")) throw new Error(`Enter opened ${tab}, not pp-chosen`);
+    await page.closeTab("pp-chosen");
+    log("the palette keeps its selected entry as servers come and go before it, and Enter runs no other");
+  } finally {
+    await driver.evaluate(`(document.querySelector('dialog[open]')?.dispatchEvent(new Event('cancel', { cancelable: true })), true)`).catch(() => {});
+    for (const name of names) {
+      await pin("unpin_connection", name).catch(() => {});
+      rmSync(file(name), { force: true });
+    }
+  }
+  await page.waitFor("the step's servers gone from the tree", `![...document.querySelectorAll('.connection-tree .connection-name')].some((e) => e.textContent.startsWith('pp-'))`);
+}
+
 /** SSH-235: the window draws its own title bar. It has no system decorations and no menu bar:
  *  on Windows a menu bar is the window's own (GetMenu answers 0 without one); on Linux it would
  *  sit above the page, inside the window, so the window's inside is as tall as the page. Its
@@ -5690,12 +5791,15 @@ function steps() {
         // A pull changes the server again: opening it from the palette shows the review first.
         writeFileSync(dirs.teamFile, teamServer(config.host));
         await page.waitFor("the folder saying it has a change to review", groupSays("Changes to review: 1"));
+        // Opened without it, the palette would keep its first command selected.
+        await page.waitFor("Team web still pinned", `document.querySelector('.at-hand [role=group]')?.innerText.includes('Team web')`);
         await driver.evaluate(
           `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`,
         );
         await page.waitForDialog("Show all commands");
         // The file is written in place: read while it was empty, the server is left out until the
-        // files are looked at again, two seconds later (SSH-374).
+        // files are looked at again, two seconds later (SSH-374). Gone while selected, it is selected
+        // again once it is back (SSH-377).
         await page.waitFor(
           "the pinned server first in the palette, selected",
           `document.querySelector('dialog[open] .palette-item')?.matches('.palette-item-selected') &&
@@ -5837,6 +5941,12 @@ function steps() {
       name: "the command palette keeps the selected command in sight (SSH-354)",
       run: async (page) => {
         await paletteScrolls(page);
+      },
+    },
+    {
+      name: "the command palette keeps its selected entry when its list changes while it is open (SSH-377)",
+      run: async (page) => {
+        await paletteListChanges(page);
       },
     },
     {
