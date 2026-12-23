@@ -3965,6 +3965,49 @@ async function menuGrows(page) {
   await page.waitFor("the step's servers gone from the tree", `![...document.querySelectorAll('[role=treeitem] .connection-name')].some((e) => /^(a[a-d]-|mm-|zz-grow)/.test(e.textContent))`);
 }
 
+/** SSH-382: the type of a new key is changed before the core answers which file to propose for the
+ *  first one, and that answer comes last: the file proposed is still the one of the type chosen. */
+async function keyFileOfItsType(page) {
+  const DIALOG = `[...document.querySelectorAll('dialog[open]')].at(-1)`;
+  // With a number after it when the person running this has a key of that name.
+  const proposed = `[...${DIALOG}.querySelectorAll('input')].map((i) => i.value.match(/id_[a-z0-9_]+$/)?.[0].replace(/_[0-9]+$/, '')).find(Boolean)`;
+  await page.clickButton("Settings", { label: true });
+  await page.clickButton("Keys and agents");
+  try {
+    await driver.evaluate(`(() => { const real = window.fetch; const held = { let: null, given: false, asked: 0, end: () => { window.fetch = real; } };
+      const until = new Promise((done) => { held.let = done; }); window.__heldPath = held;
+      window.fetch = async (url, init) => {
+        const first = String(url).endsWith('/suggested_key_path') && (held.asked += 1) === 1;
+        const answer = await real(url, init);
+        if (!first) return answer;
+        const body = await answer.text();
+        await until;
+        const late = { headers: answer.headers, json: async () => JSON.parse(body), text: async () => body };
+        setTimeout(() => { held.given = true; }, 100);
+        return late;
+      };
+      return true; })()`);
+    await page.clickButton("Generate a key…");
+    await page.waitFor("the first type's file asked for", `window.__heldPath.asked === 1 && ${DIALOG}.querySelector('input[type=radio][value=ed25519]')?.checked`);
+    await page.act("the type post-quantum hybrid", `${DIALOG}.querySelector('input[type=radio][value=mldsa44Ed25519]')`, "(e) => e.click()");
+    await page.waitFor("the file proposed for the hybrid key", `${proposed} === 'id_mldsa44_ed25519'`);
+    await driver.evaluate(`(window.__heldPath.let(), true)`);
+    await page.waitFor("the first type's answer, given last", `window.__heldPath.given`);
+    const now = await driver.evaluate(proposed);
+    if (now !== "id_mldsa44_ed25519") throw new Error(`the hybrid key's file is proposed as ${now}, another type's`);
+    // The type chosen after it is still followed.
+    await page.act("the type Ed25519", `${DIALOG}.querySelector('input[type=radio][value=ed25519]')`, "(e) => e.click()");
+    await page.waitFor("the file proposed for Ed25519", `${proposed} === 'id_ed25519'`);
+    log("the file proposed for a new key is the one of its type, though the first type's answer came last");
+  } finally {
+    await driver.evaluate(`(window.__heldPath?.let(), window.__heldPath?.end(), delete window.__heldPath)`).catch(() => {});
+  }
+  for (let open = 2; open > 0; open -= 1) {
+    await driver.evaluate(`(${DIALOG}.dispatchEvent(new Event('cancel', { cancelable: true })), true)`);
+    await page.waitFor("the dialog closed", `document.querySelectorAll('dialog[open]').length === ${open - 1}`);
+  }
+}
+
 /** SSH-354: the palette's selected option is always in sight: after ↓ past the visible part, after
  *  ↑ from the first to the last, and back round to the first. A new search starts at the top of
  *  the list, and one with no match names no list. The focus never leaves the field. */
@@ -6275,6 +6318,12 @@ function steps() {
         await page.waitFor("the key in the list with its type", `[...document.querySelectorAll('.key-item')].some((item) => item.innerText.includes('id_smoke_ecdsa') && item.innerText.includes('ECDSA P-384'))`);
         await page.clickButton("Close settings", { label: true });
         await page.waitFor("Settings closed", `!document.querySelector('dialog[open]')`);
+      },
+    },
+    {
+      name: "the file proposed for a new key is the one of the type chosen, whichever answer comes last (SSH-382)",
+      run: async (page) => {
+        await keyFileOfItsType(page);
       },
     },
     {

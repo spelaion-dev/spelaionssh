@@ -387,15 +387,20 @@ export function GenerateKey({
       setLanes((now) => (now === "" ? String(result.data.argon2Parallelism) : now));
     });
   }, []);
-  // The path proposed follows the type, unless the person wrote their own.
+  // The path proposed follows the type, unless the person wrote their own. The answer for a type
+  // chosen before may come last: it is dropped (SSH-382).
   useEffect(() => {
+    let dropped = false;
     void commands.suggestedKeyPath(keyFileStem(choice.type)).then((result) => {
-      if (result.status !== "ok") return;
+      if (dropped || result.status !== "ok") return;
       // The proposal before this one, taken now: React runs the update later.
       const before = proposed.current;
       proposed.current = result.data;
       setPath((now) => pathAfterTypeChange(now, before, result.data));
     });
+    return () => {
+      dropped = true;
+    };
   }, [choice.type]);
 
   const passphraseNow = (confirmed: boolean = noneConfirmed) =>
