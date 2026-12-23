@@ -4693,6 +4693,7 @@ async function approveOverDialogs(page, agent) {
   // One dialog over another, then a click with Settings open.
   await page.clickButton("Settings", { label: true });
   await page.clickButton("Keys and agents");
+  await driver.evaluate(`(window.smokeSettings = document.querySelector('dialog[open]'), true)`);
   await page.clickButton("Generate a key…");
   await page.waitFor("the generate dialog over Settings", `document.querySelectorAll('dialog[open]').length === 2`);
   await answerable("over two dialogs");
@@ -4701,9 +4702,9 @@ async function approveOverDialogs(page, agent) {
   await stillWaits("after Space in the second dialog");
   await driver.pressKey(await focused(), "Escape");
   await page.waitFor("the second dialog closed", `document.querySelectorAll('dialog[open]').length < 2`);
+  // Only the dialog in front (SSH-367): Settings is the one still there, not opened again.
+  if (!(await driver.evaluate(`window.smokeSettings.open && window.smokeSettings.isConnected`))) throw new Error("Escape in a dialog opened from Settings closed Settings too");
   await stillWaits("after the second dialog closed");
-  // Whether that Escape closes Settings too is not this step's to say.
-  if (!(await driver.evaluate(`!!document.querySelector('dialog[open]')`))) await page.clickButton("Settings", { label: true });
   await answerable("over Settings");
   await page.shot("17-agents-approval-over-settings");
   await page.accessible("a call waiting over Settings");

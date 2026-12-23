@@ -810,8 +810,9 @@ only for the personal folder and hides host, route, session, files and forwards 
   ADR-102): `Dialog` draws every modal's frame (header, optional `description`, scrolling body,
   close button). A dialog adds nothing for it: its `.dialog-actions`, kept as the body's last
   element, become the sticky footer bar. The close button is the dialog's last element so the
-  first focus does not move; it calls `onCancel`, as Escape does. Settings (`closeLabel`) keeps
-  its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
+  first focus does not move; it calls `onCancel`, as Escape does. Escape cancels only
+  the dialog in front: React hands its `cancel` to every `Dialog` around it as well, so each one
+  ignores what is not its own (SSH-367). Settings (`closeLabel`) keeps its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
   `runCommand` with palette ids, so their labels and keys come from `palette.commands.*` and
   the keymap, never from texts of their own.
 - The keyboard and accessibility pass (SSH-79): `Dialog` keeps what had the focus when it

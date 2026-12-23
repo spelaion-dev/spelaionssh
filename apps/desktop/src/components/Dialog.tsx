@@ -74,6 +74,9 @@ export function Dialog({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
+        // The browser cancels only the dialog in front, but React tells the ones it is drawn in
+        // too: Settings, when a dialog of its pages is cancelled (SSH-367).
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onCancel();
       }}
