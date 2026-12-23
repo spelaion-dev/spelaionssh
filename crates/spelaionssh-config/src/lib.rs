@@ -150,9 +150,9 @@ pub use model::{
 };
 pub use old_entries::old_entries;
 pub use open_folders::{
-    OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
-    open_team_folder, open_team_folder_entries, open_team_folders, set_team_folder_read_only,
-    team_folder_root,
+    OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, UnreadFiles, close_team_folder,
+    files_fingerprint, open_team_folder, open_team_folder_entries, open_team_folders,
+    set_team_folder_read_only, team_folder_root,
 };
 pub use problem::{FileProblem, ProblemKind, ProblemReason};
 pub use profiles::{
