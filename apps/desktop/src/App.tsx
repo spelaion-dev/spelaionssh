@@ -226,8 +226,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [settingsOpen, setSettingsOpen] = useState<SettingsCategory | null>(null);
   /** The category it opens on next: the one last shown. */
   const lastCategory = useRef<SettingsCategory>("appearance");
-  const settingsOpenRef = useRef(settingsOpen);
-  settingsOpenRef.current = settingsOpen;
   /** What the known hosts page searches for when Settings opens on it. */
   const [knownHostsQuery, setKnownHostsQuery] = useState("");
   const openSettings = (category: SettingsCategory = lastCategory.current) => {
@@ -323,9 +321,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
       const keys = keysOf(event);
       const command = commandFor(keys, keysRef.current);
-      // While Settings is open, the app's shortcuts do not act behind it. The regions' go only
-      // between it and the agents' calls waiting for approval (SSH-351).
-      if (settingsOpenRef.current !== null && command !== "next_region" && command !== "previous_region") return;
+      // While a dialog is open, no shortcut acts on what is behind it: a snippet's keys would send
+      // it to a session the person is not looking at (SSH-379). The regions' go only between the
+      // dialog and the agents' calls waiting for approval (SSH-351).
+      if (document.querySelector("dialog[open]") !== null && command !== "next_region" && command !== "previous_region") return;
       const snippet = keys === null ? undefined : snippetKeysRef.current.get(keys);
       if (command !== null && keys !== null && !(inTerminal && isShellKey(keys))) {
         event.preventDefault();

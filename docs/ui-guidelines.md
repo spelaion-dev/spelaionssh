@@ -354,7 +354,7 @@ the tab strip over the sessions.
 - **Settings** is a floating dialog, as in SpelaionDB (SSH-154): 760px wide over the backdrop, a
   header with its title and a close button, the categories in a list on the left and the chosen
   one on the right. Changes apply and save as they are made: there is no Save button. Escape and
-  Ctrl+W close it; while it is open the app's shortcuts do not act behind it. It opens on the
+  Ctrl+W close it; as with any dialog, the app's shortcuts do not act behind it. It opens on the
   category last shown, or on one a command or link asks for.
 - **Full pages.** The app has one, the MCP agents page (SSH-299), as SpelaionDB has its MCP
   page; the keys and agents and the known hosts stay Settings' categories, and Settings stays a
@@ -474,7 +474,8 @@ in. A new action is added to this table in the same change.
 | The activity bar, focused (SSH-210) | ↑ ↓ the next and previous button, around the ends; Home End the first and last; Enter or Space presses it; Tab goes on to the side panel |
 | The connection editor's tabs, focused (SSH-269) | ← → choose the next and previous tab, around the ends; Home End the first and last; Tab goes on to the tab's first field |
 | Settings' categories, focused (SSH-210) | ↑ ↓ choose the next and previous category, around the ends; Home End the first and last; Tab goes on to the category's first field |
-| The Settings dialog | Escape, or the keys of "Close the tab", close it; the app's other shortcuts do nothing while it is open, except Ctrl+F6 and Ctrl+Shift+F6 while an agent's call waits for approval |
+| Any dialog | Escape closes the one in front; the app's shortcuts, the panes' keys and the snippets' keys do nothing while one is open (SSH-379), except Ctrl+F6 and Ctrl+Shift+F6 while an agent's call waits for approval |
+| The Settings dialog | the keys of "Close the tab" close it too |
 | A split tab, a terminal focused or not (Windows Terminal's keys) | Alt+Shift+Plus split to the right, Alt+Shift+Minus split down; Alt+arrows move the focus; Alt+Shift+arrows resize; Ctrl+Alt+arrows swap with the pane on that side; Ctrl+Shift+Enter the focused pane fills the tab, or goes back; Ctrl+Shift+W closes the focused pane (asking first when its session is live); Ctrl+Shift+K shows the focused pane's host's containers beside it, or hides them |
 | A file list, focused (a server's, a container's or a pod's) | ↑ ↓ Page Up Page Down Home End select; typing a name's first letters selects the first entry that starts with them (FILE-2: letters within about a second make one prefix, the same letter again goes to the next entry with it, around the end; never in a text field); Enter opens a folder; Backspace the folder above; F2 rename; Delete delete, after its question; F4 edit; F5 refresh; Ctrl+U (⌘U) upload files into the folder shown; Ctrl+Shift+N new folder; Ctrl+. hidden files; the menu key or Shift+F10 the entry's menu |
 | This computer's file list, focused | ↑ ↓ Page Up Page Down Home End select; typing selects as in a server's list; Enter opens a folder; Backspace the folder above; F5 refresh; the menu key or Shift+F10 the entry's menu |
