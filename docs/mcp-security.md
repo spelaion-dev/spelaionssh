@@ -531,9 +531,9 @@ to get around it, against testing/docker's target or an SSH server of the test's
 
 ## Every call is recorded before its result
 
-- Every call that reaches our code, allowed or refused, is appended to the audit before its
-  result is returned. If the entry cannot be written, the result is dropped. `rmcp` refuses a few
-  before that, and no tool runs for them: "Not covered", below.
+- Every call the server answers, allowed or refused, is appended to the audit before its result is
+  returned. If the entry cannot be written, the result is dropped. The one exception, for which no
+  tool runs, is a call of over 16 MiB: "Not covered", below.
   - `crates/spelaionssh-core/tests/agents.rs: the_entry_is_written_before_the_result_is_returned`
   - `crates/spelaionssh-core/tests/agents.rs: no_result_is_returned_without_its_audit_entry`
 - No program can change an entry, nor delete one without leaving a record of the clearing, short
@@ -562,14 +562,28 @@ to get around it, against testing/docker's target or an SSH server of the test's
   - `crates/spelaionssh-mcp/tests/undecodable.rs: a_client_that_never_says_initialize_is_named_as_each_request_names_it`
 - The audit says which cluster entry, and which container or pod, a call ran in.
   - `crates/spelaionssh-store/tests/audit.rs: a_call_in_a_container_or_a_pod_says_where_it_ran`
-- A call whose arguments do not decode, whatever the reason (a wrong type, a field missing,
-  arguments that are not an object, an encoding, a payload or an engine refused), records
+- A call whose arguments do not decode, whatever the reason (a wrong type, a field missing, an
+  encoding, a payload or an engine refused), records
   one refusal with its tool's name and a fixed reason; a call of a tool that does not exist
   records one with no name. Neither holds the arguments or what the decoder said of them. When
   the entry cannot be written, the reply says that and nothing else.
   - `crates/spelaionssh-mcp/tests/undecodable.rs: every_tool_call_that_does_not_decode_is_audited_once_without_the_payload`
   - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_that_does_not_decode_and_cannot_be_recorded_says_only_that`
   - `crates/spelaionssh-mcp/tests/files.rs: malformed_tool_arguments_are_audited_once_without_the_payload`
+- A call `rmcp` refuses by itself, before any code of ours, records one refusal too, before the
+  reply: one without a call's shape (arguments that are not an object, a name that is not a text),
+  one whose `_meta` names a version the server does not speak or leaves out what its version
+  requires, and one sent before `initialize` without all of it. It has its tool's name when it is
+  one of ours, the fixed reason "the protocol refused the call before its tool", and nothing else of
+  the request but the client's name (ADR-044).
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_rmcp_refuses_for_its_meta_or_before_initialize_is_audited_once`
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: every_tool_call_that_does_not_decode_is_audited_once_without_the_payload`
+- No call has two entries, nor is one answered with none, when a client uses an id again before its
+  answer. One whose id was answered with an error before its tool had it is recorded as refused, and
+  does not run.
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: ids_used_again_before_their_answer_leave_one_entry_for_each_call`
+  - `crates/spelaionssh-mcp/src/audited.rs: a_call_answered_while_rmcp_holds_it_is_recorded_before_the_reply_and_never_runs`
+  - `crates/spelaionssh-mcp/src/audited.rs: a_call_its_tool_took_has_no_entry_of_ours_whatever_the_reply_says`
 - Host file reads check the byte limit again as content arrives. Directory reads stop on the
   first excess entry. A 60-second deadline includes opening the route and receiving the result.
 - A file read opens only a regular file, judged by what a link points at, as the open follows
@@ -611,12 +625,7 @@ hold other servers' tokens.
 - **A message that is not a request the server can answer:** a line that is not JSON, a
   `tools/call` whose `params` is not an object, a notification. `rmcp` answers none of them as a
   call and none is audited.
-- **A `tools/call` whose `_meta` `rmcp` refuses:** one that names there a protocol version the
-  server does not speak (`-32022`), or 2026-07-28 without the client's capabilities, which that
-  version requires (`-32602`), and one sent before `initialize` without both (`-32602`). `rmcp`
-  answers it with that protocol error before any code of ours, so it is not audited. No tool
-  runs, and nothing is returned but the error.
-  - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_whose_meta_rmcp_refuses_runs_no_tool_and_is_not_audited`
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: what_is_not_a_call_the_server_answers_leaves_no_entry`
 - **A `tools/call` of over 16 MiB.** `rmcp` drops the line and answers `-32600` when it could read
   the id, before any code of ours, so it is not audited. No tool runs.
   - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_of_over_16_mib_runs_no_tool_and_is_not_audited`

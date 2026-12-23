@@ -1,7 +1,7 @@
-//! Calls that do not decode (ADR-036, SSH-292): every `tools/call` that reaches our code is in
-//! the audit once, and none of them leaves there what the agent sent. The client writes raw
-//! JSON-RPC lines, because a real one cannot send most of these. No server is needed: nothing
-//! here gets as far as a connection.
+//! Calls that do not decode (ADR-036, SSH-292) and calls `rmcp` refuses by itself (ADR-044,
+//! SSH-387): every `tools/call` answered with its id is in the audit once, and none of them leaves
+//! there what the agent sent. The client writes raw JSON-RPC lines, because a real one cannot send
+//! most of these. No server is needed: nothing here gets as far as a connection.
 
 use std::path::Path;
 use std::time::Duration;
@@ -20,6 +20,9 @@ const DO_NOT_MATCH: &str = "the arguments do not match the tool's schema";
 
 /// What the audit says of a tool that does not exist.
 const NO_SUCH_TOOL: &str = "a tool that does not exist";
+
+/// What the audit says of a call `rmcp` answered before any code of ours.
+const BY_THE_PROTOCOL: &str = "the protocol refused the call before its tool";
 
 /// A client that writes the lines itself, and the audit as another process reads it.
 struct Wire {
@@ -247,14 +250,11 @@ async fn every_tool_call_that_does_not_decode_is_audited_once_without_the_payloa
             .refused(
                 Some(json!({ "name": name, "arguments": MARKER })),
                 name,
-                DO_NOT_MATCH,
+                BY_THE_PROTOCOL,
             )
             .await;
         assert_eq!(reply["error"]["code"], -32602, "{name}: {reply}");
-        assert_eq!(
-            reply["error"]["message"],
-            "Refused: a tools/call needs a tool's name and its arguments as an object"
-        );
+        assert!(reply["result"].is_null(), "{name}: {reply}");
         assert_ne!(action, AuditAction::UnknownTool, "{name}");
 
         // Arguments that are, and do not match: the agent reads which field is wrong.
@@ -302,11 +302,19 @@ async fn every_tool_call_that_does_not_decode_is_audited_once_without_the_payloa
         Some(json!({ "arguments": { "command": MARKER } })),
         None,
     ] {
-        let (reply, action) = wire.refused(params, "", NO_SUCH_TOOL).await;
+        let (reply, action) = wire.refused(params, "", BY_THE_PROTOCOL).await;
         assert_eq!(action, AuditAction::UnknownTool);
         assert_eq!(reply["error"]["code"], -32602, "{reply}");
-        assert!(!reply.to_string().contains(MARKER), "{reply}");
+        assert!(reply["result"].is_null(), "{reply}");
     }
+
+    // `null` is not an object either (`rmcp` ran this one until 3.13).
+    let null = json!({ "name": "list_connections", "arguments": null });
+    let (reply, action) = wire
+        .refused(Some(null), "list_connections", BY_THE_PROTOCOL)
+        .await;
+    assert_eq!(action, AuditAction::ListConnections);
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
 }
 
 #[tokio::test]
@@ -377,7 +385,7 @@ async fn a_client_that_never_says_initialize_is_named_as_each_request_names_it()
             wire.refused(Some(params), name, DO_NOT_MATCH).await;
         }
         let params = json!({ "name": name, "arguments": MARKER });
-        wire.refused(Some(params), name, DO_NOT_MATCH).await;
+        wire.refused(Some(params), name, BY_THE_PROTOCOL).await;
     }
     let unknown = json!({ "name": MARKER, "arguments": {} });
     wire.refused(Some(unknown.clone()), "", NO_SUCH_TOOL).await;
@@ -399,38 +407,185 @@ async fn a_client_that_never_says_initialize_is_named_as_each_request_names_it()
     }
 }
 
-/// Not what we want, but what `rmcp` does: it judges a request's `_meta` before any code of
-/// ours, so these calls are answered and not audited ("Not covered" in `docs/mcp-security.md`).
-/// The tool named is one that would leave its entry had it run. When this fails, `rmcp` changed:
-/// say so there.
+/// `rmcp` judges a request's `_meta` before any code of ours, and answers it by itself. The tool
+/// named is one that would leave another entry had it run.
 #[tokio::test]
-async fn a_call_whose_meta_rmcp_refuses_runs_no_tool_and_is_not_audited() {
+async fn a_call_rmcp_refuses_for_its_meta_or_before_initialize_is_audited_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut wire = Wire::open(dir.path()).await;
     for (version, code) in [("1999-01-01", -32022), ("2026-07-28", -32602)] {
+        let meta = json!({ "io.modelcontextprotocol/protocolVersion": version, MARKER: MARKER });
+        for (name, tool, as_action) in [
+            ("run_command", "run_command", AuditAction::RunCommand),
+            (
+                "list_connections",
+                "list_connections",
+                AuditAction::ListConnections,
+            ),
+            (MARKER, "", AuditAction::UnknownTool),
+        ] {
+            let arguments = json!({ "connection": MARKER, "command": MARKER });
+            let params = json!({ "name": name, "arguments": arguments, "_meta": meta });
+            let (reply, action) = wire.refused(Some(params), tool, BY_THE_PROTOCOL).await;
+            assert_eq!(action, as_action, "{version}");
+            assert_eq!(reply["error"]["code"], code, "{version}: {reply}");
+            assert!(reply["result"].is_null(), "{version}: {reply}");
+        }
+        // Another method refused the same way is not a call.
         let reply = wire
-            .request(
-                "tools/call",
-                Some(json!({
-                    "name": "list_connections",
-                    "arguments": {},
-                    "_meta": { "io.modelcontextprotocol/protocolVersion": version },
-                })),
-            )
+            .request("tools/list", Some(json!({ "_meta": meta })))
             .await;
         assert_eq!(reply["error"]["code"], code, "{version}: {reply}");
-        assert!(reply["result"].is_null(), "{version}: {reply}");
         assert!(wire.new_entries().await.is_empty(), "{version}: {reply}");
     }
 
     // Before `initialize`, a request has to say all of it there.
     let dir = tempfile::tempdir().unwrap();
     let mut wire = Wire::connect(dir.path()).await;
-    let call = json!({ "name": "list_connections", "arguments": {} });
-    let reply = wire.request("tools/call", Some(call)).await;
+    wire.named = "unknown client";
+    let call = json!({ "name": "run_command", "arguments": { "command": MARKER } });
+    let (reply, action) = wire
+        .refused(Some(call.clone()), "run_command", BY_THE_PROTOCOL)
+        .await;
+    assert_eq!(action, AuditAction::RunCommand);
     assert_eq!(reply["error"]["code"], -32602, "{reply}");
-    assert!(reply["result"].is_null(), "{reply}");
-    assert!(wire.new_entries().await.is_empty(), "{reply}");
+    let shapeless = json!({ "name": "run_command", "arguments": MARKER });
+    wire.refused(Some(shapeless), "run_command", BY_THE_PROTOCOL)
+        .await;
+    // One that says who it is, and not all it has to.
+    let mut incomplete = call.clone();
+    incomplete["_meta"] = json!({
+        "io.modelcontextprotocol/clientInfo": { "name": "wire", "version": "1" },
+    });
+    wire.named = "wire 1";
+    wire.refused(Some(incomplete), "run_command", BY_THE_PROTOCOL)
+        .await;
+
+    // Being refused leaves the session as it was: it can still begin, and its calls run.
+    let hello = json!({
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": { "name": "late", "version": "2" },
+    });
+    let reply = wire.request("initialize", Some(hello)).await;
+    assert!(reply["error"].is_null(), "{reply}");
+    let reply = wire
+        .request("tools/call", Some(json!({ "name": "list_connections" })))
+        .await;
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    let entries = wire.new_entries().await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].outcome, AuditOutcome::Done);
+    assert_eq!(entries[0].client, "late 2");
+}
+
+/// Everything a client can do with an id to have a call answered with no entry, or with two: it
+/// uses it again before its answer, for calls that run, calls `rmcp` refuses at once or later,
+/// other methods, and cancellations of any of them. `rmcp` drops some of those replies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ids_used_again_before_their_answer_leave_one_entry_for_each_call() {
+    const IDS: usize = 60;
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+    let old = json!({ "io.modelcontextprotocol/protocolVersion": "1999-01-01" });
+    let calls = [
+        json!({ "name": "list_connections" }),
+        json!({ "name": "run_command", "arguments": MARKER }),
+        json!({ "name": "list_clusters", "arguments": {}, "_meta": old }),
+        json!({ "name": "list_connections", "arguments": {} }),
+        json!({ "name": MARKER }),
+        json!({ "name": "read_file", "arguments": { "path": 7 } }),
+    ];
+    // Each id in one write, in another order each time.
+    for id in 0..IDS {
+        let mut lines = String::new();
+        for at in 0..calls.len() {
+            let params = &calls[(at * (1 + 4 * (id % 2)) + id) % calls.len()];
+            let call =
+                json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params });
+            lines.push_str(&format!("{call}\n"));
+            if (id + at) % 4 == 0 {
+                let ping = json!({ "jsonrpc": "2.0", "id": id, "method": "ping" });
+                lines.push_str(&format!("{ping}\n"));
+            }
+            if (id + at) % 5 == 0 {
+                let cancel = json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/cancelled",
+                    "params": { "requestId": id },
+                });
+                lines.push_str(&format!("{cancel}\n"));
+            }
+        }
+        wire.write.write_all(lines.as_bytes()).await.unwrap();
+    }
+
+    // A call refused whose reply `rmcp` dropped has its entry at the next reply with its id.
+    let mut entries = Vec::new();
+    let expected = IDS * calls.len();
+    for _ in 0..100 {
+        for id in 0..IDS {
+            let ping = json!({ "jsonrpc": "2.0", "id": id, "method": "ping" });
+            wire.send(&ping).await;
+        }
+        while let Ok(line) =
+            tokio::time::timeout(Duration::from_millis(100), wire.lines.next_line()).await
+        {
+            line.unwrap().expect("the server is still there");
+        }
+        entries.extend(wire.new_entries().await);
+        if entries.len() >= expected {
+            break;
+        }
+    }
+    let of = |action: AuditAction, tool: &str| {
+        entries
+            .iter()
+            .filter(|entry| {
+                // What ran says how many it listed, and has no name in `request`.
+                entry.action == action && (entry.request == tool || entry.request.is_empty())
+            })
+            .count()
+    };
+    assert_eq!(entries.len(), expected);
+    assert_eq!(
+        of(AuditAction::ListConnections, "list_connections"),
+        2 * IDS
+    );
+    assert_eq!(of(AuditAction::RunCommand, "run_command"), IDS);
+    assert_eq!(of(AuditAction::UnknownTool, ""), IDS);
+    assert_eq!(of(AuditAction::ReadFile, "read_file"), IDS);
+    assert!(!format!("{entries:?}").contains(MARKER));
+}
+
+/// What `rmcp` answers with no id, or not at all, is not a call it answered: no entry.
+#[tokio::test]
+async fn what_is_not_a_call_the_server_answers_leaves_no_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+    for line in [
+        "not json".to_owned(),
+        json!({ "jsonrpc": "2.0", "method": "tools/call", "params": { "name": "list_connections" } })
+            .to_string(),
+        json!({ "jsonrpc": "2.0", "id": 573, "method": "tools/call", "params": [MARKER] })
+            .to_string(),
+        json!({ "jsonrpc": "2.0", "id": 573, "method": "tools/call", "params": MARKER })
+            .to_string(),
+    ] {
+        wire.write
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        while let Ok(reply) =
+            tokio::time::timeout(Duration::from_millis(300), wire.lines.next_line()).await
+        {
+            let reply = reply.unwrap().expect("the server is still there");
+            let reply: Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply["error"]["code"], -32600, "{line}: {reply}");
+            assert!(reply["id"].is_null(), "{line}: {reply}");
+        }
+        assert!(wire.new_entries().await.is_empty(), "{line}");
+    }
 }
 
 /// What `rmcp` does with a line longer than it reads (ADR-044): it drops it before any code of
@@ -479,9 +634,11 @@ async fn a_call_that_does_not_decode_and_cannot_be_recorded_says_only_that() {
              BEGIN SELECT RAISE(ABORT, 'no more entries'); END;",
         )
         .unwrap();
+    let old = json!({ "io.modelcontextprotocol/protocolVersion": "1999-01-01" });
     for params in [
         json!({ "name": "run_command", "arguments": { "command": MARKER } }),
         json!({ "name": "run_command", "arguments": MARKER }),
+        json!({ "name": "run_command", "arguments": {}, "_meta": old }),
         json!({ "name": MARKER }),
         json!({ "name": 7 }),
     ] {
@@ -494,7 +651,7 @@ async fn a_call_that_does_not_decode_and_cannot_be_recorded_says_only_that() {
             said.starts_with("the call was not recorded in the audit"),
             "{params}: {reply}"
         );
-        for other in ["schema", "tool not found", "tools/call", MARKER] {
+        for other in ["schema", "tool not found", "tools/call", "protocol", MARKER] {
             assert!(!reply.to_string().contains(other), "{params}: {reply}");
         }
         assert!(wire.new_entries().await.is_empty());

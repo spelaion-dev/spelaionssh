@@ -11,9 +11,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# MCP over standard input and output (ADR-011), the version phase 0's spike ran (SSH-4). Without
+# MCP over standard input and output (ADR-011). It refuses some calls by itself: `src/audited.rs`
+# audits them, and `tests/undecodable.rs` has to pass on any other version (ADR-044). Without
 # its default `chrono` (unmaintained, RUSTSEC-2026-0543): no tool here needs dates.
-rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "transport-io", "base64"] }
+rmcp = { version = "3.17", default-features = false, features = ["server", "macros", "transport-io", "base64"] }
 # A binary file's content in a tool result (SSH-63), the version already in the build.
 base64 = "0.23"
 schemars = "1"
@@ -31,7 +32,7 @@ tokio-util = "0.7"
 [dev-dependencies]
 # Stops the audit from being written, to test what a call gets then (ADR-036).
 rusqlite.workspace = true
-rmcp = { version = "3.12", default-features = false, features = ["client", "server", "macros", "transport-io", "base64"] }
+rmcp = { version = "3.17", default-features = false, features = ["client", "server", "macros", "transport-io", "base64"] }
 spelaionssh-testing.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util"] }

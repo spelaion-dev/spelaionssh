@@ -16,16 +16,14 @@
 //! that comes afterwards runs nothing.
 
 mod arguments;
+mod audited;
 mod client;
 
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use rmcp::handler::server::tool::ToolCallContext;
-use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
-    CustomResult, ErrorCode,
-};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
@@ -41,6 +39,7 @@ use spelaionssh_core::{Config, Core, KnownHosts};
 use spelaionssh_store::{AuditAction, FILE_NAME, Store};
 
 use crate::arguments::{Parameters, Undecodable};
+use crate::audited::{AuditedTransport, Ticket};
 use crate::client::Client;
 
 /// What precedes every screen an agent reads (ADR-028): data, the screen and nothing else.
@@ -1599,11 +1598,22 @@ impl McpServer {
 impl ServerHandler for McpServer {
     /// Routes a call to its tool, whose handler audits it. One of a tool that does not exist
     /// has no handler, so it is audited here before the router says it is not found (ADR-036).
+    /// The calls that do not come here are the ones `rmcp` refuses, which [`AuditedTransport`]
+    /// audits (ADR-044).
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // `serve` gives every call one. A call without it was never recorded: it is audited below.
+        if let Some(ticket) = context.extensions.get::<Ticket>()
+            && !ticket.take()
+        {
+            return Err(ErrorData::invalid_request(
+                "Refused: the call's id was used again before its answer, so it did not run",
+                None,
+            ));
+        }
         let router = Self::tool_router();
         if router.get(&request.name).is_none() {
             self.core
@@ -1614,53 +1624,6 @@ impl ServerHandler for McpServer {
         router
             .call(ToolCallContext::new(self, request, context))
             .await
-    }
-
-    /// A request rmcp could not read as one it knows. A `tools/call` without its shape (its
-    /// arguments not an object, its name not a text) comes here, and is audited as a call
-    /// (ADR-036); any other method is not one, and gets the answer rmcp gives it.
-    async fn on_custom_request(
-        &self,
-        request: CustomRequest,
-        context: RequestContext<RoleServer>,
-    ) -> Result<CustomResult, ErrorData> {
-        if request.method != "tools/call" {
-            return Err(ErrorData::new(
-                ErrorCode::METHOD_NOT_FOUND,
-                request.method,
-                None,
-            ));
-        }
-        let client = Client::of(&context);
-        let ours = request
-            .params
-            .as_ref()
-            .and_then(|params| params.get("name"))
-            .and_then(serde_json::Value::as_str)
-            .and_then(tool_named);
-        match ours {
-            Some((action, tool)) => {
-                self.core
-                    .agent_invalid_arguments(
-                        &self.store,
-                        client.name(),
-                        action,
-                        tool,
-                        ARGUMENTS_DO_NOT_MATCH,
-                    )
-                    .await
-            }
-            None => {
-                self.core
-                    .agent_unknown_tool(&self.store, client.name())
-                    .await
-            }
-        }
-        .map_err(not_audited)?;
-        Err(ErrorData::invalid_params(
-            "Refused: a tools/call needs a tool's name and its arguments as an object",
-            None,
-        ))
     }
 }
 
@@ -1745,6 +1708,11 @@ impl McpServer {
         T: rmcp::transport::IntoTransport<RoleServer, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
+        let transport = AuditedTransport::new(
+            transport.into_transport(),
+            self.core.clone(),
+            self.store.clone(),
+        );
         let running = ServiceExt::serve(self, transport)
             .await
             .map_err(|error| McpError::Serve(error.to_string()))?;
