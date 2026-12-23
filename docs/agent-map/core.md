@@ -1199,6 +1199,10 @@ what it was sent from both views in turn when it acknowledges as it takes: a vie
 batches wait unread acknowledges nothing, and holds the session back. Searching the whole
 output for a word after every batch of a flood is quadratic: search only what is new.
 
+A unit test that writes a program and starts it writes it with `stand_in::write_program`
+(`src/stand_in.rs`). With `std::fs::write` Linux now and then refuses to start it ("Text file
+busy"): a process another test starts at that moment holds the file open for writing.
+
 The views are a trait: tests implement `ViewSink` in memory. Against the containers of
 `testing/docker`: a shell, a resize, a second view that gets the buffer first, every
 transition of the lifecycle, a flood with a slow view; `tests/groups.rs` a group of 50

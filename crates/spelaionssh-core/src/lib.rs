@@ -71,6 +71,8 @@ mod session_forwards;
 mod session_log;
 mod settle;
 pub mod snippets;
+#[cfg(test)]
+mod stand_in;
 pub mod start_directory;
 pub mod sync;
 mod telnet;
