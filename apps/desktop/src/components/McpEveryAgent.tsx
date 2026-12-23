@@ -154,6 +154,7 @@ export function McpEveryAgent({
               )}
             </>
           )}
+          {confirming.turnsOff === "approveEveryWrite" && rules.readOnly && <p className="dialog-text">{t("agents.confirmReadOnly")}</p>}
           {confirming.turnsOff === "approveEveryWrite" && <p className="dialog-text">{t("agents.confirmEndsApproval")}</p>}
           <div className="dialog-actions">
             <button type="button" className="button" data-autofocus onClick={() => setConfirming(null)}>

@@ -1,10 +1,10 @@
 // Where the cards of the agents' calls waiting for approval are drawn (src/approvalsPlace.ts,
 // SSH-351): in the dialog in front, as the browser makes everything outside a modal dialog
-// unreachable. ADR-034's rule holds wherever they are: no card takes the focus, not even back.
+// unreachable. A dialog they would cover makes room for them (SSH-375). ADR-034's rule holds wherever they are: no card takes the focus, not even back.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { dialogCloses, dialogOpens, focusToGiveBack, placeCards } from "../src/approvalsPlace.ts";
-import { fakePage, make } from "./fakePage.mjs";
+import { fakePage, make, resized } from "./fakePage.mjs";
 
 let page, holder, approve, terminal, takeAway;
 
@@ -86,4 +86,55 @@ test("a dialog that closes never gives the focus back to a card", () => {
   approve.focus();
   assert.equal(focusToGiveBack(page.activeElement), null);
   assert.equal(focusToGiveBack(null), null);
+});
+
+const box = (left, top, right, bottom) => ({ left, top, right, bottom });
+const cardsBox = box(700, 620, 1260, 784);
+const nothing = box(1260, 784, 1260, 784);
+const roomIn = (dialog) => (dialog.hasAttribute("data-makes-room") ? dialog.styles["--approvals-h"] : null);
+
+test("a dialog the cards would cover makes room for them, as much as they need, until none is left", () => {
+  const dialog = opened();
+  resized(dialog, box(260, 80, 1020, 720));
+  assert.equal(roomIn(dialog), null, "no call waits");
+  resized(holder, cardsBox);
+  assert.equal(roomIn(dialog), "164px");
+  assert.ok(dialog.children[0].broughtIntoSight, "the field with the focus stays in sight");
+  // Shorter now, it no longer touches them: it goes on making room, and for a second card too.
+  resized(dialog, box(260, 8, 1020, 612));
+  assert.equal(roomIn(dialog), "164px");
+  resized(holder, box(700, 456, 1260, 784));
+  assert.equal(roomIn(dialog), "328px");
+  resized(holder, nothing);
+  assert.equal(roomIn(dialog), null);
+  resized(dialog, box(260, 80, 1020, 720));
+  resized(holder, cardsBox);
+  assert.equal(roomIn(dialog), "164px", "and for the next call");
+  closed(dialog);
+});
+
+test("a dialog the cards do not reach stays as it is, until it grows under them", () => {
+  const dialog = opened();
+  resized(dialog, box(440, 300, 840, 500));
+  resized(holder, cardsBox);
+  assert.equal(roomIn(dialog), null);
+  resized(dialog, box(440, 100, 840, 700));
+  assert.equal(roomIn(dialog), "164px");
+  closed(dialog);
+});
+
+test("a dialog that opens over the cards, or comes back to the front, makes room for them", () => {
+  resized(holder, cardsBox);
+  const under = opened();
+  resized(under, box(260, 100, 1020, 700));
+  assert.equal(roomIn(under), "164px");
+  const over = opened();
+  resized(over, box(260, 24, 1020, 776));
+  assert.equal(roomIn(over), "164px");
+  // Another call came meanwhile.
+  resized(holder, box(700, 456, 1260, 784));
+  closed(over);
+  assert.equal(roomIn(under), "328px");
+  resized(holder, nothing);
+  closed(under);
 });

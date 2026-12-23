@@ -902,6 +902,12 @@ button {
   background: var(--panel);
   box-shadow: var(--shadow-dialog);
 }
+/* The agents' calls waiting for approval would cover it (approvalsPlace.ts, SSH-375): it is
+   centered in what is left above them, and scrolls. */
+.dialog[data-makes-room] {
+  bottom: calc(var(--approvals-h) + var(--space-xl));
+  max-height: calc(100vh - var(--approvals-h) - var(--space-xl) - 2 * var(--space-md));
+}
 .dialog::backdrop {
   background: var(--backdrop);
 }
@@ -944,6 +950,8 @@ button {
   min-height: 0;
   padding: 0 var(--space-2xl) var(--space-2xl);
   overflow: auto;
+  /* What gets the focus is not left under the footer bar. */
+  scroll-padding-bottom: calc(var(--control-md) + 2 * var(--space-lg) + var(--hairline));
 }
 /* The actions are the footer bar: the body's width, under a --line, kept in sight at the bottom
    while the body scrolls; a secondary path at the left (`.dialog-actions-start`). */
@@ -4606,8 +4614,13 @@ button {
   max-height: calc(100vh - 2 * var(--space-xl));
   overflow: auto;
 }
+/* In a dialog, never more than half the window: the rest is the dialog's. */
+dialog > .approvals {
+  max-height: calc(50vh - var(--space-xl));
+}
 .approval-card {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-lg) var(--space-xl);
@@ -4615,6 +4628,19 @@ button {
   border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-dialog);
+}
+/* One call alone is made shorter where its command and its screen scroll, not its buttons. */
+.approval-card:only-child {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.approval-card > * {
+  flex: none;
+}
+.approval-card > .approval-code,
+.approval-card > .approval-screen {
+  flex: 0 1 auto;
+  min-height: calc(var(--leading-sm) + 2 * var(--space-md) + 2 * var(--hairline));
 }
 .approval-title {
   margin: 0;

@@ -146,7 +146,8 @@ Each role is defined for both themes:
   order. The order holds within the page, or within one dialog: an open modal dialog is above
   the whole page, whatever a z-index says, and nothing outside it can be clicked or focused.
   What must stay in reach then is drawn inside the dialog in front, as the agents' calls waiting
-  for approval are (`src/approvalsPlace.ts`, SSH-351).
+  for approval are (`src/approvalsPlace.ts`, SSH-351). They cover nothing of it: a dialog they
+  would reach makes room, above them and scrolling, for as long as a call waits (SSH-375).
 
 ### Icons
 
