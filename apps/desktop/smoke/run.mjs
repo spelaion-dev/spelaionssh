@@ -2708,6 +2708,11 @@ async function containersPanel(page) {
   const filesButton = await page.mark("the Files button", `[...document.querySelectorAll('.containers-actions button')].find((b) => !b.disabled && b.textContent.trim() === 'Files')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(filesButton)}).click(), true)`);
   await page.waitFor("the container's files in a tab", `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-status')].some((s) => s.textContent.includes('in the container files')) && [...document.querySelectorAll('.tab-panel:not([hidden]) .files-name')].some((n) => n.textContent === 'data')`);
+  // By name from the last: hello.txt is drawn first however many files other runs left there
+  // under from-here-…, since a list draws only the rows in sight (SSH-381).
+  const byName = await page.mark("the files' Name header", `document.querySelector('.tab-panel:not([hidden]) .files-remote .files-header-cell')`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(byName)}).click(), true)`);
+  await page.waitFor("the files by name from the last", `document.querySelector(${JSON.stringify(byName)}).getAttribute('aria-sort') === 'descending'`);
   const dataRow = await page.mark("the data folder", `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-row')].find((r) => r.querySelector('.files-name')?.textContent === 'data')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(dataRow)}).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })), true)`);
   await page.waitFor("the container's /data", `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-name')].some((n) => n.textContent === 'hello.txt')`);
@@ -2746,7 +2751,15 @@ async function containersPanel(page) {
   const downloaded = readFileSync(join(localDir, "hello.txt"), "utf8");
   if (downloaded !== "spelaion\n") throw new Error(`the downloaded hello.txt holds ${JSON.stringify(downloaded)}`);
   await page.shot("18b-local-pane");
-  log("a file uploaded by dragging it from the local pane, and one downloaded by dragging it there");
+  // The uploaded file goes: the container outlives this run, and may be shared with others.
+  const uploaded = `[...document.querySelectorAll('${panel} .files-remote .files-row')].find((r) => r.querySelector('.files-name')?.textContent === ${JSON.stringify(upName)})`;
+  await page.act("the uploaded file", uploaded, "(e) => e.click()");
+  await page.waitFor("the uploaded file selected", `${uploaded}?.getAttribute('aria-selected') === 'true'`);
+  await driver.evaluate(`(document.querySelector('${panel} .files-remote .files-list').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })), true)`);
+  await page.waitForDialog(upName);
+  await page.clickButton("Delete");
+  await page.waitFor("the uploaded file deleted", `!document.querySelector('dialog[open]') && !${uploaded}`);
+  log("a file uploaded by dragging it from the local pane, and one downloaded by dragging it there; the uploaded one deleted");
   await page.closeTab("files");
   // The tab shows its focused pane, the container's: closing it closes both panes, asking first.
   await page.closeTab("app", { asks: true });
