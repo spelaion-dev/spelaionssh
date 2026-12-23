@@ -59,10 +59,10 @@ terminal](#dropping-files-on-a-terminal).
 
 ## Following the terminal
 
-**Follow the terminal**, in the explorer's bar, moves the explorer to each directory the shell
-beside it moves to. The shell has to say where it is: until it does, the explorer shows the line
-to add to its startup file (bash, zsh or sh), with **Copy**; add it and open a new shell. Nothing
-is ever typed into the shell for it.
+**Follow the terminal**, in the explorer's bar (the link icon where the bar is narrow), moves the
+explorer to each directory the shell beside it moves to. The shell has to say where it is: until it
+does, the explorer shows the line to add to its startup file (bash, zsh or sh), with **Copy**; add
+it and open a new shell. Nothing is ever typed into the shell for it.
 
 **Add to my startup file**, beside **Copy**, adds it for you, once per server. It asks first,
 showing the shell (which you can switch), the file it writes (`~/.bashrc`, `~/.zshrc` or

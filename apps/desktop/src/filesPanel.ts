@@ -126,6 +126,13 @@ export function fittingColumns(width: number, columns: readonly number[], nameMi
   return fitting;
 }
 
+/** Whether a path bar `width` wide holds its controls with the texts of its tick boxes (SSH-380):
+ *  `controls` are the widths of all but the path field, each with a `gap` beside it, and `chrome`
+ *  is the field's own padding and border, past which it has room for the path. */
+export function barHoldsTexts(width: number, controls: readonly number[], gap: number, chrome: number): boolean {
+  return controls.reduce((used, control) => used + gap + control, chrome) < width;
+}
+
 /** A length as a token's computed value gives it (`"520px"`), in pixels; 0 when it is none. */
 export function pixels(value: string): number {
   const parsed = Number.parseFloat(value);

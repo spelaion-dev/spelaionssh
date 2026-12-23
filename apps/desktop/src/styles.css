@@ -89,6 +89,7 @@
   --shadow-drop-before: inset var(--edge) 0 var(--accent);
   --shadow-drop-after: inset calc(-1 * var(--edge)) 0 var(--accent);
   --shadow-drop-into: inset 0 0 0 var(--edge) var(--accent);
+  --shadow-pressed: inset 0 0 0 var(--hairline) var(--accent);
   /* Scrollbars: a transparent track and a thumb inset in it that widens on hover. */
   --scrollbar-size: 10px;
   --scrollbar-thumb-inset: 3px;
@@ -3871,6 +3872,11 @@ button {
 .icon-button[aria-pressed="true"] {
   color: var(--accent);
   background: var(--accent-soft);
+}
+/* In a path bar whose tick boxes are icons, a line around what is on says it, not only its color
+   (SSH-380). */
+.files-bar[data-narrow] .icon-button[aria-pressed="true"] {
+  box-shadow: var(--shadow-pressed);
 }
 /* Where a drag would drop: a folder row, or a side's list. */
 .files-list.files-drop-target,

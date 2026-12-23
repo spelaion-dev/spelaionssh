@@ -4,6 +4,7 @@ import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import { type Entry, dateText, movedSelection, rowWindow, sizeText, sorted, visible } from "../explorer";
 import type { DragSource } from "../fileDrag";
+import { BarToggle, useNarrowBar } from "./filesBar";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
 import { Menu } from "./Menu";
@@ -55,6 +56,7 @@ export function LocalPane({
   const [menu, setMenu] = useState<{ readonly entry: Entry; readonly folder: string; readonly x: number; readonly y: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const columns = useFittingColumns(list, 2);
+  const { bar, narrow } = useNarrowBar(i18n.language);
 
   useEffect(() => {
     void commands.localHome().then((result) => {
@@ -152,7 +154,9 @@ export function LocalPane({
     // Its share of the room beside the server's list: data, not a size of the design.
     <section className="files files-local" aria-label={t("files.localLabel")} data-columns={columns} style={{ flexGrow: share }}>
       <form
+        ref={bar}
         className="files-bar"
+        data-narrow={narrow ? "" : undefined}
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
           if (typed.trim() !== "") go(typed.trim());
@@ -168,10 +172,7 @@ export function LocalPane({
           spellCheck={false}
           onChange={(event) => setTyped(event.target.value)}
         />
-        <label className="check-field files-hidden">
-          <input type="checkbox" className="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
-          <span>{t("files.hidden")}</span>
-        </label>
+        <BarToggle which="hidden" icon="show" label={t("files.hidden")} on={showHidden} narrow={narrow} onChange={setShowHidden} />
       </form>
       {problem !== null && (
         <div className="files-problem" role="alert">

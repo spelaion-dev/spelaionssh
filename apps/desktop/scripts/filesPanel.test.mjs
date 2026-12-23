@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  barHoldsTexts,
   clampedWidth,
   DEFAULT_SIZES,
   draggedShare,
@@ -125,4 +126,15 @@ test("the window's sizes tell their readers of a change, and only of a change", 
   store.set(DEFAULT_SIZES);
   assert.equal(told, 1);
   assert.deepEqual(store.get(), DEFAULT_SIZES);
+});
+
+test("a path bar holds its tick boxes' texts only while the path keeps some room (SSH-380)", () => {
+  // Up, two tick boxes with their texts and three buttons, 6 px apart, beside a field whose padding
+  // and border take 18.
+  const controls = [24, 100, 130, 24, 24, 24];
+  const needed = 326 + 6 * 6 + 18;
+  assert.equal(barHoldsTexts(needed + 1, controls, 6, 18), true);
+  assert.equal(barHoldsTexts(needed, controls, 6, 18), false, "a field with no room for a path is not in sight");
+  assert.equal(barHoldsTexts(needed - 60, controls, 6, 18), false);
+  assert.equal(barHoldsTexts(needed + 1, [...controls, 24], 6, 18), false, "one more button");
 });

@@ -90,6 +90,8 @@ const ICONS = {
   error: CircleAlert,
   file: File,
   folder: Folder,
+  // The files panel following the terminal's directory, where its bar has no room for the text.
+  follow: Link,
   // What a review of agents' proposed connections flags (ADR-035 §6).
   flagged: TriangleAlert,
   // A passphrase's eye: shows what is typed, or hides it again (SSH-265).
