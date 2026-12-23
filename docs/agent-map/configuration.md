@@ -236,7 +236,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   a team folder's `agents.toml` at its line (`proposing_line`). `interactive_shells` (SSH-216,
   ADR-028) is the fourth field of `AgentAccess` (`#[serde(default)]`): `target_of` refuses it
   beside `containers` or a `cluster` (the file then gives nothing to anyone), and
-  `set_agent_target_access` never writes it for an `AgentTarget::Containers` or `Cluster`. A
+  the writers never write it for an `AgentTarget::Containers` or `Cluster`. A
   proposal refuses it by name, like the other capabilities. `approve_in_app` (SSH-217,
   ADR-034) is the fifth field, and not a capability: `AgentAccess::any()` leaves it out (alone
   it gives nothing, and an entry is written when `any() || approve_in_app`), `target_of`
@@ -246,7 +246,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   defaults when the file does not load, which gives nothing to anyone anyway). `wait_in_range`
   refuses an `approval_wait_seconds` outside `APPROVAL_WAIT_SECONDS` as the file is read, so the
   problem has its line. `set_agent_rule` writes one in place, keeping its comment, and writes
-  `false` rather than taking the field out.
+  `false` rather than taking the field out. The person's boxes are written one by one with
+  `change_agent_access` (SSH-368), which reads the file and writes it under `changing_access`.
+  Nothing writes a whole entry from outside: one undid what its caller had not read yet.
 - `proposals.rs` (SSH-275, ADR-035): what an agent may propose, and the person's review.
   `check_proposal` checks each JSON item alone (`check_proposed`) against the allowlist
   (`PROPOSABLE_FIELDS`, every other field refused by name with a `ProposalRule`), the bounds,

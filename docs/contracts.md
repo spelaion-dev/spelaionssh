@@ -91,9 +91,13 @@ Rules:
   before agents get access (ADR-017).
 - **Agent access comes from the person's own file**, never from a server's: the
   configuration reads `ssh/agents.toml` and nothing in a team folder can change the answer.
-  It is written only by `spelaionssh_config::set_agent_access(personal, key, access)`, which
-  keeps every other entry and comment, removes the entry of a server that gets nothing, and
-  refuses a file that does not load (`AgentsWriteError::Broken`) instead of overwriting it.
+  What the person turns on or off is written only by
+  `spelaionssh_config::change_agent_access(personal, target, AgentChange, allowed)`: one switch,
+  applied to what the file says at that moment, under the lock that every writer of the file
+  holds, with `allowed` asked in between (SSH-368). It keeps every other entry and comment,
+  removes the entry of a server that gets nothing, and refuses a file that does not load
+  (`AgentsWriteError::Broken`) instead of overwriting it. There is no function that writes a whole
+  entry: a page would send it as it last read it.
   `Config::agent_servers` lists every server with its access and whether it is guarded (one
   whose type cannot be told counts as guarded); `Config::agents_problem` says why the file
   does not load.
@@ -1302,7 +1306,7 @@ both while a cluster that cannot follow is reached through it.
   `Core::set_agent_shell_limits`). Input is checked by the core (`Key`, no control character in
   text but a newline or a tab) before anything is sent, and the audit keeps a line of text only
   when it came back on the screen where it was typed. `AgentAccess::interactive_shells` is a
-  server's alone: `Core::set_agent_target_access` refuses it for containers and clusters
+  server's alone: `Core::change_agent_access` refuses it for containers and clusters
   (`AgentAccessError::ShellsOnAServerOnly`), and the config's writer never writes it there.
 - **What holds for every agent** (SSH-318, ADR-039): `AgentRules` (`read_only`,
   `approve_every_write`, `approval_wait_seconds` within `APPROVAL_WAIT_SECONDS`, and
@@ -1316,7 +1320,7 @@ both while a cluster that cannot follow is reached through it.
   `Core::agent_visible` gives the rules with what is left of each access, and the listings say
   them in a second text block, the rows staying alone in the first.
 - **Approval in the app** (SSH-217, ADR-034, `spelaionssh_core::approval`): on a server whose
-  `AgentAccess::approve_in_app` is on (a server's alone: `Core::set_agent_target_access`
+  `AgentAccess::approve_in_app` is on (a server's alone: `Core::change_agent_access`
   refuses it elsewhere with `AgentAccessError::ApprovalOnAServerOnly`, and turning it off on a
   guarded server needs `GivenTwice`), or everywhere with `AgentRules::approve_every_write`,
   `agent_run_command`, `agent_write_file`, `agent_send_input` and their like in containers and
@@ -1357,12 +1361,14 @@ both while a cluster that cannot follow is reached through it.
   (SSH-276), the core's handle on the person's `ssh/state.db` as `AtHand` is, so the app never
   depends on the store: `waiting`, `review`, `accept`, `refuse`, `marks` (every connection's
   mark, by `ConnectionKey`), `mark` and `clear_mark`.
-- **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
-  access, GuardedConfirmation)`, and `Core::set_agent_target_access(AgentTarget, …)` for a
-  server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded
+- **Turning agent access on is the core's** (SSH-64, MCP-8):
+  `Core::change_agent_access(AgentTarget, AgentChange, GuardedConfirmation)`, for a server, its
+  containers or a cluster entry's pods, refuses to turn a capability on for a guarded
   server or cluster unless
   the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
   turning one off never asks, but turning `approve_in_app` off asks as turning one on does.
+  It takes one `AgentSwitch` and whether it is on, never a whole `AgentAccess` (SSH-368): a page
+  with an old row cannot write it back, and `GivenTwice` confirms that one change alone.
   The app's page asks the two questions and says so; it decides nothing. `Core::agent_servers`, `Core::agent_audit(AuditQuery)`
   and `Core::agent_audit_sessions` are what the page reads, and
   `Core::export_agent_audit(AuditQuery, AuditFormat, file)` (`audit_export`) writes the entries

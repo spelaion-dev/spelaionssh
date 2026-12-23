@@ -136,6 +136,14 @@ with `SPELAION_TEST_REQUIRE=1`.
   (MCP-8).
   - `crates/spelaionssh-core/tests/agents_access.rs: a_guarded_server_is_refused_without_the_second_confirmation`
   - `crates/spelaionssh-core/tests/agents_access.rs: a_server_whose_type_cannot_be_told_asks_twice_too`
+  - `crates/spelaionssh-core/tests/agents_access.rs: a_capability_turned_off_since_is_asked_again_on_a_guarded_server`
+- The app changes one box at a time: the core applies that change to what the file says then, so
+  a page that shows an old row cannot write it back, and a second confirmation confirms the box
+  it asked about alone.
+  - `crates/spelaionssh-core/tests/agents_access.rs: two_changes_one_straight_after_the_other_are_both_kept`
+  - `crates/spelaionssh-core/tests/agents_access.rs: changes_made_at_once_are_all_kept`
+  - `crates/spelaionssh-core/tests/agents_access.rs: a_confirmation_makes_the_change_asked_about_and_no_other`
+  - `crates/spelaionssh-core/tests/agents_access.rs: what_changes_between_the_question_and_its_answer_does_not_ride_on_it`
 
 ## Containers and pods are turned on apart (CONT-12)
 
@@ -308,6 +316,7 @@ without it.
   so it asks twice, as turning a capability on does (MCP-8).
   - `crates/spelaionssh-config/tests/agents.rs: approval_in_the_app_goes_beside_a_server_itself_and_gives_nothing_alone`
   - `crates/spelaionssh-core/tests/agents_access.rs: approval_in_the_app_is_a_servers_alone_and_turning_it_off_on_a_guarded_one_asks_twice`
+  - `crates/spelaionssh-core/tests/agents_access.rs: an_approval_the_caller_never_saw_is_not_lost_with_another_change`
   - `crates/spelaionssh-core/tests/approval.rs: approval_alone_gives_agents_nothing`
   - `apps/desktop/scripts/agents.test.mjs: approval in the app is a server's box alone, and turning it off on a guarded one asks twice`
 - With no app running, nothing runs: the call is refused with what to do, and nothing connects

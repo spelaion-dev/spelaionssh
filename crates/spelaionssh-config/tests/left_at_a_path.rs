@@ -9,11 +9,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    AgentAccess, AgentTarget, Cleared, ClearedAt, ClusterFile, ClusterKey, Config, ConnectionId,
-    ConnectionImport, ConnectionKey, FolderRoot, FolderTrust, ImportWriteError, ImportedServer,
-    ItemPath, ItemReview, ItemText, LayerError, LeftAccessError, LeftPassword, LeftPlace,
-    ReviewItem, ServerFile, TransferFileError, TrustError, close_team_folder, create_server_item,
-    open_team_folder, open_team_folders, save_import, set_agent_target_access, write_item,
+    AgentAccess, AgentChange, AgentSwitch, AgentTarget, AgentsWriteError, Cleared, ClearedAt,
+    ClusterFile, ClusterKey, Config, ConnectionId, ConnectionImport, ConnectionKey, FolderRoot,
+    FolderTrust, ImportWriteError, ImportedServer, ItemPath, ItemReview, ItemText, LayerError,
+    LeftAccessError, LeftPassword, LeftPlace, ReviewItem, ServerFile, TransferFileError,
+    TrustError, change_agent_access, close_team_folder, create_server_item, open_team_folder,
+    open_team_folders, save_import, write_item,
 };
 
 use passwords::Saved;
@@ -76,7 +77,7 @@ impl Fixture {
     }
 
     fn leave_at(&self, target: &AgentTarget) {
-        set_agent_target_access(self.personal.path(), target, commands()).unwrap();
+        let_run(self.personal.path(), target, true);
     }
 
     fn may(&self, key: &ConnectionKey) -> bool {
@@ -150,6 +151,15 @@ fn put(root: &Path, relative: &str, text: &str) -> PathBuf {
 
 fn mine(id: &str) -> ConnectionKey {
     ConnectionKey::personal(ConnectionId::new(id))
+}
+
+/// Agents let run commands on `target`, or not any more.
+fn let_run(personal: &Path, target: &AgentTarget, on: bool) {
+    let change = AgentChange {
+        switch: AgentSwitch::RunCommands,
+        on,
+    };
+    change_agent_access::<AgentsWriteError>(personal, target, change, |_| Ok(())).unwrap();
 }
 
 fn commands() -> AgentAccess {

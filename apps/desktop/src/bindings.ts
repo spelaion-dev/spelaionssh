@@ -119,11 +119,12 @@ export const commands = {
 	/**  Every server and what agents may do on it, with the files read again first. */
 	agentServers: () => typedError<AgentServersItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("agent_servers")),
 	/**
-	 *  Sets what agents may do on a server, in its containers or in a cluster entry's pods.
-	 *  `confirmed_twice` says the person answered the page's two questions for a guarded one;
-	 *  without it the core refuses to turn one on.
+	 *  Turns one thing on or off for agents on a server, in its containers or in a cluster entry's
+	 *  pods. Only that change is sent, never what the page shows of the rest, which may be old
+	 *  (SSH-368). `confirmed_twice` says the person answered the page's two questions about it for a
+	 *  guarded one; without it the core refuses what needs them.
 	 */
-	setAgentAccess: (target: AgentTargetItem_Deserialize, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { target, access, confirmedTwice })),
+	changeAgentAccess: (target: AgentTargetItem_Deserialize, change: AgentChangeItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("change_agent_access", { target, change, confirmedTwice })),
 	/**
 	 *  Removes, as the person asked, agent access given where there is no server, and the password
 	 *  saved at its path; what was done about the password.
@@ -908,6 +909,12 @@ export type AgentAccessItem = {
 	approveInApp: boolean,
 };
 
+/**  One box the person ticked or unticked. */
+export type AgentChangeItem = {
+	switch: AgentSwitchItem,
+	on: boolean,
+};
+
 /**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
 export type AgentClusterItem = AgentClusterItem_Serialize | AgentClusterItem_Deserialize;
 
@@ -1041,6 +1048,9 @@ export type AgentServersItem_Serialize = {
 
 /**  What an agent said. */
 export type AgentStateItem = { state: "answering"; keys: AgentKeyItem[] } | { state: "notRunning"; why: string } | { state: "failed"; message: string };
+
+/**  One thing the person turns on or off for agents, one of [`AgentAccessItem`]'s. */
+export type AgentSwitchItem = "runCommands" | "readFiles" | "writeFiles" | "interactiveShells" | "approveInApp";
 
 /**
  *  What a change of the page is about: a server itself, its containers, or a cluster entry's

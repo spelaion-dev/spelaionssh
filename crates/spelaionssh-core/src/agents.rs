@@ -22,8 +22,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use spelaionssh_config::{
-    AgentAccess, AgentRule, AgentRules, Config, ConnectionKey, EnvironmentName, ResolveError,
-    ResolvedConnection,
+    AgentAccess, AgentChange, AgentRule, AgentRules, AgentSwitch, Config, ConnectionKey,
+    EnvironmentName, ResolveError, ResolvedConnection,
 };
 use spelaionssh_store::{AuditEntry, Store};
 
@@ -1508,32 +1508,21 @@ impl Core {
         })
     }
 
-    /// Sets what agents may do on `key`, in the person's `ssh/agents.toml` (MCP-2). Turning a
-    /// capability on for a guarded server is refused unless `confirmation` is
-    /// [`GuardedConfirmation::GivenTwice`] (MCP-8); turning one off never asks. The caller
-    /// reloads the configuration afterwards.
-    pub fn set_agent_access(
-        &self,
-        key: &ConnectionKey,
-        access: AgentAccess,
-        confirmation: GuardedConfirmation,
-    ) -> Result<(), AgentAccessError> {
-        self.set_agent_target_access(&AgentTarget::Server(key.clone()), access, confirmation)
-    }
-
-    /// Sets what agents may do on `target` (a server, its containers, or a cluster entry's
-    /// pods) in the person's `ssh/agents.toml` (MCP-2, CONT-12). Turning a capability on for a
-    /// guarded server's containers, or a guarded cluster entry, is refused unless
-    /// `confirmation` is [`GuardedConfirmation::GivenTwice`] (MCP-8); turning one off never
-    /// asks. The caller reloads the configuration afterwards.
-    pub fn set_agent_target_access(
+    /// Turns one thing on or off for agents on `target` (a server, its containers, or a cluster
+    /// entry's pods) in the person's `ssh/agents.toml` (MCP-2, CONT-12), and leaves the rest as
+    /// the file says it now, whatever the caller last read (SSH-368). On a guarded server, its
+    /// containers or a guarded cluster entry, turning a capability on, or the person's approval
+    /// off, is refused unless `confirmation` is [`GuardedConfirmation::GivenTwice`] (MCP-8,
+    /// ADR-034), which confirms this change alone. The caller reloads the configuration
+    /// afterwards.
+    pub fn change_agent_access(
         &self,
         target: &AgentTarget,
-        access: AgentAccess,
+        change: AgentChange,
         confirmation: GuardedConfirmation,
     ) -> Result<(), AgentAccessError> {
         let personal = self.with_config(|config| config.personal_folder().to_path_buf());
-        let (shown_as, before, guarded, environment) = match target {
+        let (shown_as, guarded, environment) = match target {
             AgentTarget::Server(key) | AgentTarget::Containers(key) => {
                 let server = self
                     .with_config(|config| {
@@ -1543,11 +1532,7 @@ impl Core {
                             .find(|server| &server.key == key)
                     })
                     .ok_or_else(|| AgentAccessError::UnknownServer(shown(key)))?;
-                let before = match target {
-                    AgentTarget::Containers(_) => server.containers,
-                    AgentTarget::Server(_) | AgentTarget::Cluster(_) => server.access,
-                };
-                (shown(key), before, server.guarded, server.environment)
+                (shown(key), server.guarded, server.environment)
             }
             AgentTarget::Cluster(key) => {
                 let cluster = self
@@ -1558,44 +1543,39 @@ impl Core {
                             .find(|cluster| &cluster.key == key)
                     })
                     .ok_or_else(|| AgentAccessError::UnknownCluster(key.to_string()))?;
-                (
-                    key.to_string(),
-                    cluster.access,
-                    cluster.guarded,
-                    cluster.environment,
-                )
+                (key.to_string(), cluster.guarded, cluster.environment)
             }
         };
-        // An agent's shell is a server's alone (ADR-028): never its containers' or a cluster's.
+        // An agent's shell and approval in the app are a server's alone (ADR-028, ADR-034):
+        // never its containers' or a cluster's.
         match target {
             AgentTarget::Server(_) => {}
-            AgentTarget::Containers(_) | AgentTarget::Cluster(_) if access.interactive_shells => {
-                return Err(AgentAccessError::ShellsOnAServerOnly { target: shown_as });
-            }
-            AgentTarget::Containers(_) | AgentTarget::Cluster(_) if access.approve_in_app => {
-                return Err(AgentAccessError::ApprovalOnAServerOnly { target: shown_as });
+            AgentTarget::Containers(_) | AgentTarget::Cluster(_) if change.on => {
+                match change.switch {
+                    AgentSwitch::InteractiveShells => {
+                        return Err(AgentAccessError::ShellsOnAServerOnly { target: shown_as });
+                    }
+                    AgentSwitch::ApproveInApp => {
+                        return Err(AgentAccessError::ApprovalOnAServerOnly { target: shown_as });
+                    }
+                    AgentSwitch::RunCommands | AgentSwitch::ReadFiles | AgentSwitch::WriteFiles => {
+                    }
+                }
             }
             AgentTarget::Containers(_) | AgentTarget::Cluster(_) => {}
         }
-        // Turning approval in the app off lets an agent's calls run with nobody looking
-        // (ADR-034): on a guarded server it asks twice, as turning a capability on does.
-        let turns_on = (access.run_commands && !before.run_commands)
-            || (access.read_files && !before.read_files)
-            || (access.write_files && !before.write_files)
-            || (access.interactive_shells && !before.interactive_shells)
-            || (!access.approve_in_app && before.approve_in_app);
-        match confirmation {
-            GuardedConfirmation::GivenTwice => {}
-            GuardedConfirmation::NotGiven if turns_on && guarded => {
-                return Err(AgentAccessError::NeedsSecondConfirmation {
-                    server: shown_as,
-                    environment,
-                });
+        spelaionssh_config::change_agent_access(&personal, target, change, |before| {
+            match confirmation {
+                GuardedConfirmation::GivenTwice => Ok(()),
+                GuardedConfirmation::NotGiven if guarded && change.loosens(before) => {
+                    Err(AgentAccessError::NeedsSecondConfirmation {
+                        server: shown_as,
+                        environment,
+                    })
+                }
+                GuardedConfirmation::NotGiven => Ok(()),
             }
-            GuardedConfirmation::NotGiven => {}
-        }
-        spelaionssh_config::set_agent_target_access(&personal, target, access)?;
-        Ok(())
+        })
     }
 
     /// Sets what holds for every agent (ADR-039), in the person's `ssh/agents.toml`. Turning

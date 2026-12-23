@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
-use spelaionssh_config::{AgentAccess, ConnectionId};
+use spelaionssh_config::{AgentChange, AgentSwitch, AgentTarget, ConnectionId};
 use spelaionssh_core::agents::{
     AuditAction, AuditOutcome, AuditQuery, CommandLimits, ConnectionRef, GuardedConfirmation,
 };
@@ -74,12 +74,16 @@ async fn a_server_turned_on_in_the_page_is_listed_and_its_calls_are_in_the_audit
         },
     );
     let lab = ConnectionKey::personal(ConnectionId::new("lab"));
-    let run = AgentAccess {
-        run_commands: true,
-        ..AgentAccess::default()
+    let run = AgentChange {
+        switch: AgentSwitch::RunCommands,
+        on: true,
     };
-    app.set_agent_access(&lab, run, GuardedConfirmation::NotGiven)
-        .unwrap();
+    app.change_agent_access(
+        &AgentTarget::Server(lab),
+        run,
+        GuardedConfirmation::NotGiven,
+    )
+    .unwrap();
 
     // The MCP server lists it at its next call, with no restart; the other stays invisible.
     let listed = text(&call(&client, "list_connections", serde_json::json!({})).await);

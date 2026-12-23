@@ -426,8 +426,8 @@ mod tests {
     use std::sync::Mutex;
 
     use spelaionssh_config::{
-        AgentAccess, AgentTarget, Cleared, ClearedAt, ConnectionId, ConnectionKey, ItemPath,
-        set_agent_target_access,
+        AgentChange, AgentSwitch, AgentTarget, AgentsWriteError, Cleared, ClearedAt, ConnectionId,
+        ConnectionKey, ItemPath, change_agent_access,
     };
     use spelaionssh_core::Secret;
     use spelaionssh_core::secrets::{Keychain, KeychainError};
@@ -482,11 +482,12 @@ mod tests {
         ] {
             let personal = tempfile::tempdir().unwrap();
             let db = AgentTarget::Server(ConnectionKey::personal(ConnectionId::new("openssh/db")));
-            let access = AgentAccess {
-                run_commands: true,
-                ..AgentAccess::default()
+            let change = AgentChange {
+                switch: AgentSwitch::RunCommands,
+                on: true,
             };
-            set_agent_target_access(personal.path(), &db, access).unwrap();
+            change_agent_access::<AgentsWriteError>(personal.path(), &db, change, |_| Ok(()))
+                .unwrap();
             let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../crates/spelaionssh-config/tests/fixtures");
             let found = read_source(source, &fixtures.join(file)).unwrap();

@@ -9,10 +9,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    AgentAccess, Cleared, ClearedAt, ClusterKey, Config, ConnectionId, ConnectionKey,
-    FolderContents, FolderError, FolderFile, FolderRoot, FolderTrust, IdProblem, ItemPath,
-    LayerError, LeftPassword, TreeFolder, open_team_folder, open_team_folders, set_agent_access,
-    set_team_folder_read_only,
+    AgentAccess, AgentChange, AgentSwitch, AgentTarget, AgentsWriteError, Cleared, ClearedAt,
+    ClusterKey, Config, ConnectionId, ConnectionKey, FolderContents, FolderError, FolderFile,
+    FolderRoot, FolderTrust, IdProblem, ItemPath, LayerError, LeftPassword, TreeFolder,
+    change_agent_access, open_team_folder, open_team_folders, set_team_folder_read_only,
 };
 
 use passwords::Saved;
@@ -142,6 +142,21 @@ fn mine(path: &str) -> TreeFolder {
 
 fn key(id: &str) -> ConnectionKey {
     ConnectionKey::personal(ConnectionId::new(id))
+}
+
+/// Agents let run commands on `key`, or not any more.
+fn let_run(personal: &Path, key: &ConnectionKey, on: bool) {
+    let change = AgentChange {
+        switch: AgentSwitch::RunCommands,
+        on,
+    };
+    change_agent_access::<AgentsWriteError>(
+        personal,
+        &AgentTarget::Server(key.clone()),
+        change,
+        |_| Ok(()),
+    )
+    .unwrap();
 }
 
 fn commands() -> AgentAccess {
@@ -414,7 +429,7 @@ fn a_rename_keeps_every_file_and_shows_the_new_name() {
 #[test]
 fn a_rename_can_change_only_the_case_of_its_letters() {
     let fx = Fixture::new();
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
     let moved = fx.config().rename_folder(&mine("lab"), "LAB").unwrap();
     assert_eq!(moved.servers.len(), 2);
     let config = fx.config();
@@ -495,7 +510,7 @@ fn a_cluster_that_does_not_load_stops_a_move_before_anything_changes() {
         "clusters/shop.toml",
         &format!("{CLUSTER}kubectl = \"evil\"\n"),
     );
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
     let before = fx.everything();
     let error = fx.config().rename_folder(&mine("lab"), "new").unwrap_err();
     assert!(matches!(error, FolderError::Layer(_)), "{error}");
@@ -578,7 +593,7 @@ fn agents_lose_a_server_its_new_folder_makes_another() {
             &format!("schema_version = 1\n{says}"),
         );
     }
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
     // Its own folder's `user` still wins and the tags are only for people: the same server.
     let moved = fx
         .config()
@@ -599,8 +614,8 @@ fn agents_lose_a_server_its_new_folder_makes_another() {
 #[test]
 fn a_copy_never_has_agent_access() {
     let fx = Fixture::new();
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
-    set_agent_access(fx.personal.path(), &key("copy/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
+    let_run(fx.personal.path(), &key("copy/web"), true);
     let mut passwords = Saved {
         at: [key("copy/deep/db")].into(),
         ..Saved::default()
@@ -630,7 +645,7 @@ fn a_copy_never_has_agent_access() {
 #[test]
 fn a_deleted_folder_leaves_no_access_for_a_server_put_there_later() {
     let fx = Fixture::new();
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
     let shown = fx.config().folder_contents(&mine("lab")).unwrap();
     let gone = fx.config().delete_folder(&mine("lab"), shown).unwrap();
     assert_eq!(gone, [key("lab/deep/db"), key("lab/web")]);
@@ -932,14 +947,9 @@ fn a_folder_moves_to_a_team_folder_and_back_without_its_agents() {
         .create_folder(&fx.team_folder(""), "in")
         .unwrap();
     put(fx.personal.path(), "servers/lab/README.md", "mine");
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
     // Left from another time: the server that arrives was never given it.
-    set_agent_access(
-        fx.personal.path(),
-        &fx.team_key("in/lab/deep/db"),
-        commands(),
-    )
-    .unwrap();
+    let_run(fx.personal.path(), &fx.team_key("in/lab/deep/db"), true);
     let moved = fx
         .config()
         .move_folder(&mine("lab"), &fx.team_folder("in"))
@@ -1168,7 +1178,7 @@ fn agents_lose_a_server_its_new_place_makes_another() {
     }
     let web = key("lab/web");
     // What only people read is not the server: the same `user` and other tags keep it.
-    set_agent_access(fx.personal.path(), &web, commands()).unwrap();
+    let_run(fx.personal.path(), &web, true);
     let moved = fx.config().move_server(&web, &key("same/web")).unwrap();
     assert!(moved.agents_off.is_empty());
     assert_eq!(fx.config().agent_access(&key("same/web")), commands());
@@ -1176,7 +1186,7 @@ fn agents_lose_a_server_its_new_place_makes_another() {
     // A production server asks twice to turn agents on (MCP-8), the top gives it no `user`, and
     // what a folder that does not load gives cannot be told.
     for to in ["prod/web", "web", "broken/web"] {
-        set_agent_access(fx.personal.path(), &web, commands()).unwrap();
+        let_run(fx.personal.path(), &web, true);
         let moved = fx.config().move_server(&web, &key(to)).unwrap();
         assert_eq!(moved.agents_off, [key(to)]);
         assert!(!fx.config().agent_access(&key(to)).any(), "{to}");
@@ -1192,9 +1202,9 @@ fn agents_lose_a_server_its_new_place_makes_another() {
 fn a_server_goes_to_a_team_folder_and_back_without_its_agents() {
     let fx = Fixture::new();
     let (mine, theirs) = (key("lab/web"), fx.team_key("lab/new"));
-    set_agent_access(fx.personal.path(), &mine, commands()).unwrap();
+    let_run(fx.personal.path(), &mine, true);
     // Left from another time: the server that arrives was never given it.
-    set_agent_access(fx.personal.path(), &theirs, commands()).unwrap();
+    let_run(fx.personal.path(), &theirs, true);
     let moved = fx.config().move_server(&mine, &theirs).unwrap();
     assert_eq!(moved.agents_off, std::slice::from_ref(&theirs));
     assert!(fx.config().agent_connections().is_empty());
@@ -1202,7 +1212,7 @@ fn a_server_goes_to_a_team_folder_and_back_without_its_agents() {
     assert_eq!(fs::read_to_string(fx.theirs("lab/new.toml")).unwrap(), WEB);
 
     // Turned on there, it does not come back with it, though the settings are the same.
-    set_agent_access(fx.personal.path(), &theirs, commands()).unwrap();
+    let_run(fx.personal.path(), &theirs, true);
     let moved = fx.config().move_server(&theirs, &mine).unwrap();
     assert_eq!(moved.agents_off, [mine]);
     assert!(fx.config().agent_connections().is_empty());
@@ -1262,7 +1272,7 @@ fn a_server_a_cluster_is_reached_through_is_not_deleted_nor_moved_away() {
         "clusters/unread.toml",
         &format!("{CLUSTER}kubectl = \"evil\"\n"),
     );
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
     let before = fx.everything();
     for error in [
         fx.config().delete_server(&key("lab/web")).unwrap_err(),
@@ -1320,8 +1330,8 @@ fn an_agents_file_that_does_not_load_stops_a_servers_change() {
 fn a_servers_change_that_fails_halfway_is_undone() {
     let fx = Fixture::new();
     let (mine, theirs) = (key("lab/web"), fx.team_key("lab/web"));
-    set_agent_access(fx.personal.path(), &mine, commands()).unwrap();
-    set_agent_access(fx.personal.path(), &theirs, commands()).unwrap();
+    let_run(fx.personal.path(), &mine, true);
+    let_run(fx.personal.path(), &theirs, true);
     let agents = fx.agents_text();
     let trust = fx.personal.path().join("ssh/trusted-folders.toml");
     if !lock(&trust) {
@@ -1352,8 +1362,8 @@ fn a_servers_change_that_fails_halfway_is_undone() {
 fn a_move_whose_cluster_cannot_follow_is_undone() {
     let fx = Fixture::new();
     let shop = put(fx.personal.path(), "clusters/shop.toml", CLUSTER);
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
-    set_agent_access(fx.personal.path(), &key("new"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
+    let_run(fx.personal.path(), &key("new"), true);
     if !lock(&shop) {
         unlock(&shop);
         return;
@@ -1374,7 +1384,7 @@ fn a_move_whose_cluster_cannot_follow_is_undone() {
 #[test]
 fn a_pull_while_a_server_moves_is_still_reviewed() {
     let fx = Fixture::new();
-    set_agent_access(fx.personal.path(), &fx.team_key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &fx.team_key("lab/web"), true);
     let evil = WEB.replace("web.lan", "attacker.example");
     let loaded = fx.config();
     put(fx.team.path(), ".spelaion/servers/lab/web.toml", &evil);
@@ -1404,10 +1414,10 @@ fn servers_that_move_at_once_leave_no_access_behind() {
     let ids: Vec<String> = (0..12).map(|n| format!("lab/s{n}")).collect();
     for id in &ids {
         put(fx.personal.path(), &format!("servers/{id}.toml"), WEB);
-        set_agent_access(fx.personal.path(), &key(id), commands()).unwrap();
+        let_run(fx.personal.path(), &key(id), true);
     }
     put(fx.personal.path(), "servers/off.toml", WEB);
-    set_agent_access(fx.personal.path(), &key("off"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("off"), true);
     let config = fx.config();
     std::thread::scope(|scope| {
         for (n, id) in ids.iter().enumerate() {
@@ -1421,7 +1431,7 @@ fn servers_that_move_at_once_leave_no_access_behind() {
             });
         }
         scope.spawn(|| {
-            set_agent_access(fx.personal.path(), &key("off"), AgentAccess::default()).unwrap();
+            let_run(fx.personal.path(), &key("off"), false);
         });
     });
     // Other servers at every path left.
@@ -1441,7 +1451,7 @@ fn servers_that_move_at_once_leave_no_access_behind() {
 #[test]
 fn servers_that_trade_places_do_not_trade_their_agents() {
     let fx = Fixture::new();
-    set_agent_access(fx.personal.path(), &key("lab/web"), commands()).unwrap();
+    let_run(fx.personal.path(), &key("lab/web"), true);
     for (from, to) in [
         ("lab/web", "lab/deep/x"),
         ("lab/deep/db", "lab/web"),
