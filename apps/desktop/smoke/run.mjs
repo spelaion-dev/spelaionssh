@@ -2210,7 +2210,12 @@ async function frontTabInSight(page) {
   const scroll = (to) => driver.evaluate(`(${STRIP}.scrollLeft = ${to}, ${STRIP}.scrollLeft)`);
   const inFront = async (how, at) => {
     await page.waitFor(`the tab ${at} in front, ${how}`, `[...${STRIP}.querySelectorAll('.tab')].findIndex((e) => e.dataset.active === 'true') === ${at}`);
+    // The strip gives a tab chosen with its keys the focus in the next frame, and WebKitGTK
+    // scrolls to it after that.
+    await driver.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(true)))))`);
     const now = await look();
+    const stray = await driver.evaluate(`document.activeElement?.closest('.tab:not([data-active=true])')?.textContent ?? null`);
+    if (stray !== null) throw new Error(`${how}, the focus is on a tab that is not in front: ${stray}`);
     if (!now.seen) throw new Error(`the tab in front, ${how}, is out of sight in the strip: ${JSON.stringify(now)}`);
   };
   const press = (key, more = "") =>
@@ -2226,6 +2231,15 @@ async function frontTabInSight(page) {
   await inFront("after Ctrl+PageDown on the last one", 0);
   await press("PageUp", ", ctrlKey: true");
   await inFront("after Ctrl+PageUp on the first one", start.of - 1);
+  // The second key before the frame that gives the End tab the focus, as when the app is busy.
+  await driver.evaluate(`(async () => {
+    const press = (key, ctrlKey) => document.querySelector('[role=tab][aria-selected=true]').dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }));
+    press('End', false); await Promise.resolve(); press('PageDown', true); return true;
+  })()`);
+  await inFront("after End and Ctrl+PageDown in one frame", 0);
+  // Back to the last one, the focus in its terminal: one on a tab would bring that tab into sight.
+  await press("PageUp", ", ctrlKey: true");
+  await inFront("after Ctrl+PageUp again", start.of - 1);
 
   // The one in front grows, as when its state is written in it: in sight, it stays in sight.
   const grow = async (by) => {
