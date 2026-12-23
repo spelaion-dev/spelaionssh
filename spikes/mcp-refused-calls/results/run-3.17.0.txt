@@ -1,0 +1,68 @@
+== A. _meta names version 1999-01-01
+   handlers  0 []
+             reply: -32022 "Unsupported protocol version"
+   service   1 ["service: wait, refused by the protocol"]
+   transport 1 ["transport: wait, refused by the protocol"]
+== B. _meta names 2026-07-28, no capabilities
+   handlers  0 []
+             reply: -32602 "request _meta is missing or has malformed required fields: io.modelcontextprotocol/clientCapabilities"
+   service   1 ["service: wait, refused by the protocol"]
+   transport 1 ["transport: wait, refused by the protocol"]
+== C. before initialize, no _meta
+   handlers  0 []
+             reply: -32602 "request _meta is missing or has malformed required fields: io.modelcontextprotocol/protocolVersion, io.modelcontextprotocol/clientCapabilities"
+   service   0 []
+   transport 1 ["transport: wait, refused by the protocol"]
+== D. arguments not an object
+   handlers  0 []
+             reply: -32602 "invalid parameters for tools/call"
+   service   0 []
+   transport 1 ["transport: wait, refused by the protocol"]
+== E. name not a string
+   handlers  0 []
+             reply: -32602 "invalid parameters for tools/call"
+   service   0 []
+   transport 1 ["transport: a tool that does not exist, refused by the protocol"]
+== F. no params
+   handlers  0 []
+             reply: -32602 "invalid parameters for tools/call"
+   service   0 []
+   transport 1 ["transport: a tool that does not exist, refused by the protocol"]
+== G. arguments null
+   handlers  0 []
+             reply: -32602 "invalid parameters for tools/call"
+   service   0 []
+   transport 1 ["transport: wait, refused by the protocol"]
+== H. a line over 16 MiB
+   handlers  0 []
+             reply: -32600 "Invalid request"
+   service   0 []
+   transport 0 []
+== I. a tool that does not exist
+   handlers  1 ["call_tool: a tool that does not exist, refused"]
+             reply: -32602 "tool not found"
+   service   1 ["call_tool: a tool that does not exist, refused"]
+   transport 1 ["call_tool: a tool that does not exist, refused"]
+== J. a good call
+   handlers  1 ["handler: wait, done"]
+             reply: result "ran"
+   service   1 ["handler: wait, done"]
+   transport 1 ["handler: wait, done"]
+== K. a good call, 2026-07-28, no initialize
+   handlers  1 ["handler: wait, done"]
+             reply: result "ran"
+   service   1 ["handler: wait, done"]
+   transport 1 ["handler: wait, done"]
+== L. tools/list with A's _meta (not a call)
+   handlers  0 []
+             reply: -32022 "Unsupported protocol version"
+   service   0 []
+   transport 0 []
+== The audit is full: the reply to A
+   handlers  -32022 "Unsupported protocol version"
+   service   -32603 "the call was not recorded in the audit"
+   transport -32603 "the call was not recorded in the audit"
+== 300 calls at once, a third refused for their _meta, every id used three times
+   handlers  116 replies, 200 entries (200 ran)
+   service   100 replies, 300 entries (200 ran)
+   transport 112 replies, 300 entries (200 ran)
