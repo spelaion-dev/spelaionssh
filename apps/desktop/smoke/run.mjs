@@ -903,6 +903,21 @@ function explorer() {
   return `document.querySelector('.tab-panel:not([hidden]) .files')`;
 }
 
+/** What finds the row of `name` in the server's files beside the terminal, in view. The list draws
+ *  only the rows near its view (`rowWindow`), so in a folder that holds more, one further down is
+ *  not in the page: each look that does not find it scrolls the list a view on, and from its end
+ *  back to its start. For `Page.act` and `Page.openMenu`, which look until it is there. */
+function serverFileRow(name) {
+  return `(() => {
+    const list = ${explorer()}?.querySelector('.files-remote .files-list');
+    if (!list) return null;
+    const row = [...list.querySelectorAll('.files-row')].find((r) => r.querySelector('.files-name')?.textContent === ${JSON.stringify(name)});
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    else list.scrollTop = list.scrollTop + list.clientHeight < list.scrollHeight - 1 ? list.scrollTop + list.clientHeight : 0;
+    return row;
+  })()`;
+}
+
 /** SSH-58 (FILE-7): beside a terminal, the explorer follows the directory its shell reports
  *  once the shell has the snippet the explorer shows; a name the shell printed, selected (a
  *  double click) and opened from the terminal's menu, opens in the explorer, taken from that
@@ -3139,10 +3154,6 @@ async function transfersTwoWindows(page) {
   await page.typeInTerminal(SHELL.bigFile);
   await page.waitForTerminal("big-made-42");
   await fromPalette(page, "Show or hide the server's files");
-  const row = await page.mark(
-    "the big file in the server's files",
-    `[...document.querySelectorAll('.tab-panel:not([hidden]) .files-row')].find((r) => r.querySelector('.files-name')?.textContent === ${JSON.stringify(BIG_FILE)})`,
-  );
   // Where it goes, as the app says: one a run before left is removed first.
   const handle = await page.mark("the transfers panel's button", `document.querySelector('button[aria-controls="transfers-panel"]')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(handle)}).click(), true)`);
@@ -3151,8 +3162,7 @@ async function transfersTwoWindows(page) {
   const local = place.local;
   rmSync(local, { force: true });
   // Downloaded from the row's menu, and paused as soon as its row has a Pause button.
-  await driver.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(row)}); const b = r.getBoundingClientRect();
-    r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: b.left + 10, clientY: b.top + 5 })); return true; })()`);
+  await page.openMenu("the big file in the server's files", serverFileRow(BIG_FILE));
   const download = await page.mark("the menu's Download", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'Download')`);
   const paused = await driver.evaluate(`new Promise((done) => {
     document.querySelector(${JSON.stringify(download)}).click();

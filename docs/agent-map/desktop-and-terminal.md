@@ -300,6 +300,8 @@ from the first window's explorer and pauses it at once, sees it paused in a seco
 cancels it there, sees it cancelled in the first, and clears it from the second, which empties
 both lists. The download goes to the Downloads folder (on Linux the smoke test's own), and the
 file is removed after.
+A list draws only the rows near its view, and other runs leave files in a shared server's home
+folder: a smoke step finds a file of the server's list with `serverFileRow`, which scrolls to it.
 Comparing the explorer's two folders (FILE-11): `components/CompareDialog.tsx`, opened from the
 explorer's bar while the local pane shows, over `src-tauri/src/sync.rs`, which holds the core's
 comparison by a number until the dialog or its explorer closes (closing it stops the reading).
