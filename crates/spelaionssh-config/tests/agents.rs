@@ -418,7 +418,9 @@ fn a_cluster_file_cannot_turn_agent_access_on() {
 
 #[test]
 fn turning_containers_and_clusters_on_and_off_keeps_every_other_entry() {
-    use spelaionssh_config::{AgentTarget, set_agent_target_access};
+    use spelaionssh_config::{
+        AgentChange, AgentSwitch, AgentTarget, AgentsWriteError, change_agent_access,
+    };
     let fx = Fixture::new();
     write(fx.personal.path(), "clusters/shop.toml", CLUSTER);
     fx.agents(
@@ -426,8 +428,13 @@ fn turning_containers_and_clusters_on_and_off_keeps_every_other_entry() {
     );
     let containers = AgentTarget::Containers(personal("lab/sandbox"));
     let shop = AgentTarget::Cluster(cluster("shop"));
-    set_agent_target_access(fx.personal.path(), &containers, only(false, true, false)).unwrap();
-    set_agent_target_access(fx.personal.path(), &shop, only(true, false, false)).unwrap();
+    let turn = |target: &AgentTarget, switch, on| {
+        let change = AgentChange { switch, on };
+        change_agent_access::<AgentsWriteError>(fx.personal.path(), target, change, |_| Ok(()))
+            .unwrap();
+    };
+    turn(&containers, AgentSwitch::ReadFiles, true);
+    turn(&shop, AgentSwitch::RunCommands, true);
     let config = fx.config();
     assert_eq!(
         config.agent_access(&personal("lab/sandbox")),
@@ -445,8 +452,8 @@ fn turning_containers_and_clusters_on_and_off_keeps_every_other_entry() {
     assert!(text.contains("# mine"), "{text}");
 
     // Off again: only that entry goes, never the server's own.
-    set_agent_target_access(fx.personal.path(), &containers, only(false, false, false)).unwrap();
-    set_agent_target_access(fx.personal.path(), &shop, only(false, false, false)).unwrap();
+    turn(&containers, AgentSwitch::ReadFiles, false);
+    turn(&shop, AgentSwitch::RunCommands, false);
     let config = fx.config();
     assert_eq!(
         config.agent_access(&personal("lab/sandbox")),

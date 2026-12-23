@@ -87,7 +87,7 @@ pub use added_keys::{
 };
 pub use agents::{
     AGENTS_FILE, APPROVAL_WAIT_SECONDS, AgentRule, AgentRules, AgentTarget, AgentsWriteError,
-    set_agent_access, set_agent_rule, set_agent_target_access, set_propose_connections,
+    change_agent_access, set_agent_rule, set_propose_connections,
 };
 pub use atomic::replace as replace_file;
 pub use before_connect::{
@@ -528,6 +528,53 @@ impl AgentAccess {
     /// does not count.
     pub fn any(self) -> bool {
         self.run_commands || self.read_files || self.write_files || self.interactive_shells
+    }
+}
+
+/// One thing of [`AgentAccess`] the person turns on or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentSwitch {
+    RunCommands,
+    ReadFiles,
+    WriteFiles,
+    InteractiveShells,
+    ApproveInApp,
+}
+
+/// One change to what agents may do somewhere. The person's choices reach the file one by one,
+/// never as a whole [`AgentAccess`]: whoever sends one may have read the others long ago
+/// (SSH-368).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentChange {
+    pub switch: AgentSwitch,
+    pub on: bool,
+}
+
+impl AgentChange {
+    /// `access` with this change and nothing else.
+    pub fn applied(self, mut access: AgentAccess) -> AgentAccess {
+        let switch = match self.switch {
+            AgentSwitch::RunCommands => &mut access.run_commands,
+            AgentSwitch::ReadFiles => &mut access.read_files,
+            AgentSwitch::WriteFiles => &mut access.write_files,
+            AgentSwitch::InteractiveShells => &mut access.interactive_shells,
+            AgentSwitch::ApproveInApp => &mut access.approve_in_app,
+        };
+        *switch = self.on;
+        access
+    }
+
+    /// Whether it lets agents do more than `before`: a capability turned on, or the person's
+    /// approval turned off (ADR-034).
+    pub fn loosens(self, before: AgentAccess) -> bool {
+        self.applied(before) != before
+            && match self.switch {
+                AgentSwitch::RunCommands
+                | AgentSwitch::ReadFiles
+                | AgentSwitch::WriteFiles
+                | AgentSwitch::InteractiveShells => self.on,
+                AgentSwitch::ApproveInApp => !self.on,
+            }
     }
 }
 

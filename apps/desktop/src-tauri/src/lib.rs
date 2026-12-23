@@ -95,7 +95,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::accept_team_changes,
             connections::set_team_folder_read_only,
             agents::agent_servers,
-            agents::set_agent_access,
+            agents::change_agent_access,
             agents::remove_left_access,
             agents::agent_audit,
             agents::agent_audit_sessions,

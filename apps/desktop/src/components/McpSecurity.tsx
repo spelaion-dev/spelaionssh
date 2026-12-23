@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   AgentAccessItem,
+  AgentChangeItem,
   AgentRuleItem,
   AgentServersItem,
   AgentTargetItem,
@@ -44,7 +45,7 @@ type State =
   | { readonly kind: "failed"; readonly message: string };
 
 /** A change to something guarded waiting for the person's two answers (MCP-8). */
-type Confirming = GuardedChange & { readonly target: AgentTargetItem };
+type Confirming = GuardedChange & { readonly target: AgentTargetItem; readonly change: AgentChangeItem };
 
 /** Servers or cluster entries under one folder: a team folder's, by its root, or the person's
  *  own (`null`), which come last, as SpelaionDB's MCP page lists its connections. */
@@ -123,8 +124,10 @@ export function McpSecurity() {
     await reload();
   };
 
-  const save = async (target: AgentTargetItem, next: AgentAccessItem, confirmedTwice: boolean) => {
-    const result = await commands.setAgentAccess(target, next, confirmedTwice);
+  // One box alone, never the row as this page has it: the row may be old, and would undo what it
+  // does not show yet (SSH-368).
+  const save = async (target: AgentTargetItem, change: AgentChangeItem, confirmedTwice: boolean) => {
+    const result = await commands.changeAgentAccess(target, change, confirmedTwice);
     if (result.status === "ok") setFailure(null);
     else setFailure(errorText(t, "saveAgents", result.error));
     await reload();
@@ -162,8 +165,15 @@ export function McpSecurity() {
     })();
     const next = withCapability(before, capability, on);
     if (asksTwice(guarded, before, next)) {
-      setConfirming({ about, target, next, endsApproval: before.approveInApp && !next.approveInApp, step: "first" });
-    } else void save(target, next, false);
+      setConfirming({
+        about,
+        target,
+        change: { switch: capability, on },
+        next,
+        endsApproval: before.approveInApp && !next.approveInApp,
+        step: "first",
+      });
+    } else void save(target, { switch: capability, on }, false);
   };
 
   const capabilityName = (capability: Switch): string => {
@@ -523,9 +533,9 @@ export function McpSecurity() {
                 type="button"
                 className="button button-danger"
                 onClick={() => {
-                  const { target, next } = confirming;
+                  const { target, change: confirmed } = confirming;
                   setConfirming(null);
-                  void save(target, next, true);
+                  void save(target, confirmed, true);
                 }}
               >
                 {sayText(t, question.confirm)}

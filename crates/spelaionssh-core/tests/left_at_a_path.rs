@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 use spelaionssh_config::{
-    AgentAccess, AgentTarget, Cleared, ClusterFile, ClusterKey, ConnectionId, ConnectionImport,
-    FolderContents, FolderRoot, FolderTrust, ImportedServer, ItemPath, ItemReview, LayerError,
-    LeftPassword, LeftPlace, ReviewItem, ServerFile, TreeFolder, open_team_folder,
-    open_team_folders, set_agent_target_access, set_propose_connections,
+    AgentAccess, AgentChange, AgentSwitch, AgentTarget, AgentsWriteError, Cleared, ClusterFile,
+    ClusterKey, ConnectionId, ConnectionImport, FolderContents, FolderRoot, FolderTrust,
+    ImportedServer, ItemPath, ItemReview, LayerError, LeftPassword, LeftPlace, ReviewItem,
+    ServerFile, TreeFolder, change_agent_access, open_team_folder, open_team_folders,
+    set_propose_connections,
 };
 use spelaionssh_core::secrets::{Keychain, KeychainError};
 use spelaionssh_core::transfer::{Cost, ImportOutcome, export, import};
@@ -157,11 +158,12 @@ impl Fixture {
     }
 
     fn allow(&self, target: &AgentTarget) {
-        let access = AgentAccess {
-            run_commands: true,
-            ..AgentAccess::default()
+        let change = AgentChange {
+            switch: AgentSwitch::RunCommands,
+            on: true,
         };
-        set_agent_target_access(self.personal.path(), target, access).unwrap();
+        change_agent_access::<AgentsWriteError>(self.personal.path(), target, change, |_| Ok(()))
+            .unwrap();
     }
 
     /// Whether agents may do anything on `key`, or in its containers, as it is now.

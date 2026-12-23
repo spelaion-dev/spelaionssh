@@ -4375,12 +4375,15 @@ async function agentProposals(page) {
 
 /** SSH-353, MCP-8: on a guarded server, turning agents on and turning off the person's approval of
  *  each call are each asked about twice, as what they are, in English and in Spanish. The Production
- *  server is its own, taken away at the end with its access, as other steps move the others. */
+ *  server is its own, taken away at the end with its access, as other steps move the others. Then
+ *  two boxes clicked at once ([`quickClicks`], SSH-368). */
 async function guardedQuestions(page) {
-  const server = join(dirs.personal, "servers", "agent-guarded.toml");
-  writeFileSync(server, `schema_version = 1\nname = "Smoke guarded"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\nenv = "prod"\n`);
-  const inTree = `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke guarded'))`;
-  await page.waitFor("Smoke guarded in the tree", inTree);
+  const file = (id) => join(dirs.personal, "servers", `${id}.toml`);
+  const server = (name, env) => `schema_version = 1\nname = "${name}"\nhost = "${config.host}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\n${env}`;
+  writeFileSync(file("agent-lab"), server("Smoke lab", ""));
+  writeFileSync(file("agent-guarded"), server("Smoke guarded", 'env = "prod"\n'));
+  const inTree = (name) => `[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('${name}'))`;
+  await page.waitFor("the step's two servers in the tree", `${inTree("Smoke guarded")} && ${inTree("Smoke lab")}`);
   const agentsFile = join(dirs.personal, "ssh", "agents.toml");
   const row = `[...document.querySelectorAll('#agents-panel input[type=checkbox]')]`;
   const press = (label) => page.act(`the box ${label}`, `${row}.find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`, `(e) => e.click()`);
@@ -4449,14 +4452,45 @@ async function guardedQuestions(page) {
     await press(on);
     await shows(on, false);
   }
-  for (let waited = 0; readFileSync(agentsFile, "utf8").includes("agent-guarded"); waited += 100) {
-    if (waited > 5000) throw new Error(`the access given to agent-guarded is still in ssh/agents.toml: ${readFileSync(agentsFile, "utf8")}`);
+  for (let waited = 0; /agent-(guarded|lab)/.test(readFileSync(agentsFile, "utf8")); waited += 100) {
+    if (waited > 5000) throw new Error(`the access given in this step is still in ssh/agents.toml: ${readFileSync(agentsFile, "utf8")}`);
     await new Promise((done) => setTimeout(done, 100));
   }
+  await quickClicks(page, { press, shows, closed, written: () => readFileSync(agentsFile, "utf8") });
   await leaveMcpPage(page);
-  rmSync(server, { force: true });
-  await page.waitFor("Smoke guarded gone from the tree", `!(${inTree})`);
+  for (const id of ["agent-lab", "agent-guarded"]) rmSync(file(id), { force: true });
+  await page.waitFor("the step's two servers gone from the tree", `!(${inTree("Smoke guarded")}) && !(${inTree("Smoke lab")})`);
   log("on a guarded server, turning agents on and turning the person's approval off are asked twice, each in its own words, in English and Spanish");
+}
+
+/** SSH-368: "Approve each in the app" and another box clicked in the same instant, before the page
+ *  has read either back, are both kept: on a server that asks nothing, and on a guarded one where
+ *  the other box is confirmed twice, which confirms that box alone. Both are left off. */
+async function quickClicks(page, { press, shows, closed, written }) {
+  const confirmTwice = async (question, button) => {
+    await page.waitForDialog(question);
+    await page.clickButton("Continue");
+    await page.waitForDialog(button);
+    await page.clickButton(button);
+    await closed();
+  };
+  for (const [id, guarded] of [["agent-lab", false], ["agent-guarded", true]]) {
+    const [approve, run] = [`Approve each in the app on ${id}`, `Run commands on ${id}`];
+    await driver.evaluate(
+      `${JSON.stringify([approve, run])}.map((label) => [...document.querySelectorAll('#agents-panel input[type=checkbox]')].find((e) => e.getAttribute('aria-label') === label)).forEach((e) => e.click())`,
+    );
+    if (guarded) await confirmTwice("Turn agents on for a guarded server?", "Turn on for agents");
+    await shows(run, true);
+    await shows(approve, true);
+    const entry = written().split("[[access]]").find((e) => e.includes(`server = "${id}"`)) ?? "";
+    if (!entry.includes("approve_in_app = true") || !entry.includes("run_commands = true")) throw new Error(`two boxes of ${id} clicked at once were not both kept: ${written()}`);
+    await press(run);
+    await shows(run, false);
+    await press(approve);
+    if (guarded) await confirmTwice("Turn off your approval on a guarded server?", "Turn off approval");
+    await shows(approve, false);
+  }
+  log("two boxes of a server clicked at once are both kept, on a guarded server and on one that is not");
 }
 
 /** SSH-217, ADR-034: a server whose agents' commands the person approves in the app. Its run
@@ -5810,7 +5844,7 @@ function steps() {
       },
     },
     {
-      name: "on a guarded server, turning agents on and turning the person's approval off are asked twice, each as what it is (SSH-353)",
+      name: "on a guarded server, turning agents on and turning the person's approval off are asked twice, each as what it is; and two boxes clicked at once are both kept (SSH-353, SSH-368)",
       run: async (page) => {
         await guardedQuestions(page);
       },

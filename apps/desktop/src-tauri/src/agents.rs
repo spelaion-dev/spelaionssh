@@ -10,8 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    APPROVAL_WAIT_SECONDS, AgentAccess, AgentRule, AgentRules, AgentTarget, ClusterKey,
-    ConnectionId, FolderRoot, ItemPath, LeftAccess, LeftPlace,
+    APPROVAL_WAIT_SECONDS, AgentAccess, AgentChange, AgentRule, AgentRules, AgentSwitch,
+    AgentTarget, ClusterKey, ConnectionId, FolderRoot, ItemPath, LeftAccess, LeftPlace,
 };
 use spelaionssh_core::ConnectionKey;
 use spelaionssh_core::agents::{
@@ -55,6 +55,8 @@ impl From<AgentAccess> for AgentAccessItem {
     }
 }
 
+/// What the page showed of access left at a path, to be sure it is still that (ADR-040). Never to
+/// write it: [`change_agent_access`] takes one switch.
 impl From<AgentAccessItem> for AgentAccess {
     fn from(access: AgentAccessItem) -> Self {
         Self {
@@ -65,6 +67,37 @@ impl From<AgentAccessItem> for AgentAccess {
             approve_in_app: access.approve_in_app,
         }
     }
+}
+
+/// One thing the person turns on or off for agents, one of [`AgentAccessItem`]'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentSwitchItem {
+    RunCommands,
+    ReadFiles,
+    WriteFiles,
+    InteractiveShells,
+    ApproveInApp,
+}
+
+impl From<AgentSwitchItem> for AgentSwitch {
+    fn from(switch: AgentSwitchItem) -> Self {
+        match switch {
+            AgentSwitchItem::RunCommands => Self::RunCommands,
+            AgentSwitchItem::ReadFiles => Self::ReadFiles,
+            AgentSwitchItem::WriteFiles => Self::WriteFiles,
+            AgentSwitchItem::InteractiveShells => Self::InteractiveShells,
+            AgentSwitchItem::ApproveInApp => Self::ApproveInApp,
+        }
+    }
+}
+
+/// One box the person ticked or unticked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChangeItem {
+    pub switch: AgentSwitchItem,
+    pub on: bool,
 }
 
 /// A server, as the page lists it.
@@ -657,13 +690,14 @@ pub async fn remove_left_access(
         .into())
 }
 
-/// Sets what agents may do on a server, in its containers or in a cluster entry's pods.
-/// `confirmed_twice` says the person answered the page's two questions for a guarded one;
-/// without it the core refuses to turn one on.
+/// Turns one thing on or off for agents on a server, in its containers or in a cluster entry's
+/// pods. Only that change is sent, never what the page shows of the rest, which may be old
+/// (SSH-368). `confirmed_twice` says the person answered the page's two questions about it for a
+/// guarded one; without it the core refuses what needs them.
 #[command]
-pub async fn set_agent_access(
+pub async fn change_agent_access(
     target: AgentTargetItem,
-    access: AgentAccessItem,
+    change: AgentChangeItem,
     confirmed_twice: bool,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<()> {
@@ -673,11 +707,14 @@ pub async fn set_agent_access(
     } else {
         GuardedConfirmation::NotGiven
     };
-    let result = sessions.reloaded_core()?.set_agent_target_access(
-        &target.into(),
-        access.into(),
-        confirmation,
-    );
+    let change = AgentChange {
+        switch: change.switch.into(),
+        on: change.on,
+    };
+    let result =
+        sessions
+            .reloaded_core()?
+            .change_agent_access(&target.into(), change, confirmation);
     sessions.reloaded_core()?;
     result.map_err(|error| crate::reasons::not_saved(crate::reasons::agent_access(error)))
 }

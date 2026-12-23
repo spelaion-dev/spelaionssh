@@ -83,14 +83,15 @@ Each is a thin call of the core's `agent_*` in `agents_inside.rs`, gated by the 
 person's `kubectl` and kubeconfig come from their `ssh/settings.toml` (`McpServer::kubernetes`).
 Their test is `tests/inside.rs`, against dockerhost and the k3s with `--profile kube`. The
 MCP agents page's Security turns them on (SSH-232): each server's switches on the server and in
-its containers, and a panel of cluster entries, all through `Core::set_agent_target_access` (the
-Tauri command `set_agent_access` takes an `AgentTargetItem`); the audit, in its Activity
+its containers, and a panel of cluster entries, all through `Core::change_agent_access` (the
+Tauri command of that name takes an `AgentTargetItem`); the audit, in its Activity
 (SSH-261), filters by server or cluster entry and shows where each call ran.
 
 The app's MCP agents page (SSH-64, SSH-299) is a full page of the activity bar, laid out as
 SpelaionDB's MCP page (`McpPage.tsx`, logic in `src/agents.ts`, commands in
 `src-tauri/src/agents.rs`). Its Security (`McpSecurity.tsx`): a box per capability per server,
-written by `Core::set_agent_access`; a guarded server asks twice in the page and the core
+written by `Core::change_agent_access`, which takes the box alone and never the row the page
+shows, as that may be old (SSH-368); a guarded server asks twice in the page and the core
 refuses it without `GuardedConfirmation::GivenTwice`. Its Configuration
 (`McpConfiguration.tsx`, commands in `src-tauri/src/mcp_clients.rs`, SSH-300) sets the server up
 in Claude Code, Claude Desktop and Codex, after the person sees the change: the configuration's

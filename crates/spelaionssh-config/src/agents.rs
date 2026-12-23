@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
-use crate::{AgentAccess, ClusterKey, ConnectionId, ConnectionKey, FolderRoot, ItemPath};
+use crate::{
+    AgentAccess, AgentChange, ClusterKey, ConnectionId, ConnectionKey, FolderRoot, ItemPath,
+};
 
 /// The file of agent access, under the personal folder.
 pub const AGENTS_FILE: &str = "ssh/agents.toml";
@@ -589,27 +591,42 @@ fn write_text(file: &Path, text: &str) -> Result<(), AgentsWriteError> {
     })
 }
 
-/// Sets what agents may do on the server `key` itself: [`set_agent_target_access`] for
-/// [`AgentTarget::Server`].
-pub fn set_agent_access(
+/// Makes one change to what agents may do on `target`, in the person's `ssh/agents.toml`, created
+/// if missing, and leaves the rest of what it says there as it is now. It is the only way to write
+/// it: there is none for a whole [`AgentAccess`], which whoever sends it may have read long ago.
+/// `allowed` is given what the file says now
+/// and refuses the change, or not: nobody changes the file between its answer and the write
+/// (SSH-368). This decides nothing itself: whether a guarded server or cluster may be turned on is
+/// the core's to ask (MCP-8). A change to what is so already writes nothing, and a file that does
+/// not load is refused, never overwritten.
+pub fn change_agent_access<E: From<AgentsWriteError>>(
     personal: &Path,
-    key: &ConnectionKey,
-    access: AgentAccess,
-) -> Result<(), AgentsWriteError> {
-    set_agent_target_access(personal, &AgentTarget::Server(key.clone()), access)
+    target: &AgentTarget,
+    change: AgentChange,
+    allowed: impl FnOnce(AgentAccess) -> Result<(), E>,
+) -> Result<(), E> {
+    let _changing = changing_access();
+    let state = load_agents(personal);
+    let before = state.access(target);
+    if let AgentsState::Broken(problem) = state {
+        return Err(AgentsWriteError::Broken(problem).into());
+    }
+    allowed(before)?;
+    let after = change.applied(before);
+    if after != before {
+        write_access(personal, target, after)?;
+    }
+    Ok(())
 }
 
-/// Sets what agents may do on `target` in the person's `ssh/agents.toml`, created if missing:
-/// its entries for `target` are replaced by one with `access`, or removed when it turns nothing
-/// on. Every other entry, and every comment, is kept as written. A file that does not load is
-/// refused, never overwritten. This writes and decides nothing else: whether a guarded server
-/// or cluster may be turned on here is the core's to ask (MCP-8).
-pub fn set_agent_target_access(
+/// Writes `access` as what agents may do on `target`, for whoever holds [`changing_access`]: its
+/// entries are replaced by one, or removed when it turns nothing on. Every other entry, and every
+/// comment, is kept as written.
+fn write_access(
     personal: &Path,
     target: &AgentTarget,
     access: AgentAccess,
 ) -> Result<(), AgentsWriteError> {
-    let _changing = changing_access();
     let file = personal.join(AGENTS_FILE);
     let io_error = |source| AgentsWriteError::Io {
         file: file.clone(),
