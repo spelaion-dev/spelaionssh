@@ -612,6 +612,9 @@ hold other servers' tokens.
   answers it with that protocol error before any code of ours, so it is not audited. No tool
   runs, and nothing is returned but the error.
   - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_whose_meta_rmcp_refuses_runs_no_tool_and_is_not_audited`
+- **A `tools/call` of over 16 MiB.** `rmcp` drops the line and answers `-32600` when it could read
+  the id, before any code of ours, so it is not audited. No tool runs.
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: a_call_of_over_16_mib_runs_no_tool_and_is_not_audited`
 - **What the account can do.** Restricting it is the person's, on the server.
 - **A server's file written by hand, or by another program, in the person's own folder.** The app
   does not create it, so it gets the access given at its path, if any. Until then the path is in the

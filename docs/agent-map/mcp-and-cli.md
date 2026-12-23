@@ -189,7 +189,9 @@ checks.
   that action and name: a new tool adds its line there. `tests/undecodable.rs` walks
   `tools/list`, so it fails for a tool that is missing there or takes its arguments otherwise.
   What `rmcp` refuses before our code (a message that is not a request, a `_meta` it does not
-  accept) is not audited: "Not covered" in `docs/mcp-security.md`.
+  accept, a line of over 16 MiB) is not audited: "Not covered" in `docs/mcp-security.md`.
+- **Do not update `rmcp` past 3.12 without ADR-044's `Transport` wrapper**: from 3.13 it refuses a
+  `tools/call` without its shape by itself, and our `on_custom_request` never sees it.
 - **Clients offer elicitation; do not use it.** Codex declares the capability, so the server
   could ask the person through the agent's client. Accepting a host key or typing a
   passphrase there is not the person checking it in the app, and that client may run with

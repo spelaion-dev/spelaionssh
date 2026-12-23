@@ -350,6 +350,40 @@ async fn a_call_whose_meta_rmcp_refuses_runs_no_tool_and_is_not_audited() {
     assert!(wire.new_entries().await.is_empty(), "{reply}");
 }
 
+/// What `rmcp` does with a line longer than it reads (ADR-044): it drops it before any code of
+/// ours, and answers only when the id came early in it. The client's next call is served.
+#[tokio::test]
+async fn a_call_of_over_16_mib_runs_no_tool_and_is_not_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+    let too_long = "x".repeat(16 << 20);
+    let reply = wire
+        .request(
+            "tools/call",
+            Some(json!({ "name": "list_connections", "arguments": { "x": too_long } })),
+        )
+        .await;
+    assert_eq!(reply["error"]["code"], -32600, "{reply}");
+    assert!(reply["result"].is_null(), "{reply}");
+    assert!(wire.new_entries().await.is_empty(), "{reply}");
+
+    // The id after the arguments: no reply, so the next one read is the next call's.
+    let line = format!(
+        r#"{{"params":{{"name":"list_connections","arguments":{{"x":"{too_long}"}}}},"jsonrpc":"2.0","method":"tools/call","id":573}}"#
+    );
+    wire.write
+        .write_all(format!("{line}\n").as_bytes())
+        .await
+        .unwrap();
+    let reply = wire
+        .request("tools/call", Some(json!({ "name": "list_connections" })))
+        .await;
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    let entries = wire.new_entries().await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].action, AuditAction::ListConnections);
+}
+
 #[tokio::test]
 async fn a_call_that_does_not_decode_and_cannot_be_recorded_says_only_that() {
     let dir = tempfile::tempdir().unwrap();

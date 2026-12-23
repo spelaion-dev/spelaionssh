@@ -8,6 +8,7 @@
   `docs/agent-map/mcp-and-cli.md`. MCP-5 of `docs/product-spec.md` does not change. The exact
   texts are under "What changes in other documents"; ADR-011's line and the threat model's
   claim and its test come with the implementation (SSH-292), as every claim there names a test.
+- **Amended by:** ADR-044 (calls `rmcp` refuses before our code)
 
 ## Context
 ADR-011 says that every call writes an audit entry before its result is returned, and MCP-5
