@@ -1704,7 +1704,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           remoteTitles={remoteTitles}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
           onClose={(id) => requestClose([id])}
-          onCloseOthers={(id) => requestClose(tabsRef.current.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))}
+          // The strip's other tabs: the panes of this one stay (SSH-389).
+          onCloseOthers={(id) => requestClose(stripTabs(tabsRef.current).filter((tab) => tab.id !== id).map((tab) => tab.id))}
           onRename={setRenaming}
           onDuplicate={duplicateTab}
           onReconnect={reconnectTab}
