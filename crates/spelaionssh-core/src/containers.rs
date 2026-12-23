@@ -1035,19 +1035,15 @@ mod tests {
     /// A stand-in `docker`, alone on a `PATH` of its own, that answers nothing for 2 s and then
     /// leaves a `docker.late` file beside itself.
     fn slow_engine(dir: &std::path::Path) -> LocalEngines {
-        #[cfg(windows)]
-        std::fs::write(
-            dir.join("docker.cmd"),
-            "@ping -n 3 127.0.0.1 > nul\r\n@echo late> \"%~dp0docker.late\"\r\n",
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let program = dir.join("docker");
-            std::fs::write(&program, "#!/bin/sh\nsleep 2\necho late > \"$0.late\"\n").unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let (name, text) = if cfg!(windows) {
+            (
+                "docker.cmd",
+                "@ping -n 3 127.0.0.1 > nul\r\n@echo late> \"%~dp0docker.late\"\r\n",
+            )
+        } else {
+            ("docker", "#!/bin/sh\nsleep 2\necho late > \"$0.late\"\n")
+        };
+        crate::stand_in::write_program(&dir.join(name), text);
         LocalEngines {
             path: Some(dir.as_os_str().to_owned()),
             env: Vec::new(),

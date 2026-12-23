@@ -770,55 +770,27 @@ mod tests {
 
     /// A stand-in editor that writes the arguments it was given, one per line, to `marker`.
     fn stand_in_editor(dir: &Path, marker: &Path) -> PathBuf {
-        if cfg!(windows) {
-            let script = dir.join("editor.cmd");
-            std::fs::write(
-                &script,
+        let (name, text) = if cfg!(windows) {
+            (
+                "editor.cmd",
                 format!(
                     "@echo off\r\n>\"{}\" echo %~1\r\n>>\"{}\" echo [%2]\r\n",
                     marker.display(),
                     marker.display()
                 ),
             )
-            .unwrap();
-            script
         } else {
-            let script = dir.join("editor");
-            std::fs::write(
-                &script,
+            (
+                "editor",
                 format!(
                     "#!/bin/sh\nprintf '%s\\n' \"$1\" \"[$2]\" > '{}'\n",
                     marker.display()
                 ),
             )
-            .unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
-            script
-        }
-    }
-
-    /// Starts the stand-in editor, again while Linux says its script is busy (`ETXTBSY`, os
-    /// error 26): another test's thread can fork while this one still holds the script open
-    /// for writing, and the child keeps that descriptor until it runs its own program. The
-    /// race is the test's, which writes a program and starts it at once; the person's editor
-    /// is not written a moment before it starts.
-    fn open_stand_in(editor: &Path, file: &Path) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            match open_in_program(&editor.display().to_string(), file) {
-                Ok(()) => return,
-                Err(EditorError::DidNotStart { detail, .. })
-                    if detail.contains("(os error 26)") && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(other) => panic!("{other:?}"),
-            }
-        }
+        };
+        let script = dir.join(name);
+        crate::stand_in::write_program(&script, &text);
+        script
     }
 
     #[test]
@@ -829,7 +801,7 @@ mod tests {
         let file = dir.path().join("my nginx.conf");
         std::fs::write(&file, "server {}\n").unwrap();
 
-        open_stand_in(&editor, &file);
+        open_in_program(&editor.display().to_string(), &file).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         let said = loop {
             match std::fs::read_to_string(&marker) {
