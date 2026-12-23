@@ -44,7 +44,8 @@
 // nothing; with dialogs open a call is answered by click and by keyboard, and by no key typed in
 // them or in a terminal (SSH-351). And the tree's folders (SSH-304): made, given defaults, renamed, copied, moved and
 // deleted, with agent access following a server and never given to a copy; and one server moved
-// and deleted by the same rules (SSH-314). And what an earlier server left (SSH-319, ADR-040): a
+// and deleted by the same rules (SSH-314); and what was just changed stays selected, however the
+// tree's reads and the focus come (SSH-372). And what an earlier server left (SSH-319, ADR-040): a
 // server added where agents had access starts without it and the tree says so, and what is left
 // where there is no server is removed from the MCP agents page's Security.
 //
@@ -3171,8 +3172,12 @@ async function menuOn(page, name) {
  *  `before`: a move's dialog closes before the tree is read again, and until then the row is the one
  *  of the old path, whose menu acts on nothing (SSH-348). */
 function movedInTree(page, kind, before, path) {
-  const at = (id) => `document.getElementById(${JSON.stringify(`tree-${encodeURIComponent(`${kind}:${kind === "server" ? "\u0000" : ""}${id}`)}`)})`;
-  return page.waitFor(`the ${kind} ${before} at ${path} in the tree`, `!!${at(path)} && !${at(before)}`);
+  return page.waitFor(`the ${kind} ${before} at ${path} in the tree`, `!!${rowAt(kind, path)} && !${rowAt(kind, before)}`);
+}
+
+/** The tree's row of the personal `kind` (server or folder) at `path`, as an expression. */
+function rowAt(kind, path) {
+  return `document.getElementById(${JSON.stringify(`tree-${encodeURIComponent(`${kind}:${kind === "server" ? "\u0000" : ""}${path}`)}`)})`;
 }
 
 /** The tree's folder row named exactly `name`, as a page expression. */
@@ -3280,6 +3285,129 @@ async function treeFolders(page) {
   await page.waitFor("the folder gone from the tree", `!(${folderRow("smoke-live")})`);
   if (existsSync(join(servers, "smoke-live"))) throw new Error("the folder's files are still there");
   if (readFileSync(agentsFile, "utf8").includes("smoke-live/")) throw new Error("agent access was left at a deleted server's path");
+}
+
+/** SSH-372: what was just moved, renamed or saved stays selected in the tree, whichever way the
+ *  answers of the core and the focus come, and a row the person selects meanwhile stays too. The
+ *  orders are forced, by holding the answers in the page:
+ *  - "as the dialog goes": the change's own file change is read while its dialog is still open, and
+ *    the panel's read is answered as the dialog leaves the page, before it gives the focus back;
+ *  - "late": no read of the tree is answered until the step says so, the focus long back. */
+async function keepsSelected(page) {
+  const servers = join(dirs.personal, "servers");
+  const text = 'schema_version = 1\nhost = "kept.example.test"\n';
+  const files = ["kept-into/first.toml", "kept-folder/deep/inside.toml", "kept-server.toml"];
+  const closed = () => page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
+  const row = (name) => `[...document.querySelectorAll('.connection-tree [role=treeitem]')].find((e) => e.querySelector('.connection-name')?.textContent === ${JSON.stringify(name)})`;
+  const selected = (name) =>
+    page.waitFor(
+      `${name}, and only it, selected in the tree, with the focus there`,
+      `(() => { const on = [...document.querySelectorAll('.connection-tree [aria-selected=true]')]; return on.length === 1 && on[0] === (${row(name)}) && document.activeElement === document.querySelector('.connection-tree'); })()`,
+      5_000,
+    );
+  const hold = (change, order, before = "null") =>
+    driver.evaluate(`(() => {
+      const real = window.fetch; const held = { order: ${JSON.stringify(order)}, changed: false, last: null, go: null, done: false, end: () => { window.fetch = real; } };
+      const until = new Promise((ok) => { held.go = ok; }); window.__heldReads = held;
+      const read = async (url, init) => { const r = await real(url, init); return { headers: r.headers, body: await r.text() }; };
+      const answer = ({ headers, body }) => ({ headers, json: async () => JSON.parse(body), text: async () => body });
+      const dialogGone = () => new Promise((ok) => { const seen = new MutationObserver(() => { if (!document.querySelector('dialog[open]')) { seen.disconnect(); ok(); } }); seen.observe(document.body, { childList: true, subtree: true }); });
+      window.fetch = async (url, init) => {
+        const name = decodeURIComponent(String(url).split('/').pop());
+        if (name === ${JSON.stringify(change)}) {
+          if (held.order === 'late') { held.changed = true; return real(url, init); }
+          const got = await read(url, init);
+          while (${before}) await new Promise((ok) => setTimeout(ok, 10));
+          held.changed = true;
+          return answer(got);
+        }
+        if (name !== 'list_connections') return real(url, init);
+        if (held.order === 'late') { if (held.changed) { held.done = true; await until; } return real(url, init); }
+        if (held.changed && !held.done) { held.done = true; await dialogGone(); return answer(held.last); }
+        held.last = await read(url, init);
+        return answer(held.last);
+      };
+      return true;
+    })()`);
+  const end = async () => {
+    const done = await driver.evaluate(`(() => { const held = window.__heldReads; held?.go(); held?.end(); delete window.__heldReads; return held?.done; })()`);
+    if (!done) throw new Error("no read of the tree was held: the order was not forced");
+  };
+  const inTree = async (name) => {
+    await driver.evaluate(`(document.querySelector('.connection-tree').focus(), true)`);
+    await page.openMenu(name, row(name));
+  };
+  /** Opens the dialog of `item` on the row `name` with `fill`, and confirms it with the reads in
+   *  the first order: `now` is what must be selected after it. */
+  const change = async ({ name, item, title, fill, command, kind, path, button, now }) => {
+    await inTree(name);
+    await chooseInMenu(page, item);
+    await page.waitForDialog(title);
+    await fill();
+    await hold(command, "as the dialog goes", `!!${rowAt(kind, path)}`);
+    await page.clickButton(button);
+    await closed();
+    await selected(now);
+    await end();
+    log(`${button}: ${now} stays selected`);
+  };
+  try {
+    for (const file of files) {
+      mkdirSync(dirname(join(servers, file)), { recursive: true });
+      writeFileSync(join(servers, file), text);
+    }
+    await page.waitFor("the step's rows in the tree", `!!(${row("kept-folder")}) && !!(${row("kept-into")}) && !!(${row("kept-server")})`);
+
+    await change({
+      name: "kept-folder",
+      item: "Rename…",
+      title: "Rename kept-folder",
+      fill: () => page.fill("Name", "kept-renamed"),
+      command: "rename_folder",
+      kind: "folder",
+      path: "kept-folder",
+      button: "Rename folder",
+      now: "kept-renamed",
+    });
+    const into = () => page.select("Folder", "\u0000kept-into");
+    await change({ name: "kept-renamed", item: "Move to…", title: "Move kept-renamed", fill: into, command: "move_folder", kind: "folder", path: "kept-renamed", button: "Move folder", now: "kept-renamed" });
+    await change({ name: "kept-server", item: "Move to…", title: "Move kept-server", fill: into, command: "move_connection", kind: "server", path: "kept-server", button: "Move connection", now: "kept-server" });
+
+    // A new cluster entry, whose row the tree has only once it is read, long after the focus came back.
+    await driver.evaluate(`(document.querySelector('.connection-tree').focus(), true)`);
+    await page.clickButton("More ways to add a connection", { label: true });
+    await chooseInMenu(page, "New cluster…");
+    await page.waitForDialog("New cluster");
+    await page.fill("Name", "kept-cluster");
+    await page.fill("Context", "c");
+    await page.fill("Namespace", "shop");
+    await hold("add_cluster", "late");
+    await page.clickButton("Save cluster");
+    await closed();
+    await page.waitFor("the focus back in the tree", `document.activeElement === document.querySelector('.connection-tree')`);
+    await end();
+    await selected("kept-cluster");
+
+    // The person selects another row before the tree is read: it is theirs.
+    await inTree("kept-server");
+    await chooseInMenu(page, "Move to…");
+    await page.waitForDialog("Move kept-server");
+    await page.select("Folder", "\u0000");
+    await hold("move_connection", "late");
+    await page.clickButton("Move connection");
+    await closed();
+    await driver.evaluate(`((${row("kept-into")}).click(), true)`);
+    await selected("kept-into");
+    await end();
+    await page.waitFor("the server at the top of the tree", `!!${rowAt("server", "kept-server")}`);
+    await selected("kept-into");
+    log("a cluster stays selected as the tree is read late, and what the person selects meanwhile is kept");
+  } finally {
+    await driver.evaluate(`(window.__heldReads?.go(), window.__heldReads?.end(), true)`).catch(() => {});
+    for (const file of ["kept-into", "kept-folder", "kept-renamed", "kept-server.toml"]) rmSync(join(servers, file), { recursive: true, force: true });
+    rmSync(join(dirs.personal, "clusters", "kept-cluster.toml"), { force: true });
+  }
+  await page.waitFor("the step's rows gone from the tree", `!(${row("kept-into")}) && !(${row("kept-cluster")})`);
 }
 
 /** SSH-314: a server moved from `smoke-live/deep` to `smoke-live` keeps what agents may do, and the
@@ -5931,6 +6059,12 @@ function steps() {
       name: "a folder is made, given defaults, renamed, copied, moved and deleted from the tree (SSH-304)",
       run: async (page) => {
         await treeFolders(page);
+      },
+    },
+    {
+      name: "what was just moved, renamed or saved stays selected in the tree, in whatever order it is read (SSH-372)",
+      run: async (page) => {
+        await keepsSelected(page);
       },
     },
     {
