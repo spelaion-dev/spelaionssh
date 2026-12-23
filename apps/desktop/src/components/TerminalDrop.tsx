@@ -7,6 +7,7 @@ import { commands } from "../bindings";
 import type { ConnectionKey, FilesInside } from "../connections";
 import { environmentName } from "../environment";
 import { errorText } from "../errorText";
+import { uploadExists } from "../existsText";
 import { cssPoint } from "../fileDrag";
 import { askStart, type DropPlan, dropPlan, typedFolder } from "../terminalDrop";
 import { Dialog } from "./Dialog";
@@ -30,7 +31,7 @@ type Step =
   /** A guarded server: asked first, naming the directory. */
   | { readonly kind: "guarded"; readonly handle: number; readonly paths: readonly string[]; readonly folder: string }
   /** Some are there already: asked once for all. */
-  | { readonly kind: "exists"; readonly text: string; readonly go: (exists: WhenExistsItem) => void; readonly cancel: () => void };
+  | { readonly kind: "exists"; readonly title: string; readonly text: string; readonly go: (exists: WhenExistsItem) => void; readonly cancel: () => void };
 
 /** What the terminal says after a drop. */
 type Notice =
@@ -117,17 +118,13 @@ export function TerminalDrop({
       }
       places.push({ local, ...place.data });
     }
-    const there = places.filter((place) => place.exists);
+    const there = uploadExists(t, places, folder);
     const go = (exists: WhenExistsItem) => void queue(handle, places, folder, exists);
-    if (there.length === 0) {
+    if (there === null) {
       go("replace");
       return;
     }
-    const text =
-      places.length === 1
-        ? t("files.existsBodyUpload", { remote: there[0]?.remote ?? "", name: there[0]?.remote.split("/").pop() ?? "" })
-        : t("files.existsBodyUploadMany", { count: String(there.length), folder });
-    setStep({ kind: "exists", text, go, cancel: () => cancel() });
+    setStep({ kind: "exists", ...there, go, cancel: () => cancel() });
   };
 
   /** Where `paths` go once the files are open: asked, confirmed or straight to the queue. */
@@ -289,7 +286,7 @@ export function TerminalDrop({
           </div>
         </Dialog>
       )}
-      {step.kind === "exists" && <ExistsDialog text={step.text} onCancel={step.cancel} onChoose={step.go} />}
+      {step.kind === "exists" && <ExistsDialog title={step.title} text={step.text} onCancel={step.cancel} onChoose={step.go} />}
     </>
   );
 }

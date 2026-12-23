@@ -32,8 +32,9 @@ Several agents build these crates at the same time; this is what lets their work
 | `spelaionssh-store` | nothing of ours | secrets, session output |
 | `spelaionssh-core` | config, transport, store | Tauri, an adapter |
 | `spelaionssh-mcp` | core, config, store | the transport directly |
-| `apps/desktop` | core, config | the transport or the store directly |
+| `apps/desktop` | core, config; mcp, for its executable started as `<app> mcp` alone | the transport or the store directly |
 | `apps/cli` | mcp, config | the core for `check` |
+| `apps/cli` | mcp, config, core | the core for `check` |
 | `spelaionssh-testing` (`testing/support`) | nothing | being a normal dependency: it is only a dev-dependency |
 
 - A type two crates share lives in the lower one. The configuration and the transport do not
@@ -90,12 +91,28 @@ Rules:
   before agents get access (ADR-017).
 - **Agent access comes from the person's own file**, never from a server's: the
   configuration reads `ssh/agents.toml` and nothing in a team folder can change the answer.
-  It is written only by `spelaionssh_config::set_agent_access(personal, key, access)`, which
-  keeps every other entry and comment, removes the entry of a server that gets nothing, and
-  refuses a file that does not load (`AgentsWriteError::Broken`) instead of overwriting it.
+  What the person turns on or off is written only by
+  `spelaionssh_config::change_agent_access(personal, target, AgentChange, allowed)`: one switch,
+  applied to what the file says at that moment, under the lock that every writer of the file
+  holds, with `allowed` asked in between (SSH-368). It keeps every other entry and comment,
+  removes the entry of a server that gets nothing, and refuses a file that does not load
+  (`AgentsWriteError::Broken`) instead of overwriting it. There is no function that writes a whole
+  entry: a page would send it as it last read it.
   `Config::agent_servers` lists every server with its access and whether it is guarded (one
   whose type cannot be told counts as guarded); `Config::agents_problem` says why the file
   does not load.
+- **Nothing new starts with what was left at its path** (ADR-040). Whatever puts a server or a
+  cluster where there was none first removes the agent access given at that path and the password
+  saved for it, and answers what it removed (`Cleared`). An adapter asks the core:
+  `Core::{create_server, create_cluster, import_connections, import_personal, accept_proposal,
+  duplicate_folder, trust_folder, accept_items}`, or `spelaionssh_core::import_connections` with no
+  `Core`. `Config::save_server` and `save_cluster` only edit: they refuse a path with no file
+  (`LayerError::NotThere`). If the access cannot be removed, nothing is written; if the keychain
+  does not answer, it is written and `LeftPassword::MayRemain` says so. The configuration asks for
+  passwords to be removed through `SavedPasswords`, and never sees one.
+  `Core::access_left` lists the access given where there is no server (`LeftPlace::NoServer`), or
+  in a team folder that cannot be read now (`Unavailable`); only `Core::remove_left_access` removes
+  it, exactly as the person was shown it.
 - **A team's `known_hosts` comes as the person trusted it**: `ResolvedConnection::
   team_known_hosts` holds each trusted folder's file as text, every entry not trusted left
   out (ADR-014, SSH-86). The core hands it to the transport as it is, and nothing reads a
@@ -133,6 +150,13 @@ Rules:
 - `ResolveError` is never a failure of the program. Each variant is something the person
   does first; the window turns `NeedsReview` and `MissingVariables` into their dialogs
   (ADR-014) and then asks again.
+- **AI clients** (SSH-300) are other programs' files, apart from `Config`: `client_state`,
+  `client_change` and `set_up_client(client, homes, command, fingerprint)` for an `AiClient`
+  (Claude Code, Claude Desktop, Codex). A change is a `ClientChange` whose lines hide every value
+  but our entry's own, and only the change whose `fingerprint` was shown is written
+  (`ClientFileError::Changed` otherwise), atomically and with a copy kept. No error carries text
+  of a file. `lasting_program` gives the path a client can start, or none. Only the window calls
+  them: no tool of an agent does, and they give no access to any server.
 - **Clusters** (SSH-102, CONT-11, ADR-015): `Config::clusters()` lists every cluster entry
   (`ClusterSummary`, keyed by `ClusterKey { folder, id }`) as written, trusted or not;
   `Config::resolve_cluster(key)` gives a `ResolvedCluster { key, name, context, namespace,
@@ -143,8 +167,8 @@ Rules:
   for a program, a kubeconfig or a credential, so none can come from one; `server` is a
   `ConnectionKey` of the entry's own folder, resolved by `resolve` when it is used. A team
   folder's review has a `ReviewItem::Cluster(id)` per entry that changed, is new or is gone.
-  `Config::save_cluster(key, file)` writes one in its layer under `save_server`'s gates and
-  records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
+  `Config::save_cluster(key, file)` edits one in its layer under `save_server`'s gates
+  (`create_cluster` writes a new one) and records that entry's snapshot only (SSH-199); `new_cluster_id_in` picks a free id.
 - **Team snippets** (ADR-031): `Config::team_snippets()` gives the `TeamSnippet { key:
   TeamSnippetKey { folder, id }, name, description, line, file }`s that may be offered (their
   folder open, reachable and trusted; each as it was trusted) and a `FileProblem` per snippet
@@ -162,8 +186,8 @@ In code: `spelaion_transport::{RouteSpec, HopSpec, ProxySpec, ProxyKind, AuthMet
 ConnectOptions, Target, Interaction, NonInteractive, HostInfo, SecretRequest,
 KeyPassphraseAnswer, AnotherConnection, Secret, RouteStage, ConnectionState, TransportError,
 ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream,
-KnockSequence, Knock, KnockProtocol, knock, Algorithms, connect_logged, LogEvent, Via,
-HostKeyVerdict, AuthOutcome, ChannelKind}`.
+ProgramEnd, KnockSequence, Knock, KnockProtocol, knock, Algorithms, connect_logged, LogEvent,
+Via, HostKeyVerdict, AuthOutcome, ChannelKind}`.
 They are SpelaionDB's, so the code SSH-107 brings from there fits them, but for port knocking
 (`RouteSpec::knock` and the rest, SSH-121), which is new here: `Route::connect` knocks at the
 first hop before connecting to it, and refuses a route that starts with a proxy or with a
@@ -207,7 +231,8 @@ pub async fn connect_logged(
 ) -> Result<Connection, TransportError>;
 
 /// A byte stream to `target`: from the route's last hop; with no hops, through the proxy;
-/// with neither, a plain TCP connection.
+/// with neither, a plain TCP connection. Each way, `target` has the route's `connect_timeout`
+/// to answer.
 pub async fn open_stream(
     route: &RouteSpec,
     known_hosts: &KnownHosts,
@@ -223,14 +248,17 @@ impl Connection {
     /// The state as it changes, without holding the connection.
     pub fn state_changes(&self) -> watch::Receiver<ConnectionState>;
     /// A session channel: for a shell with a PTY, a command, or a subsystem (SFTP). One the
-    /// server refuses is `SessionRefused { open, .. }`, `open` being `sessions_open()` then.
+    /// server refuses is `SessionRefused { open, .. }`, `open` being `sessions_open()` then;
+    /// one it does not answer within the route's `connect_timeout` is `Timeout`.
     pub async fn open_session(&self) -> Result<SessionChannel, TransportError>;
     /// Session channels open now: each `SessionChannel` until it is closed (by either side)
-    /// or dropped, and each stream made from one until it is dropped. Forwards never count.
+    /// or dropped, and each stream made from one until it is dropped, with its `ProgramEnd` if
+    /// it has one. Forwards never count.
     pub fn sessions_open(&self) -> usize;
     /// What to ask before a second connection of this route: its last hop and `limit`.
     pub fn another_connection(&self, limit: usize) -> AnotherConnection;
-    /// A `direct-tcpip` channel from the server: a forward, or a stream to another host.
+    /// A `direct-tcpip` channel from the server: a forward, or a stream to another host. It has
+    /// no time limit.
     pub async fn open_direct_tcpip(&self, target: &Target) -> Result<ByteStream, TransportError>;
     pub async fn close(&self);
 }
@@ -259,10 +287,28 @@ Rules:
   `Interaction::confirm_another_connection(&AnotherConnection) -> bool` (host, port and user
   of the last hop, and the limit) answers no by default; every wrapper of an `Interaction`
   forwards it (SSH-146). The core asks it (SSH-147): see "A server's connections" below.
+- **A server may not answer the opening of a session channel** (SSH-335). It ends as `Timeout`
+  at the route's `connect_timeout`, and the connection stays up: its other channels may be
+  working. It is not a refusal, so nobody is asked for a second connection, and nothing opens
+  one or asks for the channel again. A channel the server confirms once nobody waits for it
+  (after the limit, or when whoever asked is gone) is closed, never used.
+- **Nor what is asked of it afterwards** (SSH-337). What is asked on a session channel (a
+  terminal, a variable, the agent's or X11's forwarding, a shell, SFTP) and a remote forward have
+  the same limit and end the same way; the session channel is closed, and a remote forward the
+  server starts late is stopped. Two have no limit in the transport:
+  - **a command's start** (`exec`): once asked for, it may be running, so its caller's own limit
+    ends it, and says that it timed out, never that it did not start (SSH-333). A caller with no
+    limit of its own asks with `exec_answered`, whose start has the same limit as the rest
+    (SSH-341);
+  - **a forward's `direct-tcpip` channel**: the server answers once it has reached the target or
+    given up, and OpenSSH waits for it. It is closed if whoever asked is gone by then.
 - **Nothing is reopened or re-run.** `ConnectionState` only moves forward.
 - **Prompts go through `Interaction` and nowhere else.** The transport never reads a
   terminal or an environment variable for a secret.
 - `ByteStream` is `AsyncRead + AsyncWrite + Send + Unpin`.
+- `SessionChannel::into_stream_and_end` gives a `ByteStream` and its `ProgramEnd`, whose
+  `exit_status` is asked once the stream ended: a server sends the status after the end of file.
+  It has no time limit of its own (SSH-344).
 
 ## Core → adapters
 
@@ -343,6 +389,10 @@ impl Core {
     /// One `@cert-authority` line in the app's own file: the host certificates `key` signs are
     /// trusted for `hosts`.
     pub fn trust_host_authority(&self, hosts: &str, key: &str) -> Result<(), KnownHostsError>;
+    /// Adds the post-quantum host key that hop `hop` (from 1) of the session's route proved and
+    /// the session offers (ADR-029), beside the old line in the app's own file. The person's
+    /// alone: no agent's call reaches it. The offer goes from every session that has it.
+    pub fn add_host_key(&self, session: SessionId, hop: u32) -> Result<(), KnownHostsError>;
 
     pub fn attach(&self, session: SessionId, sink: Arc<dyn ViewSink>) -> Option<ViewId>;
     pub fn detach(&self, view: ViewId);
@@ -437,8 +487,8 @@ Rules:
   anywhere unless the person confirmed it (`Confirmation::Servers`), and a server whose
   environment type asks first apart (`ServersAndGuarded`). Every server is connected first,
   through the usual prompts; then the commands run, `at_once` at a time, each on a channel of
-  its own with `agents::run_on_channel` (the agents' code: a time limit, output kept up to a
-  size and marked when cut). A stop leaves what had not started `NotRun`. Nothing runs again
+  its own with `agents::run_on_channel` (the agents' code: a time limit that counts from
+  when the command is asked for, output kept up to a size and marked when cut). A stop leaves what had not started `NotRun`. Nothing runs again
   but the row the person names, once the run has ended. Results live in memory until
   `Runs::forget`; `Runs::report` is the text the person may save.
 - **The core resolves.** `open` takes a `ConnectionKey` and calls the configuration itself:
@@ -454,8 +504,30 @@ Rules:
   `HopKeyExchange::post_quantum_throughout` says whether every part of every hop is. An
   adapter shows it; it never refuses, and never calls a connection safe against quantum
   computers.
+- **A server's CPU, memory and disk are read only while they are seen** (ADR-041, TERM-13).
+  `Config::shows_server_figures(FiguresTarget)` says whether the person turned them on, from
+  their own `ssh/server-figures.toml`; `set_server_figures` writes it, and `Core::reload` makes
+  the open sessions follow. `CoreEvent::ServerFigures { session, figures }` gives what an SSH
+  terminal shows, `None` when it shows none, and `SessionSummary::server_figures` keeps it: a
+  `ServerFigures`, the one enum of the reader's lifecycle (`Starting`, `Reading`, `Paused`,
+  `NotAvailable` and why). They are numbers only: no text of the server's is in them. An adapter
+  says which sessions each of its windows shows, each time that changes, with
+  `Core::window_shows(window, sessions)`: none for a window minimised or gone. Until it does,
+  nothing is read. No MCP tool returns them.
+- **A known host's session offers the hybrid key its server proves** (ADR-029, SSH-219):
+  `CoreEvent::HostKeyOffers` gives every `HostKeyOffer` that stands now (its hop from 1, host,
+  port, fingerprint and `HostKeyOfferPlace`), none once each is added or the connection ends,
+  and `SessionSummary::host_key_offers` keeps them. The place says what may be done: `AppFile`
+  is added with `Core::add_host_key`; `TeamFile { file, line }` is for the team to pin, and
+  adding it is `KnownHostsError::NotOffered`. An adapter names an offer by its session and hop,
+  never by a key. The transport asks for a proof, and so offers anything, only when
+  `Interaction::gains_host_keys` says a person is there; it answers no by default, every
+  wrapper of an `Interaction` must forward it, and only a window's prompts answer yes.
 - **A local program is a session too** (SSH-92, ADR-015): `Core::open_local(LocalProgram {
-  name, program, args, env }, size)` (`env`: variables set for it over this process's) gives a `SessionKind::Local` session, with the same lifecycle,
+  name, program, args, env, container }, size)` (`env`: variables set for it over this process's;
+  `container`: a `LocalContainer`, what it opens in a container or a pod, for an engine's client:
+  `Logs`, or `Shell { ends }` with the program's arguments that end that shell) gives a
+  `SessionKind::Local` session, with the same lifecycle,
   views, copy of the screen and backpressure as a server's. It has no connection; reconnecting
   starts the program again.
   - The program is found first (`tools::find_program`; on Windows only with a `PATHEXT`
@@ -492,7 +564,7 @@ Rules:
   the absolute form the server gives (a relative path from the home folder) and what it is, a
   link followed. A missing path is `FilesError::NoSuchFile`. Through SFTP, or ADR-022's quoted
   commands without it. The directory a shell reports (OSC 7) is read by the page's terminal,
-  not by the core (ADR-020).
+  not by the core (ADR-020), and so are its marks of a command's start and end (OSC 133, TERM-15).
 - **X11 forwarding (SSH-72)** goes to the display of the person's settings, else the app's
   `DISPLAY`, only once it answers. Otherwise the session opens without it, with
   `SessionNotice::X11Unavailable { display, why }`; else `X11Forwarded { display }` (a
@@ -543,7 +615,9 @@ Rules:
 - **Batches**: at most `BATCH_MAX_BYTES`; one leaves when it is full or when the view's frame
   ends, whichever comes first. Raw bytes all the way: never text, JSON or base64.
 - **Size**: a session has one size, that of the view the person last typed in or resized.
-  Other views of the same session show it at that size.
+  Other views of the same session show it at that size. A container's or a pod's shell resized
+  as it opens is told its size once more, one row less and then right: its engine's client may
+  have missed it. No view and no copy of the screen sees that step.
 - **Input that cannot reach a program is dropped**: while connecting, disconnected or
   failed there is none, and nothing is kept to be sent when there is one.
 - **Input** is bytes in the order `write` was called, per session. The core repeats it to the
@@ -670,6 +744,9 @@ Rules:
   `CoreEvent::SessionOnConnection` and `SessionSummary::connection_number` say which
   connection of its route a session is on (1 the first). The core's own work (container
   lists, following the folder, checks, when they arrive) never asks: it gets the refusal.
+  The channel a server's figures are read on (ADR-041) is lent, never held: when the server
+  refuses a session to anything else the person or a waiting transfer started, the core takes
+  that channel back and tries again before it asks, or fails. It keeps no connection open.
 - **A session belongs to no window.** `close` ends it; closing a window only detaches its
   views. Asking the person before closing the last view of a live session is the window's
   job, not the core's.
@@ -720,6 +797,17 @@ impl Files {
 - **Only a regular file is opened**: `download` of a FIFO, a socket or a device is
   `FilesError::NotARegularFile`, refused before anything is sent. A request that times out
   replaces the explorer's channel and is not sent again (`FilesError::TimedOut`).
+- **SCP is only for a server that may have no SFTP**: one that refuses the subsystem, or closes
+  the channel without an answer while its connection stays up, or agrees and has no program for it
+  (exit status 127, a shell's "not found"; SSH-344). A connection lost while SFTP starts is
+  `FilesError::StartLost`, and a channel closed once the server agreed, with any other status or
+  none, is `StartClosed`: neither tries SCP, connects again or asks again.
+- **A command the server does not answer** ends at the server's `connect_timeout` (SSH-341): files
+  by commands and SCP, installing a key, a host's containers. It is `Unavailable` when the command
+  only reads, and `MayHaveRun` (of `FilesError` and of `ContainerError`) when it changes something:
+  it may have been done, and it is not sent again. Once started, a command is waited for as long as
+  it takes, except the short ones that only read (the questions asked to open the files, the
+  search for the SFTP program, the list of containers), whose silence has the same limit.
 - **Nothing of a file's contents reaches an adapter's page**: they go between the disk and the
   server in the core. An upload is written beside its name and renamed over it once whole.
 - **Editing locally** (SSH-56, FILE-5): `Core::edits()` gives the core's `Edits`, shared by
@@ -740,7 +828,7 @@ impl Files {
   `resume` (also a failed one, from what is already there), `cancel`, `list`, `state`,
   `subscribe` (every `TransferEvent`), `clear_finished`. `TransferState` is the one lifecycle:
   `Queued { waiting }`, `Running { done, total, bytes_per_second }`, `Paused`, `Done`,
-  `Failed`, `Cancelled`.
+  `Failed`, `Cancelled`. A `Job::Sync` is only made by `Core::start_sync` (below).
   - At most `RUNNING_PER_CONNECTION` (2) run at once per server's connection, each on its own
     SFTP channel asked as the app's work: a full connection makes it wait at the head of the
     queue (`Waiting::NoFreeSession`), never fail and never log in again (ADR-021).
@@ -750,7 +838,10 @@ impl Files {
     name, with the mode any new file gets there. A resumed download appends to the file it
     left while that is a regular file with one link and no longer than the source; any other
     existing file gets its prefix copied into a new file renamed over it.
-  - `WhenExists` is the window's answer for the batch: replace, skip or resume. An upload is
+  - `WhenExists` is the window's answer for the batch: replace, skip, resume, rename (the new
+    one gets the first free `name (2).ext`, never an existing name) or newer only (replaced
+    when both times are known and the source's is later). A paused or failed transfer goes on
+    with the same answer. An upload is
     staged in a private folder of its own beside its target (`.spelaion-upload-*`, mode 0700,
     its file made with `O_EXCL` and no mode asked, so it gets the folder's group and the
     server's umask) and renamed over the target once whole. A resumed upload continues from
@@ -761,6 +852,25 @@ impl Files {
     A staging that stops being the upload's own is never written, published or removed:
     `FilesError::UploadNotProtected`.
   - Links, FIFOs, sockets and devices in a tree are left, never opened.
+- **Comparing and synchronising two folders** (FILE-11): `compare::compare(files, local,
+  remote, read)` reads both trees and gives a `Comparison`: its `rows` in tree order, each
+  `Found` on one side, on both (different or the same) or `SetAside` with why. Dropping its
+  future stops it. Size and modification time decide, to the second (`by_size` and
+  `server_without_times` say when only the size could). A link is never followed, a server's
+  name that is not one plain name here is set aside, and a folder that could not be read whole
+  is set aside with everything in it, on both sides: it is never "empty".
+  - `sync::Review` holds what the person chooses: `choose(direction, delete)` and
+    `leave_out(row, out)`, each a new `revision`. It says what is done with every row and the
+    `totals`. No direction is chosen at first, and no deletion.
+  - `Core::start_sync(key, files, review, revision, deletions_confirmed)` queues it as one
+    `Job::Sync`. It refuses a revision that is not the review's (`NotAsShown`) and, without the
+    confirmation, deletions on a guarded server or one whose type cannot be told
+    (`MustConfirmGuarded`).
+  - Only the listed steps run. Each looks at both sides again before it touches anything, and
+    a copy once more before its file takes its name: what is not as it was compared is skipped
+    (`SyncTrouble::Changed`). Deletions come after every copy and only when none failed; a
+    folder goes only once empty. `Transfers::sync_problems` lists what was skipped or failed,
+    and a retry does only what failed.
 - **As another user** (FILE-8, SSH-59): `Core::open_files_as(key, user, interaction)` starts
   the server's SFTP program through `sudo -u <user>` for the explorer and every transfer of
   those files. The program's fixed path is found first (`test -x`); `sudo -n` is tried on
@@ -829,9 +939,23 @@ impl Core {
 - **A container session** (`SessionKind::ContainerShell`, `ContainerLogs`) is the host's
   connection with its program made the engine's: `docker exec -it <name> sh -c '…'` (the first
   of `bash` and `sh` the image has) or `docker logs --follow --tail 500 <name>`, on an exec
-  channel with a PTY of the host's connection. It has the usual lifecycle, views, buffer,
+  channel with a PTY of the host's connection. The script puts `SPELAION_SESSION=<number>.<its
+  process id>.` in the shell's environment. It has the usual lifecycle, views, buffer,
   resize, session log and input. The host's own `[session]` options (environment, agent and
   X11 forwarding) are not used for it. Reconnecting opens the same container again.
+- **Closing a shell's session ends its shell** (SSH-349), in a container or a pod, of a host or of
+  this machine: an engine leaves it running when its client goes. `Core::close` returns at once,
+  as ever; then the core runs a fixed script in the container, `<engine> exec <name> sh -c '…' sh
+  <number>`, that sends HUP to the process whose environment carries that number and its own id,
+  and to no other. The number is the core's, new for each life of the session. When it finds no
+  shell it is run again every 250 ms: the engine of a session closed as it opens may start the
+  shell after the script looked. It is sent on the
+  connection the session has, never on a new one, and that connection stays until it is done, for
+  5 s at most; what came of it is a line of the connection log. Nothing is sent for a shell that
+  ended by itself, a connection lost, or followed logs, whose program ends with its channel.
+  `Core::end_container_shells(limit)` closes every such session and waits for all of them to
+  end, those of sessions just closed included, for `limit` in all: an adapter calls it as it
+  quits, and before it installs an update.
 - **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
   `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
   find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).
@@ -1054,6 +1178,10 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   it, and it is dropped when the route is up.
 - `SecretRef::Keychain` is the entry the configuration named (`ssh~/<id>/password` for a
   personal server's own), in the brand's keychain service `Spelaion` (`spelaionssh_core::secrets`).
+  A team folder's is `repo:<folder>//…` or `ssh-repo:<folder>//…`, named as SpelaionDB names them
+  (ADR-042). The core reads, asks for and deletes one only through its `entries.rs`, which also
+  looks under the older names that `spelaionssh_config::old_entries(personal, entry)` gives: only
+  those that no other folder can have written. A value found under one is moved when it is read.
   An empty entry is asked through `Interaction::ask_password` with `can_remember`, and the
   transport calls `Interaction::remember_password` only once the server accepted the password;
   the core writes it and reads it back. A write not kept is `CoreEvent::SecretNotSaved`.
@@ -1086,16 +1214,21 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 
 In code: `spelaionssh_store::{Store, StoreError, ConnectionRef, RecentConnection,
 SCHEMA_VERSION, FILE_NAME}`, and the audit (SSH-60): `Store::append_audit`, `Store::audit`,
-`AuditEntry` (with the `proposal` it is about, ADR-035), `AuditRecord`, `AuditAction`,
-`AuditOutcome`; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
+`AuditEntry` (with the `proposal` it is about, ADR-035, and the `session` and `duration` of an
+agent's call, SSH-301), `AuditRecord` (with what went, for the record of a clearing),
+`AuditAction`, `AuditOutcome`; its clearing (SSH-317, ADR-038): `Store::audit_clearable` counts
+what would go (`AuditClearable`: an `AuditCleared` and the last sequence counted) and
+`Store::clear_audit(up_to, record)` deletes up to it and writes the record; the proposals (SSH-275): `Store::add_proposal`, `Store::proposals`,
 `Store::proposal`, `Store::answer_proposal`, `Store::proposal_origin`,
 `Store::proposal_origins` (every mark, for the tree, SSH-276) and
 `Store::clear_proposal_origin`, with `ProposalId`, `ProposalState`, `NewProposal`,
 `ProposalAdded`, `ProposalAnswer`, `ProposalAnswered`, `StoredProposal`, `ProposalOrigin`;
 `Store::audit_query(AuditQuery)`
 reads the latest entries of one connection, tool or outcome (SSH-64), or whose text holds
-`search` (its wildcards literal), older than the entry `older_than` names (SSH-261: a page's
-cursor, stable while another process appends). The workspace to restore (SSH-46):
+`search` (its wildcards literal), or that are of one `session`, older than the entry
+`older_than` names (SSH-261: a page's cursor, stable while another process appends);
+`Store::audit_page` gives with them how many the filters keep in all (`AuditPage`), and
+`Store::audit_sessions` the runs of the MCP server (`AuditSession`, SSH-301). The workspace to restore (SSH-46):
 `Store::save_workspace` (whole, every time), `Store::workspace`, `Store::begin_run` (how the
 previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`, with
 `Workspace`, `SavedWindow` (with `FilesPanel`, the sizes of the window's files panel, SSH-266),
@@ -1103,15 +1236,33 @@ previous run ended: `PreviousRun::{None, Ended, CutShort}`) and `Store::end_run`
 `Workspaces::{open, start, save, end}`, and the rule `reopen(previous, asked)`, which says
 `Reopen::Connect` only when the person asked for it (`tabs.reopen_sessions`) and the last run
 ended; after a crash every restored tab waits for the person. The servers at hand (SSH-137,
-CONN-9): `Store::{record_opened, recent, pin, unpin, pinned, moved, forget}`, reached by the app
+CONN-9): `Store::{record_opened, recent, pin, unpin, pinned, moved, all_moved, forget, forget_all}`, reached by the app
 only through `spelaionssh_core::at_hand`: `AtHand::{open, list, opened, pin, unpin, moved,
 forget}`, whose `AtHandList` holds the pinned keys in the order they were pinned, then at most
 `RECENT_SHOWN` recent keys that are not pinned. Only keys: whether one still names a server,
 and whether a team folder's server may be used, is decided when it opens, as from the tree. The
-app records a session the person opened (`open_session`), and a server's move and deletion.
+app records a session the person opened (`open_session`), and the move and deletion of a server,
+or of every server of a folder at once.
+
+**A folder of the tree** (SSH-304, CONN-6) is `spelaionssh_config::TreeFolder`: a layer and a path
+under its `servers/`. `Config::{folder_contents, folder_defaults, save_folder_defaults,
+create_folder}` read and write one; renaming, moving, duplicating and deleting one is asked of
+`Core::{rename_folder, move_folder, duplicate_folder, delete_folder}`, never of `Config` by an
+adapter, because the core refuses while a server in it is in use and takes the saved passwords
+along. They answer `FolderChanged`: each server's old and new key, the servers agents no longer
+reach, those whose password did not move, and the paths where the keychain may still hold one that
+is not of the server there. `duplicate_folder` answers the copy and what was removed from its
+servers' paths, and `delete_folder` its servers and those whose password the keychain may still
+hold. A refusal changes nothing.
+
+**One server** (SSH-314) is moved and deleted by the same rules, asked of
+`Core::{move_server, delete_server}`, never of `Config` by an adapter. `move_server` answers
+`ServerChanged`, with the same as `FolderChanged`; `delete_server` answers the server when the
+keychain did not remove its password. A move is refused while something of the server is open, and
+both while a cluster that cannot follow is reached through it.
 
 - `spelaionssh-store` offers typed functions; no SQL leaves it. Audit entries are appended,
-  never changed, and an agent's call is written before its result is returned.
+  never changed, and deleted only all at once by the person's clearing; an agent's call is written before its result is returned.
 - `spelaionssh-mcp` drives the core like any adapter, with `NonInteractive`. A command an
   agent runs has its own channel and no view; its input is `InputOrigin::Agent`.
 - **Every call of an agent goes through `spelaionssh_core::agents`** (SSH-60):
@@ -1121,7 +1272,15 @@ app records a session the person opened (`open_session`), and a server's move an
   and appends the `AuditEntry` (a refusal's too) before returning. When the entry cannot be
   written, the result is dropped (`AgentError::NotAudited`). An adapter never checks access
   itself and never writes the audit itself; `AuditLog` is implemented for `Store`.
-- The table refuses an update or a delete of an audit entry from any program.
+- The table refuses, from any program, an update of an audit entry, an insert over one, and a
+  delete of one with no later record of a clearing; the record of a clearing is never deleted
+  (ADR-038).
+- **Only the app clears the audit** (SSH-317, ADR-038): `Core::agent_audit_clearable` says how
+  many calls there are, from when to when and the last one counted, and
+  `Core::clear_agent_audit(up_to)` deletes up to that one and leaves an
+  `AuditAction::ClearAudit` entry by `PERSON`, both or neither; `None` when nothing was left. The
+  MCP server and the CLI never call them. That entry is of no session and is not a call:
+  `AuditQuery::calls_only` leaves it out.
 - `Core::agent_run_command(audit, client, key, command, CommandLimits, Withdrawal)` (SSH-61) runs a
   command for an agent through `agent_call`: its own channel, no PTY, no input, never asking
   (`NonInteractive`, and a server out of sessions refuses at once). `spelaionssh-mcp` turns
@@ -1156,28 +1315,49 @@ app records a session the person opened (`open_session`), and a server's move an
   no `SessionId`, no view, no input group. A shell is a channel of the agent's kept connection
   (`agent_channel`) with `request_pty(TERMINAL, COLUMNS, ROWS)` and `shell()`, nothing else; its
   driver holds the route's lease, so the connection's idle time starts once its last shell has
-  closed. `ShellLimits` bounds them (2 per server, 4 in all, 10 minutes idle,
+  closed. A shell keeps the `ResolvedConnection` it was opened on: at each `agent_send_input` and
+  `agent_read_screen`, before anyone is asked, one that now leads elsewhere, by another way or as
+  another login closes it, and the call is `AgentError::ShellEnded` (SSH-325). `ShellLimits` bounds them (2 per server, 4 in all, 10 minutes idle,
   `Core::set_agent_shell_limits`). Input is checked by the core (`Key`, no control character in
   text but a newline or a tab) before anything is sent, and the audit keeps a line of text only
   when it came back on the screen where it was typed. `AgentAccess::interactive_shells` is a
-  server's alone: `Core::set_agent_target_access` refuses it for containers and clusters
+  server's alone: `Core::change_agent_access` refuses it for containers and clusters
   (`AgentAccessError::ShellsOnAServerOnly`), and the config's writer never writes it there.
+- **What holds for every agent** (SSH-318, ADR-039): `AgentRules` (`read_only`,
+  `approve_every_write`, `approval_wait_seconds` within `APPROVAL_WAIT_SECONDS`, and
+  `approval_notice`, which only the app reads) is `Config::agent_rules`, at the top of the person's `ssh/agents.toml`, and
+  `AgentServers::rules`. Every call of an agent, on a server, in a container or in a pod, passes
+  one function of `agents.rs`, `every_agent`, before what it names is looked at: with `read_only`
+  one that runs, writes, opens a shell or uses one is `AgentError::ReadOnly`, and otherwise it
+  says whether the person approves it first and how long it waits. `Core::set_agent_rule(AgentRule,
+  GuardedConfirmation)` writes one, and needs `GivenTwice` when turning one off loosens a guarded
+  server, its containers or a guarded cluster; no tool of the MCP server calls it.
+  `Core::agent_visible` gives the rules with what is left of each access, and the listings say
+  them in a second text block, the rows staying alone in the first.
 - **Approval in the app** (SSH-217, ADR-034, `spelaionssh_core::approval`): on a server whose
-  `AgentAccess::approve_in_app` is on (a server's alone: `Core::set_agent_target_access`
+  `AgentAccess::approve_in_app` is on (a server's alone: `Core::change_agent_access`
   refuses it elsewhere with `AgentAccessError::ApprovalOnAServerOnly`, and turning it off on a
-  guarded server needs `GivenTwice`), `agent_run_command`, `agent_write_file` and
-  `agent_send_input` ask before they run, in the core: one question at a time per server, an
-  `ApprovalRequest` (its random `ApprovalId`, the `ConnectionKey`, the server's name, the
+  guarded server needs `GivenTwice`), or everywhere with `AgentRules::approve_every_write`,
+  `agent_run_command`, `agent_write_file`, `agent_send_input` and their like in containers and
+  pods (`agent_run_in_container`, `agent_write_container_file`, `agent_run_in_pod`,
+  `agent_write_pod_file`) ask before they run, in the core: one question at a time per server,
+  its containers included, and per cluster entry, and `MOST_WAITING` (5) in all, counted by the
+  endpoint. An `ApprovalRequest` (its random `ApprovalId`, the `ApprovalTarget`: a server, a
+  container of one or a pod of a cluster entry, each with its name; the
   client, and the `ApprovalCall`: the command, the path and size, or the text, keys and the
-  shell's screen) sent to the app's endpoint, waiting `ApprovalLimits::answer_within` (2
-  minutes; `Core::set_approval_limits` for tests). The adapter passes a `Withdrawal`
+  shell's screen) is sent to the app's endpoint with how long it waits, the file's
+  `approval_wait_seconds` (`Core::set_approval_limits` for tests); `time_left()` is what is left. The adapter passes a `Withdrawal`
   (`Withdrawal::when(future)` ends when the client gives the call up; `Withdrawal::never()`
   for a caller with no client), and a call withdrawn, refused, unanswered or with no app is
-  `AgentError::NotApproved { id, why }`, nothing run. The request and the answer are one
+  `AgentError::NotApproved { id, why }`, nothing run. Once approved, the call passes its gate
+  again over the files as they are then (`Core::agent_check_again`, with `Config::load_now`),
+  and is `AgentError::ChangedSinceAsked`, nothing run, when the gate refuses it or gives another
+  server, container or cluster entry than the one asked about (ADR-039). The request and the answer are one
   `AuditAction::ApproveInApp` entry, written before the call's own. The app's side is
   `ApprovalEndpoint::open(personal)` (with its `ApprovalNotices`: `ApprovalNotice::Asked` and
   `Ended` with `ApprovalEnded`), `waiting()` and `answer(id, ApprovalAnswer)` (`NotWaiting`
-  when the question ended); `EndpointError::Taken` when another program holds the address
+  when the question ended), and `Core::refuse_and_make_read_only(endpoint, id)`, which refuses
+  first and then writes `read_only`; `EndpointError::Taken` when another program holds the address
   (`EndpointAddress::of(personal)`: a named pipe on Windows, `ssh/approval.sock` elsewhere).
   The wire, the key in `ssh/approval.key` and the proofs are the core's alone: the app shows
   the request and passes the answer, and decides nothing.
@@ -1196,13 +1376,18 @@ app records a session the person opened (`open_session`), and a server's move an
   (SSH-276), the core's handle on the person's `ssh/state.db` as `AtHand` is, so the app never
   depends on the store: `waiting`, `review`, `accept`, `refuse`, `marks` (every connection's
   mark, by `ConnectionKey`), `mark` and `clear_mark`.
-- **Turning agent access on is the core's** (SSH-64, MCP-8): `Core::set_agent_access(key,
-  access, GuardedConfirmation)`, and `Core::set_agent_target_access(AgentTarget, …)` for a
-  server's containers or a cluster entry's pods, refuse to turn a capability on for a guarded
+- **Turning agent access on is the core's** (SSH-64, MCP-8):
+  `Core::change_agent_access(AgentTarget, AgentChange, GuardedConfirmation)`, for a server, its
+  containers or a cluster entry's pods, refuses to turn a capability on for a guarded
   server or cluster unless
   the person confirmed twice (`GivenTwice`, `AgentAccessError::NeedsSecondConfirmation`);
   turning one off never asks, but turning `approve_in_app` off asks as turning one on does.
-  The app's page asks the two questions and says so; it decides nothing. `Core::agent_servers` and `Core::agent_audit(AuditQuery)` are what the page reads;
+  It takes one `AgentSwitch` and whether it is on, never a whole `AgentAccess` (SSH-368): a page
+  with an old row cannot write it back, and `GivenTwice` confirms that one change alone.
+  The app's page asks the two questions and says so; it decides nothing. `Core::agent_servers`, `Core::agent_audit(AuditQuery)`
+  and `Core::agent_audit_sessions` are what the page reads, and
+  `Core::export_agent_audit(AuditQuery, AuditFormat, file)` (`audit_export`) writes the entries
+  the filters keep where the person chose;
   the core re-exports the audit's types so the app never depends on the store.
 
 ## Errors

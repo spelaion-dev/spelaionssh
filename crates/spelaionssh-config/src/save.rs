@@ -4,13 +4,17 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use crate::ConnectionId;
 use crate::atomic;
 use crate::clusters::{CLUSTER_SCHEMA_URL, ClusterFile, parse_cluster};
-use crate::folder::{IdProblem, SERVERS_DIR, invalid_id, server_path};
-use crate::model::{SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, parse_server};
+use crate::folder::{IdProblem, invalid_id, server_path};
+use crate::model::{
+    FOLDER_FILE, FOLDER_SCHEMA_URL, FolderFile, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile,
+    parse_folder, parse_server,
+};
 use crate::problem::FileProblem;
 
 /// Why a server or a cluster was not saved. Its file, if it had one, is as it was.
@@ -36,18 +40,10 @@ pub enum SaveError {
     WouldNotReadBack { file: PathBuf, detail: String },
 }
 
-/// Saves `server` as `id` in the personal folder: `servers/<id>.toml`, with its folders. A
-/// new file starts with its `#:schema` comment. An existing one keeps its comments, its order
-/// and the way each unchanged value is written: only the lines of what changed change. Returns
-/// the file.
-pub fn save_personal_server(
-    personal: &Path,
-    id: &ConnectionId,
-    server: &ServerFile,
-) -> Result<PathBuf, SaveError> {
-    save_server(&personal.join(SERVERS_DIR), id, server)
-}
-
+/// Saves `server` as `id` under `servers`: `<id>.toml`, with its folders. A new file starts with
+/// its `#:schema` comment. An existing one keeps its comments, its order and the way each
+/// unchanged value is written: only the lines of what changed change. Returns the file. A new one
+/// comes only from [`crate::left`], which clears its path first.
 pub(crate) fn save_server(
     servers: &Path,
     id: &ConnectionId,
@@ -89,6 +85,27 @@ pub(crate) fn save_cluster(
             detail,
         })?;
     save_document(file, cluster, fresh, parse_cluster)
+}
+
+/// Saves `folder` as the `_folder.toml` of `directory`, as [`save_server`] saves a server: an
+/// existing one keeps its comments and order, and one that does not load is never written over.
+pub(crate) fn save_folder_file(
+    directory: &Path,
+    folder: &FolderFile,
+) -> Result<PathBuf, SaveError> {
+    if folder.schema_version != SCHEMA_VERSION {
+        return Err(SaveError::WrongVersion {
+            found: folder.schema_version,
+        });
+    }
+    let file = directory.join(FOLDER_FILE);
+    let fresh = fresh_with_defaults(folder, FOLDER_SCHEMA_URL).map_err(|detail| {
+        SaveError::WouldNotReadBack {
+            file: file.clone(),
+            detail,
+        }
+    })?;
+    save_document(file, folder, fresh, parse_folder)
 }
 
 fn check_id_and_version(id: &str, schema_version: u32) -> Result<(), SaveError> {
@@ -163,52 +180,17 @@ fn save_document<T: PartialEq>(
     Ok(file)
 }
 
-/// Why a server was not deleted. Its file, if it had one, is as it was.
-#[derive(Debug, thiserror::Error)]
-pub enum DeleteError {
-    #[error("`{id}` cannot be a server's id: {reason}")]
-    InvalidId { id: String, reason: IdProblem },
-
-    #[error("{}: there is no such server", file.display())]
-    NotFound { file: PathBuf },
-
-    #[error("{}: {source}", file.display())]
-    Io { file: PathBuf, source: io::Error },
-}
-
-/// Deletes server `id` of the personal folder: its file, `servers/<id>.toml`, whether it loads
-/// or not. The folders it was in stay, with their `_folder.toml`. Returns the file.
-///
-/// Nothing refers to a server by its id yet (a route names a network profile, ADR-017): when
-/// something does, refusing to delete one that is used, naming who uses it (CONN-6), goes here.
-pub fn delete_personal_server(personal: &Path, id: &ConnectionId) -> Result<PathBuf, DeleteError> {
-    delete_server(&personal.join(SERVERS_DIR), id)
-}
-
-/// Deletes server `id` of the `servers/` directory `servers`.
-pub(crate) fn delete_server(servers: &Path, id: &ConnectionId) -> Result<PathBuf, DeleteError> {
-    if let Some(reason) = invalid_id(id.as_str()) {
-        return Err(DeleteError::InvalidId {
-            id: id.as_str().to_owned(),
-            reason,
-        });
-    }
-    let file = server_path(servers, id);
-    match std::fs::remove_file(&file) {
-        Ok(()) => Ok(file),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Err(DeleteError::NotFound { file })
-        }
-        Err(source) => Err(DeleteError::Io { file, source }),
-    }
-}
-
 /// `server` as a new file: its `#:schema` comment, then its fields in the schema's order,
 /// `[terminal]` and `[session]` as tables and anything deeper inline
 /// (`password = { secret = "…" }`).
 fn fresh_document(server: &ServerFile) -> Result<DocumentMut, String> {
-    let body = toml::to_string(server).map_err(|error| error.to_string())?;
-    let mut document: DocumentMut = format!("#:schema {SERVER_SCHEMA_URL}\n{body}")
+    fresh_with_defaults(server, SERVER_SCHEMA_URL)
+}
+
+/// [`fresh_document`] for a server's or a folder's file, which say the same things.
+fn fresh_with_defaults(value: &impl Serialize, schema: &str) -> Result<DocumentMut, String> {
+    let body = toml::to_string(value).map_err(|error| error.to_string())?;
+    let mut document: DocumentMut = format!("#:schema {schema}\n{body}")
         .parse()
         .map_err(|error: toml_edit::TomlError| error.message().to_owned())?;
     inline_below(document.as_table_mut(), &["terminal", "session"]);
@@ -346,6 +328,7 @@ mod tests {
 
     use super::*;
     use crate::ProblemKind;
+    use crate::folder::SERVERS_DIR;
     use crate::model::{PasswordRef, SessionSection, TerminalSection};
 
     fn id(id: &str) -> ConnectionId {
@@ -454,12 +437,13 @@ env = { LANG = "C.UTF-8" }
             term_type: None,
             encoding: Some("iso-8859-1".into()),
             scheme: None,
+            highlight: None,
         });
         server.session = Some(SessionSection {
             env: Some([("LANG".to_owned(), "C".to_owned())].into_iter().collect()),
             ..SessionSection::default()
         });
-        let path = save_personal_server(dir.path(), &id("lab/web-1"), &server).unwrap();
+        let path = save_server(&dir.path().join(SERVERS_DIR), &id("lab/web-1"), &server).unwrap();
         assert_eq!(
             path,
             dir.path().join("servers").join("lab").join("web-1.toml")
@@ -488,7 +472,7 @@ env = { LANG = "C.UTF-8" }
 
         // A changed value: one line, its comment kept.
         server.port = Some(2223);
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert_eq!(
             changed_lines(COMMENTED, &after),
@@ -501,7 +485,7 @@ env = { LANG = "C.UTF-8" }
         // A new value: one line added.
         let before = after;
         server.tags = Some(vec!["web".into()]);
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert_eq!(
             changed_lines(&before, &after),
@@ -511,7 +495,7 @@ env = { LANG = "C.UTF-8" }
         // A removed value: one line removed.
         let before = after;
         server.identity_file = None;
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert_eq!(
             changed_lines(&before, &after),
@@ -529,7 +513,7 @@ env = { LANG = "C.UTF-8" }
             .as_mut()
             .unwrap()
             .insert("TZ".into(), "UTC".into());
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         let (removed, added) = changed_lines(&before, &after);
         assert_eq!(removed, ["env = { LANG = \"C.UTF-8\" }"]);
@@ -556,7 +540,7 @@ env = { LANG = "C.UTF-8" }
     fn saving_what_is_there_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (path, server) = commented(dir.path());
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         assert_eq!(read(&path), COMMENTED);
     }
 
@@ -569,8 +553,9 @@ env = { LANG = "C.UTF-8" }
             term_type: Some("vt100".into()),
             encoding: None,
             scheme: None,
+            highlight: None,
         });
-        save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+        save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         let after = read(&path);
         assert!(
             !after.contains("[session]") && !after.contains("sudo"),
@@ -587,8 +572,12 @@ env = { LANG = "C.UTF-8" }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let newer = "schema_version = 2\nhost = \"h\"\nsomething_new = true\n";
         fs::write(&path, newer).unwrap();
-        let error =
-            save_personal_server(dir.path(), &id("web"), &ServerFile::new("other")).unwrap_err();
+        let error = save_server(
+            &dir.path().join(SERVERS_DIR),
+            &id("web"),
+            &ServerFile::new("other"),
+        )
+        .unwrap_err();
         match error {
             SaveError::Refused(problem) => {
                 assert_eq!(problem.kind, ProblemKind::NewerVersion { found: 2 });
@@ -605,8 +594,12 @@ env = { LANG = "C.UTF-8" }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let broken = "schema_version = 1\nhost = \"h\"\nhots = \"typo\"\n";
         fs::write(&path, broken).unwrap();
-        let error =
-            save_personal_server(dir.path(), &id("web"), &ServerFile::new("h")).unwrap_err();
+        let error = save_server(
+            &dir.path().join(SERVERS_DIR),
+            &id("web"),
+            &ServerFile::new("h"),
+        )
+        .unwrap_err();
         assert!(matches!(error, SaveError::Refused(_)), "{error}");
         assert_eq!(read(&path), broken);
     }
@@ -615,8 +608,12 @@ env = { LANG = "C.UTF-8" }
     fn only_a_valid_id_and_the_current_version_are_saved() {
         let dir = tempfile::tempdir().unwrap();
         for bad in ["../outside", "_folder", "prod/_folder", "", "a//b"] {
-            let error =
-                save_personal_server(dir.path(), &id(bad), &ServerFile::new("h")).unwrap_err();
+            let error = save_server(
+                &dir.path().join(SERVERS_DIR),
+                &id(bad),
+                &ServerFile::new("h"),
+            )
+            .unwrap_err();
             assert!(
                 matches!(error, SaveError::InvalidId { .. }),
                 "{bad}: {error}"
@@ -624,7 +621,7 @@ env = { LANG = "C.UTF-8" }
         }
         let mut server = ServerFile::new("h");
         server.schema_version = 2;
-        let error = save_personal_server(dir.path(), &id("web"), &server).unwrap_err();
+        let error = save_server(&dir.path().join(SERVERS_DIR), &id("web"), &server).unwrap_err();
         assert!(
             matches!(error, SaveError::WrongVersion { found: 2 }),
             "{error}"
@@ -638,53 +635,12 @@ env = { LANG = "C.UTF-8" }
         let (path, mut server) = commented(dir.path());
         for port in 1..=5 {
             server.port = Some(port);
-            save_personal_server(dir.path(), &id("prod/web-2"), &server).unwrap();
+            save_server(&dir.path().join(SERVERS_DIR), &id("prod/web-2"), &server).unwrap();
         }
         let names: Vec<_> = fs::read_dir(path.parent().unwrap())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["web-2.toml"]);
-    }
-
-    #[test]
-    fn a_delete_removes_the_file_loaded_or_not_and_keeps_its_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, _) = commented(dir.path());
-        let folder_file = path.parent().unwrap().join(crate::FOLDER_FILE);
-        fs::write(
-            &folder_file,
-            "schema_version = 1
-",
-        )
-        .unwrap();
-        let deleted = delete_personal_server(dir.path(), &id("prod/web-2")).unwrap();
-        assert_eq!(deleted, path);
-        assert!(!path.exists());
-        assert!(folder_file.exists(), "the folder and its defaults stay");
-
-        // A file that does not load is deleted all the same.
-        let broken = dir.path().join(SERVERS_DIR).join("broken.toml");
-        fs::write(
-            &broken,
-            "schema_version = 99
-",
-        )
-        .unwrap();
-        delete_personal_server(dir.path(), &id("broken")).unwrap();
-        assert!(!broken.exists());
-    }
-
-    #[test]
-    fn a_delete_of_nothing_or_of_a_bad_id_touches_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = delete_personal_server(dir.path(), &id("gone")).unwrap_err();
-        assert!(matches!(error, DeleteError::NotFound { .. }), "{error}");
-        // `..` never reaches a file outside `servers/`.
-        let outside = dir.path().join("keep.toml");
-        fs::write(&outside, "x").unwrap();
-        let error = delete_personal_server(dir.path(), &id("../keep")).unwrap_err();
-        assert!(matches!(error, DeleteError::InvalidId { .. }), "{error}");
-        assert!(outside.exists());
     }
 }

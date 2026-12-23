@@ -26,7 +26,10 @@ use std::time::SystemTime;
 
 use tokio::sync::oneshot;
 
-pub use crate::audit::{AuditAction, AuditEntry, AuditOutcome, AuditQuery, AuditRecord};
+pub use crate::audit::{
+    AuditAction, AuditClearable, AuditCleared, AuditEntry, AuditOutcome, AuditPage, AuditQuery,
+    AuditRecord, AuditSession,
+};
 use crate::database::Database;
 pub use crate::error::{DatabaseError, StoreError};
 pub use crate::proposals::{
@@ -152,17 +155,31 @@ impl Store {
     /// `from` moved to `to`: its pin, its place among the recent ones and its mark of a
     /// proposal follow it.
     pub async fn moved(&self, from: ConnectionRef, to: ConnectionRef) -> Result<(), StoreError> {
-        self.call(move |db| db.moved(&from, &to)).await
+        self.all_moved(vec![(from, to)]).await
+    }
+
+    /// Every pair's first server moved to the second, as [`moved`](Self::moved) says of one: all
+    /// of them follow, or none (a folder that moved).
+    pub async fn all_moved(
+        &self,
+        servers: Vec<(ConnectionRef, ConnectionRef)>,
+    ) -> Result<(), StoreError> {
+        self.call(move |db| db.moved(&servers)).await
     }
 
     /// `connection` was deleted: it is neither pinned nor recent any more, nor marked.
     pub async fn forget(&self, connection: ConnectionRef) -> Result<(), StoreError> {
-        self.call(move |db| db.forget(&connection)).await
+        self.forget_all(vec![connection]).await
+    }
+
+    /// `servers` were deleted, together: [`forget`](Self::forget) for each.
+    pub async fn forget_all(&self, servers: Vec<ConnectionRef>) -> Result<(), StoreError> {
+        self.call(move |db| db.forget(&servers)).await
     }
 
     /// Appends one call of an agent to the audit, committed before this returns; its sequence
-    /// number. There is no function that changes or deletes an entry, and the table refuses
-    /// both from any process.
+    /// number. No function changes an entry, and only [`Store::clear_audit`] deletes any; the
+    /// table refuses the rest from any process, and an entry that says it is a clearing.
     pub async fn append_audit(&self, entry: AuditEntry) -> Result<u64, StoreError> {
         self.call(move |db| db.append_audit(&entry)).await
     }
@@ -176,6 +193,40 @@ impl Store {
     /// one outcome, or any of them.
     pub async fn audit_query(&self, query: AuditQuery) -> Result<Vec<AuditRecord>, StoreError> {
         self.call(move |db| db.audit(&query)).await
+    }
+
+    /// [`Store::audit_query`], and how many entries the filters keep in all, both read at the
+    /// same moment.
+    pub async fn audit_page(&self, query: AuditQuery) -> Result<AuditPage, StoreError> {
+        self.call(move |db| db.audit_page(&query)).await
+    }
+
+    /// The `limit` latest runs of the MCP server, the one that called last first. An entry
+    /// without a session (written before it was kept, or the person's) is in none.
+    pub async fn audit_sessions(&self, limit: usize) -> Result<Vec<AuditSession>, StoreError> {
+        self.call(move |db| db.audit_sessions(limit)).await
+    }
+
+    /// What clearing the audit now would delete (ADR-038): every entry but the records of
+    /// earlier clearings. `None` when there is nothing to clear.
+    pub async fn audit_clearable(&self) -> Result<Option<AuditClearable>, StoreError> {
+        self.call(|db| db.audit_clearable()).await
+    }
+
+    /// Deletes every entry up to the sequence `up_to`, the records of earlier clearings apart,
+    /// and appends the record of this one, in one transaction: both, or neither. `record` builds
+    /// it from what goes, and must be an [`AuditAction::ClearAudit`]. Nothing of what went is
+    /// left in the file, nor in its log unless another program is reading it just then; that
+    /// copy goes when the log is next emptied. `None` when there was nothing up to `up_to`: no
+    /// record is written then.
+    ///
+    /// For the person alone, in the app: an agent never reaches it.
+    pub async fn clear_audit(
+        &self,
+        up_to: u64,
+        record: impl FnOnce(&AuditCleared) -> AuditEntry + Send + 'static,
+    ) -> Result<Option<AuditCleared>, StoreError> {
+        self.call(move |db| db.clear_audit(up_to, record)).await
     }
 
     /// Records an agent's proposal of connections (ADR-035) and the call's audit entry, in one

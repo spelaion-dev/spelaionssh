@@ -11,6 +11,8 @@
   (how many transfers run at once per connection)
 - **Builds on:** ADR-007 (everything that needs a person goes through `Interaction`), ADR-011
   (the MCP server never prompts)
+- **Extended by:** ADR-041 (a session the app holds to show a server's figures is given back
+  before the person is asked)
 
 ## Context
 ADR-003 makes one SSH connection carry every use of a server: shells, the explorer's SFTP,

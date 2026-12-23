@@ -13,13 +13,17 @@ use spelaionssh_config::{
     ConnectionImport, ForwardProblem, ImportWriteError, JumpProblem, LayerError, NoteReason,
     OpensshBlock, PathProblem, ProxyProblem, PuttySessionsError, PuttySetting,
     RegistryExportProblem, WinSshTermError, import_openssh, import_putty, import_winsshterm,
-    personal_folder, putty_sessions_from_dir, putty_sessions_from_reg, save_import,
+    putty_sessions_from_dir, putty_sessions_from_reg,
 };
 use spelaionssh_desktop_macros::command;
+use tauri::State;
 
 use crate::error::{CmdResult, CommandError};
+use crate::folders::sessions;
+use crate::left::{ClearedItem, cleared_items};
 use crate::reasons::ReasonItem;
 use crate::refusals::IdProblemItem;
+use crate::sessions::Sessions;
 
 /// The program whose connections are imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
@@ -171,6 +175,11 @@ pub enum NoteReasonItem {
     Proxy {
         problem: ImportProxyProblemItem,
     },
+    /// The proxy of `session`, a saved session of PuTTY's this one jumps through.
+    JumpSession {
+        session: String,
+        problem: ImportProxyProblemItem,
+    },
     DeletesKey {
         key: String,
     },
@@ -185,6 +194,7 @@ pub enum NoteReasonItem {
         protocol: String,
     },
     ProxyPassword,
+    Socks4ProxyPassword,
     SshProxyPassword,
     TelnetUser,
     CodePage {
@@ -279,12 +289,17 @@ impl From<NoteReason> for NoteReasonItem {
             NoteReason::Proxy { problem } => Self::Proxy {
                 problem: problem.into(),
             },
+            NoteReason::JumpSession { session, problem } => Self::JumpSession {
+                session,
+                problem: problem.into(),
+            },
             NoteReason::DeletesKey { key } => Self::DeletesKey { key },
             NoteReason::InsideSession { key } => Self::InsideSession { key },
             NoteReason::NotASession { key } => Self::NotASession { key },
             NoteReason::DefaultSettings => Self::DefaultSettings,
             NoteReason::OtherProtocol { protocol } => Self::OtherProtocol { protocol },
             NoteReason::ProxyPassword => Self::ProxyPassword,
+            NoteReason::Socks4ProxyPassword => Self::Socks4ProxyPassword,
             NoteReason::SshProxyPassword => Self::SshProxyPassword,
             NoteReason::TelnetUser => Self::TelnetUser,
             NoteReason::CodePage { page } => Self::CodePage { page },
@@ -378,7 +393,6 @@ impl From<JumpProblem> for JumpProblemItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ImportProxyProblemItem {
-    Socks4,
     Telnet,
     LocalCommand {
         command: String,
@@ -396,13 +410,22 @@ pub enum ImportProxyProblemItem {
     SessionNoHost {
         session: String,
     },
+    SessionNotSsh {
+        session: String,
+        protocol: String,
+    },
     JumpServerNoHost,
+    Circle {
+        session: String,
+    },
+    TooManyJumps {
+        most: u32,
+    },
 }
 
 impl From<ProxyProblem> for ImportProxyProblemItem {
     fn from(problem: ProxyProblem) -> Self {
         match problem {
-            ProxyProblem::Socks4 => Self::Socks4,
             ProxyProblem::Telnet => Self::Telnet,
             ProxyProblem::LocalCommand { command } => Self::LocalCommand { command },
             ProxyProblem::SshCommand => Self::SshCommand,
@@ -411,7 +434,14 @@ impl From<ProxyProblem> for ImportProxyProblemItem {
             ProxyProblem::NoHost => Self::NoHost,
             ProxyProblem::SshProxyNoHost => Self::SshProxyNoHost,
             ProxyProblem::SessionNoHost { session } => Self::SessionNoHost { session },
+            ProxyProblem::SessionNotSsh { session, protocol } => {
+                Self::SessionNotSsh { session, protocol }
+            }
             ProxyProblem::JumpServerNoHost => Self::JumpServerNoHost,
+            ProxyProblem::Circle { session } => Self::Circle { session },
+            ProxyProblem::TooManyJumps { most } => Self::TooManyJumps {
+                most: u32::try_from(most).unwrap_or(u32::MAX),
+            },
         }
     }
 }
@@ -451,6 +481,7 @@ pub enum PuttySettingItem {
     ManualHostKeys,
     ProxyExcludeList,
     ProxyLocalhost,
+    ProxyDns,
     NoShell,
     NoPty,
     Gssapi,
@@ -468,6 +499,7 @@ impl From<PuttySetting> for PuttySettingItem {
             PuttySetting::ManualHostKeys => Self::ManualHostKeys,
             PuttySetting::ProxyExcludeList => Self::ProxyExcludeList,
             PuttySetting::ProxyLocalhost => Self::ProxyLocalhost,
+            PuttySetting::ProxyDns => Self::ProxyDns,
             PuttySetting::NoShell => Self::NoShell,
             PuttySetting::NoPty => Self::NoPty,
             PuttySetting::Gssapi => Self::Gssapi,
@@ -497,6 +529,8 @@ pub struct ImportWrittenItem {
     /// Already there: kept, never replaced.
     pub kept: Vec<String>,
     pub failed: Vec<ImportFailedItem>,
+    /// What earlier servers left at the paths of those written, removed before writing them.
+    pub cleared: Vec<ClearedItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -515,6 +549,10 @@ pub(crate) fn not_written(error: ImportWriteError) -> CommandError {
         ImportWriteError::Server(error) => crate::refusals::layer_error(LayerError::Save(error)),
         ImportWriteError::ProfileNotWritten { profile } => {
             crate::reasons::not_saved(ReasonItem::ImportProfileNotWritten { profile })
+        }
+        ImportWriteError::Agents(error) => crate::refusals::layer_error(LayerError::Agents(error)),
+        ImportWriteError::Io { file, source } => {
+            crate::refusals::layer_error(LayerError::Io { file, source })
         }
     }
 }
@@ -714,16 +752,22 @@ pub async fn import_preview(
 /// under `servers/<source>/`, the profiles under `tunnels/<source>/`. A file already there is
 /// kept.
 #[command]
-pub async fn import_write(source: ImportSourceItem, path: String) -> CmdResult<ImportWrittenItem> {
+pub async fn import_write(
+    source: ImportSourceItem,
+    path: String,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ImportWrittenItem> {
     let file = chosen(source, &path)?;
     let found = read(source, &file)?;
-    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
-    let done = save_import(&personal, &found);
+    let sessions = sessions(&state)?;
+    let done = sessions.reloaded_core()?.import_connections(&found);
+    sessions.reloaded_core()?;
     let shown = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
     Ok(ImportWrittenItem {
         folder: source.folder().to_owned(),
         written: shown(done.written),
         kept: shown(done.kept),
+        cleared: cleared_items(&done.cleared),
         failed: done
             .failed
             .into_iter()

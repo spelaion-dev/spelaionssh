@@ -22,12 +22,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use spelaion_transport::Secret;
 use spelaionssh_config::{
-    CheckedItem, Config, ConnectionId, ConnectionKey, ItemKind, ItemText, PasswordRef, Protocol,
-    SecretOwner, SecretRef, check_item, personal_item_exists, secret_reference, used_item,
-    write_item,
+    CheckedItem, Cleared, Config, ConnectionId, ConnectionKey, ItemKind, ItemText, PasswordRef,
+    Protocol, SecretOwner, SecretRef, TransferFileError, check_item, create_server_item,
+    personal_item_exists, secret_reference, used_item, write_item,
 };
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::left::KeychainPasswords;
 use crate::secrets::{Keychain, KeychainError, remember};
 pub use crate::transfer::sealed::{Cost, MIN_PASSPHRASE_CHARS, SealError};
 
@@ -123,6 +124,8 @@ pub struct ImportedItem {
     pub kind: ItemKind,
     pub name: String,
     pub outcome: ImportOutcome,
+    /// What an earlier server left at the path of one that is new, removed before writing it.
+    pub cleared: Cleared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -586,6 +589,7 @@ pub fn import(
     // Folder files that could not be written: the servers below were checked with them.
     let mut unwritten: Vec<String> = Vec::new();
     for plan in planned {
+        let mut cleared = Cleared::default();
         let outcome = if let Some(why) = plan.refused {
             ImportOutcome::Refused(why)
         } else if plan.exists && !replaces(replace, plan.kind, &plan.item.name) {
@@ -600,13 +604,15 @@ pub fn import(
                 folder_label(folder)
             ))
         } else {
-            match write_whole(&plan.write, &plan.clear, keychain, || {
-                write_item(personal, plan.kind, &plan.item)
-                    .map(drop)
-                    .map_err(|error| error.to_string())
-            }) {
-                Ok(()) if plan.exists => ImportOutcome::Replaced,
-                Ok(()) => ImportOutcome::Imported,
+            match write_planned(&plan, personal, keychain) {
+                Ok(done) => {
+                    cleared = done;
+                    if plan.exists {
+                        ImportOutcome::Replaced
+                    } else {
+                        ImportOutcome::Imported
+                    }
+                }
                 Err(why) => ImportOutcome::Failed(why),
             }
         };
@@ -617,9 +623,40 @@ pub fn import(
             kind: plan.kind,
             name: plan.item.name,
             outcome,
+            cleared,
         });
     }
     Ok(report)
+}
+
+/// Writes a planned item, its secrets and its file. A server that is new starts with nothing left
+/// at its path, its own password's entry included, whether or not it brings one; what was there is
+/// answered.
+fn write_planned(
+    plan: &Planned,
+    personal: &Path,
+    keychain: &dyn Keychain,
+) -> Result<Cleared, String> {
+    if plan.kind == ItemKind::Server && !plan.exists {
+        return create_server_item(
+            personal,
+            &plan.item,
+            &mut KeychainPasswords::new(keychain, personal.to_path_buf()),
+            |file| {
+                write_whole(&plan.write, &[], keychain, || {
+                    file().map(drop).map_err(|error| error.to_string())
+                })
+                .map_err(|detail| TransferFileError::Step { detail })
+            },
+        )
+        .map_err(|error| error.to_string());
+    }
+    write_whole(&plan.write, &plan.clear, keychain, || {
+        write_item(personal, plan.kind, &plan.item)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    })
+    .map(|()| Cleared::default())
 }
 
 /// Writes an item's secrets, then its file; when a step fails, every entry changed gets its

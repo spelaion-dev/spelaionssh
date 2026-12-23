@@ -4,10 +4,15 @@
 //! not know, gives the expected tree and report; written to a personal folder, every server
 //! resolves. No test reads anyone's real WinSSHTerm file or key file.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, FilesProtocol, ProfileProxyKind,
+    AuthMethod, Config, ConnectionId, ConnectionKey, FilesProtocol, ProfileProxy, ProfileProxyKind,
     ResolvedEndpoint, USER_FILE, WinSshTermError, import_winsshterm, save_import,
 };
+
+use passwords::Saved;
 
 const XML: &str = include_str!("fixtures/winsshterm/connections.xml");
 const STORED_PASSWORD: &str = "bWFkZS11cC1lbmNyeXB0ZWQ=";
@@ -28,6 +33,7 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
             "winsshterm/Production/EU/web-eu-1",
             "winsshterm/Production/EU/web-eu-2",
             "winsshterm/Production/db",
+            "winsshterm/Production/legacy",
             "winsshterm/Desktops/win-desk",
             "winsshterm/Desktops/vnc-box",
             "winsshterm/Desktops/scripted",
@@ -82,7 +88,7 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
         web2.files.as_ref().and_then(|files| files.protocol),
         Some(FilesProtocol::Scp)
     );
-    assert_eq!(import.profiles.len(), 2, "{:#?}", import.profiles);
+    assert_eq!(import.profiles.len(), 3, "{:#?}", import.profiles);
     let jump = &import.profiles[0];
     assert_eq!(jump.name, "winsshterm/via-jump.example.test");
     assert_eq!(jump.profile.hops[0].host, "jump.example.test");
@@ -100,6 +106,21 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
     assert_eq!(
         (socks.host.as_str(), socks.port),
         ("socks.example.test", 1080)
+    );
+    let legacy = server("winsshterm/Production/legacy");
+    assert_eq!(
+        legacy.tunnel.as_deref(),
+        Some("winsshterm/via-socks4-socks4.example.test")
+    );
+    assert_eq!(
+        import.profiles[2].profile.proxy,
+        Some(ProfileProxy {
+            kind: ProfileProxyKind::Socks4,
+            host: "socks4.example.test".into(),
+            port: 1081,
+            user: Some("ops".into()),
+            password: None,
+        })
     );
 
     // RDP and VNC clients: the server's tool of that name, opening instead of a terminal, on
@@ -126,10 +147,7 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
         has("(web-eu-2): its stored password is not imported: WinSSHTerm keeps it encrypted"),
         "{report:#?}"
     );
-    assert!(
-        has("(legacy): not imported: it goes through a SOCKS 4 proxy"),
-        "{report:#?}"
-    );
+    assert!(!has("(legacy)"), "nothing of it was left out: {report:#?}");
     assert!(
         has("(win desk): imported as `winsshterm/Desktops/win-desk`"),
         "{report:#?}"
@@ -176,9 +194,9 @@ fn a_winsshterm_import_written_to_the_personal_folder_resolves() {
     )
     .unwrap();
     let import = import_winsshterm(XML, "winsshterm").unwrap();
-    let written = save_import(root, &import);
+    let written = save_import(root, &import, &mut Saved::default());
     assert!(written.failed.is_empty(), "{:?}", written.failed);
-    assert_eq!(written.written.len(), 9, "{:?}", written.written);
+    assert_eq!(written.written.len(), 11, "{:?}", written.written);
     assert!(
         root.join("servers/winsshterm/Production/EU/web-eu-1.toml")
             .is_file()
@@ -227,6 +245,70 @@ fn what_is_not_winsshterms_file_is_refused() {
         import_winsshterm(dtd, "winsshterm"),
         Err(WinSshTermError::NotXml(_))
     ));
+}
+
+/// Every text of the file that lands in a field where the app replaces variables is read back
+/// as the file has it, and the ones in a field that takes none are written as they are.
+#[test]
+fn a_dollar_of_the_file_reads_back_as_winsshterm_has_it() {
+    let mut nodes = String::from(
+        "<Node Name='all$${x}' Type='Connection' Hostname='h$${x}' Descr='d$${x}' \
+         Username='ana${user.a}$' PrivateKey='/k$${x}.ppk' Certificate='/c$${x}.pub'/>\
+         <Node Name='US$ box' Type='Connection' Hostname='h.example.test' Username='ana'/>",
+    );
+    for kind in ["socks4", "socks5", "http", "jump"] {
+        nodes += &format!(
+            "<Node Name='{kind}' Type='Connection' Hostname='h.example.test' Username='ana' \
+             pSshProxy='enabled' pType='{kind}' "
+        );
+        nodes += "pHost='gw$${x}' pUser='ops${user.a}$'/>";
+    }
+    let xml = format!("<WinSSHTerm Version='1'>{nodes}</WinSSHTerm>");
+    let import = import_winsshterm(&xml, "winsshterm").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let written = save_import(root.path(), &import, &mut Saved::default());
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    let config = Config::load(root.path(), &[]);
+    let resolve = |id: &str| {
+        config
+            .resolve(&personal(id))
+            .unwrap_or_else(|error| panic!("{id}: {error:?}"))
+    };
+
+    for id in ["winsshterm/socks4", "winsshterm/socks5", "winsshterm/http"] {
+        let proxy = resolve(id).route.proxy.expect("proxy");
+        assert_eq!(proxy.host, "gw$${x}", "{id}");
+        assert_eq!(proxy.user.as_deref(), Some("ops${user.a}$"), "{id}");
+    }
+    let hop = resolve("winsshterm/jump").route.hops.remove(0);
+    assert_eq!(hop.host, "gw$${x}");
+    assert_eq!(hop.user, "ops${user.a}$");
+
+    let imported = |alias: &str| {
+        import
+            .servers
+            .iter()
+            .find(|server| server.alias == alias)
+            .expect("imported")
+    };
+    let all = imported("all$${x}");
+    assert_eq!(all.server.description.as_deref(), Some("d$${x}"));
+    let all = resolve(all.id.as_str());
+    assert_eq!(all.name, "all$${x}");
+    let ResolvedEndpoint::Ssh { server } = &all.endpoint else {
+        panic!("SSH");
+    };
+    assert_eq!(server.host, "h$${x}");
+    assert_eq!(server.user, "ana${user.a}$");
+    let key = server.identity_file.as_ref().expect("key");
+    assert!(key.ends_with("k$${x}.ppk"), "{key:?}");
+    let certificate = server.certificate.as_ref().expect("certificate");
+    assert!(certificate.ends_with("c$${x}.pub"), "{certificate:?}");
+
+    // The tree shows a name as its file has it: one that reads as itself is not escaped.
+    let plain = imported("US$ box");
+    assert_eq!(plain.server.name.as_deref(), Some("US$ box"));
+    assert_eq!(resolve(plain.id.as_str()).name, "US$ box");
 }
 
 #[test]

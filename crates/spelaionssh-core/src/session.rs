@@ -645,6 +645,62 @@ pub struct SessionSummary {
     /// announced them; empty until its connection is up, and for a session with no SSH
     /// connection (Telnet, a local shell).
     pub key_exchanges: Vec<HopKeyExchange>,
+    /// The post-quantum host keys its servers proved and that can be added or pinned now, as
+    /// [`crate::CoreEvent::HostKeyOffers`] announced them last.
+    pub host_key_offers: Vec<HostKeyOffer>,
+    /// Its server's CPU, memory and disk, as [`crate::CoreEvent::ServerFigures`] announced them
+    /// last.
+    pub server_figures: Option<crate::ServerFigures>,
+}
+
+/// A known host's server proved, on this session's connection, that it holds a post-quantum
+/// host key nothing pins yet (ADR-029): what the session offers the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostKeyOffer {
+    /// The hop, counted from 1; the last one is the server. A hop has one offer at most.
+    pub hop: u32,
+    /// The host as its route names it.
+    pub host: String,
+    pub port: u16,
+    /// `SHA256:…`.
+    pub fingerprint: String,
+    pub place: HostKeyOfferPlace,
+}
+
+/// What the person can do with a [`HostKeyOffer`]: it follows from the file that decides for the
+/// host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostKeyOfferPlace {
+    /// The app's own `known_hosts` decides: [`crate::Core::add_host_key`] adds it.
+    AppFile,
+    /// A team folder's `file` decides, and the app never writes one: `line` is for the team to
+    /// review and pin there.
+    TeamFile { file: PathBuf, line: String },
+}
+
+impl From<&spelaion_transport::ProvenHostKey> for HostKeyOffer {
+    fn from(key: &spelaion_transport::ProvenHostKey) -> Self {
+        use spelaion_transport::HostKeyPlace;
+        Self {
+            hop: hop_number(key),
+            host: key.host().to_owned(),
+            port: key.port(),
+            fingerprint: key.fingerprint(),
+            place: match key.place() {
+                HostKeyPlace::AppFile => HostKeyOfferPlace::AppFile,
+                HostKeyPlace::TeamFile { file } => HostKeyOfferPlace::TeamFile {
+                    file: file.clone(),
+                    line: key.line(),
+                },
+            },
+        }
+    }
+}
+
+/// A proven key's hop, counted from 1 as an offer names it.
+pub(crate) fn hop_number(key: &spelaion_transport::ProvenHostKey) -> u32 {
+    u32::try_from(key.hop() + 1).unwrap_or(u32::MAX)
 }
 
 /// What one hop of a session's route agreed for its key exchange, which host key its server

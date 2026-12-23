@@ -1,0 +1,8 @@
+{
+  "finished": "Lo que se ejecutaba ha terminado.",
+  "quiet": "Se ha quedado en silencio: puede que haya terminado o que siga trabajando.",
+  "lost": "Se ha perdido su conexión.",
+  "runCommand": "{{client}} pide ejecutar un comando en {{server}}",
+  "writeFile": "{{client}} pide escribir un archivo en {{server}}",
+  "sendInput": "{{client}} pide escribir en su shell de {{server}}"
+}

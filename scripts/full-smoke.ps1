@@ -8,6 +8,9 @@ testing/docker for the checked-out branch, and leaves the machine as it found it
                          [-KeepArtifacts] [-BuildJobs N] [-DryRun] [-RemoveKeptContainers]
                          [run.mjs arguments: --list, --from, --only, --skip...]
 
+The app's windows are never shown and never take the focus, so the computer can be used meanwhile
+(apps/desktop/smoke/offscreen.mjs, SSH-326). $env:SMOKE_SHOW_WINDOW = '1' shows them, to watch a run.
+
 This script's parameters are named, never positional: -BuildJobs and -TestEnv take their value
 only when written as -BuildJobs N, -TestEnv <name>. Every other argument goes to run.mjs as it is and in its order, written
 as run.mjs takes it (--from "<step>", with two dashes), before or after this script's parameters.

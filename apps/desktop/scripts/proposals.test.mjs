@@ -171,10 +171,12 @@ test("what adding did reads in each language, each item not added with why", () 
       { item: 3, why: { kind: "notWritten", error: { kind: "notSaved", reason: { kind: "keyWrongPassphrase", path: "/k" } } } },
       { item: 4, why: { kind: "missing" } },
     ],
+    cleared: [{ id: "agents/web-1", agents: true, password: "none" }],
   };
   const en = acceptedTexts(accepted, "agents", errorDetail).map((line) => sayText(translator("en"), line));
   assert.equal(en[0], "Connections added under agents: 2.");
-  assert.equal(en.length, 4);
+  assert.equal(en.length, 5);
+  assert.equal(en[4], "Agent access left from before at these paths was removed: agents/web-1.");
   assert.ok(en[2].includes("3") && en[2].includes("/k"), en[2]);
   for (const locale of LOCALES) {
     for (const line of acceptedTexts(accepted, "agents", errorDetail)) {

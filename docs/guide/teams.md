@@ -78,16 +78,22 @@ saves them and connects. A second connection that names the same values asks not
 **Settings → Variables and secrets** lists your **Variables**, to **Change** or **Remove**, and
 the **Named secrets** your connections use, each **Kept** or **Not given**, to change or remove.
 A secret's value is never shown again. Changing a named secret once changes it for every
-connection that names it.
+connection that names it. SpelaionDB, from its version 0.22 on, finds the same ones for the same
+folder, and the passwords of the folder's bastions and proxies, so each is typed once for both
+products.
 
 ## Host keys
 
 A team folder's `known_hosts`, reviewed by the team, is checked before your own, so a newcomer's
 first connection to a bastion is already verified. **A key that differs from it is a blocking
 error**, even when your own file has the right one ([Routes and
-authentication](routes.md#host-keys)). The app never writes that file, and an entry added or
-changed by a pull is not used until you review it. **Settings → Known hosts** shows it, read
-only.
+authentication](routes.md#host-keys)). It may pin a server's post-quantum hybrid key
+(`ssh-mldsa44-ed25519`), and then only that key proves the server; teammates who open the folder
+in SpelaionDB need its version 0.21.0 or later. When a server the file pins by a classical key
+proves it also has a hybrid one, its session says so and **Copy the line** gives what to add to
+the file. The app never writes that file, and an entry
+added or changed by a pull is not used until you review it. **Settings → Known hosts** shows
+it, read only.
 
 ## What a team folder can never do
 

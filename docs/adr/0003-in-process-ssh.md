@@ -7,6 +7,9 @@
   repository, started from SpelaionDB's)
 - **Amended by:** ADR-021 (one connection carries every use up to the server's limit of
   sessions; past it, a second connection of the same route, only after asking the person)
+- **Superseded in part by ADR-043** (2026-12-23): the transport stops being a crate of this
+  repository and comes from `spelaion-dev/spelaion-common`, by version tag. The crate stays here
+  until SSH-310, after 0.11.0. The text below is as it was accepted.
 
 ## Context
 WinSSHTerm wraps PuTTY and WinSCP, which exist only on Windows. Wrapping the system's OpenSSH

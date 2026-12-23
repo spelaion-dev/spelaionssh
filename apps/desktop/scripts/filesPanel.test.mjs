@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  barForm,
   clampedWidth,
   DEFAULT_SIZES,
   draggedShare,
@@ -125,4 +126,37 @@ test("the window's sizes tell their readers of a change, and only of a change", 
   store.set(DEFAULT_SIZES);
   assert.equal(told, 1);
   assert.deepEqual(store.get(), DEFAULT_SIZES);
+});
+
+// The explorer's bar beside a terminal, inside its padding: two tick boxes with their texts, and up,
+// new folder, this computer's files and hide, 24 px each and 6 apart. The path field's padding and
+// border take 18, and it keeps 56 beside a menu.
+const BAR = { texts: [100, 130], buttons: 4, icon: 24, gap: 6, chrome: 18, path: 56 };
+
+test("a path bar has its tick boxes' texts only while the path keeps some room (SSH-380)", () => {
+  const needed = 18 + 230 + 4 * 24 + 6 * 6;
+  assert.deepEqual(barForm({ ...BAR, width: needed + 1 }), { kind: "texts" });
+  assert.deepEqual(barForm({ ...BAR, width: needed }), { kind: "icons" }, "a field with no room for a path is not in sight");
+  assert.deepEqual(barForm({ ...BAR, width: needed + 1, buttons: 5 }), { kind: "icons" }, "one more button");
+});
+
+test("a path bar has a menu only where its icon buttons do not fit, and never one too many beside it (SSH-385)", () => {
+  const icons = 18 + 6 * 30;
+  assert.deepEqual(barForm({ ...BAR, width: icons + 1 }), { kind: "icons" });
+  const taken = (stay) => 56 + 30 * (stay + 1);
+  for (let width = 0; width <= icons; width += 1) {
+    const form = barForm({ ...BAR, width });
+    assert.equal(form.kind, "menu", `${width} px`);
+    assert.ok(form.stay >= 0 && form.stay < 6, `${width} px: ${form.stay} stay`);
+    if (form.stay > 0) assert.ok(taken(form.stay) <= width, `${width} px do not hold the ${form.stay} that stay`);
+    assert.ok(taken(form.stay + 1) > width, `${width} px hold one more than ${form.stay}`);
+  }
+});
+
+test("a bar with few controls keeps at least one in its menu, and its button in sight (SSH-385)", () => {
+  // This computer's side: up and hidden files, in a pane split in two.
+  const local = { ...BAR, texts: [100], buttons: 1 };
+  assert.deepEqual(barForm({ ...local, width: 57 }), { kind: "menu", stay: 0 });
+  assert.deepEqual(barForm({ ...local, width: 79 }), { kind: "icons" });
+  assert.deepEqual(barForm({ ...local, width: 78, path: 0 }), { kind: "menu", stay: 1 });
 });

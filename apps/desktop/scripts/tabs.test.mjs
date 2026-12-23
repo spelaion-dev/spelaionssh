@@ -12,6 +12,7 @@ import {
   splitTab,
   stripTabs,
   withFilesPanel,
+  withMovedServers,
   withSession,
 } from "../src/connections.ts";
 import { focusedOf, panesOf } from "../src/panes.ts";
@@ -73,6 +74,18 @@ test("the window's title comes from the server's own configuration only", () => 
   assert.equal(windowTitle("{name}", undefined, "SpelaionSSH"), "SpelaionSSH");
   assert.equal(windowTitle("  ", a, "SpelaionSSH"), "SpelaionSSH");
   assert.ok(!windowTitle("{name} {user} {host}", a, "x").includes("evil"));
+});
+
+test("the tabs of servers whose folder moved are the same servers' still, and no other changes (CONN-6)", () => {
+  const tabs = three();
+  const key = (id, folder = null) => ({ folder, id });
+  const now = withMovedServers(tabs, [
+    { from: key("a"), to: key("prod/a", "/teams/ops") },
+    { from: key("b", "/teams/ops"), to: key("elsewhere") },
+  ]);
+  assert.deepEqual(now.tabs.map((tab) => tab.key), [key("prod/a", "/teams/ops"), key("b"), key("c")]);
+  assert.equal(sessionOf(now.tabs[0]), 10);
+  assert.equal(withMovedServers(tabs, [{ from: key("z"), to: key("a") }]), tabs);
 });
 
 test("tabs move, and the active one goes round", () => {

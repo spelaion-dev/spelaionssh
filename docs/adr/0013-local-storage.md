@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-01
 - **Accepted by the owner:** 2026-12-01
+- **Amended by:** ADR-038 (the person may clear the audit from the app; a record of the clearing
+  stays)
 
 ## Context
 Some state is local to a machine, grows over time and is written by more than one process:

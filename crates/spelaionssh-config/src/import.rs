@@ -9,11 +9,14 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::folder::server_path;
+use crate::left::{NotFree, create};
 use crate::profiles::ProfileError;
 use crate::profiles::{ProfileFile, profile_path, save_personal_profile};
-use crate::save::SaveError;
-use crate::save::save_personal_server;
-use crate::{ConnectionId, IdProblem, SERVERS_DIR, ServerFile};
+use crate::save::{SaveError, save_server};
+use crate::{
+    AgentsWriteError, ClearedAt, ConnectionId, ConnectionKey, IdProblem, ItemPath, SERVERS_DIR,
+    SavedPasswords, ServerFile,
+};
 
 /// The user an imported server logs in as when the source names none: the person's own name in
 /// `user.toml`, asked for once if it is not there (OpenSSH would take the local account's).
@@ -148,6 +151,12 @@ pub enum NoteReason {
     NoHost,
     /// A server not imported, because of the way to it its proxy says.
     Proxy { problem: ProxyProblem },
+    /// A PuTTY session not imported, because of the proxy of `session`, a saved one it jumps
+    /// through.
+    JumpSession {
+        session: String,
+        problem: ProxyProblem,
+    },
 
     // PuTTY's registry export.
     /// A `[-key]`, which deletes a key: nothing is deleted.
@@ -164,6 +173,8 @@ pub enum NoteReason {
     OtherProtocol { protocol: String },
     /// The proxy's stored password: asked the first time, and the keychain can keep it then.
     ProxyPassword,
+    /// A SOCKS4 proxy's stored password: SOCKS4 has none, so it is never sent nor asked.
+    Socks4ProxyPassword,
     /// The SSH proxy's stored password: asked when connecting.
     SshProxyPassword,
     /// A Telnet session's user: the device asks.
@@ -291,6 +302,11 @@ impl fmt::Display for NoteReason {
             ),
             Self::NoHost => f.write_str("not imported: it names no host"),
             Self::Proxy { problem } => write!(f, "not imported: {problem}"),
+            Self::JumpSession { session, problem } => write!(
+                f,
+                "not imported: it goes through the session `{session}`, and this is why that \
+                 one cannot be reached: {problem}"
+            ),
             Self::DeletesKey { key } => write!(
                 f,
                 "`[{key}]` deletes a key: nothing is deleted by an import"
@@ -312,6 +328,9 @@ impl fmt::Display for NoteReason {
             Self::ProxyPassword => f.write_str(
                 "the proxy's stored password is not imported: it is asked the first time, and \
                  the keychain can keep it then",
+            ),
+            Self::Socks4ProxyPassword => f.write_str(
+                "the proxy's stored password is not imported: SOCKS4 has none, only a user id",
             ),
             Self::SshProxyPassword => f.write_str(
                 "the SSH proxy's stored password is not imported: it is asked when connecting",
@@ -450,8 +469,6 @@ impl fmt::Display for JumpProblem {
 /// imported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyProblem {
-    /// A SOCKS 4 proxy, which the app does not have yet.
-    Socks4,
     /// A Telnet proxy, which the app does not have.
     Telnet,
     /// A local command, as written: an imported file never chooses a program to run.
@@ -468,16 +485,19 @@ pub enum ProxyProblem {
     SshProxyNoHost,
     /// The SSH proxy is the saved session `session`, which names no host.
     SessionNoHost { session: String },
+    /// The SSH proxy is the saved session `session`, which is of `protocol` and not SSH.
+    SessionNotSsh { session: String, protocol: String },
     /// The jump server names no host.
     JumpServerNoHost,
+    /// PuTTY's SSH proxies, each a saved session with its own, come back to `session`.
+    Circle { session: String },
+    /// More SSH proxies, each inside another, than the `most` an import follows.
+    TooManyJumps { most: usize },
 }
 
 impl fmt::Display for ProxyProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Socks4 => {
-                f.write_str("it goes through a SOCKS 4 proxy, which the app does not have yet")
-            }
             Self::Telnet => {
                 f.write_str("it goes through a Telnet proxy, which the app does not have")
             }
@@ -504,7 +524,19 @@ impl fmt::Display for ProxyProblem {
                 f,
                 "its SSH proxy is the session `{session}`, which names no host"
             ),
+            Self::SessionNotSsh { session, protocol } => write!(
+                f,
+                "its SSH proxy is the session `{session}`, which is of `{protocol}`, not SSH"
+            ),
             Self::JumpServerNoHost => f.write_str("its jump server names no host"),
+            Self::Circle { session } => write!(
+                f,
+                "its SSH proxies go round in a circle through the session `{session}`"
+            ),
+            Self::TooManyJumps { most } => write!(
+                f,
+                "it goes through more than {most} jumps, one inside another"
+            ),
         }
     }
 }
@@ -551,6 +583,8 @@ pub enum PuttySetting {
     ManualHostKeys,
     ProxyExcludeList,
     ProxyLocalhost,
+    /// `ProxyDNS`: PuTTY looked the server's name up on this computer; the app never does.
+    ProxyDns,
     NoShell,
     NoPty,
     Gssapi,
@@ -582,6 +616,11 @@ impl fmt::Display for PuttySetting {
                  through it"
             }
             Self::ProxyLocalhost => "\"proxy local addresses too\" is not imported",
+            Self::ProxyDns => {
+                "PuTTY looked up the server's name on this computer (`ProxyDNS`), which is not \
+                 imported: the app gives the name to the proxy; if the proxy cannot look it up, \
+                 as a SOCKS4 one without SOCKS4a, write the server's IP address as its host"
+            }
             Self::NoShell => "\"no shell or command at all\" is not imported",
             Self::NoPty => "\"don't allocate a terminal\" is not imported",
             Self::Gssapi => {
@@ -589,6 +628,21 @@ impl fmt::Display for PuttySetting {
             }
             Self::SshVersion => "only SSH-2: a session for SSH-1 is imported as SSH-2",
         })
+    }
+}
+
+/// A text for a field where the app replaces variables: a `$` of the source stays a `$`.
+pub(crate) fn literal(text: &str) -> String {
+    text.replace('$', "$$")
+}
+
+/// [`literal`] for a server's name. The tree shows a name as its file has it, so one that the
+/// app already reads as itself (`US$ box`) is not escaped.
+pub(crate) fn literal_name(name: &str) -> String {
+    if name.contains("$$") || name.contains("${") {
+        literal(name)
+    } else {
+        name.to_owned()
     }
 }
 
@@ -613,7 +667,9 @@ pub(crate) fn file_name(text: &str) -> String {
 }
 
 /// The name of the profile for `profile`: the one already made for the same profile, or a new
-/// one named `base` (`openssh/via-bastion`), with a number after it when that name is taken.
+/// one named `base` (`openssh/via-bastion`), with a number after it when that name is taken. A
+/// `$` of `base` becomes `-`: a server names its profile in a field where the app replaces
+/// variables, so the name reads the same there and as the file's.
 pub(crate) fn profile_name(
     profiles: &mut Vec<ImportedProfile>,
     base: &str,
@@ -622,7 +678,8 @@ pub(crate) fn profile_name(
     if let Some(same) = profiles.iter().find(|known| known.profile == profile) {
         return same.name.clone();
     }
-    let mut name = base.to_owned();
+    let base = base.replace('$', "-");
+    let mut name = base.clone();
     let mut number = 2;
     while profiles.iter().any(|known| known.name == name) {
         name = format!("{base}-{number}");
@@ -643,6 +700,8 @@ pub struct ImportWritten {
     pub kept: Vec<PathBuf>,
     /// Not written, with why.
     pub failed: Vec<(PathBuf, ImportWriteError)>,
+    /// What an earlier server left at the path of one written, removed before writing it.
+    pub cleared: Vec<ClearedAt>,
 }
 
 /// Why a file of an import was not written.
@@ -657,12 +716,49 @@ pub enum ImportWriteError {
     /// The server goes through the network profile `profile`, which was not written.
     #[error("its network profile `{profile}` was not written")]
     ProfileNotWritten { profile: String },
+    /// The server would start with agent access left at its path, which was not removed.
+    #[error(
+        "agent access left by an earlier server at this path could not be removed, so it was not \
+         written: {0}"
+    )]
+    Agents(#[from] AgentsWriteError),
+    #[error("{}: {source}", file.display())]
+    Io {
+        file: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+/// Why a new server's file was not written.
+enum NotWritten {
+    Kept,
+    Failed(ImportWriteError),
+}
+
+impl From<NotFree> for NotWritten {
+    fn from(why: NotFree) -> Self {
+        match why {
+            NotFree::Taken { .. } => Self::Kept,
+            NotFree::Io { file, source } => Self::Failed(ImportWriteError::Io { file, source }),
+        }
+    }
+}
+
+impl From<AgentsWriteError> for NotWritten {
+    fn from(error: AgentsWriteError) -> Self {
+        Self::Failed(error.into())
+    }
 }
 
 /// Writes `import` into the personal folder `personal`: its profiles in `tunnels/`, its servers
 /// in `servers/`. A file that is already there is kept and listed, never replaced; a server
-/// whose profile could not be written is not written either.
-pub fn save_import(personal: &Path, import: &ConnectionImport) -> ImportWritten {
+/// whose profile could not be written is not written either. Each server starts with none of what
+/// an earlier one left at its path (ADR-040), or is not written; the others go on.
+pub fn save_import(
+    personal: &Path,
+    import: &ConnectionImport,
+    passwords: &mut dyn SavedPasswords,
+) -> ImportWritten {
     let mut done = ImportWritten::default();
     let mut missing_profiles: HashSet<&str> = HashSet::new();
     for imported in &import.profiles {
@@ -704,9 +800,20 @@ pub fn save_import(personal: &Path, import: &ConnectionImport) -> ImportWritten 
             ));
             continue;
         }
-        match save_personal_server(personal, &imported.id, &imported.server) {
-            Ok(file) => done.written.push(file),
-            Err(error) => done.failed.push((file, error.into())),
+        let path = ItemPath::Server(ConnectionKey::personal(imported.id.clone()));
+        let written = create(personal, &path, &file, passwords, || {
+            save_server(&personal.join(SERVERS_DIR), &imported.id, &imported.server)
+                .map_err(|error| NotWritten::Failed(error.into()))
+        });
+        match written {
+            Ok((file, cleared)) => {
+                done.written.push(file);
+                if !cleared.is_nothing() {
+                    done.cleared.push(ClearedAt { path, cleared });
+                }
+            }
+            Err(NotWritten::Kept) => done.kept.push(file),
+            Err(NotWritten::Failed(error)) => done.failed.push((file, error)),
         }
     }
     done

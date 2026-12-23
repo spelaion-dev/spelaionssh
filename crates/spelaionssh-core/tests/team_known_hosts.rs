@@ -8,6 +8,9 @@
 //! right key, a folder not trusted gives nothing, and an entry added after the folder was
 //! trusted is not used until it is reviewed.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +21,8 @@ use spelaionssh_core::{
     SessionState, Subscription, TerminalSize,
 };
 use spelaionssh_testing as env;
+
+use passwords::Saved;
 
 const LIMIT: Duration = Duration::from_secs(20);
 const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
@@ -92,7 +97,9 @@ impl Folders {
     }
 
     fn trust(&self) {
-        self.config().trust_folder(&self.root()).expect("trusted");
+        self.config()
+            .trust_folder(&self.root(), &mut Saved::default())
+            .expect("trusted");
     }
 
     /// A core with the app's own file empty and, if given, the person's own file.
@@ -181,6 +188,8 @@ async fn settled(
                 | CoreEvent::SessionNotices { .. }
                 | CoreEvent::GroupChanged { .. }
                 | CoreEvent::SecretNotSaved { .. }
+                | CoreEvent::HostKeyOffers { .. }
+                | CoreEvent::ServerFigures { .. }
                 | CoreEvent::SessionLogFailed { .. }
                 | CoreEvent::SessionLog { .. } => {}
             }
@@ -309,7 +318,7 @@ async fn an_entry_changed_after_the_folder_was_trusted_waits_for_review() {
 
     folders
         .config()
-        .accept_review(&folders.web())
+        .accept_review(&folders.web(), &mut Saved::default())
         .expect("accepted");
     core.reload(folders.config());
     assert_eq!(

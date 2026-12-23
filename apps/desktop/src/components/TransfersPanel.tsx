@@ -1,41 +1,35 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type CommandError, commands, events } from "../bindings";
+import { type CommandError, commands, events, type SyncProblemItem } from "../bindings";
 import { errorText } from "../errorText";
 import { shownKeys } from "../keymap";
-import { actions, baseName, isFinished, progress, QueueKeeper, stateText, type Transfer } from "../transfers";
+import { actions, baseName, followQueue, hasProblems, isFinished, problemText, progress, routeText, stateText, type Transfer } from "../transfers";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
 
-/** The core's transfer queue, as this window shows it: listed once, then kept as the core
- *  announces every change to every window (SSH-55). A transfer this window has not listed yet
- *  lists the queue again; only the answer to the latest listing is kept, and the changes that
- *  arrived while it was out are applied to it again, in order, so an answer never brings back
- *  an older state. */
+/** The core's transfer queue, as this window shows it: listed once it listens, then kept as
+ *  the core announces every change to every window (SSH-55, `followQueue`). A transfer this
+ *  window has not listed yet lists the queue again; only the answer to the latest listing is
+ *  kept, and the changes that arrived while it was out are applied to it again, in order, so an
+ *  answer never brings back an older state. */
 export function useTransfers(): readonly Transfer[] {
   const [list, setList] = useState<readonly Transfer[]>([]);
-  useEffect(() => {
-    let gone = false;
-    const keeper = new QueueKeeper();
-    const reload = () => {
-      const listing = keeper.asking();
-      void commands.transfersList().then((result) => {
-        if (!gone && result.status === "ok" && keeper.answered(listing, result.data)) setList(keeper.list);
-      });
-    };
-    reload();
-    const listening = events.transferChanged.listen(({ payload }) => {
-      if (keeper.changed(payload.id, payload.state) === "list") reload();
-      else setList(keeper.list);
-    });
-    // Clearing in any window forgets the finished ones everywhere.
-    const clearing = events.transfersCleared.listen(() => reload());
-    return () => {
-      gone = true;
-      void listening.then((unlisten) => unlisten());
-      void clearing.then((unlisten) => unlisten());
-    };
-  }, []);
+  useEffect(
+    () =>
+      followQueue<Transfer>(
+        (changed, cleared) => [
+          events.transferChanged.listen(({ payload }) => changed(payload.id, payload.state)),
+          // Clearing in any window forgets the finished ones everywhere.
+          events.transfersCleared.listen(cleared),
+        ],
+        async () => {
+          const result = await commands.transfersList();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setList,
+      ),
+    [],
+  );
   return list;
 }
 
@@ -89,8 +83,11 @@ export function TransfersPanel({ transfers, onHide }: { transfers: readonly Tran
       ) : (
         <ul className="transfers-list" aria-label={t("views.transfers")}>
           {[...transfers].reverse().map((transfer) => {
-            const name = baseName(transfer.remote);
+            const folder = baseName(transfer.remote);
+            const name = transfer.sync ? t("transfers.syncName", { name: folder }) : folder;
             const text = stateText(transfer.state, i18n.language);
+            const way = routeText(transfer);
+            const route = t(way.key, { ...way.values });
             const done = progress(transfer.state);
             const can = actions(transfer.state);
             const trouble = transfer.state.kind === "failed";
@@ -136,12 +133,8 @@ export function TransfersPanel({ transfers, onHide }: { transfers: readonly Tran
                     </button>
                   )}
                 </div>
-                <p className="transfer-route" title={`${transfer.remote} → ${transfer.local}`}>
-                  {t(transfer.direction === "download" ? "transfers.downloadRoute" : "transfers.uploadRoute", {
-                    server: transfer.connection.id,
-                    remote: transfer.remote,
-                    local: transfer.local,
-                  })}
+                <p className="transfer-route" title={route}>
+                  {route}
                 </p>
                 {done !== null && !isFinished(transfer.state) && (
                   <progress className="transfer-progress" max={1} value={done} aria-hidden="true" />
@@ -150,11 +143,41 @@ export function TransfersPanel({ transfers, onHide }: { transfers: readonly Tran
                   {trouble && <Icon name="error" />}
                   <span>{t(text.key, { ...text.values })}</span>
                 </p>
+                {hasProblems(transfer.state) && <SyncProblems id={transfer.id} />}
               </li>
             );
           })}
         </ul>
       )}
     </aside>
+  );
+}
+
+/** The entries a synchronisation did not do as listed (FILE-11), asked of the core when shown. */
+function SyncProblems({ id }: { id: number }) {
+  const { t } = useTranslation("shell");
+  const [problems, setProblems] = useState<readonly SyncProblemItem[] | null>(null);
+  const toggle = async () => {
+    if (problems !== null) {
+      setProblems(null);
+      return;
+    }
+    const result = await commands.transferSyncProblems(id);
+    if (result.status === "ok") setProblems(result.data);
+  };
+  return (
+    <>
+      <button type="button" className="button transfer-problems-button" aria-expanded={problems !== null} onClick={() => void toggle()}>
+        {t(problems === null ? "transfers.showProblems" : "transfers.hideProblems")}
+      </button>
+      {problems !== null && (
+        <ul className="transfer-problems" aria-label={t("transfers.problems")}>
+          {problems.map((problem) => {
+            const text = problemText(problem);
+            return <li key={problem.path}>{t(text.key, { ...text.values })}</li>;
+          })}
+        </ul>
+      )}
+    </>
   );
 }

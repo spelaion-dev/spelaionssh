@@ -6,8 +6,12 @@
 //   awaited), as JSON.
 // - `typeInto(selector, text)`: real keystrokes into the element, as a person types.
 // - `pressEnter(selector)`: the Enter key in the element.
-// - `pressKey(selector, key, { shift, ctrl })`: a key that moves the focus, pressed in the
-//   element as a person presses it (Tab moves the focus as the browser does): one of `KEYS`.
+// - `pressKey(selector, key, { shift, ctrl })`: a key that moves the focus, or Escape, pressed
+//   in the element as a person presses it (Tab moves the focus and Escape closes a dialog, as
+//   the browser does): one of `KEYS`.
+// - `pressCharacter(selector, character)`: one printable key typed in an element that is not a
+//   text field (a file list's type-ahead), as key events: `typeInto` inserts text, which a
+//   list never sees.
 // - `screenshot(file)`: a PNG of the window.
 // - `switchTo(label)`: drive the app's window `label` from now on (`main`, `window-1`…): the
 //   one whose page says so, waited for while it opens (SSH-41).
@@ -19,10 +23,13 @@
 // - `windowSize()` and `resizeWindow(width, height)`: the outer size of the window driven, in
 //   pixels, and setting it; `null` and `false` where the driver cannot (CDP: WebView2 has no
 //   such command). For the measurement of PERF-4 at 120 columns (scripts/measure.mjs, SSH-181).
+// - `viewport(size)`: gives the page `{ width, height }`, smaller than the window may be, as a zoom
+//   does, and `null` its own again; `false` where the driver cannot (WebDriver, SSH-375).
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isOffScreen } from "./offscreen.mjs";
 
 /** The keys `pressKey` presses: the CDP virtual key code and the WebDriver code of each. */
 const KEYS = {
@@ -34,6 +41,8 @@ const KEYS = {
   Home: { code: 36, webdriver: "" },
   End: { code: 35, webdriver: "" },
   F6: { code: 117, webdriver: "" },
+  Escape: { code: 27, webdriver: "" },
+  F10: { code: 121, webdriver: "" },
 };
 
 /** Sends keys or text (`send`) and waits for the answer, which WebView2 gives once the page has
@@ -63,6 +72,52 @@ export async function inputAnswered(what, send, takeScreenshot, log, screenshotA
   return result;
 }
 
+/** The CDP calls sent and not answered yet, over any number of connections. `listen(socket)` reads
+ *  the socket's answers; `call(socket, method, params)` sends one and waits for its answer. A call
+ *  that never answers fails, saying which, rather than holding the test; one whose connection
+ *  closes fails at once: a window's page closes it as the window goes, and waiting the whole time
+ *  for it held each step that closes a window (SSH-326). */
+export function cdpCalls(timeoutMs = 20_000) {
+  let id = 0;
+  const pending = new Map();
+  const settle = (key) => {
+    const waiting = pending.get(key);
+    if (!waiting) return undefined;
+    pending.delete(key);
+    clearTimeout(waiting.timer);
+    return waiting;
+  };
+  return {
+    listen(socket) {
+      socket.addEventListener("message", (event) => {
+        const message = JSON.parse(event.data);
+        const waiting = settle(message.id);
+        if (!waiting) return;
+        if (message.error) waiting.reject(new Error(JSON.stringify(message.error)));
+        else waiting.resolve(message.result);
+      });
+      socket.addEventListener("close", () => {
+        for (const [key, waiting] of [...pending]) {
+          if (waiting.socket === socket) settle(key).reject(new Error(`CDP ${waiting.method}: the page closed its connection`));
+        }
+      });
+    },
+    call(socket, method, params = {}) {
+      return new Promise((resolve, reject) => {
+        // A closed socket drops what it is sent, and says nothing more.
+        if (socket.readyState !== WebSocket.OPEN) {
+          reject(new Error(`CDP ${method}: the page's connection is closed`));
+          return;
+        }
+        const key = ++id;
+        const timer = setTimeout(() => settle(key)?.reject(new Error(`CDP ${method} did not answer`)), timeoutMs);
+        pending.set(key, { socket, method, resolve, reject, timer });
+        socket.send(JSON.stringify({ id: key, method, params }));
+      });
+    },
+  };
+}
+
 /** Polls `probe` until it returns a value that is not undefined, or fails after `ms`. */
 async function until(what, ms, probe) {
   const deadline = Date.now() + ms;
@@ -84,7 +139,7 @@ async function until(what, ms, probe) {
 function diagnose(port, env, log) {
   const run = (command, args) => {
     try {
-      return execFileSync(command, args, { encoding: "utf8", timeout: 20_000 });
+      return execFileSync(command, args, { encoding: "utf8", timeout: 20_000, windowsHide: true });
     } catch (error) {
       return String(error);
     }
@@ -119,7 +174,9 @@ function diagnose(port, env, log) {
   }
 }
 
-/** WebView2 over CDP: the app is started with a remote debugging port of its own. */
+/** WebView2 over CDP: the app is started with a remote debugging port of its own. With its windows
+ *  off the screen (`offscreen.mjs`, SSH-326) none has the system's focus: the window driven is told
+ *  it has it, as the one in front would. */
 export async function cdp({ app, env, port, log }) {
   // Every window's page, as the debugging port lists them.
   const pages = async () => {
@@ -161,7 +218,11 @@ export async function cdp({ app, env, port, log }) {
         "Build and run with a free SMOKE_CDP_PORT (scripts/full-smoke.ps1 picks one).",
     );
   }
+  const offScreen = isOffScreen(env);
   const child = spawn(app, [], {
+    // The debug build is a console program: started from a program with no console it would open
+    // one on the screen, and so would each program it starts. They get one that is not shown.
+    windowsHide: offScreen,
     env: {
       ...env,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
@@ -183,8 +244,7 @@ export async function cdp({ app, env, port, log }) {
     diagnose(port, env, log);
     throw error;
   }
-  let id = 0;
-  const pending = new Map();
+  const { listen, call: callOn } = cdpCalls();
   const LABEL = "window.__TAURI_INTERNALS__.metadata.currentWindow.label";
   const connect = async (target) => {
     const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -192,37 +252,15 @@ export async function cdp({ app, env, port, log }) {
       socket.addEventListener("open", resolve, { once: true });
       socket.addEventListener("error", reject, { once: true });
     });
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(event.data);
-      const waiting = pending.get(message.id);
-      if (!waiting) return;
-      pending.delete(message.id);
-      if (message.error) waiting.reject(new Error(JSON.stringify(message.error)));
-      else waiting.resolve(message.result);
-    });
+    listen(socket);
     return socket;
   };
-  let ws = await connect(page);
-  // A call that never answers fails, saying which, rather than holding the test.
-  const callOn = (socket, method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const me = ++id;
-      const timer = setTimeout(() => {
-        pending.delete(me);
-        reject(new Error(`CDP ${method} did not answer`));
-      }, 20_000);
-      pending.set(me, {
-        resolve: (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        reject: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      });
-      socket.send(JSON.stringify({ id: me, method, params }));
-    });
+  /** Drives the page `socket` is connected to from now on. */
+  const drive = async (socket) => {
+    if (offScreen) await callOn(socket, "Emulation.setFocusEmulationEnabled", { enabled: true });
+    return socket;
+  };
+  let ws = await drive(await connect(page));
   /** The page of the window `label`, on a connection of its own, or `undefined`. */
   const windowPage = async (label) => {
     for (const target of await pages()) {
@@ -273,6 +311,22 @@ export async function cdp({ app, env, port, log }) {
         await input("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) });
       }
     },
+    async pressCharacter(selector, character) {
+      // A letter's key code is its capital's; its text makes the keydown a character's.
+      const upper = character.toUpperCase();
+      const letter = /^[A-Z]$/.test(upper);
+      await focus(selector);
+      for (const type of ["keyDown", "keyUp"]) {
+        await input("Input.dispatchKeyEvent", {
+          type,
+          key: character,
+          code: letter ? `Key${upper}` : "",
+          windowsVirtualKeyCode: letter ? upper.charCodeAt(0) : 0,
+          text: type === "keyDown" ? character : undefined,
+          modifiers: character !== character.toLowerCase() ? 8 : 0,
+        });
+      }
+    },
     async screenshot(file) {
       const result = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(result.data, "base64"));
@@ -280,13 +334,18 @@ export async function cdp({ app, env, port, log }) {
     async windowSize() {
       return null;
     },
+    async viewport(size) {
+      if (size === null) await call("Emulation.clearDeviceMetricsOverride");
+      else await call("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 0, mobile: false });
+      return true;
+    },
     async resizeWindow() {
       return false;
     },
     async switchTo(label) {
       const found = await until(`the window "${label}" over CDP`, 30_000, () => windowPage(label));
       ws.close();
-      ws = found.socket;
+      ws = await drive(found.socket);
       page = found.target;
       log(`driving the window "${label}"`);
     },
@@ -380,9 +439,16 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
       const text = held === "" ? KEYS[key].webdriver : `${held}${KEYS[key].webdriver}`;
       await request("POST", `${base}/element/${id}/value`, { text });
     },
+    async pressCharacter(selector, character) {
+      const id = await element(selector);
+      await request("POST", `${base}/element/${id}/value`, { text: character });
+    },
     async screenshot(file) {
       const png = await request("GET", `${base}/screenshot`);
       writeFileSync(file, Buffer.from(png, "base64"));
+    },
+    async viewport() {
+      return false;
     },
     async windowSize() {
       const { width, height } = await request("GET", `${base}/window/rect`);

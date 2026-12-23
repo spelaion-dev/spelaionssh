@@ -1,7 +1,7 @@
 // The transfers panel's logic that needs no window (SSH-55, FILE-4): a transfer's state as
 // text, its progress and speed, what can be done to it, and the queue kept as the core says.
 // The core runs every transfer; the page only shows its state and asks for changes.
-import type { TransferItem_Serialize, TransferStateItem_Serialize } from "./bindings";
+import type { SyncProblemItem, TransferItem_Serialize, TransferStateItem_Serialize } from "./bindings";
 import { sizeText } from "./explorer.ts";
 
 export type Transfer = TransferItem_Serialize;
@@ -9,6 +9,21 @@ export type TransferState = TransferStateItem_Serialize;
 
 /** A text with its translation key and values. */
 export type Text = { readonly key: string; readonly values: Readonly<Record<string, string>> };
+
+/** Where a transfer goes from and to: its row's line, and the tooltip that reads it whole. */
+export function routeText(transfer: Pick<Transfer, "direction" | "connection" | "remote" | "local">): Text {
+  const values = { server: transfer.connection.id, remote: transfer.remote, local: transfer.local };
+  switch (transfer.direction) {
+    case "download":
+      return { key: "transfers.downloadRoute", values };
+    case "upload":
+      return { key: "transfers.uploadRoute", values };
+    default: {
+      const unknown: never = transfer.direction;
+      return unknown;
+    }
+  }
+}
 
 /** The state as a sentence: never only a color or a bar. */
 export function stateText(state: TransferState, locale: string): Text {
@@ -36,6 +51,16 @@ export function stateText(state: TransferState, locale: string): Text {
         ? { key: "transfers.state.pausedNoTotal", values: { done: sizeText(state.done, locale) } }
         : { key: "transfers.state.paused", values: { done: sizeText(state.done, locale), total: sizeText(state.total, locale) } };
     case "done":
+      if (state.sync !== null) {
+        const { deleted, skipped, timesNotKept } = state.sync;
+        const values = { files: state.files.toLocaleString(locale), deleted: deleted.toLocaleString(locale), bytes: sizeText(state.bytes, locale) };
+        return skipped + timesNotKept === 0
+          ? { key: "transfers.state.syncDone", values }
+          : {
+              key: "transfers.state.syncDoneInPart",
+              values: { ...values, skipped: skipped.toLocaleString(locale), times: timesNotKept.toLocaleString(locale) },
+            };
+      }
       // A file is one; a folder says how many files it had.
       return state.files === 1
         ? { key: "transfers.state.done", values: { bytes: sizeText(state.bytes, locale) } }
@@ -46,6 +71,8 @@ export function stateText(state: TransferState, locale: string): Text {
           return { key: "transfers.state.connectionLost", values: { path: state.failure.path, server: state.failure.server } };
         case "channelClosed":
           return { key: "transfers.state.channelClosed", values: { path: state.failure.path, server: state.failure.server } };
+        case "syncInPart":
+          return { key: "transfers.state.syncInPart", values: { failed: state.failure.failed.toLocaleString(locale) } };
         case "other":
           return { key: "transfers.state.failed", values: { message: state.failure.message } };
         default: {
@@ -57,6 +84,29 @@ export function stateText(state: TransferState, locale: string): Text {
       return { key: "transfers.state.cancelled", values: {} };
     default: {
       const unknown: never = state;
+      return unknown;
+    }
+  }
+}
+
+/** Whether a synchronisation left entries it did not do as listed, which the panel shows when
+ *  asked. */
+export function hasProblems(state: TransferState): boolean {
+  if (state.kind === "done") return state.sync !== null && state.sync.skipped + state.sync.timesNotKept > 0;
+  return state.kind === "failed" && state.failure.kind === "syncInPart";
+}
+
+/** An entry a synchronisation did not do as listed, as a sentence. */
+export function problemText(problem: SyncProblemItem): Text {
+  switch (problem.what.kind) {
+    case "changed":
+    case "notEmpty":
+    case "timeNotKept":
+      return { key: `transfers.problem.${problem.what.kind}`, values: { path: problem.path } };
+    case "failed":
+      return { key: "transfers.problem.failed", values: { path: problem.path, message: problem.what.message } };
+    default: {
+      const unknown: never = problem.what;
       return unknown;
     }
   }
@@ -169,5 +219,78 @@ export class QueueKeeper<T extends { readonly id: number; readonly state: unknow
     if (next === null) return "list";
     this.list = next;
     return "changed";
+  }
+}
+
+/**
+ * Keeps a window on a queue of the core's (transfers, forwards, tools), with a `QueueKeeper`:
+ * listed once every listener of `listen` has registered, since a change made before that was
+ * announced to nobody here, and again when the keeper asks or the queue was cleared.
+ *
+ * `read` gives `undefined` when the core refuses, which changes nothing. Each of `listen`'s
+ * resolves to what stops it. Returns what stops following.
+ */
+export function followQueue<T extends { readonly id: number; readonly state: unknown }>(
+  listen: (changed: (id: number, state: T["state"]) => void, cleared: () => void) => readonly Promise<() => void>[],
+  read: () => Promise<readonly T[] | undefined>,
+  apply: (list: readonly T[]) => void,
+): () => void {
+  let live = true;
+  const keeper = new QueueKeeper<T>();
+  const list = () => {
+    const listing = keeper.asking();
+    void read().then((queue) => {
+      if (live && queue !== undefined && keeper.answered(listing, queue)) apply(keeper.list);
+    });
+  };
+  const listening = listen((id, state) => {
+    if (!live) return;
+    if (keeper.changed(id, state) === "list") list();
+    else apply(keeper.list);
+  }, list);
+  void Promise.all(listening).then(() => {
+    if (live) list();
+  });
+  return () => {
+    live = false;
+    for (const one of listening) void one.then((stop) => stop());
+  };
+}
+
+/** What a transfer an explorer queued changes when it ends: the server's folder (an upload), this
+ *  machine's (a download), or either (a synchronisation). */
+export type OwnKind = "upload" | "download" | "sync";
+
+/** The transfers an explorer queued, and when what they changed is to be listed again: once an
+ *  upload or a download is done, and once a synchronisation stops, done or not, since it may have
+ *  changed either side by then.
+ *
+ *  A transfer's number comes with the reply to queueing it, and its changes as events, which
+ *  travel apart: a short one can end before its number is known. So one that ended without being
+ *  known as this explorer's is remembered, for `queued` to find. */
+export class OwnTransfers {
+  private readonly kinds = new Map<number, OwnKind>();
+  private readonly endedUnknown = new Map<number, TransferState>();
+
+  /** This explorer queued `id`: what to list again now, when it has ended already. */
+  queued(id: number, kind: OwnKind): OwnKind | null {
+    this.kinds.set(id, kind);
+    const state = this.endedUnknown.get(id);
+    this.endedUnknown.delete(id);
+    return state === undefined ? null : this.changed(id, state);
+  }
+
+  /** The core announced a transfer's state, of any explorer: what to list again. */
+  changed(id: number, state: TransferState): OwnKind | null {
+    const kind = this.kinds.get(id);
+    if (kind === undefined) {
+      if (isFinished(state)) this.endedUnknown.set(id, state);
+      else this.endedUnknown.delete(id);
+      return null;
+    }
+    if (kind === "sync" ? !isFinished(state) : state.kind !== "done") return null;
+    // A failed one may be tried again.
+    if (state.kind !== "failed") this.kinds.delete(id);
+    return kind;
   }
 }

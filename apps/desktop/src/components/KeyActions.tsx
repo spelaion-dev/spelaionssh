@@ -236,17 +236,20 @@ function BrowseButton({ path, save, onChosen }: { path: string; save: boolean; o
 }
 
 /** A path field with "Browse…" beside it. */
-function PathField({
+export function PathField({
   label,
   path,
   save,
   onChange,
+  help,
   autoFocus = false,
 }: {
   label: string;
   path: string;
   save: boolean;
   onChange: (path: string) => void;
+  /** The help text under it. */
+  help?: string;
   autoFocus?: boolean;
 }) {
   const id = useId();
@@ -259,11 +262,17 @@ function PathField({
           className="input input-code field-grow"
           data-autofocus={autoFocus ? true : undefined}
           spellCheck={false}
+          aria-describedby={help === undefined ? undefined : `${id}-help`}
           value={path}
           onChange={(event) => onChange(event.target.value)}
         />
         <BrowseButton path={path} save={save} onChosen={onChange} />
       </div>
+      {help !== undefined && (
+        <p id={`${id}-help`} className="field-help">
+          {help}
+        </p>
+      )}
     </div>
   );
 }
@@ -378,15 +387,20 @@ export function GenerateKey({
       setLanes((now) => (now === "" ? String(result.data.argon2Parallelism) : now));
     });
   }, []);
-  // The path proposed follows the type, unless the person wrote their own.
+  // The path proposed follows the type, unless the person wrote their own. The answer for a type
+  // chosen before may come last: it is dropped (SSH-382).
   useEffect(() => {
+    let dropped = false;
     void commands.suggestedKeyPath(keyFileStem(choice.type)).then((result) => {
-      if (result.status !== "ok") return;
+      if (dropped || result.status !== "ok") return;
       // The proposal before this one, taken now: React runs the update later.
       const before = proposed.current;
       proposed.current = result.data;
       setPath((now) => pathAfterTypeChange(now, before, result.data));
     });
+    return () => {
+      dropped = true;
+    };
   }, [choice.type]);
 
   const passphraseNow = (confirmed: boolean = noneConfirmed) =>

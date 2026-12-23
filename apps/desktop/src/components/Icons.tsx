@@ -8,6 +8,8 @@ import {
   ArrowDownUp,
   AppWindow,
   ArrowUp,
+  Bell,
+  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -21,6 +23,7 @@ import {
   Eye,
   EyeOff,
   File,
+  FileDiff,
   FileWarning,
   Folder,
   FolderGit2,
@@ -70,6 +73,7 @@ const LockAlert = createLucideIcon("lock-alert", [
 
 const ICONS = {
   add: Plus,
+  check: Check,
   agents: Plug,
   // A connection added from an agent's proposal (ADR-035 §8): the agents' own icon.
   fromAgent: Plug,
@@ -78,6 +82,7 @@ const ICONS = {
   chevronClosed: ChevronRight,
   chevronOpen: ChevronDown,
   close: X,
+  compare: FileDiff,
   connection: Server,
   connections: Server,
   containers: Container,
@@ -87,6 +92,8 @@ const ICONS = {
   error: CircleAlert,
   file: File,
   folder: Folder,
+  // The files panel following the terminal's directory, where its bar has no room for the text.
+  follow: Link,
   // What a review of agents' proposed connections flags (ADR-035 §6).
   flagged: TriangleAlert,
   // A passphrase's eye: shows what is typed, or hides it again (SSH-265).
@@ -95,6 +102,7 @@ const ICONS = {
   import: Import,
   hideSidePanel: PanelLeftClose,
   info: Info,
+  warning: TriangleAlert,
   keyRefused: ShieldAlert,
   link: Link,
   locked: Lock,
@@ -119,6 +127,8 @@ const ICONS = {
   settings: Settings,
   show: Eye,
   teamFolder: FolderGit2,
+  // Told when a session finishes, and what was told (SSH-307).
+  tell: Bell,
   tool: AppWindow,
   transfers: ArrowDownUp,
   unencrypted: TriangleAlert,

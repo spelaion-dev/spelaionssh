@@ -95,6 +95,17 @@ ones that are not pinned (`AtHandList::of`). It decides nothing about a server: 
 through the configuration's gate like any other, so a pin of a team folder's server never lets it
 skip trust or review.
 
+The tree's folders (SSH-304, `src/folders.rs`): the configuration changes the files; the core
+refuses first when a server in the folder is in use (`InUse`: a session, even an ended one whose
+tab is open, a transfer that is not over, a forward, a file being edited), because each holds the
+server's old key. Deleting is not refused for that. The saved passwords go to the new keys once the
+files have moved; an entry already at a new key is replaced or removed, so a server never gets
+another's password. One the keychain does not move is reported (`FolderChanged::passwords_lost`),
+not undone, and removed from the old path too: another server may be put there. Where the keychain
+does not remove one either, `passwords_left` names the path (`tests/folders.rs`). What an older
+name of the new key held is removed too (`entries::forget_old`). One server moved
+or deleted (`Core::{move_server, delete_server}`, SSH-314) follows the same rules with the same code.
+
 Not there yet, and refused or skipped rather than half done: a password read from the
 keychain, 1Password or a command (the session fails saying so; the configuration does not
 resolve such a server yet anyway); the app's own work that ADR-021 says
@@ -257,7 +268,9 @@ before joining.
   server's own words for no free session, or a channel step (`NoTerminal`, `NotStarted`, from
   `agents::ChannelFailed`); `person_channel` gives `NotOpened`, never English. A
   stop aborts what is connecting and drops opened channels unrun (`NotRun`); a running
-  command ends as `Stopped`. `tests/runner.rs` plans and refuses everywhere; with the target
+  command ends as `Stopped`. The time limit and a stop cover the terminal, the start and the
+  input as well (SSH-333): `tests/command_unanswered.rs` has a server that never answers one,
+  for a run and for an agent's command. `tests/runner.rs` plans and refuses everywhere; with the target
   it runs on twelve names of it (`s01`…`s10`, `fails`, a port nothing listens on), stops a run
   with two of six running (2 `Stopped`, 4 `NotRun`), checks that a production server's mark
   is written only after `ServersAndGuarded`, and the time limit (a terminal's `read`) and the
@@ -290,6 +303,14 @@ keeps in memory: a key's passphrase (`UnlockedKeys`) and a password for its hop'
 connections (`TypedPasswords`), both below. No log line, event, audit entry or
 error message holds one: each of those places has a test that says so.
 
+`src/entries.rs` (SSH-313, ADR-042): one function each to read an entry the configuration named
+(`read`, which moves a value found under an older name: written, read back, then deleted there),
+to look at it (`look`, `is_saved`: nothing moved) and to delete it (`forget`, older names
+included). An entry that a file may name is never read or deleted with the keychain directly, or
+an old password stays behind for another server. The older names come from
+`spelaionssh_config::old_entries`; one it does not give is not touched. `tests/keychain_names.rs`
+tries to get around it, and its tests of folders inside one another run only on Linux and macOS.
+
 `src/secrets.rs` (SSH-34): `read_secrets` reads the references (the keychain, `env:`) in the
 transport's hop order; an empty keychain entry is left to be asked and noted in
 `ReadSecrets::remember_in`. `KeychainInteraction` wraps the session's `Interaction`: it offers
@@ -308,6 +329,16 @@ none is `AgentError::NotVisible`, worded the same as a connection that does not 
 call's `Capability` off is `NotGranted`; then `Config::resolve` (trust, review, variables) and
 the resolved `agent_access` checked again. `agent_call` appends the entry to the `AuditLog`
 after the call and before returning it, refusals included; a log that fails drops the result.
+Every entry of a call starts from `Core::audit_entry(started, …)` (SSH-301), made once the call
+has ended and right before it is appended, so its duration is known then and nothing is added to
+an entry later; its session is the core's own (`new_agent_session`), since a run of
+`spelaionssh mcp` has one core. `started` is taken first thing in each `agent_*` function: before
+the person is asked, where they approve. `src/audit_export.rs` writes what an `AuditQuery` keeps
+as CSV or JSON (`Core::export_agent_audit`): `harmless` puts a `'` where a spreadsheet would
+start a formula, after a `;`, a tab or a new line too, since a spreadsheet may split there.
+`src/audit_clear.rs` (SSH-317, ADR-038): `Core::agent_audit_clearable` and
+`Core::clear_agent_audit`, the person's clearing, for the app alone; `apps/cli/tests/clearing.rs`
+fails when the MCP server or the command line names them.
 The config lock is held only inside `agent_check`, never across the call.
 
 `src/agent_shells.rs` (SSH-216, ADR-028): agents' shells of their own. `AgentShells` (in
@@ -322,29 +353,54 @@ where the cursor is at each prompt and waits). The agent's input reaches the cha
 cursor, the cursor right after it, no alternate screen, no tab, no wrap; the wait is
 `ShellLimits::quiet` at most. The driver ends on the shell's exit, its channel's or
 connection's close (`next()` gives `None`), `Command::Close` or the idle time; it then marks the
-slot ended, closes the channel and drops the lease, in that order. `tests/agent_shells.rs`
+slot ended, closes the channel and drops the lease, in that order. `Handle::opened_on` is the server
+as it resolved when the shell opened; `agent_shell`, which every input and read passes, compares it
+with what the gate gives now (`agents::same_place`: where, by which way and as whom, never a name
+or a color) and closes the shell when it is another. `same_place` names every field of
+`ResolvedConnection`, so a new one does not compile until it is decided whether it counts; the
+team folders' `known_hosts` do not, or opening a folder would close shells. `same_server` is the
+stricter one, for a call approved. `tests/approval_recheck.rs` tries it. `tests/agent_shells.rs`
 needs the target (its own `Relay` cuts a connection); a test that waits for output must wait for
 text the typed line does not hold (`$((6*7))` and its result).
 
 `src/approval/` (SSH-217, ADR-034): the person's approval of an agent's call in the app.
-`mod.rs` holds the types, `Core::agent_approval` (one question per server, `Approvals::hold`,
-then `ask`, then `audit_approval`, the `AuditAction::ApproveInApp` entry, before the call's own)
+`mod.rs` holds the types, `Core::agent_approval` (one question per `ApprovalTarget::one_at_a_time`,
+a server with its containers or a cluster entry, `Approvals::hold`, whose `Held` lets go of the
+place when dropped, so it is made only when the place was free; then `ask`, then `audit_approval`, the `AuditAction::ApproveInApp` entry, before the call's own)
 and `NotApproved` with its words for the agent (`said`) and the audit (`audited`). `agents.rs`'s
-`agent_call_approved` asks only when `resolved.agent_access.approve_in_app`, after `agent_check`
-and before `agent_audited`; `agent_send_input` snapshots the screen (`Seen`), sends it with the
-request, and compares it after the answer and again before typing. `ask.rs` is the MCP side:
+`every_agent` is the one place of what holds for every agent (ADR-039, SSH-318): each gate
+(`gate`, and `container_gate` and `pod_gate` of `agents_inside.rs`) starts with it, it refuses
+with `AgentError::ReadOnly` before what the call names is looked at, and `admit` says whether
+the call is approved first and for how long it waits (`Admitted::approval`). A new call of an
+agent goes through a gate that starts with it; `spelaionssh-mcp`'s `tests/approval.rs` fails for
+a tool that does not. `agent_approved` is the whole flow for the calls that ask, wherever they
+run: the question after the gate and before `agent_audited`; `agent_send_input` snapshots the screen (`Seen`), sends it with the
+request, and compares it after the answer and again before typing. Both pass
+`Core::agent_check_again` between the approval and the run (ADR-039): it loads the files again
+(`Config::load_now`, since another process changes them), runs the call's own gate on them
+(`gate` for a server) and compares what it gives with what the person was asked about
+(`same_server`: every field but `agent_access`; `same_pods` for a cluster entry); read-only
+turned on meanwhile is `ReadOnly`, and anything else is
+`AgentError::ChangedSinceAsked`, whose text is fixed because the audit keeps it, and an input's
+shell is closed, so a second card never names the changed server for a shell on the old one.
+`tests/approval_recheck.rs` tries it for each call, on the server, in a container and in a pod,
+on an SSH server of its own; the pods are a cluster entry's with `server =`, so its `kubectl` is
+a command that server hears.
+`ask.rs` is the MCP side:
 no key file is no app; it connects (`connect_within`), proves (`wire::prove_as_mcp`, before any
-byte of the call), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
+byte of the call; an endpoint that is held and does not let it in or prove the key in time is
+`AppTooSlow`, not `NoApp`), sends one sealed request, and waits, biased toward the `Withdrawal`, then the
 deadline, then the answer; `Ok` only if the answer names the request, approves it, and the
 withdrawal has not fired meanwhile (`Withdrawal::now`); a withdrawn or timed-out request sends
 `Withdraw`. `app.rs` is the app's: `ApprovalEndpoint::open` binds first (a taken name is
 `EndpointError::Taken`, and the key file is left alone), then writes the key; each connection
-gets 10 s to prove and send its request, a busy server answers `Busy`, and the question ends on
-the answer, a `Withdraw` with its id, the connection's end or 5 minutes; dropping the endpoint
+gets 10 s to prove and send its request, a busy place answers `Busy`, a sixth question `TooMany`, and the question ends on
+the answer, a `Withdraw` with its id, the connection's end or `LONGEST_OPEN`, 11 minutes, above the longest wait the file may say; dropping the endpoint
 ends every connection (`closed`) and removes the key file only if it still holds its key.
 `wire.rs`: the key (`Zeroizing`, `***`), the per-connection key from both challenges (so a frame
 from another connection or sent back fails its seal), lines of at most 1 MiB, ids of 128 random
-bits. `endpoint.rs`: the pipe's name from a hash of the personal folder (`first_pipe_instance`,
+bits; `PROTOCOL` goes up when the frames change, and then a client started before the update has
+to be started again. `endpoint.rs`: the pipe's name from a hash of the personal folder (`first_pipe_instance`,
 `reject_remote_clients`), or `ssh/approval.sock` (0600, a stale one replaced, a live one
 `Taken`). `src/approval/tests.rs` drives both ends in one process; `tests/approval.rs` counts
 knocks on a port to show an unapproved call never connects; the shell's screen rule is in
@@ -361,6 +417,16 @@ never written), `accept_proposal` (the review rebuilt now, then `save_import`, t
 answer, the marks and its audit entry in one transaction) and `refuse_proposal`;
 `proposal_origin` and `clear_proposal_origin` read and clear the mark. No adapter but the
 app may call the answers: the MCP crate has no tool for them and the CLI no command.
+
+`src/left.rs` (SSH-319, ADR-040): the core's side of a new server starting with nothing.
+`forget` is the one place that deletes the password saved for a server's path (`folders.rs` uses
+it too), under its older names as well (`entries.rs`); `KeychainPasswords` is what the configuration's `SavedPasswords` asks. With no keychain at
+all it answers that there was none; one that fails is `MayRemain`. `Core::{create_server,
+create_cluster, import_connections, trust_folder, accept_items, access_left, remove_left_access}`
+work on the configuration last loaded: the caller loads it before and after. `import_connections`
+is also a function, for the command line. `tests/left_at_a_path.rs` tries each way of creating one
+with access and a password left first, over a keychain in memory: a test that creates a server, or
+accepts a proposal, never uses `Core::new`, whose keychain is the real one.
 
 `src/transfer/` (SSH-74, ADR-023): `sealed.rs` seals and opens the file (bytes only: Argon2id
 with the cost in the header, bounded on open before any work; AES-256-GCM with the header as
@@ -435,8 +501,13 @@ downloads a regular file to a folder of its own under the app's temporary folder
 Unix) and watches it by polling twice a second; a save that stopped changing is uploaded, its
 mode put back. The server's copy is known by size and time of change: one that differs before
 an upload is `EditState::Conflict`, and nothing is uploaded until `resolve` (overwrite, or take
-the server's copy, which is not uploaded back). `close`, `close_owner` (an explorer that goes)
-and `close_all` (the app that exits) delete the local copies. `tests/edits.rs` saves twice and
+the server's copy, which is not uploaded back). While the app writes the local copy the edit is
+`Downloading` and `watch` looks at nothing, and what was written is recorded (`local_seen`)
+before that state ends: else a slow server had half a file uploaded over its own (SSH-342,
+`tests/edits_slow_server.rs`). The server's copy is downloaded beside the local one and written
+over it once whole, so a failure keeps the person's text. The server's copy is `stat`ed before
+the download, never after. `close`, `close_owner` (an explorer that goes) and `close_all` (the
+app that exits) delete the local copies. `tests/edits.rs` saves twice and
 sees the conflict against the containers. `edits::open_in_program` (SSH-170) opens a local copy
 in the editor of the person's settings (`[files] editor`): found as `tools::find_program` finds
 a program, the path as its one argument, no shell; its unit tests run a stand-in script that
@@ -450,7 +521,10 @@ and a converted `.ppk`, all logging in; testing/docker's sshd also reads `.ssh/a
 `tests/hybrid_user_key.rs` (SSH-220, ADR-029) generates a post-quantum hybrid key with and
 without a passphrase, installs it on testing/docker's `hybrid` server (OpenSSH 10.6, which reads
 `.ssh/authorized_keys` too) and logs in with it alone; it clears that account's `~/.ssh` first
-and last.
+and last. It also proves the private files both ways (SSH-295): that server's `ssh-keygen` reads
+the generated ones, and the app reads and logs in with ones it made. `ssh-keygen -y` alone is not
+proof: it accepts a file whose Ed25519 private half is wrong, so OpenSSH also signs with the key
+and checks the signature.
 
 `src/keys.rs` (SSH-135, AUTH-9): the keys page's list, `Core::keys`. Every key file a server
 names (each server resolved, so a variable is replaced and a team folder not trusted or changed
@@ -495,7 +569,7 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `command -v scp` succeeds, `Files` has no explorer channel and every operation branches to
   a command (`run_on`, one channel each, `quote` making a path one single-quoted word; a name
   that is not UTF-8 cannot be written and is `Missing::NamesNotUtf8`) or to SCP
-  (`scp_download`, `scp_upload`, the protocol read with `ScpReader`). `tests/files_without_sftp.rs`
+  (`scp_download`, `scp_stage`, the protocol read with `ScpReader`). `tests/files_without_sftp.rs`
   browses, changes, transfers (also through the queue) against testing/docker's target-nosftp,
   and uses a name made to run a command.
 - **The shell is asked before a quoted path or a script is sent (SSH-168, ADR-022).** `quote`
@@ -571,6 +645,24 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   other links gets its prefix copied into a new file instead. SCP and container downloads
   write to the same prepared handle as SFTP. `tests/download_names.rs` holds an SFTP server
   of its own whose listings hold names that are paths.
+- **How a finished file takes its name** (`src/transfers/landing.rs`): `Landing` is what
+  `WhenExists` comes to for one file once its target was looked at: replace it, take the name
+  only while nothing has it, or the first free numbered one. The last two never replace: a
+  name taken in between is an error or the next number. The answer is kept across a pause and
+  a retry: only the files this job itself left part-way are continued (`Memory`), never a file
+  the person had.
+- **Comparing and synchronising (FILE-11)**: `src/compare.rs` reads the two trees, `src/sync.rs`
+  holds what the person chooses and makes the steps, `src/transfers/sync.rs` runs them as one
+  job. `src/held.rs` is this computer's side for all of them and for downloads: folders held by
+  handle (cap-std), one component at a time, links refused. `src/file_times.rs` is the one
+  place that says when two times are the same (a second apart at most, since SFTP v3, `stat`
+  and FAT round) and which are usable (0 is none). Listings come eight at once over SFTP and
+  one at a time by commands, where each is a channel; the shell's list ends with a line of its
+  own (`LIST_WHOLE`), so one cut short is an error, not a short folder. A `Sync` holds only
+  data, so a job in the list keeps no connection (SSH-204). `tests/compare_names.rs` answers as
+  a hostile SFTP server (`..`, separators, reserved names, names differing in case, a listing
+  that fails half-way); `tests/sync.rs` runs against testing/docker with SFTP and without, and
+  changes files after the preview; `tests/container_files.rs` synchronises into a container.
 - **Upload staging** (`src/files/upload.rs`, SSH-257): SFTP v3 has no directory-relative
   open and no inode, so the path is kept honest by the staging folder: made with `mkdir`
   (0700) beside the target, its file with `O_EXCL` and empty attributes, then checked with
@@ -593,17 +685,37 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   as another account acting at the worst moment would; testing/docker's target has a setgid
   team folder on a tmpfs of its own (`/srv/team`).
 - **A stopped SFTP session says what ended (SSH-198)**: when a channel ends under it,
-  `russh-sftp` answers the waiting requests "sender dropped" and later ones "session closed"
-  (`UnexpectedBehavior`, also inside the `io::Error` of a file's read or write). Every SFTP
+  `russh-sftp` answers the waiting requests "sender dropped", later ones "session closed", and one
+  sent just as it stops "SendError: channel closed" (`UnexpectedBehavior`, also inside the
+  `io::Error` of a file's read or write). It has no type for them: `session_stopped` knows the
+  three texts, and its test takes them from the crate, so an update that words one otherwise
+  fails there. Every SFTP
   channel keeps an `Ended`: its server's name and its connection's
-  `Connection::state_changes`, which holds nothing open. `Ended::error` gives the connection
-  `CONNECTION_SETTLES` (2 s) to go down, since the route learns it just after the channels end:
-  then `FilesError::ConnectionLost`, else `ChannelClosed`. The explorer (`Files::failed`, the
-  listing) and each transfer (`TransferSession::sftp_failed`/`io_failed`) go through it; a
+  `Connection::state_changes`, which holds nothing open. `Ended::connection_lost` gives the
+  connection `CONNECTION_SETTLES` (2 s) to go down, since the route learns it just after the
+  channels end: then `FilesError::ConnectionLost`, else `ChannelClosed`. Only `Down` is lost:
+  `Closed` is the app's own doing, as when a connection's last channel is gone (SSH-346). So that
+  the app does not close one before its loss is known, `KeepLease::note_end` holds the channel's
+  lease until that is settled, and the answer is kept: it is the same however late it is asked.
+  The explorer (`Files::failed`, the listing) and each transfer (`TransferSession::sftp_failed`/`io_failed`) go through it; a
   queued transfer's `TransferState::Failed` carries a `TransferFailure` that keeps the two
   apart, so the window says them in its language. Nothing reconnects; resuming continues from
   the partial file. `tests/transfer_lost.rs` kills the upload's own `sftp-server`, or its
   `sshd-session`, from a connection of its own, once the partial file has grown.
+- **SFTP that does not start says why (SSH-343)**: only a server that may have no SFTP is used
+  through SCP. `Opener::channel` gives `FilesError::NoSftp` for a refusal, and
+  `Ended::while_starting` for a request that got no answer: `StartLost` when the connection went
+  down, else `StartClosed`. `Files::begin` takes that `StartClosed` as a refusal too, since some
+  servers without SFTP close the channel instead of answering (Cisco's IOS XE); a channel that
+  dies just then cannot be told from it. Once the server agreed, SCP is tried in one case, a
+  server with no program for it (SSH-344): Dropbear, and an OpenSSH whose `Subsystem` names a
+  file that is not there, start it through the account's shell, which ends with status 127 (seen
+  with ash, bash, zsh and fish; tcsh says 1, as an account with no shell does, and nothing tells
+  those from a program that failed). `Starting::explorer_failed` asks for that status
+  (`ProgramEnd`), and only for an explorer's first session: a later one, or a transfer's, is of a
+  server that had SFTP. Otherwise `Starting::failed` says `StartLost` or `StartClosed`, or that
+  what arrived is not SFTP when the stream never ended (`KeepLease::closed`). A transfer says the two as `ConnectionLost` and
+  `ChannelClosed`, with its path. `tests/sftp_start.rs` has a server of its own for each case.
 - **A finished transfer lets go of its server (SSH-204)**: a job holds its `Arc<Files>` (its
   `Link::Held`), and so its server's connection, only while it has work left: queued, running
   or paused. `Entry::settle` is the one place a job's state changes, and once it is done,
@@ -660,11 +772,33 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   connection under it whenever another session or command let go first (the logs test's
   failures on CI, "the route is closed"). A lease names its connection by `Pooled::id`, never
   by its number, which a later connection takes again.
+- **A server that does not answer an opening** (SSH-335) holds the route's other requests for
+  the connection's `connect_timeout` at most, each request having its own: whoever asked gets
+  `Timeout`, the shared connection stays for the rest, and nothing connects again. A connection
+  opened for that channel alone closes with it. `tests/shared_connection.rs`, against a server of
+  its own.
+- **Every command the core runs says how long it is waited for** (SSH-341). One whose caller
+  limits the whole of it puts that limit around `exec` too (`containers::exec_within`,
+  `ask_container`, `agents::run_on_channel`). Any other starts with `exec_answered`, limited by
+  `connect_timeout`, and says what it does (`files::Effect`, `containers::HostCommand`). One that
+  only reads and is short by nature (the probes, the search for the SFTP program, the containers)
+  has its silence limited too. One that changes something is never cut once it started, and when
+  its start is not answered it is `MayHaveRun`. A listing or `stat` by commands, `scp`, `cat` and
+  the installing of a key have no limit once started: a slow disk cannot be told from a stuck
+  server. A session's own command has none at all: the person sees it and closes it. An upload
+  by commands that is not answered may leave its private folder (`.spelaion-upload-…`) beside
+  the file: removing it is one more command, which a server that does not answer never runs,
+  and nothing removes it later (comparing folders leaves it out by its name).
+  `tests/commands_silent.rs`, against a server of its own.
+- An SFTP subsystem the server does not answer for is `Unavailable`, never `NoSftp`: SCP is for a
+  server that says it has none (SSH-337).
 - A request whose requester went away (the session closed while connecting) is abandoned:
   the actor watches the reply's `closed()` while it connects or asks.
 - A connection is reused only for the same resolution of the connection (endpoint, route,
-  network options, knock): after the files change, a new session gets a connection of its
-  own.
+  network options, knock, the teams' `known_hosts`, `legacy_algorithms`): after the files
+  change, a new session gets a connection of its own. `same_route` lists them: a new field that
+  changes how the server is reached or trusted goes there (SSH-336: with `legacy_algorithms`
+  missing, a connection made with a legacy cipher served requests after it was turned off).
 - The limit learned is the connection's (`SessionRefused`'s `open`), kept in memory only.
   Connections that went down are dropped at the next request; their sessions find out from
   the connection (`Lost`).
@@ -680,6 +814,32 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   request refused unasked, a no, a yes on connection 2, connection 2 closed with its channel,
   the next request asking again). `tests/sessions.rs` does it with terminals and counts the
   server's connections with its own `netstat`.
+
+## A server's figures (`src/server_figures.rs`, ADR-041, TERM-13)
+- One reader per connection (`reader::run`), shared by the sessions on it. `ServerFigures` is its
+  whole lifecycle and only `run` moves it: every 5 s while one of its panes is in view, the disk
+  once a minute, paused after 10 minutes with nothing typed or printed, its channel closed 30 s
+  after the last pane is hidden. `NoSftp` and `NoProc` are final for the connection;
+  `NoFreeSession` and `NoAnswer` are tried again when a pane next comes into view.
+- `panes.rs` is who sees what: `Core::window_shows` and `Core::reload` change it, a session's
+  actor holds a `Seat` while it is connected (none for a container, a pod, Telnet, a local shell
+  or a quick connection) and says `Seat::active` for a key or output. The locks are taken in one
+  order, the panes' before the directory's.
+- `sftp.rs` opens the three files once and reads them again from 0, at most 4 KB each
+  (`MOST_BYTES`), over `RawSftpSession`; `CutShort` ends a stream that takes nothing. `parse.rs`
+  turns what came into numbers and nothing else: anything else is `None`.
+- **Lent, never held** (`loan.rs`): `Lease::figures()` gives a `FiguresDoor`, whose channel is
+  not a lease, so it keeps no connection open. When the server refuses a session, whoever needs
+  one takes the figures' back and tries again: the route before ADR-021's question
+  (`instead_of_figures`, for the person and the app, never for an agent), and a session's own
+  other channels through `OwnConnection` (`Lease::own`). A new use of a lease's connection that
+  opens a channel goes through `OwnConnection` too, or the figures could cost it a session.
+  While somebody waits for it nothing is lent again, and once it lets go the reader asks again
+  only for a pane shown later (`not_available`). Without that, the figures took the session
+  again at once and a terminal started in another directory (seen in CI).
+- Tests: `reader.rs` with a paused clock and a source of its own, `sftp.rs` with a hostile
+  server, `routes.rs` and `tests/server_figures.rs` against the target, the server without SFTP
+  and the one that allows one session.
 
 ## Keepalive and reconnect (SSH-37)
 - The keep-alives are russh's, from the resolved `NetworkOptions`; a server whose files set
@@ -741,7 +901,7 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   script a constant (`Script`, each one tested to hold no `'`, `\` or `!`), the paths after it
   as the container's `$1`, `$2`, so no shell reads them again. The host's shell is probed
   (`SHELL_PROBE`) first, as for any quoted path. Contents go by `cat` (`cat_download`,
-  `cat_upload` through a `.spelaion-part` file and `mv`), which `scp_download`/`scp_upload`
+  `cat_stage`, into the upload's private stage), which `scp_download`/`scp_stage`
   call in its place, so the transfer queue and edits work unchanged. The image is asked once,
   at open, which of `PROGRAMS` it lacks (`LACKING`): no `sh` refuses with
   `NoShellInContainer`, no `stat` with `ContainerLacks`, and any other makes the operations
@@ -753,7 +913,7 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   the container's own `sha256sum` compared; every change; a name made to run a command, with
   nothing created in the container or on its host; `bare`, `lean`, `idle` and hostile names.
   An upload whose command ends before it has read the file (it could not create it, a full
-  disk) fails at once with what the command said (SSH-228): `cat_upload` and `scp_upload`
+  disk) fails at once with what the command said (SSH-228): `cat_stage` and `scp_stage`
   write with `SessionChannel::send`, and a command that ended early fails the upload even when
   its status is 0, since the file is not whole. Tested with 8 MiB into a folder that does not
   exist, directly and through the queue, and failing with the old write (it waited).
@@ -936,6 +1096,56 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   wait at 100 ms, losses reacted 105 to 116 ms after the question). A later reaction is said on
   the terminal and passes. More than half the rounds that late fails: the machine was too
   busy to test anything (SSH-252).
+- **A container's shell resized as it opens is told its size once more** (`src/first_size.rs`,
+  SSH-347). `docker exec -it` reads its terminal's size, sends it, and only then watches for
+  changes: one in between is lost for good. The host's pseudo-terminal has the new size and the
+  container keeps the old one until the next change. The page opens every session at a fixed
+  size and says its pane's a moment later, so a container opened from a connected host fell in
+  it (38 of 40, resized 5 to 80 ms after it was asked for). The same size again does nothing (no
+  change, no signal), so the core sends one row less and, 400 ms later, the size the session has
+  by then. It does so 500 ms after the program's first text, or 5 s after its start when it shows
+  none or something was typed before it (the host's terminal echoes that, and it is not the
+  program's), once per opening, and only if the size changed since the pty was asked for. The step
+  goes to the channel or the local pseudo-terminal alone, never to `Actor::size`, the copy of
+  the screen or a view, and nothing waits for it. The file has the measurements behind each time.
+  - Which clients lose it, measured on Windows 11 against testing/docker: `docker` 27.5.1 on a
+    host over SSH; this machine's `docker` 29 behind ConPTY (8 of 8, resized 100 ms after it was
+    asked for); and `kubectl` 1.31 on a host, seldom (2 of 136). A server's own shell never did
+    (0 of 104), so it is left out, and so are followed logs, which have no size.
+  - `kubectl` on this machine, on Windows, lost none of 192. At the rate it has on a host that could
+    still be chance, and on Linux and macOS it is the same client behind the same kind of
+    terminal: it is told again too.
+  - `podman` 5.3.2, rootless on a host over SSH, lost none of 49 without it (`docker`, in the same
+    runs, 33 of 49), and takes the repeat well (28 of 28). It is told again too, as `docker` is:
+    that says nothing of its other versions, nor of a daemon behind it.
+  - `tests/container_first_size.rs` has an SSH server of its own that keeps every size it is
+    sent; `tests/container_sessions.rs` and `tests/local_containers.rs` resize the real engine's
+    as it opens. All of them fail without it.
+- **A container's shell is ended when its session is closed** (`src/container_shell.rs`, SSH-349).
+  When the client of `docker exec -it`, `podman exec -it` or `kubectl exec -it` goes, what it
+  started goes on in the container, holding a pseudo-terminal of the host. The shell is told from
+  the others by a mark in its environment: a number of the core's and the shell's own process id,
+  which stays through `exec`. What it starts inherits the mark but has another id, so a `tmux`
+  server or a `setsid` program is never taken for it.
+  - HUP, not KILL: the shell does with its jobs what it does when a terminal closes, and the
+    kernel hangs up the program in front. BusyBox's `sh` leaves a job started with `&` running;
+    `bash` ends it. Both do so over SSH too.
+  - The end script uses only what `sh` has built in: testing/docker's `app` has no `grep`, `tr` nor
+    `ps`. It reads an environment line by line, since a variable may hold several.
+  - Measured on Windows 11 against testing/docker: a shell ends 0.1 to 0.4 s after its session is
+    closed, and five at once in 0.1 to 0.15 s.
+  - None found is no answer. Closed as it opens, the engine has the shell's command and may start it
+    after the script has looked: one shell was left in CI, and one of 30 here. So the script is run
+    again until it ends one or 5 s are up. With `runc` made to wait 0.7 s before it starts a process
+    with a terminal, 53 of 60 were left before that and none of 180 after, nor of 120 with 3 s, nor
+    of 960 with the host held to 0.4 and 0.2 of a CPU, five closed at once.
+  - What remains: a host so loaded that it does not run the script once in those 5 s. Thirty closed
+    at once with this machine's `docker` and the host at 0.2 of a CPU left 9 of 240.
+  - `docker`, `podman` and `kubectl logs --follow` run on the host and end with their channel, so
+    logs are left out.
+  - `tests/container_shell_ends.rs` has every real engine, rootless Podman included, and looks for
+    the processes in the container by another way than the session; `tests/container_shell_closed.rs`
+    has an SSH server of its own that keeps every command, for what is sent and when nothing is.
 - One task per session; `Core` methods only send it a command on an unbounded channel, so
   none of them waits. Commands go first (`biased`): a flood does not delay input, a resize
   or an acknowledgement.
@@ -967,6 +1177,13 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   `tests/sessions.rs` checks an old server (not post-quantum) and a current one;
   `tests/padlock.rs` the hybrid server's key and certificate, a password, three hops and the
   throughout rule.
+- A proven host key (ADR-029, SSH-219): right after the key exchanges the actor follows
+  `Connection::proven_host_keys()` (`OfferingHostKeys`, a task that ends with this life of the
+  session and takes its offers with it). The directory's entry keeps the `ProvenHostKey`s and
+  announces their `HostKeyOffer`s; `Core::add_host_key` finds one by session and hop, adds it
+  and withdraws it from every session that has it. Sessions that share a connection share its
+  offers. One that joins a connection an agent opened is offered nothing until the server is
+  connected to again: that connection asked for no proof. `tests/host_key_offers.rs`.
 - A channel that closes with no exit status waits up to a second for its connection to say
   it went down, to tell `Lost` from `Ended`. `kill -9 $PPID` in the test shell is how a lost
   connection is made against the container.
@@ -1007,6 +1224,10 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 what it was sent from both views in turn when it acknowledges as it takes: a view whose
 batches wait unread acknowledges nothing, and holds the session back. Searching the whole
 output for a word after every batch of a flood is quadratic: search only what is new.
+
+A unit test that writes a program and starts it writes it with `stand_in::write_program`
+(`src/stand_in.rs`). With `std::fs::write` Linux now and then refuses to start it ("Text file
+busy"): a process another test starts at that moment holds the file open for writing.
 
 The views are a trait: tests implement `ViewSink` in memory. Against the containers of
 `testing/docker`: a shell, a resize, a second view that gets the buffer first, every

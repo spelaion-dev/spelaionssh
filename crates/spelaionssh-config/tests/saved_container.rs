@@ -2,6 +2,9 @@
 //! the connection's `SavedContainer`, refused where it cannot be what it says, and under a team
 //! folder's trust and review like every other field (ADR-014).
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +12,8 @@ use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, ContainerEngineName, ContainerFind, ContainerSessionKind,
     FolderTrust, ResolveError, ResolvedConnection, SavedContainer, team_folder_root,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -130,7 +135,7 @@ fn a_team_folder_s_container_is_reviewed_like_any_field() {
     let root = team_folder_root(team.path()).unwrap();
     let key = ConnectionKey::in_folder(root.clone(), ConnectionId::new("app"));
     let config = Config::load(personal.path(), std::slice::from_ref(&root));
-    config.trust_folder(&root).unwrap();
+    config.trust_folder(&root, &mut Saved::default()).unwrap();
     let config = Config::load(personal.path(), std::slice::from_ref(&root));
     assert!(
         config

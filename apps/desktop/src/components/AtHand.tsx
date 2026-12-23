@@ -5,6 +5,7 @@ import type { AtHandItem_Serialize, ConnectionTree_Serialize } from "../bindings
 import { commands, events } from "../bindings";
 import { type Connection, displayName, keyText, movedSelection } from "../connections";
 import { environmentName } from "../environment";
+import { followChanges } from "../follow";
 import { LIST_KEYS } from "../shortcuts";
 import { buildTree, type Tree } from "../tree";
 import { Icon } from "./Icons";
@@ -16,28 +17,31 @@ export function useAtHand(): { readonly tree: Tree | null; readonly atHand: AtHa
   const { t, i18n } = useTranslation("shell");
   const [listing, setListing] = useState<ConnectionTree_Serialize | null>(null);
   const [item, setItem] = useState<AtHandItem_Serialize | null>(null);
-  useEffect(() => {
-    const load = async () => {
-      const result = await commands.listConnections();
-      if (result.status === "ok") setListing(result.data);
-    };
-    void load();
-    const listening = events.connectionsChanged.listen(() => void load());
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
-  useEffect(() => {
-    const load = async () => {
-      const result = await commands.atHand();
-      if (result.status === "ok") setItem(result.data);
-    };
-    void load();
-    const listening = events.atHandChanged.listen(() => void load());
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+  // Each is read once its listener has registered, and again at each change (`followChanges`).
+  useEffect(
+    () =>
+      followChanges(
+        (changed) => events.connectionsChanged.listen(changed),
+        async () => {
+          const result = await commands.listConnections();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setListing,
+      ),
+    [],
+  );
+  useEffect(
+    () =>
+      followChanges(
+        (changed) => events.atHandChanged.listen(changed),
+        async () => {
+          const result = await commands.atHand();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setItem,
+      ),
+    [],
+  );
   const tree = useMemo(
     () => (listing ? buildTree(listing, i18n.language, (name) => environmentName(t, name)) : null),
     [listing, i18n.language, t],
@@ -49,7 +53,8 @@ export function useAtHand(): { readonly tree: Tree | null; readonly atHand: AtHa
 type Group = { readonly id: "pinned" | "recent"; readonly servers: readonly Connection[] };
 
 /** The pinned servers, then the recent ones, at the top of the side panel (SSH-137, CONN-9): one
- *  list the keys move through as the tree's (↑ ↓ Home End), Enter or a double click opens the
+ *  list the keys move through as the tree's (↑ ↓ Home End), scrolled to the server they select
+ *  when there are more than fit (SSH-356). Enter or a double click opens the
  *  server, and the menu key, Shift+F10 or the right button open its menu, the tree's own. Nothing
  *  is drawn while there is neither. */
 export function AtHandList({
@@ -83,7 +88,11 @@ export function AtHandList({
     if (moved !== null) {
       event.preventDefault();
       const target = servers[moved];
-      if (target) setSelected(optionId(target.group, target.connection));
+      if (target) {
+        const option = optionId(target.group, target.connection);
+        setSelected(option);
+        document.getElementById(option)?.scrollIntoView({ block: "nearest" });
+      }
       return;
     }
     if (!current) return;

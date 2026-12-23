@@ -1,6 +1,9 @@
 //! Environment types (ADR-017): a server's `env` resolved into `Environment` from the
 //! built-in types and the shared `connection-types.toml`, and what asks first.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +11,8 @@ use spelaionssh_config::{
     BuiltInType, CONNECTION_TYPES_FILE, Config, ConnectionId, ConnectionKey, Environment,
     EnvironmentName, FolderRoot, ProblemKind, ResolveError, ResolvedConnection, Tone,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -280,6 +285,118 @@ fn a_type_may_be_inherited_and_named_by_a_variable() {
     assert_eq!(resolved.environment.unwrap().id, "prod");
 }
 
+/// Every field of SpelaionDB's `ConnectionTypeConfig` (v0.23.0) but the waivers, as a file may
+/// write it, and whether it makes a type guarded here.
+const SPELAIONDB_FIELDS: [(&str, bool); 11] = [
+    ("name = \"Ledger\"", false),
+    ("tone = \"blue\"", false),
+    ("description = \"Money moves here\"", false),
+    ("confirm_execution = true", true),
+    ("confirm_data_changes = true", true),
+    ("close_idle_after = 600", false),
+    ("close_idle_transaction_after = 120", false),
+    ("manual_commit = true", false),
+    ("smart_commit = true", false),
+    // Its ADR-071: it asks before an agent's write to a database, which is no question here.
+    ("confirm_agent_writes = true", false),
+    ("mask_columns = [\"*.iban\", \"customers.email\"]", false),
+];
+
+/// The waivers of its ADR-098 and ADR-101: a person's own file only.
+const SPELAIONDB_WAIVERS: [&str; 3] = [
+    "waive_confirm_data_changes",
+    "waive_confirm_execution",
+    "waive_smart_commit",
+];
+
+/// A trusted team folder whose types file is `text`, with a server `web` of the type `label`.
+fn resolve_in_trusted_team(text: &str, label: &str) -> Result<ResolvedConnection, String> {
+    let personal_dir = tempfile::tempdir().unwrap();
+    let team_dir = tempfile::tempdir().unwrap();
+    write(
+        team_dir.path(),
+        &format!(".spelaion/{CONNECTION_TYPES_FILE}"),
+        text,
+    );
+    write(
+        team_dir.path(),
+        ".spelaion/servers/web.toml",
+        &format!("schema_version = 1\nhost = \"h\"\nuser = \"u\"\nenv = \"{label}\"\n"),
+    );
+    let team = FolderRoot::new(team_dir.path());
+    let load = || Config::load(personal_dir.path(), std::slice::from_ref(&team));
+    load().trust_folder(&team, &mut Saved::default()).unwrap();
+    let key = ConnectionKey::in_folder(team.clone(), ConnectionId::new("web"));
+    load()
+        .resolve_with(&key, &|_| None)
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn every_field_spelaiondb_accepts_loads_in_the_personal_layer() {
+    let waivers = SPELAIONDB_WAIVERS.map(|waiver| (format!("{waiver} = true"), false));
+    let fields = SPELAIONDB_FIELDS.map(|(field, guarded)| (field.to_owned(), guarded));
+    for (field, guarded) in fields.into_iter().chain(waivers) {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            CONNECTION_TYPES_FILE,
+            &format!("schema_version = 1\n[types.ledger]\n{field}\n"),
+        );
+        typed(dir.path(), "ledger", "ledger");
+        let config = Config::load(dir.path(), &[]);
+        assert!(
+            config.problems().is_empty(),
+            "{field}: {:?}",
+            config.problems()
+        );
+        assert_eq!(environment(&config, "ledger").guarded, guarded, "{field}");
+    }
+}
+
+#[test]
+fn every_field_spelaiondb_accepts_loads_in_a_teams_layer() {
+    for (field, guarded) in SPELAIONDB_FIELDS {
+        let text = format!("schema_version = 1\n[types.ledger]\n{field}\n");
+        let resolved = resolve_in_trusted_team(&text, "ledger")
+            .unwrap_or_else(|error| panic!("{field}: {error}"));
+        assert_eq!(resolved.guarded(), guarded, "{field}");
+    }
+}
+
+#[test]
+fn a_waiver_never_makes_a_type_less_guarded() {
+    for waiver in SPELAIONDB_WAIVERS {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            CONNECTION_TYPES_FILE,
+            &format!(
+                "[types.prod]\n{waiver} = true\n[types.ledger]\nconfirm_execution = true\n{waiver} = true\n"
+            ),
+        );
+        typed(dir.path(), "prod", "prod");
+        typed(dir.path(), "ledger", "ledger");
+        let config = Config::load(dir.path(), &[]);
+        for id in ["prod", "ledger"] {
+            assert!(environment(&config, id).guarded, "{waiver}: {id}");
+        }
+    }
+}
+
+#[test]
+fn a_teams_file_with_a_waiver_is_refused() {
+    for waiver in SPELAIONDB_WAIVERS {
+        let text = format!("[types.prod]\n{waiver} = true\n");
+        let message = resolve_in_trusted_team(&text, "prod").unwrap_err();
+        // Refused as a waiver, by its name, not as a field nobody knows.
+        assert!(
+            message.contains(&format!("`{waiver}`")) && message.contains("never in a team's"),
+            "{waiver}: {message}"
+        );
+    }
+}
+
 #[test]
 fn spelaiondbs_own_files_load() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -292,6 +409,8 @@ fn spelaiondbs_own_files_load() {
             &[
                 ("critical", "Critical", Tone::Red, true),
                 ("staging", "Staging", Tone::Green, false),
+                // An approval of agents' writes to a database is not a question here.
+                ("ledger", "Ledger", Tone::Neutral, false),
                 ("prod", "Production", Tone::Red, true),
             ][..],
         ),
@@ -304,6 +423,7 @@ fn spelaiondbs_own_files_load() {
                 ("prod", "Production", Tone::Red, true),
                 // A waiver loosens SpelaionDB's editor only.
                 ("dev", "Development", Tone::Green, false),
+                ("lab", "Lab", Tone::Neutral, false),
             ][..],
         ),
     ] {

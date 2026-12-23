@@ -300,6 +300,10 @@ pub async fn install(
         for session in core.sessions() {
             core.close(session.session);
         }
+        // On Windows the installer ends the app without its exit: waited for here, as quitting
+        // does. A server that does not answer never stops the update.
+        core.end_container_shells(crate::sessions::END_SHELLS_WITHIN)
+            .await;
     }
     update
         .install(&bytes)

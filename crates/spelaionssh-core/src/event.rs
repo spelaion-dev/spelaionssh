@@ -53,11 +53,25 @@ pub enum CoreEvent {
         session: SessionId,
         exchanges: Vec<crate::HopKeyExchange>,
     },
+    /// The post-quantum host keys the servers of the session's route proved and that nothing
+    /// pins yet (ADR-029), every one that stands now: none once each is added, or once the
+    /// session's connection ends. Never for an agent's connection.
+    HostKeyOffers {
+        session: SessionId,
+        offers: Vec<crate::HostKeyOffer>,
+    },
     /// What the session's options did that the person should know (SSH-71, TERM-7): announced
     /// once, before the session is `Connected`, and never for a session that has nothing to say.
     SessionNotices {
         session: SessionId,
         notices: Vec<SessionNotice>,
+    },
+    /// What the session's status line shows of its server's CPU, memory and disk (ADR-041):
+    /// numbers alone, for the windows and nobody else. `None`: the person did not turn it on for
+    /// the server, or the session is not connected.
+    ServerFigures {
+        session: SessionId,
+        figures: Option<crate::ServerFigures>,
     },
     /// The session is closed and gone; its id is never used again.
     SessionRemoved { session: SessionId },

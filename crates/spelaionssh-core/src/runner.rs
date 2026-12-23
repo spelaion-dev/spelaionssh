@@ -780,18 +780,19 @@ async fn run(
     options: RunOptions,
     stop: watch::Receiver<bool>,
 ) -> Result<Ran, NotReached> {
-    let crate::routes::Opened {
-        mut channel, lease, ..
-    } = opened;
-    if options.terminal {
-        channel
-            .request_pty("xterm-256color", 120, 40)
-            .await
-            .map_err(|error| NotReached::NoTerminal(crate::Unreached::transport(&error)))?;
-    }
-    let ran = run_on_channel(channel, line, &[], options.limits, Some(stop)).await;
+    let crate::routes::Opened { channel, lease, .. } = opened;
+    let ran = run_on_channel(
+        channel,
+        line,
+        options.terminal,
+        &[],
+        options.limits,
+        Some(stop),
+    )
+    .await;
     drop(lease);
     ran.map_err(|failed| match failed {
+        ChannelFailed::Terminal(unreached) => NotReached::NoTerminal(unreached),
         ChannelFailed::Start(unreached) | ChannelFailed::Input(unreached) => {
             NotReached::NotStarted(unreached)
         }

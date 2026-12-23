@@ -126,6 +126,35 @@ export function fittingColumns(width: number, columns: readonly number[], nameMi
   return fitting;
 }
 
+/** What a path bar has room for: its tick boxes with their texts, all its controls as icon buttons
+ *  (SSH-380), or as many of them as `stay` beside a button whose menu holds the others (SSH-385). */
+export type BarForm = { readonly kind: "texts" } | { readonly kind: "icons" } | { readonly kind: "menu"; readonly stay: number };
+
+/** A path bar's room, in pixels: its `width` inside its padding, each tick box with its text
+ *  (`texts`), how many other controls it has (`buttons`), an icon button's width (`icon`), the `gap`
+ *  between two controls, the path field's own padding and border (`chrome`), past which it has room
+ *  for the path, and the width it keeps beside a menu (`path`). */
+export type BarRoom = {
+  readonly width: number;
+  readonly texts: readonly number[];
+  readonly buttons: number;
+  readonly icon: number;
+  readonly gap: number;
+  readonly chrome: number;
+  readonly path: number;
+};
+
+/** Each form of a path bar only where the one before does not fit. */
+export function barForm({ width, texts, buttons, icon, gap, chrome, path }: BarRoom): BarForm {
+  const all = texts.length + buttons;
+  const buttonsTake = buttons * (gap + icon);
+  if (texts.reduce((used, text) => used + gap + text, chrome + buttonsTake) < width) return { kind: "texts" };
+  if (chrome + all * (gap + icon) < width) return { kind: "icons" };
+  // One place is the menu's button's, and at least one control is in its menu.
+  const places = Math.floor((width - path) / (gap + icon)) - 1;
+  return { kind: "menu", stay: Math.max(0, Math.min(places, all - 1)) };
+}
+
 /** A length as a token's computed value gives it (`"520px"`), in pixels; 0 when it is none. */
 export function pixels(value: string): number {
   const parsed = Number.parseFloat(value);

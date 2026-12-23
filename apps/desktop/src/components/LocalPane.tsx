@@ -1,18 +1,21 @@
-import { type FormEvent, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands } from "../bindings";
 import { errorText } from "../errorText";
 import { type Entry, dateText, movedSelection, rowWindow, sizeText, sorted, visible } from "../explorer";
 import type { DragSource } from "../fileDrag";
+import { FilesBar } from "./filesBar";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
+import { Menu } from "./Menu";
+import { useTypeAhead } from "./typeAhead";
 
 /** The height of a row, as `--row-h` draws it. */
 const ROW_HEIGHT = 26;
 
 /** This machine's files beside a server's (SSH-54, FILE-3): a path bar, its folders opened
  *  with Enter or a double click, Backspace up, hidden files, and its rows dragged onto the
- *  server's side to upload them. A server's entry dropped on it downloads into the folder it
+ *  server's side to upload them, or uploaded into its folder from their menu (SSH-357). A server's entry dropped on it downloads into the folder it
  *  shows, or into the folder row it is dropped on. The core lists the folder; nothing of a
  *  file is read here. Only the rows in view are drawn. */
 export function LocalPane({
@@ -20,6 +23,10 @@ export function LocalPane({
   share,
   dropFolder,
   onDragStart,
+  onFolder,
+  uploadsTo,
+  cannotUpload,
+  onUpload,
 }: {
   /** Changes when what the pane shows may have changed (a download into it ended). */
   reload: number;
@@ -29,6 +36,12 @@ export function LocalPane({
   dropFolder: string | null;
   /** A row was pressed: the explorer decides whether it becomes a drag. */
   onDragStart: (source: DragSource, entry: Entry, event: PointerEvent) => void;
+  /** The folder it shows, which the explorer compares with the server's (FILE-11). */
+  onFolder: (path: string) => void;
+  /** The server's folder a row's menu uploads into: the one its side shows. */
+  uploadsTo: string;
+  cannotUpload: boolean;
+  onUpload: (source: DragSource) => void;
 }) {
   const { t, i18n } = useTranslation("shell");
   const id = useId();
@@ -40,6 +53,7 @@ export function LocalPane({
   const [selected, setSelected] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
+  const [menu, setMenu] = useState<{ readonly entry: Entry; readonly folder: string; readonly x: number; readonly y: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const columns = useFittingColumns(list, 2);
 
@@ -69,6 +83,7 @@ export function LocalPane({
   );
   useEffect(() => {
     if (path === null) return;
+    onFolder(path);
     void load(path);
     setSelected(0);
     setScrollTop(0);
@@ -111,7 +126,9 @@ export function LocalPane({
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
   };
+  const typeAhead = useTypeAhead(rows, (entry) => entry.name, selected, select);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (typeAhead(event)) return;
     const moved = movedSelection(event.key, selected, rows.length, Math.max(1, Math.floor(height / ROW_HEIGHT) - 1));
     if (moved !== null) {
       event.preventDefault();
@@ -125,22 +142,25 @@ export function LocalPane({
     } else if (event.key === "F5" && path !== null) {
       event.preventDefault();
       void load(path);
+    } else if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && current && path !== null) {
+      event.preventDefault();
+      const row = list.current?.querySelector(`[data-row="${selected}"]`)?.getBoundingClientRect();
+      setMenu({ entry: current, folder: path, x: row ? row.left + 24 : 0, y: row ? row.bottom : 0 });
     }
   };
 
   return (
     // Its share of the room beside the server's list: data, not a size of the design.
     <section className="files files-local" aria-label={t("files.localLabel")} data-columns={columns} style={{ flexGrow: share }}>
-      <form
-        className="files-bar"
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault();
+      <FilesBar
+        controls={[
+          { id: "up", kind: "action", icon: "moveUp", label: t("files.up"), onSelect: () => void up() },
+          { id: "hidden", kind: "tickBox", icon: "show", label: t("files.hidden"), on: showHidden, onChange: setShowHidden },
+        ]}
+        onSubmit={() => {
           if (typed.trim() !== "") go(typed.trim());
         }}
       >
-        <button type="button" className="icon-button" aria-label={t("files.up")} title={t("files.up")} onClick={() => void up()}>
-          <Icon name="moveUp" />
-        </button>
         <input
           className="input input-code files-path"
           aria-label={t("files.localPath")}
@@ -148,11 +168,7 @@ export function LocalPane({
           spellCheck={false}
           onChange={(event) => setTyped(event.target.value)}
         />
-        <label className="check-field files-hidden">
-          <input type="checkbox" className="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
-          <span>{t("files.hidden")}</span>
-        </label>
-      </form>
+      </FilesBar>
       {problem !== null && (
         <div className="files-problem" role="alert">
           <Icon name="error" />
@@ -188,6 +204,7 @@ export function LocalPane({
               <div
                 key={entry.name}
                 id={`${id}-row-${index}`}
+                data-row={index}
                 role="option"
                 aria-selected={index === selected}
                 className={classes.join(" ")}
@@ -195,6 +212,12 @@ export function LocalPane({
                 {...(folder && path !== null ? { "data-drop": "local", "data-folder": path, "data-name": entry.name } : {})}
                 onClick={() => select(index)}
                 onDoubleClick={() => void open(entry)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  if (path === null) return;
+                  select(index);
+                  setMenu({ entry, folder: path, x: event.clientX, y: event.clientY });
+                }}
                 onPointerDown={(event) => {
                   if (event.button !== 0 || path === null || !entry.readable) return;
                   select(index);
@@ -212,6 +235,22 @@ export function LocalPane({
           })}
         </div>
       </div>
+      {menu && (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          label={t("files.actions", { name: menu.entry.name })}
+          items={[
+            {
+              id: "upload",
+              label: t("files.uploadTo", { folder: uploadsTo }),
+              disabled: cannotUpload || !menu.entry.readable,
+              onSelect: () => onUpload({ side: "local", folder: menu.folder, name: menu.entry.name }),
+            },
+          ]}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </section>
   );
 }

@@ -19,26 +19,54 @@ export const commands = {
 	 *  itself that a `_folder.toml` does, with that file. A field neither says has its default.
 	 */
 	connectionInherited: (key: ConnectionKeyItem_Deserialize) => typedError<InheritedItem[], CommandError_Serialize>(__TAURI_INVOKE("connection_inherited", { key })),
-	/**  Saves a new connection in `team` (`null`: personal); its key. */
-	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_connection", { fields, team })),
+	/**  Saves a new connection in `team` (`null`: personal). */
+	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<AddedConnectionItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_connection", { fields, team })),
 	/**
 	 *  Saves the dialog's values into a connection's file, in its layer, keeping its comments and
 	 *  whatever else it says.
 	 */
 	editConnection: (key: ConnectionKeyItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_connection", { key, fields })),
+	/**  Saves a copy of a connection under `name`, in the same layer, with everything else it says. */
+	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<AddedConnectionItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_connection", { key, name })),
 	/**
-	 *  Saves a copy of a connection under `name`, in the same layer, with everything else it says;
-	 *  the copy's key.
+	 *  Deletes a connection's file, in its layer, whether it loads or not, with its saved password
+	 *  and what agents could do on it; its id when the keychain may still hold that password.
 	 */
-	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_connection", { key, name })),
-	/**  Deletes a connection's file, in its layer, whether it loads or not. */
-	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_connection", { key })),
+	deleteConnection: (key: ConnectionKeyItem_Deserialize) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("delete_connection", { key })),
 	/**
 	 *  Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
-	 *  the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
-	 *  there is never overwritten; into a team folder it is one new file there.
+	 *  the layer `team` (`null`: personal), keeping its file's name. A server already there is never
+	 *  overwritten; into a team folder it is one new file there. What names it by its place follows
+	 *  it, or the move is refused (SSH-314).
 	 */
-	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_connection", { key, folder, team })),
+	moveConnection: (key: ConnectionKeyItem_Deserialize, folder: string, team: string | null) => typedError<ConnectionMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_connection", { key, folder, team })),
+	/**  How many servers and folders are in `folder`. */
+	folderContents: (folder: TreeFolderItem_Deserialize) => typedError<FolderContentsItem, CommandError_Serialize>(__TAURI_INVOKE("folder_contents", { folder })),
+	/**
+	 *  The defaults a folder's own `_folder.toml` says, as the connection editor's fields. A folder
+	 *  has no name (it is its directory's), host or certificate there.
+	 */
+	folderFields: (folder: TreeFolderItem_Deserialize) => typedError<ConnectionFields_Serialize, CommandError_Serialize>(__TAURI_INVOKE("folder_fields", { folder })),
+	/**  What a folder takes from the folders above it, each value with its file. */
+	folderInherited: (folder: TreeFolderItem_Deserialize) => typedError<InheritedItem[], CommandError_Serialize>(__TAURI_INVOKE("folder_inherited", { folder })),
+	/**  Creates the folder `name` in `parent`; where it is. */
+	createFolder: (parent: TreeFolderItem_Deserialize, name: string) => typedError<TreeFolderItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("create_folder", { parent, name })),
+	/**
+	 *  Saves a folder's defaults into its `_folder.toml`, keeping its comments and whatever else it
+	 *  says.
+	 */
+	editFolder: (folder: TreeFolderItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_folder", { folder, fields })),
+	/**  Renames a folder, in its place. */
+	renameFolder: (folder: TreeFolderItem_Deserialize, name: string) => typedError<FolderMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("rename_folder", { folder, name })),
+	/**  Moves a folder, with all that is in it, into `parent`, in the same layer or another. */
+	moveFolder: (folder: TreeFolderItem_Deserialize, parent: TreeFolderItem_Deserialize) => typedError<FolderMovedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("move_folder", { folder, parent })),
+	/**  Copies a folder beside it, under `name` or the first free name after it. */
+	duplicateFolder: (folder: TreeFolderItem_Deserialize, name: string) => typedError<FolderCopiedItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_folder", { folder, name })),
+	/**
+	 *  Deletes a folder and what is in it, which must still be what the person was `shown`; the ids of
+	 *  its servers whose saved password the keychain may still hold.
+	 */
+	deleteFolder: (folder: TreeFolderItem_Deserialize, shown: FolderContentsItem) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("delete_folder", { folder, shown })),
 	/**  The personal folder's network profiles, sorted by name, with the servers that use each. */
 	listProfiles: () => typedError<ProfileItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("list_profiles")),
 	/**  The values the profile editor edits, from the profile's file. */
@@ -72,16 +100,17 @@ export const commands = {
 	closeTeamFolder: (root: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("close_team_folder", { root })),
 	/**
 	 *  Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
-	 *  personal folder.
+	 *  personal folder. What was removed from the paths of its servers and clusters first (ADR-040).
 	 */
-	trustTeamFolder: (root: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("trust_team_folder", { root })),
+	trustTeamFolder: (root: string) => typedError<ClearedItem[], CommandError_Serialize>(__TAURI_INVOKE("trust_team_folder", { root })),
 	/**  Every item of a trusted team folder that is not as it was then, field by field. */
 	teamFolderReview: (root: string) => typedError<ReviewItemView_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("team_folder_review", { root })),
 	/**
 	 *  Accepts the items the person was shown, each exactly as shown: if one is no longer so,
-	 *  nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
+	 *  nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again. What
+	 *  was removed from the paths of the new servers and clusters first (ADR-040).
 	 */
-	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("accept_team_changes", { root, items })),
+	acceptTeamChanges: (root: string, items: ReviewItemView_Deserialize[]) => typedError<ClearedItem[], CommandError_Serialize>(__TAURI_INVOKE("accept_team_changes", { root, items })),
 	/**
 	 *  Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
 	 *  it is never offered as a place to save, and nothing in it is changed from here.
@@ -90,18 +119,48 @@ export const commands = {
 	/**  Every server and what agents may do on it, with the files read again first. */
 	agentServers: () => typedError<AgentServersItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("agent_servers")),
 	/**
-	 *  Sets what agents may do on a server, in its containers or in a cluster entry's pods.
-	 *  `confirmed_twice` says the person answered the page's two questions for a guarded one;
-	 *  without it the core refuses to turn one on.
+	 *  Turns one thing on or off for agents on a server, in its containers or in a cluster entry's
+	 *  pods. Only that change is sent, never what the page shows of the rest, which may be old
+	 *  (SSH-368). `confirmed_twice` says the person answered the page's two questions about it for a
+	 *  guarded one; without it the core refuses what needs them.
 	 */
-	setAgentAccess: (target: AgentTargetItem_Deserialize, access: AgentAccessItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_access", { target, access, confirmedTwice })),
-	/**  The latest audit entries the filter keeps, the latest first, from before `older_than`. */
-	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditEntryItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
+	changeAgentAccess: (target: AgentTargetItem_Deserialize, change: AgentChangeItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("change_agent_access", { target, change, confirmedTwice })),
 	/**
-	 *  How an MCP client starts SpelaionSSH's server: `spelaionssh mcp`, from beside the app when
-	 *  it is there.
+	 *  Removes, as the person asked, agent access given where there is no server, and the password
+	 *  saved at its path; what was done about the password.
 	 */
-	mcpSetup: () => typedError<McpSetupItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_setup")),
+	removeLeftAccess: (shown: LeftAccessItem_Deserialize) => typedError<LeftPasswordItem, CommandError_Serialize>(__TAURI_INVOKE("remove_left_access", { shown })),
+	/**
+	 *  The latest audit entries the filter keeps, the latest first, from before `older_than`, and
+	 *  how many it keeps in all.
+	 */
+	agentAudit: (filter: AuditFilterItem_Deserialize) => typedError<AuditPageItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("agent_audit", { filter })),
+	/**  The `limit` latest runs of the MCP server, the one that called last first. */
+	agentAuditSessions: (limit: number) => typedError<AuditSessionItem[], CommandError_Serialize>(__TAURI_INVOKE("agent_audit_sessions", { limit })),
+	/**
+	 *  Writes every audit entry the filter keeps to `path` (`~/` is the home folder), replacing a
+	 *  file that is there: the person chose it, in the page's dialog.
+	 */
+	exportAgentAudit: (filter: AuditFilterItem_Deserialize, format: AuditFormatItem, path: string) => typedError<AuditExportedItem, CommandError_Serialize>(__TAURI_INVOKE("export_agent_audit", { filter, format, path })),
+	/**
+	 *  What clearing the record of calls would delete now (ADR-038), for the page's dialog; none when
+	 *  there is nothing to clear.
+	 */
+	agentAuditClearable: () => typedError<AuditClearableItem | null, CommandError_Serialize>(__TAURI_INVOKE("agent_audit_clearable")),
+	/**
+	 *  Deletes the calls recorded up to `up_to`, the last one the person was told of, and leaves a
+	 *  record of it: both, or neither.
+	 */
+	clearAgentAudit: (upTo: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("clear_agent_audit", { upTo })),
+	/**  Every AI client: its file, whether it starts our server, and its configuration to copy. */
+	mcpClients: () => typedError<McpClientsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("mcp_clients")),
+	/**  The change that sets `client` up. Nothing is written. */
+	mcpClientChange: (client: AiClientItem) => typedError<McpClientChangeItem, CommandError_Serialize>(__TAURI_INVOKE("mcp_client_change", { client })),
+	/**
+	 *  Writes the change the person was shown and no other (the configuration checks its
+	 *  `fingerprint`). Returns the copy kept of the file as it was, if there was one.
+	 */
+	setUpMcpClient: (client: AiClientItem, fingerprint: string) => typedError<string | null, CommandError_Serialize>(__TAURI_INVOKE("set_up_mcp_client", { client, fingerprint })),
 	/**  Whether this app answers agents' calls waiting for approval (ADR-034). */
 	approvalEndpoint: () => __TAURI_INVOKE<ApprovalEndpointItem>("approval_endpoint"),
 	/**  The calls waiting for the person's answer, oldest first; none when the endpoint is not open. */
@@ -111,6 +170,12 @@ export const commands = {
 	 *  agent withdrew it, its time ran out): the answer went nowhere and nothing ran.
 	 */
 	answerApproval: (id: string, answer: ApprovalAnswerItem) => __TAURI_INVOKE<boolean>("answer_approval", { id, answer }),
+	/**
+	 *  Refuses the call `id` and makes every agent read-only (ADR-039), the card's third button. The
+	 *  core refuses first, so when the file is not written the call stays refused and the error
+	 *  says why every agent is not read-only.
+	 */
+	refuseAndMakeAgentsReadOnly: (id: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("refuse_and_make_agents_read_only", { id })),
 	/**  The proposals waiting for the person's review, the oldest first. */
 	waitingProposals: () => typedError<WaitingProposalItem[], CommandError_Serialize>(__TAURI_INVOKE("waiting_proposals")),
 	/**
@@ -135,12 +200,29 @@ export const commands = {
 	 *  proposal is reviewed in the app.
 	 */
 	setProposeConnections: (on: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_propose_connections", { on })),
+	/**
+	 *  Sets one of what holds for every agent (ADR-039), at once. `confirmed_twice` says the person
+	 *  answered the page's two questions; without it the core refuses to turn read-only, or asking
+	 *  before every write, off where that loosens a guarded server or cluster.
+	 */
+	setAgentRule: (rule: AgentRuleItem, confirmedTwice: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_agent_rule", { rule, confirmedTwice })),
 	/**  The servers at hand. */
 	atHand: () => typedError<AtHandItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("at_hand")),
 	/**  Pins a server: it stays at hand, after the ones pinned before it. */
 	pinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("pin_connection", { key })),
 	/**  Unpins a server. */
 	unpinConnection: (key: ConnectionKeyItem_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("unpin_connection", { key })),
+	/**
+	 *  Turns the figures on or off for a server or a folder, in the person's own file: a team
+	 *  folder's file has no field for it. The sessions open now follow at once, and every window's
+	 *  tree.
+	 */
+	setServerFigures: (target: FiguresTargetItem_Deserialize, on: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("set_server_figures", { target, on })),
+	/**
+	 *  The calling window's panes on screen are these sessions' and no others: it says so each time
+	 *  that changes. Not `async`, so two calls are taken in the order they were made.
+	 */
+	sessionsInView: (sessions: SessionIdItem[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("sessions_in_view", { sessions })),
 	/**  Every `known_hosts`, line by line, read now. */
 	knownHosts: () => typedError<KnownHostsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("known_hosts")),
 	/**
@@ -150,6 +232,12 @@ export const commands = {
 	forgetKnownHost: (line: number, text: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("forget_known_host", { line, text })),
 	/**  Trusts the host certificates `key` signs for `hosts`, in the app's own `known_hosts`. */
 	trustHostAuthority: (hosts: string, key: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("trust_host_authority", { hosts, key })),
+	/**
+	 *  Adds the post-quantum host key that hop `hop` of `session` proved and the session offers
+	 *  (ADR-029), in the app's own `known_hosts`. The page names the offer, never a key: the core
+	 *  has the key it saw proved.
+	 */
+	addHostKey: (session: SessionIdItem, hop: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("add_host_key", { session, hop })),
 	/**  Every session that exists, in the order they were opened. */
 	listSessions: () => typedError<SessionItem_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("list_sessions")),
 	/**
@@ -286,6 +374,33 @@ export const commands = {
 	 *  server, into its folder `folder` under its own name (SSH-54).
 	 */
 	transferUpload: (handle: number, local: string, folder: string, exists: WhenExistsItem) => typedError<TransferIdItem, CommandError_Serialize>(__TAURI_INVOKE("transfer_upload", { handle, local, folder, exists })),
+	/**
+	 *  The entries of the synchronisation `id` that were skipped, failed or did not keep their
+	 *  time.
+	 */
+	transferSyncProblems: (id: TransferIdItem) => typedError<SyncProblemItem[], CommandError_Serialize>(__TAURI_INVOKE("transfer_sync_problems", { id })),
+	/**  Makes a comparison of the folders explorer `handle` shows, to be run by [`compare_run`]. */
+	compareOpen: (handle: number) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("compare_open", { handle })),
+	/**
+	 *  Compares this computer's `local` with the server's `remote`. Closing the comparison
+	 *  meanwhile stops it, and this answers `notFound`.
+	 */
+	compareRun: (id: number, local: string, remote: string) => typedError<ReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_run", { id, local, remote })),
+	/**  How many entries comparison `id` has read so far. */
+	compareRead: (id: number) => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("compare_read", { id })),
+	/**  Chooses the direction, and whether what the source does not have is deleted. */
+	compareChoose: (id: number, direction: SyncDirectionItem, deletes: boolean) => typedError<ReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_choose", { id, direction, deletes })),
+	/**  Leaves row `index` out, with what is in it, or takes it back. */
+	compareLeaveOut: (id: number, index: number, out: boolean) => typedError<ReviewItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_leave_out", { id, index, out })),
+	/**  `count` of the rows `shown`, from the `from`th on. */
+	compareRows: (id: number, shown: ShownItem, from: number, count: number) => typedError<CompareRowsItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("compare_rows", { id, shown, from, count })),
+	/**  Lets go of comparison `id`, stopping it if it is being made. */
+	compareClose: (id: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("compare_close", { id })),
+	/**
+	 *  Queues what comparison `id` shows in its state `revision`. The core refuses to delete from a
+	 *  guarded server without `deletions_confirmed`.
+	 */
+	syncStart: (id: number, revision: number, deletionsConfirmed: boolean) => typedError<SyncStartItem, CommandError_Serialize>(__TAURI_INVOKE("sync_start", { id, revision, deletionsConfirmed })),
 	/**  The folder the local pane starts in: the person's home. */
 	localHome: () => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_home")),
 	/**  Every entry of the local folder `path`. */
@@ -295,6 +410,13 @@ export const commands = {
 	 *  this system's rules, which the page does not know.
 	 */
 	localJoin: (folder: string, name: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_join", { folder, name })),
+	/**
+	 *  "Upload files…" and "Upload a folder…" (SSH-357): the system's dialog to choose what to
+	 *  upload, some files or, with `folder`, one folder, as a dialog chooses one or the other. Empty
+	 *  when the person closed it. What was chosen is uploaded as what is dropped is: the page asks
+	 *  first about what is there already.
+	 */
+	browseToUpload: (folder: boolean) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("browse_to_upload", { folder })),
 	localUp: (path: string) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("local_up", { path })),
 	/**
 	 *  Opens a quick connection (CONN-5): `text` is `user@host:port`, `ssh://…` or `telnet://…`,
@@ -619,9 +741,9 @@ export const commands = {
 	clusterFields: (key: ClusterKeyItem_Deserialize) => typedError<ClusterFields, CommandError_Serialize>(__TAURI_INVOKE("cluster_fields", { key })),
 	/**
 	 *  Saves the editor's values as a new cluster entry in `team` (`null`: the personal folder),
-	 *  with a free id made from its name (its namespace when it has none); its key.
+	 *  with a free id made from its name (its namespace when it has none).
 	 */
-	addCluster: (fields: ClusterFields, team: string | null) => typedError<ClusterKeyItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_cluster", { fields, team })),
+	addCluster: (fields: ClusterFields, team: string | null) => typedError<AddedClusterItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_cluster", { fields, team })),
 	/**  Saves the editor's values into a cluster entry's file, in its layer, keeping its comments. */
 	editCluster: (key: ClusterKeyItem_Deserialize, fields: ClusterFields) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_cluster", { key, fields })),
 	/**
@@ -647,6 +769,11 @@ export const commands = {
 	 */
 	inputGroups: () => typedError<InputGroupItem[], CommandError_Serialize>(__TAURI_INVOKE("input_groups")),
 	getSettings: () => typedError<SettingsState_Serialize, CommandError_Serialize>(__TAURI_INVOKE("get_settings")),
+	/**
+	 *  The highlighting rules a connection's files name (TERM-14), its own or a folder's above it;
+	 *  `null` for the ones on in the settings, and always for a team folder's.
+	 */
+	connectionHighlight: (key: ConnectionKeyItem_Deserialize) => typedError<string[] | null, CommandError_Serialize>(__TAURI_INVOKE("connection_highlight", { key })),
 	settingsLimits: () => typedError<SettingsLimits, CommandError_Serialize>(__TAURI_INVOKE("settings_limits")),
 	/**
 	 *  Saves every setting, then applies them to every window: the interface size here, the rest
@@ -679,6 +806,14 @@ export const commands = {
 	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("install_update", { version, closingSessions })),
 	/**  The page has drawn for the first time. */
 	pageReady: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("page_ready")),
+	/**  The page shows the interface in `language`: the notifications follow it. */
+	setInterfaceLanguage: (language: InterfaceLanguageItem) => __TAURI_INVOKE<void>("set_interface_language", { language }),
+	/**
+	 *  `what` happened in `session`, which the person is not looking at: a system notification
+	 *  says so, if their settings ask for them. The page says only which session and what; the name
+	 *  is the core's, and there is nothing else to say.
+	 */
+	notifySession: (session: SessionIdItem, what: ToldItem) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("notify_session", { session, what })),
 	/**  Opens a new window, with `tabs` moved into it (none for an empty one). Returns its label. */
 	openWindow: (tabs: MovedTab_Deserialize[]) => typedError<string, CommandError_Serialize>(__TAURI_INVOKE("open_window", { tabs })),
 	/**  Moves `tabs` to the open window `to`: they wait there until its page takes them. */
@@ -710,9 +845,11 @@ export const commands = {
 
 /** Events */
 export const events = {
+	agentRulesChanged: makeEvent<AgentRulesChanged, AgentRulesChanged>("agent-rules-changed"),
 	approvalsChanged: makeEvent<ApprovalsChanged, ApprovalsChanged>("approvals-changed"),
 	atHandChanged: makeEvent<AtHandChanged, AtHandChanged>("at-hand-changed"),
 	connectionsChanged: makeEvent<ConnectionsChanged, ConnectionsChanged>("connections-changed"),
+	connectionsMoved: makeEvent<ConnectionsMoved_Serialize, ConnectionsMoved_Deserialize>("connections-moved"),
 	editChanged: makeEvent<EditChanged, EditChanged>("edit-changed"),
 	forwardChanged: makeEvent<ForwardChanged, ForwardChanged>("forward-changed"),
 	forwardsCleared: makeEvent<ForwardsCleared, ForwardsCleared>("forwards-cleared"),
@@ -732,6 +869,36 @@ export const events = {
 };
 
 /* Types */
+/**  A cluster entry that was added, and what was removed from its path first. */
+export type AddedClusterItem = AddedClusterItem_Serialize | AddedClusterItem_Deserialize;
+
+/**  A cluster entry that was added, and what was removed from its path first. */
+export type AddedClusterItem_Deserialize = {
+	key: ClusterKeyItem_Deserialize,
+	cleared: ClearedItem[],
+};
+
+/**  A cluster entry that was added, and what was removed from its path first. */
+export type AddedClusterItem_Serialize = {
+	key: ClusterKeyItem_Serialize,
+	cleared: ClearedItem[],
+};
+
+/**  A connection that was added, and what was removed from its path first (ADR-040). */
+export type AddedConnectionItem = AddedConnectionItem_Serialize | AddedConnectionItem_Deserialize;
+
+/**  A connection that was added, and what was removed from its path first (ADR-040). */
+export type AddedConnectionItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	cleared: ClearedItem[],
+};
+
+/**  A connection that was added, and what was removed from its path first (ADR-040). */
+export type AddedConnectionItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	cleared: ClearedItem[],
+};
+
 /**  What agents may do on a server, each capability alone. */
 export type AgentAccessItem = {
 	runCommands: boolean,
@@ -747,6 +914,12 @@ export type AgentAccessItem = {
 	 *  server's alone, and not a capability.
 	 */
 	approveInApp: boolean,
+};
+
+/**  One box the person ticked or unticked. */
+export type AgentChangeItem = {
+	switch: AgentSwitchItem,
+	on: boolean,
 };
 
 /**  A cluster entry, as the page lists it (CONT-12): what agents may do in its pods. */
@@ -796,6 +969,30 @@ export type AgentKindItem =
 /**  Windows' OpenSSH agent (the `ssh-agent` service). */
 "openSsh" | "pageant";
 
+/**  One of them, set to a value. */
+export type AgentRuleItem = { kind: "readOnly"; on: boolean } | { kind: "approveEveryWrite"; on: boolean } | { kind: "approvalWaitSeconds"; seconds: number } | { kind: "approvalNotice"; on: boolean };
+
+/**
+ *  What holds for every agent was set, on the page or from a waiting call: every window reads it
+ *  again.
+ */
+export type AgentRulesChanged = null;
+
+/**  What holds for every agent (ADR-039), as the person's file says it. */
+export type AgentRulesItem = {
+	/**  Nothing runs, is written or typed, whatever each server says. */
+	readOnly: boolean,
+	/**  The person approves every write, on every server, container and pod. */
+	approveEveryWrite: boolean,
+	/**  How long a call waits for the person's answer. */
+	approvalWaitSeconds: number,
+	/**  The shortest and the longest wait the file may say. */
+	shortestWaitSeconds: number,
+	longestWaitSeconds: number,
+	/**  A notification says that a call waits while no window has the focus. */
+	approvalNotice: boolean,
+};
+
 /**  A server, as the page lists it. */
 export type AgentServerItem = AgentServerItem_Serialize | AgentServerItem_Deserialize;
 
@@ -832,24 +1029,35 @@ export type AgentServersItem = AgentServersItem_Serialize | AgentServersItem_Des
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Deserialize = {
+	/**  What holds for every agent. */
+	rules: AgentRulesItem,
 	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
 	proposeConnections: boolean,
 	servers: AgentServerItem_Deserialize[],
 	clusters: AgentClusterItem_Deserialize[],
+	/**  Access given where there is no server (ADR-040). */
+	left: LeftAccessItem_Deserialize[],
 	problem?: string | null,
 };
 
 /**  Every server and cluster entry, and why the person's file does not load, when it does not. */
 export type AgentServersItem_Serialize = {
+	/**  What holds for every agent. */
+	rules: AgentRulesItem,
 	/**  Agents may propose new connections (ADR-035): the person's `propose_connections`. */
 	proposeConnections: boolean,
 	servers: AgentServerItem_Serialize[],
 	clusters: AgentClusterItem_Serialize[],
+	/**  Access given where there is no server (ADR-040). */
+	left: LeftAccessItem_Serialize[],
 	problem: string | null,
 };
 
 /**  What an agent said. */
 export type AgentStateItem = { state: "answering"; keys: AgentKeyItem[] } | { state: "notRunning"; why: string } | { state: "failed"; message: string };
+
+/**  One thing the person turns on or off for agents, one of [`AgentAccessItem`]'s. */
+export type AgentSwitchItem = "runCommands" | "readFiles" | "writeFiles" | "interactiveShells" | "approveInApp";
 
 /**
  *  What a change of the page is about: a server itself, its containers, or a cluster entry's
@@ -868,6 +1076,9 @@ export type AgentTargetItem_Deserialize = { kind: "server"; folder?: string | nu
  *  pods, each turned on apart.
  */
 export type AgentTargetItem_Serialize = { kind: "server"; folder: string | null; id: string } | { kind: "containers"; folder: string | null; id: string } | { kind: "cluster"; folder: string | null; id: string };
+
+/**  An AI client the app can set up. */
+export type AiClientItem = "claudeCode" | "claudeDesktop" | "codex";
 
 /**  The kind of algorithm a handshake found nothing in common for. */
 export type AlgorithmItem = "keyExchange" | "hostKeyType" | "cipher" | "mac" | "compression";
@@ -925,26 +1136,49 @@ export type ApprovalRequestItem = ApprovalRequestItem_Serialize | ApprovalReques
 /**  An agent's call waiting for the person's answer, as the core shows it. */
 export type ApprovalRequestItem_Deserialize = {
 	id: string,
-	/**  The server it would run on. */
-	connection: ConnectionKeyItem_Deserialize,
-	/**  The server's name, as the tree shows it. */
-	serverName: string,
+	target: ApprovalTargetItem_Deserialize,
 	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
 	client: string,
 	call: ApprovalCallItem,
+	/**  How long the person has left to answer, in milliseconds from now. */
+	leftMs: number,
 };
 
 /**  An agent's call waiting for the person's answer, as the core shows it. */
 export type ApprovalRequestItem_Serialize = {
 	id: string,
-	/**  The server it would run on. */
-	connection: ConnectionKeyItem_Serialize,
-	/**  The server's name, as the tree shows it. */
-	serverName: string,
+	target: ApprovalTargetItem_Serialize,
 	/**  The agent's client, as it named itself: its own word, not proof of who it is. */
 	client: string,
 	call: ApprovalCallItem,
+	/**  How long the person has left to answer, in milliseconds from now. */
+	leftMs: number,
 };
+
+/**  Where it would run. The names of a container and of a pod are the agent's own words. */
+export type ApprovalTargetItem = ApprovalTargetItem_Serialize | ApprovalTargetItem_Deserialize;
+
+/**  Where it would run. The names of a container and of a pod are the agent's own words. */
+export type ApprovalTargetItem_Deserialize = { kind: "server"; connection: ConnectionKeyItem_Deserialize; 
+/**  The server's name, as the tree shows it. */
+name: string } | { kind: "container"; connection: ConnectionKeyItem_Deserialize; name: string; 
+/**  The engine the agent named, `docker` or `podman`; `null` when it named none. */
+engine?: string | null; container: string } | { kind: "pod"; 
+/**  The cluster entry's team folder; `null` for a personal one. */
+folder?: string | null; 
+/**  The cluster entry's name. */
+name: string; pod: string; container?: string | null };
+
+/**  Where it would run. The names of a container and of a pod are the agent's own words. */
+export type ApprovalTargetItem_Serialize = { kind: "server"; connection: ConnectionKeyItem_Serialize; 
+/**  The server's name, as the tree shows it. */
+name: string } | { kind: "container"; connection: ConnectionKeyItem_Serialize; name: string; 
+/**  The engine the agent named, `docker` or `podman`; `null` when it named none. */
+engine: string | null; container: string } | { kind: "pod"; 
+/**  The cluster entry's team folder; `null` for a personal one. */
+folder: string | null; 
+/**  The cluster entry's name. */
+name: string; pod: string; container: string | null };
 
 /**
  *  The calls waiting for the person's answer changed (one was asked, answered, withdrawn or
@@ -982,6 +1216,25 @@ export type AtHandItem_Serialize = {
 	recent: ConnectionKeyItem_Serialize[],
 };
 
+/**
+ *  What clearing the record of calls would delete now, and the sequence of the last call
+ *  counted: a call recorded after it stays.
+ */
+export type AuditClearableItem = {
+	what: AuditClearedItem,
+	upTo: number,
+};
+
+/**
+ *  Calls that a clearing deletes, or deleted: how many, and when the oldest and the newest ended,
+ *  in milliseconds since the Unix epoch.
+ */
+export type AuditClearedItem = {
+	count: number,
+	oldestMs: number | null,
+	newestMs: number | null,
+};
+
 /**  A connection, as an audit entry names it. */
 export type AuditConnectionItem = AuditConnectionItem_Serialize | AuditConnectionItem_Deserialize;
 
@@ -1007,6 +1260,13 @@ export type AuditEntryItem_Deserialize = {
 	/**  When, in milliseconds since the Unix epoch. */
 	atMs: number | null,
 	client: string,
+	/**
+	 *  The run of the MCP server it came to; none for one recorded before it was kept and for what
+	 *  the person did in the app.
+	 */
+	session?: string | null,
+	/**  How long the call took, in milliseconds; none as `session` is. */
+	durationMs?: number | null,
 	connection?: AuditConnectionItem_Deserialize | null,
 	/**  The cluster entry it was about (its id under `clusters/`), for a call in a pod. */
 	cluster?: AuditConnectionItem_Deserialize | null,
@@ -1018,6 +1278,8 @@ export type AuditEntryItem_Deserialize = {
 	outcome: AuditOutcomeItem,
 	/**  The core's words for how it ended: an exit status, a size, why it was refused. */
 	message: string,
+	/**  What went, for the record of a clearing; none for any other. */
+	cleared?: AuditClearedItem | null,
 };
 
 /**  One call of an agent. */
@@ -1027,6 +1289,13 @@ export type AuditEntryItem_Serialize = {
 	/**  When, in milliseconds since the Unix epoch. */
 	atMs: number | null,
 	client: string,
+	/**
+	 *  The run of the MCP server it came to; none for one recorded before it was kept and for what
+	 *  the person did in the app.
+	 */
+	session: string | null,
+	/**  How long the call took, in milliseconds; none as `session` is. */
+	durationMs: number | null,
 	connection: AuditConnectionItem_Serialize | null,
 	/**  The cluster entry it was about (its id under `clusters/`), for a call in a pod. */
 	cluster: AuditConnectionItem_Serialize | null,
@@ -1038,6 +1307,14 @@ export type AuditEntryItem_Serialize = {
 	outcome: AuditOutcomeItem,
 	/**  The core's words for how it ended: an exit status, a size, why it was refused. */
 	message: string,
+	/**  What went, for the record of a clearing; none for any other. */
+	cleared: AuditClearedItem | null,
+};
+
+/**  An export that was written: how many entries, and where. */
+export type AuditExportedItem = {
+	count: number,
+	file: string,
 };
 
 /**
@@ -1056,6 +1333,8 @@ export type AuditFilterItem_Deserialize = {
 	cluster?: AuditConnectionItem_Deserialize | null,
 	tool?: AuditToolItem | null,
 	outcome?: AuditOutcomeItem | null,
+	/**  Only calls of this run of the MCP server. */
+	session?: string | null,
 	/**
 	 *  Only calls whose request, message, server or cluster entry contains this text, ignoring
 	 *  case; `%` and `_` are only themselves.
@@ -1066,6 +1345,8 @@ export type AuditFilterItem_Deserialize = {
 	 *  ended with it.
 	 */
 	olderThan?: number | null,
+	/**  Leaves out the records of the person's clearings, which are not calls. */
+	callsOnly: boolean,
 	limit: number,
 };
 
@@ -1079,6 +1360,8 @@ export type AuditFilterItem_Serialize = {
 	cluster: AuditConnectionItem_Serialize | null,
 	tool: AuditToolItem | null,
 	outcome: AuditOutcomeItem | null,
+	/**  Only calls of this run of the MCP server. */
+	session: string | null,
 	/**
 	 *  Only calls whose request, message, server or cluster entry contains this text, ignoring
 	 *  case; `%` and `_` are only themselves.
@@ -1089,14 +1372,59 @@ export type AuditFilterItem_Serialize = {
 	 *  ended with it.
 	 */
 	olderThan: number | null,
+	/**  Leaves out the records of the person's clearings, which are not calls. */
+	callsOnly: boolean,
 	limit: number,
 };
 
+/**  The kind of file the audit is exported to. */
+export type AuditFormatItem = "csv" | "json";
+
 export type AuditOutcomeItem = "done" | "failed" | "refused";
+
+/**
+ *  What the audit view shows of the audit at once, and how many entries the filter keeps in
+ *  all, whatever `older_than` and `limit` say.
+ */
+export type AuditPageItem = AuditPageItem_Serialize | AuditPageItem_Deserialize;
+
+/**
+ *  What the audit view shows of the audit at once, and how many entries the filter keeps in
+ *  all, whatever `older_than` and `limit` say.
+ */
+export type AuditPageItem_Deserialize = {
+	entries: AuditEntryItem_Deserialize[],
+	total: number,
+};
+
+/**
+ *  What the audit view shows of the audit at once, and how many entries the filter keeps in
+ *  all, whatever `older_than` and `limit` say.
+ */
+export type AuditPageItem_Serialize = {
+	entries: AuditEntryItem_Serialize[],
+	total: number,
+};
+
+/**  One run of the MCP server, from its calls. */
+export type AuditSessionItem = {
+	session: string,
+	client: string,
+	/**  When its first call came and its last one ended, in milliseconds since the Unix epoch. */
+	startedMs: number | null,
+	lastCallMs: number | null,
+	calls: number,
+	refused: number,
+	failed: number,
+};
 
 export type AuditToolItem = "listConnections" | "runCommand" | "listDirectory" | "readFile" | "writeFile" | "listContainers" | "listPods" | "proposeConnections" | "answerProposal" | "openShell" | "sendInput" | "readScreen" | "closeShell" | 
 /**  The person's answer to an agent's call they approve in the app (ADR-034). */
-"approveInApp";
+"approveInApp" | 
+/**  A call of a tool that does not exist (ADR-036). */
+"unknownTool" | 
+/**  The person cleared the record of calls (ADR-038): what stays of the ones that went. */
+"clearAudit";
 
 /**  A way to authenticate, as a server's file writes it. */
 export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive";
@@ -1166,6 +1494,15 @@ export type CheckStepItem_Deserialize = {
 export type CheckStepItem_Serialize = {
 	part: CheckPartItem,
 	outcome: CheckOutcomeItem_Serialize,
+};
+
+/**  What was left at the path of something new, removed before it was there. */
+export type ClearedItem = {
+	/**  Of the server, or the cluster entry. */
+	id: string,
+	/**  Agents could do something there. */
+	agents: boolean,
+	password: LeftPasswordItem,
 };
 
 export type CloseQuestionItem = "liveSession" | "several";
@@ -1582,6 +1919,50 @@ command: string } |
 /**  The session did not join an input group: the group or the session is gone. Why. */
 { kind: "notJoined"; detail: string };
 
+/**  One row of a comparison. */
+export type CompareRowItem = CompareRowItem_Serialize | CompareRowItem_Deserialize;
+
+/**  One row of a comparison. */
+export type CompareRowItem_Deserialize = {
+	/**  Its place in the comparison, which leaving it out names. */
+	index: number,
+	name: string,
+	depth: number,
+	found: FoundItem_Deserialize,
+	action: SyncActionItem,
+	leftOut: LeftOutItem,
+	canLeaveOut: boolean,
+};
+
+/**  One row of a comparison. */
+export type CompareRowItem_Serialize = {
+	/**  Its place in the comparison, which leaving it out names. */
+	index: number,
+	name: string,
+	depth: number,
+	found: FoundItem_Serialize,
+	action: SyncActionItem,
+	leftOut: LeftOutItem,
+	canLeaveOut: boolean,
+};
+
+/**  Some of the rows shown, and how many there are. */
+export type CompareRowsItem = CompareRowsItem_Serialize | CompareRowsItem_Deserialize;
+
+/**  Some of the rows shown, and how many there are. */
+export type CompareRowsItem_Deserialize = {
+	total: number,
+	from: number,
+	rows: CompareRowItem_Deserialize[],
+};
+
+/**  Some of the rows shown, and how many there are. */
+export type CompareRowsItem_Serialize = {
+	total: number,
+	from: number,
+	rows: CompareRowItem_Serialize[],
+};
+
 /**  What the person confirmed. */
 export type ConfirmationItem = "notAsked" | "servers" | "serversAndGuarded";
 
@@ -1649,6 +2030,11 @@ export type ConnectionFields_Deserialize = {
 	terminalEncoding?: string | null,
 	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
 	terminalScheme?: string | null,
+	/**
+	 *  The highlighting rules it uses, by id (TERM-14); `[]` for none, `null` for a folder's,
+	 *  else the ones on in the settings.
+	 */
+	terminalHighlight?: string[] | null,
 	sessionCommand?: string | null,
 	/**  `[session] start_directory` (SSH-120): where the shell starts and the explorer opens. */
 	sessionStartDirectory?: string | null,
@@ -1715,6 +2101,11 @@ export type ConnectionFields_Serialize = {
 	terminalEncoding: string | null,
 	/**  The color scheme's id (SSH-49); `null` for a folder's, else the person's default. */
 	terminalScheme: string | null,
+	/**
+	 *  The highlighting rules it uses, by id (TERM-14); `[]` for none, `null` for a folder's,
+	 *  else the ones on in the settings.
+	 */
+	terminalHighlight: string[] | null,
 	sessionCommand: string | null,
 	/**  `[session] start_directory` (SSH-120): where the shell starts and the explorer opens. */
 	sessionStartDirectory: string | null,
@@ -1815,6 +2206,46 @@ tools: ServerToolItem[] } |
 /**  Its team folder cannot be reached: its host as last trusted, if it was. */
 { kind: "unreachable"; host: string | null };
 
+/**  A server that is now at another path. */
+export type ConnectionMoveItem = ConnectionMoveItem_Serialize | ConnectionMoveItem_Deserialize;
+
+/**  A server that is now at another path. */
+export type ConnectionMoveItem_Deserialize = {
+	from: ConnectionKeyItem_Deserialize,
+	to: ConnectionKeyItem_Deserialize,
+};
+
+/**  A server that is now at another path. */
+export type ConnectionMoveItem_Serialize = {
+	from: ConnectionKeyItem_Serialize,
+	to: ConnectionKeyItem_Serialize,
+};
+
+/**  Where a connection that moved is, and what the person must know did not follow. */
+export type ConnectionMovedItem = ConnectionMovedItem_Serialize | ConnectionMovedItem_Deserialize;
+
+/**  Where a connection that moved is, and what the person must know did not follow. */
+export type ConnectionMovedItem_Deserialize = {
+	key: ConnectionKeyItem_Deserialize,
+	/**  It, by its new id, when agents had access to it and have no more. */
+	agentsOff: string[],
+	/**  It, by its new id, when the keychain did not move its saved password. */
+	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
+};
+
+/**  Where a connection that moved is, and what the person must know did not follow. */
+export type ConnectionMovedItem_Serialize = {
+	key: ConnectionKeyItem_Serialize,
+	/**  It, by its new id, when agents had access to it and have no more. */
+	agentsOff: string[],
+	/**  It, by its new id, when the keychain did not move its saved password. */
+	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
+};
+
 /**  One problem of a server's file; `from` is the folder file a value was inherited from. */
 export type ConnectionProblemItem = ConnectionProblemItem_Serialize | ConnectionProblemItem_Deserialize;
 
@@ -1852,6 +2283,8 @@ export type ConnectionTree_Deserialize = {
 	 *  its file and line.
 	 */
 	teamsProblem?: FileProblemItem_Deserialize | null,
+	/**  Where the person turned on the servers' CPU, memory and disk (ADR-041). */
+	figures: FiguresShownItem_Deserialize,
 };
 
 /**
@@ -1870,10 +2303,39 @@ export type ConnectionTree_Serialize = {
 	 *  its file and line.
 	 */
 	teamsProblem: FileProblemItem_Serialize | null,
+	/**  Where the person turned on the servers' CPU, memory and disk (ADR-041). */
+	figures: FiguresShownItem_Serialize,
 };
 
 /**  A file of the connections changed on disk: every window reads the tree again. */
 export type ConnectionsChanged = null;
+
+/**
+ *  Servers are at other paths now, one or a folder's: a window's tabs of them follow. Numbered
+ *  in the order they were made, so a window tells which its restored layout has already
+ *  (`RestoredWindowItem::moves`).
+ */
+export type ConnectionsMoved = ConnectionsMoved_Serialize | ConnectionsMoved_Deserialize;
+
+/**
+ *  Servers are at other paths now, one or a folder's: a window's tabs of them follow. Numbered
+ *  in the order they were made, so a window tells which its restored layout has already
+ *  (`RestoredWindowItem::moves`).
+ */
+export type ConnectionsMoved_Deserialize = {
+	number: number,
+	moves: ConnectionMoveItem_Deserialize[],
+};
+
+/**
+ *  Servers are at other paths now, one or a folder's: a window's tabs of them follow. Numbered
+ *  in the order they were made, so a window tells which its restored layout has already
+ *  (`RestoredWindowItem::moves`).
+ */
+export type ConnectionsMoved_Serialize = {
+	number: number,
+	moves: ConnectionMoveItem_Serialize[],
+};
 
 export type ContainerActionItem = "start" | "stop" | "restart";
 
@@ -2221,6 +2683,66 @@ export type FieldChangeItem_Serialize = {
 	weakensConnection: boolean,
 };
 
+/**  One reading; `null` for what the server did not give. */
+export type FiguresItem = FiguresItem_Serialize | FiguresItem_Deserialize;
+
+/**  One reading; `null` for what the server did not give. */
+export type FiguresItem_Deserialize = {
+	/**  0 to 100. */
+	cpuPercent?: number | null,
+	memory?: MemoryFiguresItem | null,
+	/**  Of `/`, 0 to 100. */
+	diskPercent?: number | null,
+};
+
+/**  One reading; `null` for what the server did not give. */
+export type FiguresItem_Serialize = {
+	/**  0 to 100. */
+	cpuPercent: number | null,
+	memory: MemoryFiguresItem | null,
+	/**  Of `/`, 0 to 100. */
+	diskPercent: number | null,
+};
+
+/**
+ *  Where the figures are on, for the tree's menus: what the nearest entry of the person's
+ *  `ssh/server-figures.toml` says of each server and folder there is.
+ */
+export type FiguresShownItem = FiguresShownItem_Serialize | FiguresShownItem_Deserialize;
+
+/**
+ *  Where the figures are on, for the tree's menus: what the nearest entry of the person's
+ *  `ssh/server-figures.toml` says of each server and folder there is.
+ */
+export type FiguresShownItem_Deserialize = {
+	servers: ConnectionKeyItem_Deserialize[],
+	/**  Folders of the tree, each open team folder's own row (`path` `""`) among them. */
+	folders: TreeFolderItem_Deserialize[],
+	/**  The file does not load: nothing is on until it does. Why, with its file and line. */
+	problem?: FileProblemItem_Deserialize | null,
+};
+
+/**
+ *  Where the figures are on, for the tree's menus: what the nearest entry of the person's
+ *  `ssh/server-figures.toml` says of each server and folder there is.
+ */
+export type FiguresShownItem_Serialize = {
+	servers: ConnectionKeyItem_Serialize[],
+	/**  Folders of the tree, each open team folder's own row (`path` `""`) among them. */
+	folders: TreeFolderItem_Serialize[],
+	/**  The file does not load: nothing is on until it does. Why, with its file and line. */
+	problem: FileProblemItem_Serialize | null,
+};
+
+/**  A server, or a folder of the tree and what is in it. */
+export type FiguresTargetItem = FiguresTargetItem_Serialize | FiguresTargetItem_Deserialize;
+
+/**  A server, or a folder of the tree and what is in it. */
+export type FiguresTargetItem_Deserialize = { kind: "server"; key: ConnectionKeyItem_Deserialize } | { kind: "folder"; folder: TreeFolderItem_Deserialize };
+
+/**  A server, or a folder of the tree and what is in it. */
+export type FiguresTargetItem_Serialize = { kind: "server"; key: ConnectionKeyItem_Serialize } | { kind: "folder"; folder: TreeFolderItem_Serialize };
+
 /**
  *  What the explorer does to a container's files that its image may lack a program for
  *  (SSH-97).
@@ -2249,6 +2771,29 @@ export type FileProblemItem_Serialize = {
 /**  `files.protocol`: SFTP or SCP, forced. */
 export type FilesProtocolItem = "sftp" | "scp";
 
+/**  How much is in a folder, for the question before deleting it. */
+export type FolderContentsItem = {
+	/**  The servers in it and in the folders below. */
+	servers: number,
+	/**  The folders below it, at any depth. */
+	folders: number,
+};
+
+/**  A folder copied: where the copy is, and what was removed from its servers' paths first. */
+export type FolderCopiedItem = FolderCopiedItem_Serialize | FolderCopiedItem_Deserialize;
+
+/**  A folder copied: where the copy is, and what was removed from its servers' paths first. */
+export type FolderCopiedItem_Deserialize = {
+	folder: TreeFolderItem_Deserialize,
+	cleared: ClearedItem[],
+};
+
+/**  A folder copied: where the copy is, and what was removed from its servers' paths first. */
+export type FolderCopiedItem_Serialize = {
+	folder: TreeFolderItem_Serialize,
+	cleared: ClearedItem[],
+};
+
 /**  A directory of `servers/` with a `_folder.toml`. */
 export type FolderItem = FolderItem_Serialize | FolderItem_Deserialize;
 
@@ -2276,6 +2821,31 @@ export type FolderItem_Serialize = {
 	description: string | null,
 	/**  Its file does not load: no server below it opens until it does. */
 	problem: FileProblemItem_Serialize | null,
+};
+
+/**  Where a folder that moved is, and what the person must know did not follow. */
+export type FolderMovedItem = FolderMovedItem_Serialize | FolderMovedItem_Deserialize;
+
+/**  Where a folder that moved is, and what the person must know did not follow. */
+export type FolderMovedItem_Deserialize = {
+	folder: TreeFolderItem_Deserialize,
+	/**  The servers, by their new ids, agents had access to and have no more. */
+	agentsOff: string[],
+	/**  The servers, by their new ids, whose saved password the keychain did not move. */
+	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
+};
+
+/**  Where a folder that moved is, and what the person must know did not follow. */
+export type FolderMovedItem_Serialize = {
+	folder: TreeFolderItem_Serialize,
+	/**  The servers, by their new ids, agents had access to and have no more. */
+	agentsOff: string[],
+	/**  The servers, by their new ids, whose saved password the keychain did not move. */
+	passwordsLost: string[],
+	/**  The ids where the keychain may still hold a password that is not of the server there. */
+	passwordsLeft: string[],
 };
 
 /**
@@ -2390,6 +2960,19 @@ export type ForwardStateItem = { kind: "opening" } |
 /**  The finished forwards were cleared, told to every window: each lists them again. */
 export type ForwardsCleared = null;
 
+/**  What an entry is on the two sides (`Found`). */
+export type FoundItem = FoundItem_Serialize | FoundItem_Deserialize;
+
+/**  What an entry is on the two sides (`Found`). */
+export type FoundItem_Deserialize = 
+/**  A folder both sides have. */
+{ kind: "folders" } | { kind: "folderHere" } | { kind: "folderThere" } | { kind: "onlyHere"; here: SideFileItem_Deserialize } | { kind: "onlyThere"; there: SideFileItem_Deserialize } | { kind: "different"; here: SideFileItem_Deserialize; there: SideFileItem_Deserialize } | { kind: "same"; here: SideFileItem_Deserialize; there: SideFileItem_Deserialize } | { kind: "setAside"; why: SetAsideItem };
+
+/**  What an entry is on the two sides (`Found`). */
+export type FoundItem_Serialize = 
+/**  A folder both sides have. */
+{ kind: "folders" } | { kind: "folderHere" } | { kind: "folderThere" } | { kind: "onlyHere"; here: SideFileItem_Serialize } | { kind: "onlyThere"; there: SideFileItem_Serialize } | { kind: "different"; here: SideFileItem_Serialize; there: SideFileItem_Serialize } | { kind: "same"; here: SideFileItem_Serialize; there: SideFileItem_Serialize } | { kind: "setAside"; why: SetAsideItem };
+
 /**  A shell found on this computer, for the settings to offer (SSH-108). */
 export type FoundShellItem = {
 	/**  What the settings' program is set to for it. */
@@ -2410,6 +2993,21 @@ export type GeneratedKeyItem = {
 export type GivenSecret = {
 	entry: string,
 	secret: SecretText,
+};
+
+export type HighlightKindItem = "word" | "pattern";
+
+/**
+ *  A rule of what stands out in a session's output (TERM-14). The page has the matcher: it says
+ *  whether a pattern is one.
+ */
+export type HighlightRuleItem = {
+	id: string,
+	text: string,
+	kind: HighlightKindItem,
+	tone: ToneItem,
+	/**  Every session uses it, but for a server or a folder that names its own. */
+	on: boolean,
 };
 
 /**  Why the first hop's external command did not reach it. */
@@ -2464,6 +3062,24 @@ export type HostKeyItem =
 { kind: "certificate"; algorithm: string; authority: string; postQuantum: boolean } | 
 /**  What would be post-quantum, but a classical authority is trusted for the host. */
 { kind: "classicalAuthorityTrusted"; algorithm: string };
+
+/**  A post-quantum host key a known host's server proved (ADR-029), for the window to offer. */
+export type HostKeyOfferItem = {
+	/**  The hop, counted from 1; the last one is the server. It names the offer. */
+	hop: number,
+	host: string,
+	port: number,
+	/**  `SHA256:…`. */
+	fingerprint: string,
+	place: HostKeyPlaceItem,
+};
+
+/**  What can be done with a proven host key, as the core decided it. */
+export type HostKeyPlaceItem = 
+/**  The person may add it to the app's own `known_hosts`. */
+{ kind: "appFile" } | 
+/**  A team's `file` decides for the host: `line` is for the team to pin there. */
+{ kind: "teamFile"; file: string; line: string };
 
 /**  Why a `known_hosts` line that names the host cannot be used. */
 export type HostLineFailureItem = { kind: "invalidEntry" } | { kind: "invalidKey" } | { kind: "invalidHashedHost" } | { kind: "unknownMarker" } | { kind: "certificate"; problem: CertificateFailureItem };
@@ -2520,7 +3136,7 @@ export type HostsFileItem_Serialize = {
 export type HostsProblemItem = "empty" | "space" | "notPatterns";
 
 /**  Why an id cannot be a connection's. */
-export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore";
+export type IdProblemItem = "empty" | "emptyPart" | "dotName" | "badCharacter" | "spaceOrDot" | "reserved" | "underscore" | "hidden";
 
 export type ImportFailedItem = ImportFailedItem_Serialize | ImportFailedItem_Deserialize;
 
@@ -2615,9 +3231,9 @@ export type ImportProfileItem = {
  *  Why the way through a PuTTY session's or a WinSSHTerm connection's proxy cannot be
  *  imported.
  */
-export type ImportProxyProblemItem = { kind: "socks4" } | { kind: "telnet" } | { kind: "localCommand"; command: string } | { kind: "sshCommand" } | { kind: "unknownMethod"; number: number } | 
+export type ImportProxyProblemItem = { kind: "telnet" } | { kind: "localCommand"; command: string } | { kind: "sshCommand" } | { kind: "unknownMethod"; number: number } | 
 /**  WinSSHTerm's proxy type, as written (`kind` is the tag). */
-{ kind: "unknownType"; written: string } | { kind: "noHost" } | { kind: "sshProxyNoHost" } | { kind: "sessionNoHost"; session: string } | { kind: "jumpServerNoHost" };
+{ kind: "unknownType"; written: string } | { kind: "noHost" } | { kind: "sshProxyNoHost" } | { kind: "sessionNoHost"; session: string } | { kind: "sessionNotSsh"; session: string; protocol: string } | { kind: "jumpServerNoHost" } | { kind: "circle"; session: string } | { kind: "tooManyJumps"; most: number };
 
 /**  A server the source gives. */
 export type ImportServerItem = ImportServerItem_Serialize | ImportServerItem_Deserialize;
@@ -2675,6 +3291,8 @@ export type ImportWrittenItem_Deserialize = {
 	/**  Already there: kept, never replaced. */
 	kept: string[],
 	failed: ImportFailedItem_Deserialize[],
+	/**  What earlier servers left at the paths of those written, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 /**  What an import wrote. */
@@ -2685,11 +3303,15 @@ export type ImportWrittenItem_Serialize = {
 	/**  Already there: kept, never replaced. */
 	kept: string[],
 	failed: ImportFailedItem_Serialize[],
+	/**  What earlier servers left at the paths of those written, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 export type ImportedItemView = {
 	item: ItemRef,
 	outcome: ImportOutcomeItem,
+	/**  What an earlier server left at the path of a new one, removed before writing it. */
+	cleared: ClearedItem[],
 };
 
 /**  A value a server takes from a folder above it, for the editor to show as inherited. */
@@ -2711,6 +3333,9 @@ export type InputGroupItem = {
 	members: SessionIdItem[],
 	notConnected: SessionIdItem[],
 };
+
+/**  The language the interface is shown in. */
+export type InterfaceLanguageItem = "en" | "es";
 
 /**  Why a cluster entry's file does not make a usable entry (SSH-250). */
 export type InvalidClusterItem = InvalidClusterItem_Serialize | InvalidClusterItem_Deserialize;
@@ -2951,6 +3576,60 @@ export type KubectlMissingItem =
 
 export type LanguageItem = "system" | "en" | "es";
 
+/**
+ *  Agent access given at a path with no server. The page sends back the one the person removes as
+ *  it was shown it; the core removes it only if it is still exactly so.
+ */
+export type LeftAccessItem = LeftAccessItem_Serialize | LeftAccessItem_Deserialize;
+
+/**
+ *  Agent access given at a path with no server. The page sends back the one the person removes as
+ *  it was shown it; the core removes it only if it is still exactly so.
+ */
+export type LeftAccessItem_Deserialize = {
+	kind: LeftKindItem,
+	/**  Its team folder's root; `null` for a personal one. */
+	folder?: string | null,
+	id: string,
+	/**  On the server itself, or in the cluster's pods. */
+	access: AgentAccessItem,
+	containers: AgentAccessItem,
+	place: LeftPlaceItem,
+};
+
+/**
+ *  Agent access given at a path with no server. The page sends back the one the person removes as
+ *  it was shown it; the core removes it only if it is still exactly so.
+ */
+export type LeftAccessItem_Serialize = {
+	kind: LeftKindItem,
+	/**  Its team folder's root; `null` for a personal one. */
+	folder: string | null,
+	id: string,
+	/**  On the server itself, or in the cluster's pods. */
+	access: AgentAccessItem,
+	containers: AgentAccessItem,
+	place: LeftPlaceItem,
+};
+
+/**  Which of the two a path of agent access is of. */
+export type LeftKindItem = "server" | "cluster";
+
+export type LeftOutItem = "no" | "itself" | "withFolder";
+
+/**  What was done about the password saved at a path. */
+export type LeftPasswordItem = 
+/**  There was none. */
+"none" | "removed" | 
+/**  The keychain did not answer: an old password may still be there. */
+"mayRemain";
+
+export type LeftPlaceItem = 
+/**  Its folder is read, and there is no such server. */
+"noServer" | 
+/**  Its folder cannot be read now: the server may still be there. */
+"unavailable";
+
 /**  Where the `legacy_algorithms` switch stands for a hop that offers legacy algorithms. */
 export type LegacySwitchItem = "off" | "jumpServer";
 
@@ -3029,15 +3708,101 @@ export type MadeKeyItem = {
 	publicLine: string,
 };
 
-/**  How an MCP client starts SpelaionSSH's server: the program and its arguments. */
-export type McpSetupItem = {
-	command: string,
-	args: string[],
+/**  One line of a change to a client's file. */
+export type McpChangeLineItem = { kind: "same"; text: string } | { kind: "added"; text: string } | { kind: "removed"; text: string } | 
+/**  Unchanged lines left out. */
+{ kind: "gap" };
+
+/**  The change that sets a client up, to show before writing it. */
+export type McpClientChangeItem = {
+	client: AiClientItem,
+	file: string,
+	/**  The file does not exist yet. */
+	creates: boolean,
+	lines: McpChangeLineItem[],
+	/**  Given back to write this change and no other. */
+	fingerprint: string,
+};
+
+/**  A client, as the page lists it. */
+export type McpClientItem = McpClientItem_Serialize | McpClientItem_Deserialize;
+
+/**  A client, as the page lists it. */
+export type McpClientItem_Deserialize = {
+	client: AiClientItem,
+	/**  Its configuration file on this computer. */
+	file: string,
+	state: McpClientStateItem_Deserialize,
+	/**  The configuration to add to its file by hand. */
+	manual: string,
+	/**  The command line that does the same, for a client that has one. */
+	addCommand?: string | null,
+};
+
+/**  A client, as the page lists it. */
+export type McpClientItem_Serialize = {
+	client: AiClientItem,
+	/**  Its configuration file on this computer. */
+	file: string,
+	state: McpClientStateItem_Serialize,
+	/**  The configuration to add to its file by hand. */
+	manual: string,
+	/**  The command line that does the same, for a client that has one. */
+	addCommand: string | null,
+};
+
+/**  Whether a client starts our server. */
+export type McpClientStateItem = McpClientStateItem_Serialize | McpClientStateItem_Deserialize;
+
+/**  Whether a client starts our server. */
+export type McpClientStateItem_Deserialize = 
+/**  Its file does not exist yet. */
+{ kind: "noFile" } | 
+/**  Its file has no entry of ours. */
+{ kind: "notSetUp" } | { kind: "setUp" } | 
+/**  Our entry runs another command: the app was moved, or the person wrote it. */
+{ kind: "otherCommand" } | 
+/**  Its file is left alone: why. */
+{ kind: "unreadable"; reason: ReasonItem_Deserialize };
+
+/**  Whether a client starts our server. */
+export type McpClientStateItem_Serialize = 
+/**  Its file does not exist yet. */
+{ kind: "noFile" } | 
+/**  Its file has no entry of ours. */
+{ kind: "notSetUp" } | { kind: "setUp" } | 
+/**  Our entry runs another command: the app was moved, or the person wrote it. */
+{ kind: "otherCommand" } | 
+/**  Its file is left alone: why. */
+{ kind: "unreadable"; reason: ReasonItem_Serialize };
+
+/**  Every client, and the program they run. */
+export type McpClientsItem = McpClientsItem_Serialize | McpClientsItem_Deserialize;
+
+/**  Every client, and the program they run. */
+export type McpClientsItem_Deserialize = {
 	/**
-	 *  The `spelaionssh` program was found beside the app; when not, `command` is its bare
-	 *  name, for one installed where the client can find it.
+	 *  This app's own path; `null` when it runs from a copy that will not be there later, and
+	 *  then no client can be set up.
 	 */
-	found: boolean,
+	program?: string | null,
+	clients: McpClientItem_Deserialize[],
+};
+
+/**  Every client, and the program they run. */
+export type McpClientsItem_Serialize = {
+	/**
+	 *  This app's own path; `null` when it runs from a copy that will not be there later, and
+	 *  then no client can be set up.
+	 */
+	program: string | null,
+	clients: McpClientItem_Serialize[],
+};
+
+/**  In MiB. */
+export type MemoryFiguresItem = {
+	usedMib: number,
+	totalMib: number,
 };
 
 export type MiddleButtonItem = "paste" | "nothing";
@@ -3099,6 +3864,11 @@ export type MovedTab_Deserialize = {
 	 *  own file channel for them.
 	 */
 	filesPanel: boolean,
+	/**
+	 *  The person asked to be told when its session finishes (SSH-307): the other window goes on
+	 *  watching it.
+	 */
+	tellWhenDone: boolean,
 };
 
 /**
@@ -3129,6 +3899,11 @@ export type MovedTab_Serialize = {
 	 *  own file channel for them.
 	 */
 	filesPanel: boolean,
+	/**
+	 *  The person asked to be told when its session finishes (SSH-307): the other window goes on
+	 *  watching it.
+	 */
+	tellWhenDone: boolean,
 };
 
 /**  A secret named in a file (`keychain:<name>`), shared by every connection that names it. */
@@ -3165,6 +3940,9 @@ export type NewKeyItem_Serialize = {
 	argon2Passes: number | null,
 	argon2Parallelism: number,
 };
+
+/**  Why a server gives no figures: the core's `NoFigures`, by its names. */
+export type NoFiguresItem = "noSftp" | "noProc" | "noFreeSession" | "noAnswer";
 
 export type NotAddedEntryItem = NotAddedEntryItem_Serialize | NotAddedEntryItem_Deserialize;
 
@@ -3260,7 +4038,9 @@ export type NoteReasonItem = { kind: "quoteNotClosed" } | { kind: "matchBlock" }
 /**  A second `IdentityFile` or `CertificateFile` (`keyword`). */
 { kind: "onlyFirst"; keyword: string; value: string } | { kind: "path"; keyword: string; value: string; problem: ImportPathProblemItem } | { kind: "noHostMatched"; patterns: string } | 
 /**  A keyword, with its values as written. */
-{ kind: "runsAProgram"; written: string; block: OpensshBlockItem } | { kind: "noField"; written: string; block: OpensshBlockItem } | { kind: "proxyCommand"; command: string } | { kind: "notANumber"; keyword: string; value: string } | { kind: "notYesOrNo"; keyword: string; value: string } | { kind: "proxyJump"; value: string; problem: JumpProblemItem } | { kind: "notAPort"; value: string } | { kind: "invalidId"; id: string; problem: IdProblemItem } | { kind: "hostIdTaken"; id: string } | { kind: "sessionIdTaken"; id: string } | { kind: "connectionIdTaken"; id: string } | { kind: "renamed"; id: string } | { kind: "noHost" } | { kind: "proxy"; problem: ImportProxyProblemItem } | { kind: "deletesKey"; key: string } | { kind: "insideSession"; key: string } | { kind: "notASession"; key: string } | { kind: "defaultSettings" } | { kind: "otherProtocol"; protocol: string } | { kind: "proxyPassword" } | { kind: "sshProxyPassword" } | { kind: "telnetUser" } | { kind: "codePage"; page: string } | { kind: "sessionLog"; file: string } | { kind: "packetLog" } | { kind: "forward"; key: string; value: string; problem: ImportForwardProblemItem } | { kind: "setting"; setting: PuttySettingItem } | { kind: "otherSettings"; count: number } | { kind: "notANode"; tag: string } | 
+{ kind: "runsAProgram"; written: string; block: OpensshBlockItem } | { kind: "noField"; written: string; block: OpensshBlockItem } | { kind: "proxyCommand"; command: string } | { kind: "notANumber"; keyword: string; value: string } | { kind: "notYesOrNo"; keyword: string; value: string } | { kind: "proxyJump"; value: string; problem: JumpProblemItem } | { kind: "notAPort"; value: string } | { kind: "invalidId"; id: string; problem: IdProblemItem } | { kind: "hostIdTaken"; id: string } | { kind: "sessionIdTaken"; id: string } | { kind: "connectionIdTaken"; id: string } | { kind: "renamed"; id: string } | { kind: "noHost" } | { kind: "proxy"; problem: ImportProxyProblemItem } | 
+/**  The proxy of `session`, a saved session of PuTTY's this one jumps through. */
+{ kind: "jumpSession"; session: string; problem: ImportProxyProblemItem } | { kind: "deletesKey"; key: string } | { kind: "insideSession"; key: string } | { kind: "notASession"; key: string } | { kind: "defaultSettings" } | { kind: "otherProtocol"; protocol: string } | { kind: "proxyPassword" } | { kind: "socks4ProxyPassword" } | { kind: "sshProxyPassword" } | { kind: "telnetUser" } | { kind: "codePage"; page: string } | { kind: "sessionLog"; file: string } | { kind: "packetLog" } | { kind: "forward"; key: string; value: string; problem: ImportForwardProblemItem } | { kind: "setting"; setting: PuttySettingItem } | { kind: "otherSettings"; count: number } | { kind: "notANode"; tag: string } | 
 /**  A node's `Type`, as written (`kind` is the tag). */
 { kind: "nodeType"; written: string } | { kind: "launchTool"; tool: string } | { kind: "storedPassword" } | { kind: "x11"; value: string } | { kind: "filesProtocol"; protocol: string } | { kind: "unknownAttributes"; names: string[] } | { kind: "nodeContents" } | { kind: "version"; version: string };
 
@@ -3576,7 +4356,7 @@ export type ProfileItem_Serialize = {
 };
 
 /**  Why a network profile is not one its file can hold. */
-export type ProfileProblemItem = { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
+export type ProfileProblemItem = { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "socks4Password" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
 
 /**  A text value of a network profile. A hop counts from 1. */
 export type ProfileTextItem = { kind: "proxyHost" } | { kind: "proxyUser" } | { kind: "hopHost"; hop: number } | { kind: "hopUser"; hop: number } | { kind: "hopIdentityFile"; hop: number };
@@ -3617,6 +4397,8 @@ export type ProposalAcceptedItem_Deserialize = {
 	added: ConnectionKeyItem_Deserialize[],
 	/**  The ticked items not written, with why. */
 	notAdded: NotAddedEntryItem_Deserialize[],
+	/**  What earlier servers left at the paths of those added, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 /**  What adding the ticked connections did. */
@@ -3625,6 +4407,8 @@ export type ProposalAcceptedItem_Serialize = {
 	added: ConnectionKeyItem_Serialize[],
 	/**  The ticked items not written, with why. */
 	notAdded: NotAddedEntryItem_Serialize[],
+	/**  What earlier servers left at the paths of those added, removed before writing them. */
+	cleared: ClearedItem[],
 };
 
 /**  A connection marked as added from a proposal (ADR-035 §8). */
@@ -3705,7 +4489,9 @@ export type ProxyFields_Serialize = {
 	password: string | null,
 };
 
-export type ProxyKindItem = "socks5" | "http";
+export type ProxyKindItem = "socks5" | 
+/**  A user id and no password. */
+"socks4" | "http";
 
 export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout" | "protocol";
 
@@ -3713,7 +4499,7 @@ export type ProxyProblemItem = "unreachable" | "rejected" | "target" | "timeout"
 export type PublicFormatItem = "openSsh" | "rfc4716";
 
 /**  A PuTTY session's setting, about the connection, that is not imported. */
-export type PuttySettingItem = "remoteCommand" | "compression" | "tcpKeepalives" | "localUserName" | "userNameFromEnvironment" | "manualHostKeys" | "proxyExcludeList" | "proxyLocalhost" | "noShell" | "noPty" | "gssapi" | "sshVersion";
+export type PuttySettingItem = "remoteCommand" | "compression" | "tcpKeepalives" | "localUserName" | "userNameFromEnvironment" | "manualHostKeys" | "proxyExcludeList" | "proxyLocalhost" | "proxyDns" | "noShell" | "noPty" | "gssapi" | "sshVersion";
 
 /**  What is asked. Every `hop` is 0-based, as the core counts it; the page shows it from 1. */
 export type QuestionItem = 
@@ -3928,7 +4714,9 @@ export type ReasonItem_Deserialize =
 /**  The key given for an authority is not its public key. */
 { kind: "invalidAuthorityKey"; problem: AuthorityKeyProblemItem } | 
 /**  The file is the person's own `known_hosts`, which the app never writes. */
-{ kind: "notTheAppsFile"; file: string } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
+{ kind: "notTheAppsFile"; file: string } | 
+/**  A host key the server proved (ADR-029) is not offered any more. */
+{ kind: "hostKeyNotOffered" } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
 /**  The name cannot be a profile's: which, and why. */
 { kind: "invalidProfileName"; name: string; problem: IdProblemItem } | 
 /**  The profile does not make a usable route: why, with its values. */
@@ -3979,7 +4767,9 @@ export type ReasonItem_Deserialize =
 /**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
 { kind: "shellsOnAServerOnly"; target: string } | 
 /**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
-{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "approvalOnAServerOnly"; target: string } | 
+/**  A wait for the person's answer out of the range `ssh/agents.toml` takes (ADR-039). */
+{ kind: "waitOutOfRange"; seconds: number; shortest: number; longest: number } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */
@@ -4005,7 +4795,14 @@ export type ReasonItem_Deserialize =
 /**  The server could not be reached, for a reason only the person settles in the app. */
 { kind: "filesNeedPerson"; action: PersonActionItem; failure: FailureKindItem_Deserialize } | 
 /**  The server has no SFTP subsystem: its words. */
-{ kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
+{ kind: "noSftp"; detail: string } | 
+/**  The connection to `server` ended while SFTP was starting on it. */
+{ kind: "sftpStartLost"; server: string } | 
+/**
+ *  `server` closed the file channel while SFTP was starting on it, for a reason it did not
+ *  say.
+ */
+{ kind: "sftpStartClosed"; server: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
 { kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
 /**
@@ -4019,7 +4816,7 @@ export type ReasonItem_Deserialize =
  */
 { kind: "startupFileNotLogin"; file: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
-{ kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
+{ kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "mayHaveRun"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
 { kind: "homeUnknown"; detail: string } | 
 /**  The Downloads folder is not known: the system's words. */
@@ -4032,6 +4829,21 @@ export type ReasonItem_Deserialize =
 { kind: "encryptionFailed"; detail: string } | { kind: "passphrasesDiffer" } | { kind: "invalidItemName"; name: string; problem: IdProblemItem } | 
 /**  An item could not be written as a file: the TOML writer's words. */
 { kind: "itemNotWritten"; detail: string } | 
+/**  The system does not say where the person's folders are. */
+{ kind: "homeFolderNotFound" } | 
+/**
+ *  The app runs from a copy that will not be there later, so no client can be told to
+ *  start it.
+ */
+{ kind: "programWillNotLast" } | { kind: "clientFileNotText"; file: string } | 
+/**  The client's file does not load as it is: where its mistake is. */
+{ kind: "clientFileMistake"; file: string; line: number; column: number } | { kind: "clientFileNotSettings"; file: string } | { kind: "clientServersNotATable"; file: string } | 
+/**  The entry under our name is not a program to start: another server's. */
+{ kind: "clientEntryNotOurs"; file: string } | 
+/**  Its servers are written in a way the app does not add to. */
+{ kind: "clientFileOtherWay"; file: string } | 
+/**  It changed since the person was shown the change: nothing was written. */
+{ kind: "clientFileChanged"; file: string } | 
 /**  The text is not a link: the URL reader's words. */
 { kind: "notALink"; url: string; detail: string } | { kind: "linkHasNoHost"; url: string } | { kind: "linkScheme"; scheme: string } | { kind: "quickEmpty" } | { kind: "quickScheme"; scheme: string } | { kind: "quickNoUser"; host: string } | { kind: "quickTelnetUser" } | { kind: "quickNoHost" } | { kind: "quickPort"; port: string } | { kind: "quickHost" };
 
@@ -4133,7 +4945,9 @@ export type ReasonItem_Serialize =
 /**  The key given for an authority is not its public key. */
 { kind: "invalidAuthorityKey"; problem: AuthorityKeyProblemItem } | 
 /**  The file is the person's own `known_hosts`, which the app never writes. */
-{ kind: "notTheAppsFile"; file: string } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
+{ kind: "notTheAppsFile"; file: string } | 
+/**  A host key the server proved (ADR-029) is not offered any more. */
+{ kind: "hostKeyNotOffered" } | { kind: "stateFolder"; path: string; detail: string } | { kind: "stateOpen"; path: string; detail: string } | { kind: "stateNewer"; path: string; found: number; supported: number } | { kind: "stateNotShared"; path: string; mode: string } | { kind: "stateMigration"; path: string; version: number; detail: string } | { kind: "stateDatabase"; path: string; detail: string } | { kind: "stateFolderNotText"; folder: string } | { kind: "stateThread"; path: string; detail: string } | { kind: "stateStopped" } | 
 /**  The name cannot be a profile's: which, and why. */
 { kind: "invalidProfileName"; name: string; problem: IdProblemItem } | 
 /**  The profile does not make a usable route: why, with its values. */
@@ -4184,7 +4998,9 @@ export type ReasonItem_Serialize =
 /**  Interactive shells asked for a server's containers or a cluster's pods (ADR-028). */
 { kind: "shellsOnAServerOnly"; target: string } | 
 /**  Approval in the app asked for a server's containers or a cluster's pods (ADR-034). */
-{ kind: "approvalOnAServerOnly"; target: string } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
+{ kind: "approvalOnAServerOnly"; target: string } | 
+/**  A wait for the person's answer out of the range `ssh/agents.toml` takes (ADR-039). */
+{ kind: "waitOutOfRange"; seconds: number; shortest: number; longest: number } | { kind: "notAsked"; what: string } | { kind: "notNamedSecret"; entry: string } | { kind: "invalidVariableName"; name: string } | { kind: "emptyVariable"; name: string } | { kind: "invalidContainerName"; name: string; problem: ContainerNameProblemItem } | 
 /**  The engine refused, or failed: its own words. */
 { kind: "engineSaid"; engine: string; detail: string } | 
 /**  The server takes no more sessions on its connection: its words. */
@@ -4210,7 +5026,14 @@ export type ReasonItem_Serialize =
 /**  The server could not be reached, for a reason only the person settles in the app. */
 { kind: "filesNeedPerson"; action: PersonActionItem; failure: FailureKindItem_Serialize } | 
 /**  The server has no SFTP subsystem: its words. */
-{ kind: "noSftp"; detail: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
+{ kind: "noSftp"; detail: string } | 
+/**  The connection to `server` ended while SFTP was starting on it. */
+{ kind: "sftpStartLost"; server: string } | 
+/**
+ *  `server` closed the file channel while SFTP was starting on it, for a reason it did not
+ *  say.
+ */
+{ kind: "sftpStartClosed"; server: string } | { kind: "noSuchFile"; path: string } | { kind: "permissionDenied"; path: string } | 
 /**  The server refused: the path, and its words. */
 { kind: "fileFailed"; path: string; detail: string } | { kind: "notARegularFile"; path: string } | 
 /**
@@ -4224,7 +5047,7 @@ export type ReasonItem_Serialize =
  */
 { kind: "startupFileNotLogin"; file: string } | 
 /**  A folder being downloaded lists a name that cannot be a file's name here. */
-{ kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
+{ kind: "unsafeName"; folder: string; name: string } | { kind: "fileTimedOut"; path: string } | { kind: "mayHaveRun"; path: string } | { kind: "connectionLost"; path: string; server: string } | { kind: "channelClosed"; path: string; server: string } | { kind: "unknownNameEncoding"; encoding: string } | { kind: "notInNameEncoding"; name: string; encoding: string } | { kind: "notAFolder"; path: string } | 
 /**  The home folder is not known: the system's words. */
 { kind: "homeUnknown"; detail: string } | 
 /**  The Downloads folder is not known: the system's words. */
@@ -4237,6 +5060,21 @@ export type ReasonItem_Serialize =
 { kind: "encryptionFailed"; detail: string } | { kind: "passphrasesDiffer" } | { kind: "invalidItemName"; name: string; problem: IdProblemItem } | 
 /**  An item could not be written as a file: the TOML writer's words. */
 { kind: "itemNotWritten"; detail: string } | 
+/**  The system does not say where the person's folders are. */
+{ kind: "homeFolderNotFound" } | 
+/**
+ *  The app runs from a copy that will not be there later, so no client can be told to
+ *  start it.
+ */
+{ kind: "programWillNotLast" } | { kind: "clientFileNotText"; file: string } | 
+/**  The client's file does not load as it is: where its mistake is. */
+{ kind: "clientFileMistake"; file: string; line: number; column: number } | { kind: "clientFileNotSettings"; file: string } | { kind: "clientServersNotATable"; file: string } | 
+/**  The entry under our name is not a program to start: another server's. */
+{ kind: "clientEntryNotOurs"; file: string } | 
+/**  Its servers are written in a way the app does not add to. */
+{ kind: "clientFileOtherWay"; file: string } | 
+/**  It changed since the person was shown the change: nothing was written. */
+{ kind: "clientFileChanged"; file: string } | 
 /**  The text is not a link: the URL reader's words. */
 { kind: "notALink"; url: string; detail: string } | { kind: "linkHasNoHost"; url: string } | { kind: "linkScheme"; scheme: string } | { kind: "quickEmpty" } | { kind: "quickScheme"; scheme: string } | { kind: "quickNoUser"; host: string } | { kind: "quickTelnetUser" } | { kind: "quickNoHost" } | { kind: "quickPort"; port: string } | { kind: "quickHost" };
 
@@ -4270,7 +5108,29 @@ export type RefusalItem_Deserialize =
  */
 { kind: "wouldNotReadBack"; file: string; detail: string } | 
 /**  The system refused to read or write a file: which, and the system's words. */
-{ kind: "io"; file: string; detail: string };
+{ kind: "io"; file: string; detail: string } | 
+/**  What was typed cannot be a folder's name: which, and why (CONN-6). */
+{ kind: "invalidFolderName"; name: string; problem: IdProblemItem } | 
+/**  The folder is not in the tree any more. Its path. */
+{ kind: "folderNotFound"; path: string } | 
+/**  There is already a folder there. Its path. */
+{ kind: "folderTaken"; path: string } | 
+/**  A folder cannot be moved into itself. */
+{ kind: "folderIntoItself" } | 
+/**  A link on the way to the folder, or in it: which. */
+{ kind: "folderHasLink"; file: string } | 
+/**  Clusters are reached through a server in the folder, by its path: their ids. */
+{ kind: "folderUsedByClusters"; clusters: string[] } | 
+/**  The folder does not hold what the person was told: how much is in it now. */
+{ kind: "folderChanged"; servers: number; folders: number } | 
+/**  Something is open of these servers in the folder: their ids. */
+{ kind: "folderInUse"; servers: string[] } | 
+/**  Clusters are reached through the connection, by its path: their ids (CONN-6). */
+{ kind: "usedByClusters"; clusters: string[] } | 
+/**  Something is open of the connection to move. */
+{ kind: "inUse" } | 
+/**  What is at the path of agent access with no server is not as it was shown (ADR-040). */
+{ kind: "leftAccessChanged" };
 
 /**  Why the configuration refused to save, move or delete a connection. Nothing was written. */
 export type RefusalItem_Serialize = 
@@ -4299,7 +5159,29 @@ export type RefusalItem_Serialize =
  */
 { kind: "wouldNotReadBack"; file: string; detail: string } | 
 /**  The system refused to read or write a file: which, and the system's words. */
-{ kind: "io"; file: string; detail: string };
+{ kind: "io"; file: string; detail: string } | 
+/**  What was typed cannot be a folder's name: which, and why (CONN-6). */
+{ kind: "invalidFolderName"; name: string; problem: IdProblemItem } | 
+/**  The folder is not in the tree any more. Its path. */
+{ kind: "folderNotFound"; path: string } | 
+/**  There is already a folder there. Its path. */
+{ kind: "folderTaken"; path: string } | 
+/**  A folder cannot be moved into itself. */
+{ kind: "folderIntoItself" } | 
+/**  A link on the way to the folder, or in it: which. */
+{ kind: "folderHasLink"; file: string } | 
+/**  Clusters are reached through a server in the folder, by its path: their ids. */
+{ kind: "folderUsedByClusters"; clusters: string[] } | 
+/**  The folder does not hold what the person was told: how much is in it now. */
+{ kind: "folderChanged"; servers: number; folders: number } | 
+/**  Something is open of these servers in the folder: their ids. */
+{ kind: "folderInUse"; servers: string[] } | 
+/**  Clusters are reached through the connection, by its path: their ids (CONN-6). */
+{ kind: "usedByClusters"; clusters: string[] } | 
+/**  Something is open of the connection to move. */
+{ kind: "inUse" } | 
+/**  What is at the path of agent access with no server is not as it was shown (ADR-040). */
+{ kind: "leftAccessChanged" };
 
 /**  A chosen server whose value a team folder wrote cannot go into a line (SSH-238, SSH-245). */
 export type RefusedServerItem = RefusedServerItem_Serialize | RefusedServerItem_Deserialize;
@@ -4342,6 +5224,13 @@ export type RestoredWindowItem = RestoredWindowItem_Serialize | RestoredWindowIt
 /**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
 export type RestoredWindowItem_Deserialize = {
 	window: SavedWindowItem_Deserialize,
+	/**  The connections its panes name, of the same moment; one that is not here is gone. */
+	connections: ConnectionItem_Deserialize[],
+	/**
+	 *  The last move of servers both have (`ConnectionsMoved::number`): only a later one is
+	 *  still to be applied. 0: none in this run.
+	 */
+	moves: number,
 	/**
 	 *  They connect, as when opened: the person asked for it and the last run ended cleanly.
 	 *  Otherwise each waits for the person.
@@ -4352,6 +5241,13 @@ export type RestoredWindowItem_Deserialize = {
 /**  What a window's page finds at start: its tabs, and whether they connect by themselves. */
 export type RestoredWindowItem_Serialize = {
 	window: SavedWindowItem_Serialize,
+	/**  The connections its panes name, of the same moment; one that is not here is gone. */
+	connections: ConnectionItem_Serialize[],
+	/**
+	 *  The last move of servers both have (`ConnectionsMoved::number`): only a later one is
+	 *  still to be applied. 0: none in this run.
+	 */
+	moves: number,
 	/**
 	 *  They connect, as when opened: the person asked for it and the last run ended cleanly.
 	 *  Otherwise each waits for the person.
@@ -4420,6 +5316,9 @@ export type ReviewFlagItem_Serialize =
 /**  A `${user.…}` variable the person has not given a value. */
 { kind: "missingVariable"; name: string };
 
+/**  A comparison and what is chosen to do with it (`Review`), without its rows. */
+export type ReviewItem = ReviewItem_Serialize | ReviewItem_Deserialize;
+
 /**  What of a team folder an item of the review is. */
 export type ReviewItemKind = { kind: "server"; id: string } | { kind: "folderFile"; path: string } | { kind: "profile"; name: string } | { kind: "cluster"; id: string } | 
 /**  A snippet of `snippets/` (ADR-031). */
@@ -4454,6 +5353,53 @@ export type ReviewItemView_Serialize = {
 	/**  Its file under `.spelaion/`. */
 	file: string,
 	changes: FieldChangeItem_Serialize[],
+	/**
+	 *  Accepting it removes the agent access an earlier server left at its path
+	 *  (`Config::accepting_removes_access`). Never read back, as `weakens_connection`.
+	 */
+	removesAgentAccess: boolean,
+};
+
+/**  A comparison and what is chosen to do with it (`Review`), without its rows. */
+export type ReviewItem_Deserialize = {
+	/**  Names this state of it: starting it names the one the person saw. */
+	revision: number,
+	onlyHere: number,
+	onlyThere: number,
+	different: number,
+	same: number,
+	setAside: number,
+	/**  Files compared by size alone. */
+	bySize: number,
+	serverWithoutTimes: boolean,
+	direction?: SyncDirectionItem | null,
+	deletes: boolean,
+	foldersMade: number,
+	copied: number,
+	replaced: number,
+	deleted: number,
+	bytes: number,
+};
+
+/**  A comparison and what is chosen to do with it (`Review`), without its rows. */
+export type ReviewItem_Serialize = {
+	/**  Names this state of it: starting it names the one the person saw. */
+	revision: number,
+	onlyHere: number,
+	onlyThere: number,
+	different: number,
+	same: number,
+	setAside: number,
+	/**  Files compared by size alone. */
+	bySize: number,
+	serverWithoutTimes: boolean,
+	direction: SyncDirectionItem | null,
+	deletes: boolean,
+	foldersMade: number,
+	copied: number,
+	replaced: number,
+	deleted: number,
+	bytes: number,
 };
 
 /**  One proposed connection as the person reviews it, as the core built it. */
@@ -4742,6 +5688,29 @@ export type SectionItem = "session" | "files" | "container";
 /**  A value of a session's server that a snippet uses. */
 export type ServerFieldItem = "name" | "host" | "port" | "user" | "tags";
 
+/**  What a session shows of its server's load: the core's `ServerFigures`. */
+export type ServerFiguresItem = ServerFiguresItem_Serialize | ServerFiguresItem_Deserialize;
+
+/**  What a session shows of its server's load: the core's `ServerFigures`. */
+export type ServerFiguresItem_Deserialize = 
+/**  On, and nothing read yet. */
+{ state: "starting" } | { state: "reading"; figures: FiguresItem_Deserialize } | 
+/**
+ *  Nothing was typed or printed for a while: the last figures, and when they were read, in
+ *  seconds since 1970.
+ */
+{ state: "paused"; figures: FiguresItem_Deserialize; at: number } | { state: "notAvailable"; why: NoFiguresItem };
+
+/**  What a session shows of its server's load: the core's `ServerFigures`. */
+export type ServerFiguresItem_Serialize = 
+/**  On, and nothing read yet. */
+{ state: "starting" } | { state: "reading"; figures: FiguresItem_Serialize } | 
+/**
+ *  Nothing was typed or printed for a while: the last figures, and when they were read, in
+ *  seconds since 1970.
+ */
+{ state: "paused"; figures: FiguresItem_Serialize; at: number } | { state: "notAvailable"; why: NoFiguresItem };
+
 /**  What of a server's file cannot be used, with its values. */
 export type ServerProblemItem = ServerProblemItem_Serialize | ServerProblemItem_Deserialize;
 
@@ -4792,6 +5761,16 @@ export type SessionEvent_Deserialize = { event: "opened"; session: SessionItem_D
  *  login (AUTH-10), and whether every part of every hop is post-quantum.
  */
 { event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
+/**
+ *  The post-quantum host keys the session offers now (ADR-029), none once each is added or
+ *  its connection ends.
+ */
+{ event: "hostKeyOffers"; session: SessionIdItem; offers: HostKeyOfferItem[] } | 
+/**
+ *  The CPU, memory and disk of the session's server (ADR-041), or `null` when they are no
+ *  longer shown for it.
+ */
+{ event: "serverFigures"; session: SessionIdItem; figures?: ServerFiguresItem_Deserialize | null } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Deserialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -4820,6 +5799,16 @@ export type SessionEvent_Serialize = { event: "opened"; session: SessionItem_Ser
  *  login (AUTH-10), and whether every part of every hop is post-quantum.
  */
 { event: "keyExchanges"; session: SessionIdItem; exchanges: KeyExchangeItem[]; postQuantumThroughout: boolean } | 
+/**
+ *  The post-quantum host keys the session offers now (ADR-029), none once each is added or
+ *  its connection ends.
+ */
+{ event: "hostKeyOffers"; session: SessionIdItem; offers: HostKeyOfferItem[] } | 
+/**
+ *  The CPU, memory and disk of the session's server (ADR-041), or `null` when they are no
+ *  longer shown for it.
+ */
+{ event: "serverFigures"; session: SessionIdItem; figures: ServerFiguresItem_Serialize | null } | 
 /**  What the session's options did (SSH-71): agent forwarding on, or what the server refused. */
 { event: "notices"; session: SessionIdItem; notices: SessionNoticeItem_Serialize[] } | { event: "removed"; session: SessionIdItem } | 
 /**  Input groups arrive with SSH-42; their changes are passed on as they are. */
@@ -4866,6 +5855,10 @@ export type SessionItem_Deserialize = {
 	keyExchanges: KeyExchangeItem[],
 	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
 	postQuantumThroughout: boolean,
+	/**  The post-quantum host keys its servers proved and nothing pins yet (ADR-029). */
+	hostKeyOffers: HostKeyOfferItem[],
+	/**  Its server's CPU, memory and disk (ADR-041); `null` when they are not shown for it. */
+	serverFigures?: ServerFiguresItem_Deserialize | null,
 };
 
 /**  A session as the core lists it. */
@@ -4891,6 +5884,10 @@ export type SessionItem_Serialize = {
 	keyExchanges: KeyExchangeItem[],
 	/**  Every part of every hop is post-quantum, as the core decides it (AUTH-10). */
 	postQuantumThroughout: boolean,
+	/**  The post-quantum host keys its servers proved and nothing pins yet (ADR-029). */
+	hostKeyOffers: HostKeyOfferItem[],
+	/**  Its server's CPU, memory and disk (ADR-041); `null` when they are not shown for it. */
+	serverFigures: ServerFiguresItem_Serialize | null,
 };
 
 export type SessionKindItem = "ssh" | "telnet" | 
@@ -4965,8 +5962,11 @@ export type SessionStateItem_Deserialize = { state: "connecting"; stage: Connect
 /**  The life of a session, as the core owns it. */
 export type SessionStateItem_Serialize = { state: "connecting"; stage: ConnectStageItem } | { state: "connected" } | { state: "disconnected"; reason: DisconnectReasonItem_Serialize } | { state: "failed"; failure: FailureItem_Serialize } | { state: "closed" };
 
+/**  Why an entry is not compared (`SetAside`). */
+export type SetAsideItem = { kind: "link" } | { kind: "special" } | { kind: "fileAndFolder" } | { kind: "nameNotHere" } | { kind: "nameNotThere" } | { kind: "onlyCaseDiffers" } | { kind: "listedTwice" } | { kind: "unfinished" } | { kind: "notReadHere"; message: string } | { kind: "notReadThere"; message: string };
+
 /**  Why a setting cannot have its value; the setting itself is named beside it. */
-export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "openAskAbove"; found: number } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
+export type SettingProblemItem = { kind: "interfaceSize"; found: number } | { kind: "fontName" } | { kind: "fontSize"; found: number } | { kind: "scrollback"; found: number } | { kind: "termType" } | { kind: "schemeName" } | { kind: "highlightRules"; max: number } | { kind: "highlightId"; id: string } | { kind: "highlightText"; id: string; max: number } | { kind: "windowTitle" } | { kind: "unknownPlaceholder"; placeholder: string } | { kind: "openAskAbove"; found: number } | { kind: "keepaliveInterval"; found: number } | { kind: "x11Display"; display: string } | { kind: "lockUnusedKeys"; found: number } | { kind: "controlCharacter" } | { kind: "argumentsWithoutProgram" } | { kind: "notFullPath"; path: string } | { kind: "logFolderNotFullPath" } | { kind: "logFileNameLength"; max: number } | { kind: "logFileNameSeparator" } | { kind: "unclosedPlaceholder" } | { kind: "unknownLogPlaceholder"; placeholder: string; known: string[] } | { kind: "notCommandId"; command: string } | { kind: "shortcut"; command: string; problem: ShortcutProblemItem };
 
 /**  The settings were saved: every window applies them. */
 export type SettingsChanged = SettingsChanged_Serialize | SettingsChanged_Deserialize;
@@ -5010,6 +6010,8 @@ export type SettingsItem_Deserialize = {
 	 *  the person's (SSH-49).
 	 */
 	scheme: string,
+	/**  What stands out in a session's output (TERM-14). */
+	highlightRules: HighlightRuleItem[],
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
@@ -5028,6 +6030,10 @@ export type SettingsItem_Deserialize = {
 	/**  The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`. */
 	x11Display: string,
 	followActiveTab: boolean,
+	/**  Tell when a session out of view loses its connection (SSH-307). */
+	tellLostConnections: boolean,
+	/**  Say what is told about a session in a system notification too (SSH-307). */
+	systemNotifications: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */
@@ -5094,6 +6100,8 @@ export type SettingsItem_Serialize = {
 	 *  the person's (SSH-49).
 	 */
 	scheme: string,
+	/**  What stands out in a session's output (TERM-14). */
+	highlightRules: HighlightRuleItem[],
 	onOutput: OnOutputItem,
 	rightButton: RightButtonItem,
 	middleButton: MiddleButtonItem,
@@ -5112,6 +6120,10 @@ export type SettingsItem_Serialize = {
 	/**  The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`. */
 	x11Display: string,
 	followActiveTab: boolean,
+	/**  Tell when a session out of view loses its connection (SSH-307). */
+	tellLostConnections: boolean,
+	/**  Say what is told about a session in a system notification too (SSH-307). */
+	systemNotifications: boolean,
 	/**  Ask for a newer version when the app starts (SSH-76). */
 	checkUpdatesOnStart: boolean,
 	/**  Offer pre-releases too, not only releases (SSH-76). */
@@ -5188,6 +6200,26 @@ export type SettingsState_Serialize = {
 
 /**  Why a shortcut is not one the app takes. */
 export type ShortcutProblemItem = { kind: "noKey" } | { kind: "modifiers"; keys: string } | { kind: "notAKey"; key: string } | { kind: "needsCtrlOrAlt"; keys: string };
+
+/**  Which rows are shown (`Shown`). */
+export type ShownItem = "differences" | "onlyHere" | "onlyThere" | "different" | "same" | "setAside";
+
+/**  A file as one side has it. */
+export type SideFileItem = SideFileItem_Serialize | SideFileItem_Deserialize;
+
+/**  A file as one side has it. */
+export type SideFileItem_Deserialize = {
+	size: number,
+	/**  In seconds since 1970; `null` when no usable time says it. */
+	modified?: number | null,
+};
+
+/**  A file as one side has it. */
+export type SideFileItem_Serialize = {
+	size: number,
+	/**  In seconds since 1970; `null` when no usable time says it. */
+	modified: number | null,
+};
 
 export type SidebarSideItem = "left" | "right";
 
@@ -5405,6 +6437,34 @@ export type StoredSecretItem = {
 	stored: StoredItem,
 };
 
+export type SyncActionItem = "nothing" | "makeFolder" | "copy" | "replace" | "delete";
+
+/**  What a synchronisation did, besides the files it copied (`SyncCounts`). */
+export type SyncCountsItem = {
+	deleted: number,
+	skipped: number,
+	timesNotKept: number,
+};
+
+export type SyncDirectionItem = "toServer" | "toComputer";
+
+/**  An entry a synchronisation skipped, failed on, or whose time was not kept (`SyncProblem`). */
+export type SyncProblemItem = {
+	path: string,
+	what: SyncTroubleItem,
+};
+
+/**  How starting a synchronisation ended. */
+export type SyncStartItem = { kind: "queued"; id: TransferIdItem } | 
+/**  There is nothing to do. */
+{ kind: "nothing" } | 
+/**  The list is not the one the person saw. */
+{ kind: "notAsShown" } | 
+/**  It deletes from a guarded server: asked apart first. */
+{ kind: "mustConfirm"; server: string; deleted: number };
+
+export type SyncTroubleItem = { kind: "changed" } | { kind: "notEmpty" } | { kind: "timeNotKept" } | { kind: "failed"; message: string };
+
 /**  Tabs wait for this window's page: take them (`take_arriving_tabs`). */
 export type TabsArriving = null;
 
@@ -5486,6 +6546,15 @@ export type TerminalSizeItem = {
 };
 
 export type ThemeItem = "system" | "light" | "dark";
+
+/**  What there is to tell of a session, as `src/tell.ts` names it. */
+export type ToldItem = 
+/**  What ran in it ended, or it did. */
+"finished" | 
+/**  It went quiet, which is not the same as finished. */
+"quiet" | 
+/**  Its connection was lost. */
+"lost";
 
 /**
  *  The fixed palette of an environment type's badge; it moves with a tab to another window
@@ -5683,7 +6752,9 @@ export type TransferFailureItem =
 /**  The connection to `server` ended while `path` was being transferred. */
 { kind: "connectionLost"; path: string; server: string } | 
 /**  `server` closed the file channel `path` was being transferred on. */
-{ kind: "channelClosed"; path: string; server: string } | { kind: "other"; message: string };
+{ kind: "channelClosed"; path: string; server: string } | 
+/**  So many entries of a synchronisation could not be done (`transfer_sync_problems`). */
+{ kind: "syncInPart"; failed: number } | { kind: "other"; message: string };
 
 /**  A transfer's id on the page. Exact up to 2^53, far past any run of the app. */
 export type TransferIdItem = number;
@@ -5696,6 +6767,8 @@ export type TransferItem_Deserialize = {
 	id: TransferIdItem,
 	connection: ConnectionKeyItem_Deserialize,
 	direction: TransferDirectionItem,
+	/**  Whether it is a synchronisation of two folders. */
+	sync: boolean,
 	/**  The path on the server, as its bytes read as text. */
 	remote: string,
 	/**  The path on this computer. */
@@ -5708,6 +6781,8 @@ export type TransferItem_Serialize = {
 	id: TransferIdItem,
 	connection: ConnectionKeyItem_Serialize,
 	direction: TransferDirectionItem,
+	/**  Whether it is a synchronisation of two folders. */
+	sync: boolean,
 	/**  The path on the server, as its bytes read as text. */
 	remote: string,
 	/**  The path on this computer. */
@@ -5725,16 +6800,44 @@ export type TransferStateItem = TransferStateItem_Serialize | TransferStateItem_
  *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
  *  2^53 (8 PiB).
  */
-export type TransferStateItem_Deserialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total?: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total?: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
+export type TransferStateItem_Deserialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total?: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total?: number | null } | { kind: "done"; bytes: number; files: number; 
+/**  What a synchronisation did besides; `null` for any other transfer. */
+sync?: SyncCountsItem | null } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
 
 /**
  *  A transfer's lifecycle, as the core has it (`TransferState`). Byte counts are exact up to
  *  2^53 (8 PiB).
  */
-export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total: number | null } | { kind: "done"; bytes: number; files: number } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
+export type TransferStateItem_Serialize = { kind: "queued"; waiting: WaitingItem } | { kind: "running"; done: number; total: number | null; bytesPerSecond: number } | { kind: "paused"; done: number; total: number | null } | { kind: "done"; bytes: number; files: number; 
+/**  What a synchronisation did besides; `null` for any other transfer. */
+sync: SyncCountsItem | null } | { kind: "failed"; failure: TransferFailureItem } | { kind: "cancelled" };
 
 /**  The finished transfers were cleared, told to every window: each lists the queue again. */
 export type TransfersCleared = null;
+
+/**
+ *  A folder of the tree: its team folder (`null`: personal) and its path under `servers/`, `""`
+ *  for the top.
+ */
+export type TreeFolderItem = TreeFolderItem_Serialize | TreeFolderItem_Deserialize;
+
+/**
+ *  A folder of the tree: its team folder (`null`: personal) and its path under `servers/`, `""`
+ *  for the top.
+ */
+export type TreeFolderItem_Deserialize = {
+	team?: string | null,
+	path: string,
+};
+
+/**
+ *  A folder of the tree: its team folder (`null`: personal) and its path under `servers/`, `""`
+ *  for the top.
+ */
+export type TreeFolderItem_Serialize = {
+	team: string | null,
+	path: string,
+};
 
 /**  Why a server's `tunnel` names no usable network profile. */
 export type TunnelProblemItem = TunnelProblemItem_Serialize | TunnelProblemItem_Deserialize;
@@ -5876,7 +6979,7 @@ export type WaitingItem =
 /**  The server takes no more sessions on its connection; it starts when one is free. */
 { kind: "noFreeSession"; message: string };
 
-/**  A proposal waiting for the person's review, as the MCP agents view lists it. */
+/**  A proposal waiting for the person's review, as the MCP agents page lists it. */
 export type WaitingProposalItem = {
 	id: number,
 	/**  The agent's client, as it named itself. */
@@ -5893,7 +6996,11 @@ export type WaitingProposalItem = {
 export type WebPathProblemItem = { kind: "noLeadingSlash"; path: string } | { kind: "tooLong"; max: number } | { kind: "character"; path: string; character: string };
 
 /**  What to do with a file that already exists where it goes, asked once for the batch. */
-export type WhenExistsItem = "replace" | "skip" | "resume";
+export type WhenExistsItem = "replace" | "skip" | "resume" | 
+/**  Kept, and the new one saved beside it under a numbered name. */
+"rename" | 
+/**  Replaced only by a file changed after it. */
+"newerOnly";
 
 /**
  *  The person asked to close this window: its page closes its tabs, asking first as the

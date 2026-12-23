@@ -17,16 +17,20 @@ mod edits;
 mod error;
 mod failures;
 mod files;
+mod folders;
 mod forwards;
 mod import_from;
 mod invalid;
 mod keys;
 mod known_hosts;
 mod kube;
+mod left;
 mod links;
 mod local_files;
+mod mcp_clients;
 #[cfg(feature = "measure")]
 mod measure;
+mod notifications;
 mod onboarding;
 mod panics;
 mod problems;
@@ -37,10 +41,12 @@ mod reasons;
 mod refusals;
 mod runner;
 mod schemes;
+mod server_figures;
 mod sessions;
 mod settings;
 mod snippets;
 mod startup;
+mod sync;
 mod tools;
 mod transfer;
 mod transfers;
@@ -66,6 +72,15 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::duplicate_connection,
             connections::delete_connection,
             connections::move_connection,
+            folders::folder_contents,
+            folders::folder_fields,
+            folders::folder_inherited,
+            folders::create_folder,
+            folders::edit_folder,
+            folders::rename_folder,
+            folders::move_folder,
+            folders::duplicate_folder,
+            folders::delete_folder,
             profiles::list_profiles,
             profiles::profile_fields,
             profiles::save_profile,
@@ -80,12 +95,20 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connections::accept_team_changes,
             connections::set_team_folder_read_only,
             agents::agent_servers,
-            agents::set_agent_access,
+            agents::change_agent_access,
+            agents::remove_left_access,
             agents::agent_audit,
-            agents::mcp_setup,
+            agents::agent_audit_sessions,
+            agents::export_agent_audit,
+            agents::agent_audit_clearable,
+            agents::clear_agent_audit,
+            mcp_clients::mcp_clients,
+            mcp_clients::mcp_client_change,
+            mcp_clients::set_up_mcp_client,
             approvals::approval_endpoint,
             approvals::waiting_approvals,
             approvals::answer_approval,
+            approvals::refuse_and_make_agents_read_only,
             proposals::waiting_proposals,
             proposals::proposal_review,
             proposals::accept_proposal,
@@ -93,12 +116,16 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             proposals::proposal_marks,
             proposals::clear_proposal_mark,
             agents::set_propose_connections,
+            agents::set_agent_rule,
             at_hand::at_hand,
             at_hand::pin_connection,
             at_hand::unpin_connection,
+            server_figures::set_server_figures,
+            server_figures::sessions_in_view,
             known_hosts::known_hosts,
             known_hosts::forget_known_host,
             known_hosts::trust_host_authority,
+            known_hosts::add_host_key,
             sessions::list_sessions,
             sessions::open_session,
             files::files_open,
@@ -137,9 +164,19 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transfers::transfer_download,
             transfers::upload_place,
             transfers::transfer_upload,
+            transfers::transfer_sync_problems,
+            sync::compare_open,
+            sync::compare_run,
+            sync::compare_read,
+            sync::compare_choose,
+            sync::compare_leave_out,
+            sync::compare_rows,
+            sync::compare_close,
+            sync::sync_start,
             local_files::local_home,
             local_files::local_list,
             local_files::local_join,
+            local_files::browse_to_upload,
             local_files::local_up,
             sessions::open_quick_session,
             sessions::open_local_shell,
@@ -237,6 +274,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             kube::local_kubectl,
             kube::input_groups,
             settings::get_settings,
+            settings::connection_highlight,
             settings::settings_limits,
             settings::save_settings,
             x_server::x_server_status,
@@ -247,6 +285,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::live_session_count,
             update::install_update,
             startup::page_ready,
+            notifications::set_interface_language,
+            notifications::notify_session,
             windows::open_window,
             windows::move_tabs,
             windows::take_arriving_tabs,
@@ -262,7 +302,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             at_hand::AtHandChanged,
             proposals::ProposalsChanged,
             approvals::ApprovalsChanged,
+            agents::AgentRulesChanged,
             connections::ConnectionsChanged,
+            folders::ConnectionsMoved,
             sessions::SessionEvent,
             prompts::PromptEvent,
             update::UpdateProgress,
@@ -326,6 +368,8 @@ pub fn run() {
             })
         })
         .manage(windows::Windows::default())
+        .manage(notifications::Notifications::default())
+        .manage(server_figures::InView::default())
         // A window that closes cancels the questions it was asked; its page closes its tabs
         // before it goes (SSH-41).
         .on_window_event(|window, event| {
@@ -333,6 +377,7 @@ pub fn run() {
                 prompts::window_gone(window);
                 workspace::window_gone(window);
             }
+            server_figures::on_window_event(window, event);
             windows::on_window_event(window, event);
         })
         .setup(move |app| {
@@ -374,6 +419,10 @@ pub fn run() {
                     .map(|state| state.inner().as_ref().map(sessions::Sessions::core))
                 {
                     core.edits().close_all();
+                    // The shells open in containers end with the app (SSH-349).
+                    tauri::async_runtime::block_on(
+                        core.end_container_shells(sessions::END_SHELLS_WITHIN),
+                    );
                 }
             }
         }),

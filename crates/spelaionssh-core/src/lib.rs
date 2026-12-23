@@ -28,21 +28,31 @@ mod agents_inside;
 mod answers;
 pub mod approval;
 pub mod at_hand;
+mod audit_clear;
+pub mod audit_export;
 mod before_connect;
 mod charset;
 pub mod check;
 pub mod command_bar;
+pub mod compare;
 mod connection_log;
+mod container_shell;
 pub mod containers;
 mod core;
 pub mod edits;
+mod entries;
 pub mod event;
 mod failures;
+mod file_times;
 pub mod files;
+mod first_size;
+pub mod folders;
 pub mod forwards;
 pub mod groups;
+mod held;
 pub mod keys;
 pub mod kube;
+mod left;
 pub mod local;
 pub mod local_files;
 mod login_commands;
@@ -56,12 +66,16 @@ mod routes;
 pub mod runner;
 mod screen;
 pub mod secrets;
+mod server_figures;
 pub mod session;
 mod session_forwards;
 mod session_log;
 mod settle;
 pub mod snippets;
+#[cfg(test)]
+mod stand_in;
 pub mod start_directory;
+pub mod sync;
 mod telnet;
 pub mod tools;
 pub mod transfer;
@@ -80,15 +94,18 @@ pub use connection_log::LogLine;
 pub use event::{CoreEvent, SessionNotice, StartDirectoryProblem};
 pub use failures::{Unreached, key_failure};
 pub use groups::{GroupError, InputGroup, Joining};
+pub use held::HereFile;
+pub use left::import_connections;
 pub use prompt::{Answer, AnswerError, Asker, AskerGone, Prompt, PromptId, Prompts, Question};
+pub use server_figures::{Figures, MemoryFigures, NoFigures, ServerFigures};
 pub use session::{
     AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,
     ConnectFailure, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
-    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostKeyPart, HostLineFailure,
-    KeyFailure, KeychainFailure, LegacySwitchFailure, LoginPart, LoginTried, ProgramHow,
-    ProxyProblem, RouteFailure, SavedContainerBy, SavedContainerProblem, SecretFailure,
-    SecretProgram, SecretWhose, SessionId, SessionKind, SessionState, SessionSummary, StoredKey,
-    TerminalSize, ViewId,
+    GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostKeyOffer, HostKeyOfferPlace,
+    HostKeyPart, HostLineFailure, KeyFailure, KeychainFailure, LegacySwitchFailure, LoginPart,
+    LoginTried, ProgramHow, ProxyProblem, RouteFailure, SavedContainerBy, SavedContainerProblem,
+    SecretFailure, SecretProgram, SecretWhose, SessionId, SessionKind, SessionState,
+    SessionSummary, StoredKey, TerminalSize, ViewId,
 };
 pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;

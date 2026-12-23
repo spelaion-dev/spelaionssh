@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
 use crate::atomic;
+use crate::highlight::{HighlightRule, highlight_problem, ready_highlight_rules};
 use crate::log::SessionLogSettings;
 use crate::problem::{FileProblem, ProblemKind};
 use crate::save::merge_tables;
@@ -93,6 +94,9 @@ pub struct Settings {
     /// The connection tree (SSH-35).
     #[serde(default)]
     pub tree: TreeSettings,
+    /// What the person is told about sessions they are not looking at (SSH-307, TERM-15).
+    #[serde(default)]
+    pub notices: NoticeSettings,
     /// The app's signed updates (SSH-76).
     #[serde(default)]
     pub updates: UpdateSettings,
@@ -132,6 +136,7 @@ impl Default for Settings {
             opening: Opening::default(),
             connection: ConnectionDefaults::default(),
             tree: TreeSettings::default(),
+            notices: NoticeSettings::default(),
             updates: UpdateSettings::default(),
             session_log: SessionLogSettings::default(),
             x_server: XServerSettings::default(),
@@ -325,6 +330,9 @@ pub struct TerminalSettings {
     /// The color scheme of a server whose files name none (SSH-49): `system` for the app's own
     /// of its theme, `light`, `dark`, or one of `ssh/schemes/`.
     pub scheme: String,
+    /// The words and patterns that stand out in a session's output (TERM-14). Absent, a few
+    /// ready to turn on, every one off.
+    pub highlight_rules: Vec<HighlightRule>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -351,6 +359,7 @@ impl Default for TerminalSettings {
             environment_border: true,
             environment_tint: false,
             scheme: crate::SYSTEM_SCHEME.into(),
+            highlight_rules: ready_highlight_rules(),
         }
     }
 }
@@ -530,6 +539,19 @@ pub struct TreeSettings {
     pub follow_active_tab: bool,
 }
 
+/// `[notices]`: what the person is told about sessions they are not looking at (SSH-307,
+/// TERM-15). All of it is off until they turn it on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct NoticeSettings {
+    /// A session that is not in view and loses its connection is told: its tab is marked until
+    /// the person looks at it.
+    pub connection_lost: bool,
+    /// What is told about a session is said in a system notification too: its name and what
+    /// happened, never its output.
+    pub system: bool,
+}
+
 /// `[updates]`: where the app looks for a newer version of itself (SSH-76). Whatever these
 /// say, an update is installed only when the person asks, after it was verified.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -693,6 +715,17 @@ pub enum SettingProblem {
     TermType,
     #[error("a scheme's name is letters, digits, - and _")]
     SchemeName,
+    #[error("at most {max} highlighting rules")]
+    HighlightRules { max: u32 },
+    #[error(
+        "`{id}` cannot name a highlighting rule: letters, digits, - and _, and no other rule's"
+    )]
+    HighlightId { id: String },
+    #[error(
+        "the highlighting rule `{id}` needs a text of 1 to {max} characters, with no control \
+         characters"
+    )]
+    HighlightText { id: String, max: u32 },
     #[error("the window title is at most 200 characters, with no control characters")]
     WindowTitle,
     #[error("{placeholder} is not a placeholder: use {{name}}, {{user}} or {{host}}")]
@@ -803,6 +836,9 @@ impl Settings {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
             push("terminal.scheme", SettingProblem::SchemeName);
+        }
+        if let Some(problem) = highlight_problem(&self.terminal.highlight_rules) {
+            push("terminal.highlight_rules", problem);
         }
         let title = &self.tabs.window_title;
         if title.chars().count() > MAX_WINDOW_TITLE || has_control(title) {
@@ -1141,6 +1177,41 @@ mod tests {
         let text = fs::read_to_string(settings_path(dir.path())).unwrap();
         assert!(text.contains("[shortcuts]"), "{text}");
         assert_eq!(load_settings(dir.path()).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_lost_connection_is_told_only_once_the_person_asks_for_it() {
+        assert!(!Settings::default().notices.connection_lost);
+        let old = parse_settings(
+            Path::new("settings.toml"),
+            "schema_version = 1\n[tabs]\nremote_title = true\n",
+        )
+        .unwrap();
+        assert!(!old.notices.connection_lost, "a file from before it");
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.notices.connection_lost = true;
+        save_settings(dir.path(), &settings).unwrap();
+        assert!(load_settings(dir.path()).unwrap().notices.connection_lost);
+    }
+
+    #[test]
+    fn a_system_notification_is_a_choice_of_its_own() {
+        assert!(!Settings::default().notices.system);
+        let only_marks = parse_settings(
+            Path::new("settings.toml"),
+            "schema_version = 1\n[notices]\nconnection_lost = true\n",
+        )
+        .unwrap();
+        assert!(
+            !only_marks.notices.system,
+            "a mark on a tab asks for no more"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.notices.system = true;
+        save_settings(dir.path(), &settings).unwrap();
+        assert!(load_settings(dir.path()).unwrap().notices.system);
     }
 
     #[test]

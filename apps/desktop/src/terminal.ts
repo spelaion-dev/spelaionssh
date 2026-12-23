@@ -8,7 +8,7 @@
 // - It fits its pane, and tells the core its size in cells.
 // - Every byte it sends (typed, pasted, or its answers to the program) goes to the core marked
 //   with its view, and so does the focus: the core decides what reaches the program.
-import type { ToneItem } from "./bindings";
+import type { HighlightRuleItem, ToneItem } from "./bindings";
 import { tinted } from "./environment";
 import { isAppKeyInTerminal } from "./keymap";
 import { paneKey } from "./shortcuts";
@@ -22,9 +22,11 @@ import type { SessionStateItem } from "./bindings";
 import { commands } from "./bindings";
 import type { Settings } from "./settings";
 import { asksBeforePasting, copiesOnKey, platformOf, searchesOnKey } from "./paste";
+import { type Finish, FinishWatch } from "./finish";
 import { Feed, messageChannelTasks } from "./terminalFeed";
 import { attachView, terminalInput } from "./terminalIpc";
 import { reportedDirectory } from "./terminalPath";
+import { Highlighter, type ToneColors } from "./highlighter";
 
 const nextTask = messageChannelTasks();
 const encoder = new TextEncoder();
@@ -52,6 +54,17 @@ function withTint(scheme: ITheme, tint: ToneItem | null): ITheme {
   return { ...scheme, background: tinted(scheme.background, tone) };
 }
 
+/** What a highlighting rule's tone is drawn in (TERM-14): a badge's colors, readable on each
+ *  other in both themes whatever the terminal's scheme is. */
+function toneColors(): ToneColors {
+  const style = getComputedStyle(document.documentElement);
+  const colors = (tone: ToneItem) => ({
+    background: style.getPropertyValue(`--tone-${tone}-soft`).trim(),
+    foreground: style.getPropertyValue(`--tone-${tone}-fg`).trim(),
+  });
+  return { neutral: colors("neutral"), green: colors("green"), blue: colors("blue"), amber: colors("amber"), red: colors("red") };
+}
+
 function fontFamily(settings: Settings): string {
   const stack = getComputedStyle(document.documentElement).getPropertyValue("--font-code").trim();
   return settings.fontFamily ? `"${settings.fontFamily.replaceAll('"', "")}", ${stack}` : stack;
@@ -73,6 +86,8 @@ export type TerminalEvents = {
   /** The shell reported the directory it is in (OSC 7, SSH-58): text from the server, only
    *  ever a path for the file explorer. */
   readonly onDirectory: (directory: string) => void;
+  /** What runs in the session was seen to end, once after each `setWatching(true)` (SSH-307). */
+  readonly onFinished: (how: Finish) => void;
 };
 
 export class TerminalController {
@@ -81,7 +96,13 @@ export class TerminalController {
   /** Search in the scrollback (SSH-49, TERM-2). */
   private readonly search = new SearchAddon();
   private webgl: WebglAddon | null = null;
+  /** Marks what the person's rules find (TERM-14). */
+  private readonly highlighter: Highlighter;
+  /** The rules it has, as text: the same again changes nothing. */
+  private highlighted = "[]";
   private readonly feed: Feed;
+  /** Whether what runs in the session ended, when the person asked to be told (SSH-307). */
+  private readonly finish: FinishWatch;
   private view: number | null = null;
   private visible = false;
   private renderer: Settings["renderer"];
@@ -114,7 +135,8 @@ export class TerminalController {
     this.showScrollbar(settings.scrollbar);
     this.mouse = { rightButton: settings.rightButton, middleButton: settings.middleButton, selectToCopy: settings.selectToCopy };
     this.term = new Terminal({
-      allowProposedApi: false,
+      // For the decorations that highlight words (TERM-14); nothing else proposed is used.
+      allowProposedApi: true,
       fontFamily: fontFamily(settings),
       fontSize: settings.fontSize,
       scrollback: settings.scrollback,
@@ -132,14 +154,32 @@ export class TerminalController {
       }),
     );
     this.term.open(host);
+    this.highlighter = new Highlighter(this.term, {
+      now: () => performance.now(),
+      frame: (run) => {
+        const frame = requestAnimationFrame(run);
+        return () => cancelAnimationFrame(frame);
+      },
+    });
+    this.highlighter.setColors(toneColors());
+    this.finish = new FinishWatch({
+      now: () => performance.now(),
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+      finished: (how) => this.events.onFinished(how),
+    });
     this.feed = new Feed({
       // Output that arrives while scrolled up stays where the person is, or brings the view to
       // the end, as the settings say (SSH-149).
-      write: (bytes, drawn) =>
+      write: (bytes, drawn) => {
+        if (!this.feed.replaying) this.finish.output();
         this.term.write(bytes, () => {
           if (this.onOutput === "end") this.term.scrollToBottom();
           drawn();
-        }),
+        });
+      },
       nextTask,
       acknowledge: (offset) => (this.view === null ? Promise.resolve() : commands.acknowledgeView(this.view, offset)),
     });
@@ -151,6 +191,12 @@ export class TerminalController {
     this.term.parser.registerOscHandler(7, (data) => {
       const directory = reportedDirectory(data);
       if (directory !== null) this.events.onDirectory(directory);
+      return true;
+    });
+    // The shell's marks of a command's start and end (OSC 133): text from the server, of which
+    // only the kind of mark is read.
+    this.term.parser.registerOscHandler(133, (data) => {
+      this.finish.mark(data, this.feed.replaying);
       return true;
     });
     this.term.onBell(() => this.ring());
@@ -167,6 +213,7 @@ export class TerminalController {
     this.themeObserver = new MutationObserver(() => {
       // A scheme of its own keeps its colors whatever the app's theme (SSH-49).
       this.applyTheme();
+      this.highlighter.setColors(toneColors());
     });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     void this.attach();
@@ -234,6 +281,14 @@ export class TerminalController {
     this.applyTheme();
   }
 
+  /** The highlighting rules this session uses (TERM-14), the first that matches winning. */
+  setHighlight(rules: readonly HighlightRuleItem[]): void {
+    const text = JSON.stringify(rules);
+    if (text === this.highlighted) return;
+    this.highlighted = text;
+    this.highlighter.setRules(rules);
+  }
+
   /** The scheme's colors, or the theme's, with the environment type's tint on its background. */
   private applyTheme(): void {
     const theme = this.scheme === null ? themeFromTokens(this.tint) : withTint(this.scheme, this.tint);
@@ -248,9 +303,14 @@ export class TerminalController {
     if (visible) {
       this.useWebgl(this.renderer === "webgl");
       this.refit();
-      // Of a split tab's panes, only the focused one takes the keys (SSH-40).
+      this.highlighter.setVisible(true);
+      // Of a split tab's panes, only the focused one takes the keys (SSH-40): one that is no
+      // longer it lets them go at once, or what is typed while the pane beside it still
+      // connects would go to this session (SSH-290).
       if (focus) this.term.focus();
+      else this.term.blur();
     } else {
+      this.highlighter.setVisible(false);
       this.useWebgl(false);
     }
   }
@@ -396,6 +456,17 @@ export class TerminalController {
     this.applyTheme();
   }
 
+  /** Tells, once, when what runs in the session ends; or no longer (SSH-307). */
+  setWatching(on: boolean): void {
+    this.finish.watch(on);
+  }
+
+  /** The person has this session in front of them, or not: more than `setVisible`, which does
+   *  not know of a window behind another program's. */
+  setInView(inView: boolean): void {
+    this.finish.look(inView);
+  }
+
   /** The program rang the bell: a flash of the terminal, a short tone, or nothing. */
   private ring(): void {
     switch (this.bell) {
@@ -450,9 +521,11 @@ export class TerminalController {
     this.disposed = true;
     this.listeners.abort();
     this.feed.stop();
+    this.finish.stop();
     this.resizeObserver.disconnect();
     this.themeObserver.disconnect();
     if (this.view !== null) void commands.detachView(this.view);
+    this.highlighter.dispose();
     this.webgl?.dispose();
     this.term.dispose();
   }

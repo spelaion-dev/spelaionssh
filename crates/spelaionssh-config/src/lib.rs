@@ -13,7 +13,8 @@
 //! folder ([`personal_folder`]); folder files ([`FolderFile`], `_folder.toml`), whose defaults
 //! a server inherits ([`Config::inherited`], which also says which file each value came
 //! from); [`Config::load`], [`Config::list`], [`Config::folders`] and [`Config::resolve`] for a
-//! personal server with its folders' defaults; [`save_personal_server`]; and the files' JSON
+//! personal server with its folders' defaults; [`Config::create_server`], the one way a new
+//! one is saved; and the files' JSON
 //! Schemas ([`server_schema`], [`folder_schema`]). Per-person variables are replaced by
 //! `resolve`, from the `[vars]` of `user.toml`, which [`set_user_variables`] edits; a
 //! server's `env` is resolved from the built-in types and the personal
@@ -47,15 +48,20 @@ mod check;
 mod clusters;
 mod config;
 mod folder;
+mod folders;
+mod highlight;
 mod import;
 mod import_openssh;
 mod import_putty;
 mod import_winsshterm;
 mod inherit;
 mod invalid;
+mod left;
 mod log;
+mod mcp_clients;
 mod model;
 mod naming;
+mod old_entries;
 mod open_folders;
 mod problem;
 mod profiles;
@@ -65,6 +71,7 @@ mod references;
 mod save;
 mod schema;
 mod schemes;
+mod server_figures;
 mod settings;
 mod snippets;
 mod team_snippets;
@@ -79,9 +86,10 @@ pub use added_keys::{
     AddedKeysError, KEYS_FILE, add_key_file, added_keys, expand_home, remove_key_file,
 };
 pub use agents::{
-    AGENTS_FILE, AgentTarget, AgentsWriteError, set_agent_access, set_agent_target_access,
-    set_propose_connections,
+    AGENTS_FILE, APPROVAL_WAIT_SECONDS, AgentRule, AgentRules, AgentTarget, AgentsWriteError,
+    change_agent_access, set_agent_rule, set_propose_connections,
 };
+pub use atomic::replace as replace_file;
 pub use before_connect::{
     BEFORE_CONNECT_FILE, BeforeConnectError, allow_before_connect, before_connect_allowed,
 };
@@ -96,8 +104,12 @@ pub use config::{
     Listing, NamedSecret, Needs, ProfileResolveError, ProfileSummary, ReviewItem, ServerOverview,
 };
 pub use folder::{
-    IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder, invalid_id,
-    invalid_id_reason, personal_folder,
+    IdProblem, SERVERS_DIR, TEAM_DIR, USER_DIR_VARIABLE, default_personal_folder,
+    invalid_folder_path, invalid_id, invalid_id_reason, personal_folder,
+};
+pub use folders::{FolderContents, FolderError, FolderMoved, ServersMoved, TreeFolder};
+pub use highlight::{
+    HighlightKind, HighlightRule, MAX_HIGHLIGHT_RULES, MAX_HIGHLIGHT_TEXT, ready_highlight_rules,
 };
 pub use import::{
     ConnectionImport, ForwardProblem, ImportNote, ImportWriteError, ImportWritten, ImportedProfile,
@@ -117,9 +129,18 @@ pub use invalid::{
     SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem,
     VariableError, VariableLabel, VariableProblem, WebPathProblem,
 };
+pub use left::{
+    Accepted, Cleared, ClearedAt, Created, ItemPath, LeftAccess, LeftAccessError, LeftPassword,
+    LeftPlace, SavedPasswords,
+};
 pub use log::{
     DEFAULT_LOG_DIR, LOG_FILE_PLACEHOLDERS, LogFormat, MAX_LOG_FILE_NAME, SessionLog,
     SessionLogSettings,
+};
+pub use mcp_clients::{
+    AiClient, CLIENTS_HOME_ENV, ChangeLine, ClientChange, ClientFileError, ClientFileShape,
+    ClientHomes, ClientState, ClientSystem, MCP_ENTRY, ServerCommand, claude_code_command,
+    client_change, client_state, lasting_program, manual_configuration, set_up_client,
 };
 pub use model::{
     ContainerEngineName, ContainerSection, ContainerSessionKind, FOLDER_FILE, FOLDER_SCHEMA_URL,
@@ -127,10 +148,11 @@ pub use model::{
     Protocol, SCHEMA_VERSION, SERVER_SCHEMA_URL, ServerFile, SessionSection, TerminalSection,
     ToolScheme, ToolUse, parse_folder, parse_server,
 };
+pub use old_entries::old_entries;
 pub use open_folders::{
-    OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, close_team_folder, files_fingerprint,
-    open_team_folder, open_team_folder_entries, open_team_folders, set_team_folder_read_only,
-    team_folder_root,
+    OPEN_FOLDERS_FILE, OpenFolderError, OpenTeamFolder, UnreadFiles, close_team_folder,
+    files_fingerprint, open_team_folder, open_team_folder_entries, open_team_folders,
+    set_team_folder_read_only, team_folder_root,
 };
 pub use problem::{FileProblem, ProblemKind, ProblemReason};
 pub use profiles::{
@@ -146,19 +168,22 @@ pub use proposals::{
 };
 pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};
-pub use save::{DeleteError, SaveError, delete_personal_server, save_personal_server};
+pub use save::SaveError;
 pub use schema::{folder_schema, server_schema};
 pub use schemes::{
     AnsiColors, SCHEMES_DIR, SYSTEM_SCHEME, Scheme, SchemeChoice, SchemeError, SchemeFile,
     builtin_schemes, choose_scheme, delete_scheme, is_color, load_schemes, parse_scheme,
     save_scheme,
 };
+pub use server_figures::{
+    FiguresTarget, FiguresWriteError, SERVER_FIGURES_FILE, set_server_figures,
+};
 pub use settings::{
     Appearance, Bell, CloseQuestion, Closing, ConnectionDefaults, CursorShape, FONT_SIZES,
     FileSettings, INTERFACE_SIZES, InvalidSetting, KubernetesSettings, LanguageChoice,
     LocalShellSettings, MAX_KEEPALIVE_INTERVAL, MAX_LOCK_UNUSED_KEYS_AFTER, MAX_SCROLLBACK,
-    MAX_WINDOW_TITLE, MiddleButton, Mouse, OPEN_ASK_ABOVE, OnOutput, Opening, Renderer,
-    RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
+    MAX_WINDOW_TITLE, MiddleButton, Mouse, NoticeSettings, OPEN_ASK_ABOVE, OnOutput, Opening,
+    Renderer, RightButton, SETTINGS_FILE, SETTINGS_SCHEMA_URL, SETTINGS_SCHEMA_VERSION, Scrolling,
     SettingProblem, Settings, SettingsError, ShortcutProblem, SidebarSide, TabSettings,
     TerminalSettings, Theme, TreeSettings, UpdateSettings, WINDOW_TITLE_PLACEHOLDERS,
     XServerSettings, XServerStart, load_settings, parse_settings, save_settings, settings_path,
@@ -182,9 +207,9 @@ pub use tools::{
 };
 pub use transfer::{
     CheckedItem, ItemKind, ItemText, PersonalItems, TransferFileError, UsedItem, check_item,
-    personal_item_exists, personal_item_path, used_item, write_item,
+    create_server_item, personal_item_exists, personal_item_path, used_item, write_item,
 };
-pub use tree::{EnvironmentBadge, MoveError, move_personal_server};
+pub use tree::EnvironmentBadge;
 pub use trust::{TRUST_FILE, TrustError};
 pub use types::CONNECTION_TYPES_FILE;
 pub use vars::{
@@ -268,7 +293,9 @@ impl fmt::Display for ConnectionKey {
 
 /// The fixed palette of an environment type's badge. Only a color: what asks first is
 /// [`Environment::guarded`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Tone {
     #[default]
@@ -504,6 +531,53 @@ impl AgentAccess {
     }
 }
 
+/// One thing of [`AgentAccess`] the person turns on or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentSwitch {
+    RunCommands,
+    ReadFiles,
+    WriteFiles,
+    InteractiveShells,
+    ApproveInApp,
+}
+
+/// One change to what agents may do somewhere. The person's choices reach the file one by one,
+/// never as a whole [`AgentAccess`]: whoever sends one may have read the others long ago
+/// (SSH-368).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentChange {
+    pub switch: AgentSwitch,
+    pub on: bool,
+}
+
+impl AgentChange {
+    /// `access` with this change and nothing else.
+    pub fn applied(self, mut access: AgentAccess) -> AgentAccess {
+        let switch = match self.switch {
+            AgentSwitch::RunCommands => &mut access.run_commands,
+            AgentSwitch::ReadFiles => &mut access.read_files,
+            AgentSwitch::WriteFiles => &mut access.write_files,
+            AgentSwitch::InteractiveShells => &mut access.interactive_shells,
+            AgentSwitch::ApproveInApp => &mut access.approve_in_app,
+        };
+        *switch = self.on;
+        access
+    }
+
+    /// Whether it lets agents do more than `before`: a capability turned on, or the person's
+    /// approval turned off (ADR-034).
+    pub fn loosens(self, before: AgentAccess) -> bool {
+        self.applied(before) != before
+            && match self.switch {
+                AgentSwitch::RunCommands
+                | AgentSwitch::ReadFiles
+                | AgentSwitch::WriteFiles
+                | AgentSwitch::InteractiveShells => self.on,
+                AgentSwitch::ApproveInApp => !self.on,
+            }
+    }
+}
+
 /// A server as the agents page lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentServer {
@@ -535,7 +609,7 @@ pub const KEYCHAIN_SERVICE: &str = "Spelaion";
 
 /// The name of a server's own entry in the keychain ([`KEYCHAIN_SERVICE`]), for
 /// `password = { secret = "keychain" }`: `ssh~/<id>/password` for a personal server and
-/// `ssh-repo:<folder>/<id>/password` for a team folder's, apart from any SpelaionDB
+/// `ssh-repo:<folder>//<id>/password` for a team folder's, apart from any SpelaionDB
 /// connection's.
 pub fn server_password_entry(key: &ConnectionKey) -> String {
     SecretOwner::Server(key.clone()).own_entry()
@@ -609,6 +683,8 @@ impl PortKnock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProxyKind {
     Socks5,
+    /// SOCKS4, and SOCKS4a for a name: a user id and never a password.
+    Socks4,
     Http,
 }
 

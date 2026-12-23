@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ImportPreviewItem_Serialize, ImportSourceItem, ImportWrittenItem_Serialize } from "../bindings";
 import { commands } from "../bindings";
 import { errorDetail } from "../connections";
+import { countedKey } from "../counted";
 import { sayText } from "../sessionState";
 import { noteText, previewSummary, serverText, sourceKey, type Text, writtenTexts } from "../importFrom";
 import { idProblemSaid } from "../reasons";
@@ -143,7 +144,7 @@ export function ImportFrom({ source, onCancel, onImported }: { source: ImportSou
         </button>
         {preview && preview.servers.length > 0 && (
           <button type="button" className="button button-primary" disabled={step.kind === "writing"} onClick={() => void write(preview)}>
-            {t("import.confirm", { count: String(preview.servers.length) })}
+            {t(countedKey("import.confirm", preview.servers.length), { count: String(preview.servers.length) })}
           </button>
         )}
       </div>

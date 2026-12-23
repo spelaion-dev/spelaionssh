@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, FolderRoot, ProfileError, ProfileResolveError,
-    ProxyKind, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy,
-    parse_profile, save_personal_profile,
+    AuthMethod, Config, ConnectionId, ConnectionKey, FolderRoot, PasswordRef, ProfileError,
+    ProfileProblem, ProfileProxyKind, ProfileResolveError, ProxyKind, ResolveError,
+    ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy, parse_profile,
+    save_personal_profile,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -144,6 +145,17 @@ fn spelaiondbs_own_profiles_load_and_a_server_refuses_what_it_does_not_speak() {
         resolve(&config, "with-variable").unwrap().route.hops[0].user,
         "ana"
     );
+    let socks4 = resolve(&config, "socks4").unwrap().route.proxy.unwrap();
+    assert_eq!(
+        socks4,
+        ResolvedProxy {
+            kind: ProxyKind::Socks4,
+            host: "proxy.corp".into(),
+            port: 1080,
+            user: Some("ops".into()),
+            password: None,
+        }
+    );
     for (id, expected) in [
         ("ssm", "AWS SSM (`[ssm]`)"),
         ("ssh-over-ssm", "AWS SSM (`[ssm]`)"),
@@ -257,9 +269,14 @@ fn every_refusal_says_why_and_names_the_profile() {
             "cannot go through the proxy",
         ),
         (
-            "socks4",
-            "schema_version = 1\n[proxy]\ntype = \"socks4\"\nhost = \"p\"\nport = 1080\n",
-            "socks4",
+            "proxy-type",
+            "schema_version = 1\n[proxy]\ntype = \"https\"\nhost = \"p\"\nport = 1080\n",
+            "unknown variant, expected",
+        ),
+        (
+            "socks4-with-a-password",
+            "schema_version = 1\n[proxy]\ntype = \"socks4\"\nhost = \"p\"\nport = 1080\nuser = \"u\"\npassword = { secret = \"prompt\" }\n",
+            "a SOCKS4 proxy has no password",
         ),
         (
             "timeout",
@@ -285,6 +302,16 @@ fn every_refusal_says_why_and_names_the_profile() {
             "password-as-text",
             "schema_version = 1\n[[hops]]\nhost = \"h\"\nuser = \"u\"\npassword = \"hunter2\"\n",
             "never written in a file",
+        ),
+        (
+            "proxy-as-an-address",
+            "schema_version = 1\nproxy = \"http://me:hunter2@p:3128\"\n",
+            "invalid type: string, expected",
+        ),
+        (
+            "hop-as-an-address",
+            "schema_version = 1\nhops = [\"u:hunter2@h\"]\n",
+            "invalid type: string, expected",
         ),
     ];
     for (name, text, _) in cases {
@@ -644,6 +671,28 @@ fn an_edited_profile_changes_only_its_lines_and_still_loads_in_spelaiondb() {
     assert!(text.contains("[[hops]]"), "{text}");
     spelaiondb::loads(&text);
     assert_eq!(parse_profile(&new_file, &text).unwrap(), new);
+
+    // Its proxy made SOCKS4: that line changes, the user id is added, and it still loads there.
+    let mut socks4 = profile.clone();
+    let proxy = socks4.proxy.as_mut().unwrap();
+    proxy.kind = ProfileProxyKind::Socks4;
+    proxy.user = Some("ops".into());
+    save_personal_profile(dir.path(), "bastion-eu", &socks4).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        text,
+        after
+            .replace("type = \"socks5\"", "type = \"socks4\"")
+            .replace("port = 1080\n", "port = 1080\nuser = \"ops\"\n")
+    );
+    assert_eq!(spelaiondb::loads(&text).proxy.unwrap().kind, "socks4");
+    // With a password it is refused, as SpelaionDB refuses it, and the file stays as it was.
+    socks4.proxy.as_mut().unwrap().password = Some(PasswordRef::new("keychain"));
+    assert!(matches!(
+        save_personal_profile(dir.path(), "bastion-eu", &socks4),
+        Err(ProfileError::Invalid(ProfileProblem::Socks4Password))
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
 
     // A file that does not load is never rewritten.
     let broken = write(

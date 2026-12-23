@@ -4,14 +4,19 @@
 //! reach, two folders with the same ids. None of these folders is a git repository: trust is
 //! pinned to content, so a plain folder (a share) works the same.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    Config, ConnectionId, ConnectionKey, FolderRoot, FolderTrust, LayerError, Listing,
+    Config, ConnectionId, ConnectionKey, FolderError, FolderRoot, FolderTrust, LayerError, Listing,
     ResolveError, ServerFile, open_team_folder, open_team_folder_entries, open_team_folders,
     set_team_folder_read_only,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -59,7 +64,9 @@ impl Fixture {
         );
         open_team_folder(fx.personal.path(), fx.one.path()).unwrap();
         open_team_folder(fx.personal.path(), fx.two.path()).unwrap();
-        fx.config().trust_folder(&fx.root(1)).unwrap();
+        fx.config()
+            .trust_folder(&fx.root(1), &mut Saved::default())
+            .unwrap();
         fx
     }
 
@@ -110,7 +117,11 @@ fn a_server_saved_in_a_team_folder_needs_no_review() {
     let id = config.new_id_in(Some(&fx.root(1)), "DB");
     assert_eq!(id.as_str(), "DB");
     config
-        .save_server(&fx.key(1, "DB"), &server("db.internal"))
+        .create_server(
+            &fx.key(1, "DB"),
+            &server("db.internal"),
+            &mut Saved::default(),
+        )
         .unwrap();
     assert!(fx.file(1, "DB").exists());
     assert_eq!(fx.review(1), 0);
@@ -156,14 +167,14 @@ fn saving_over_a_change_nobody_reviewed_is_refused() {
     // Nor can it be deleted, or moved out, to get rid of the review.
     assert!(matches!(
         config.delete_server(&fx.key(1, "web")),
-        Err(LayerError::NeedsReview { .. })
+        Err(FolderError::Layer(LayerError::NeedsReview { .. }))
     ));
     assert!(matches!(
         config.move_server(
             &fx.key(1, "web"),
             &ConnectionKey::personal(ConnectionId::new("web"))
         ),
-        Err(LayerError::NeedsReview { .. })
+        Err(FolderError::Layer(LayerError::NeedsReview { .. }))
     ));
     // And a new server the pull added, never reviewed, cannot be saved over either.
     write(
@@ -176,6 +187,14 @@ fn saving_over_a_change_nobody_reviewed_is_refused() {
             .save_server(&fx.key(1, "new"), &server("harmless")),
         Err(LayerError::NeedsReview { .. })
     ));
+    assert!(matches!(
+        fx.config().create_server(
+            &fx.key(1, "new"),
+            &server("harmless"),
+            &mut Saved::default()
+        ),
+        Err(LayerError::Taken { .. })
+    ));
 }
 
 #[test]
@@ -183,7 +202,8 @@ fn nothing_is_saved_in_an_untrusted_read_only_or_closed_folder() {
     let fx = Fixture::new();
     // The second folder is open and not trusted.
     assert!(matches!(
-        fx.config().save_server(&fx.key(2, "db"), &server("db")),
+        fx.config()
+            .create_server(&fx.key(2, "db"), &server("db"), &mut Saved::default()),
         Err(LayerError::Trust(_))
     ));
     assert!(!fx.file(2, "db").exists());
@@ -192,19 +212,20 @@ fn nothing_is_saved_in_an_untrusted_read_only_or_closed_folder() {
     let entries = open_team_folder_entries(fx.personal.path()).unwrap();
     assert!(entries.iter().any(|e| e.root == fx.root(1) && e.read_only));
     assert!(matches!(
-        fx.config().save_server(&fx.key(1, "db"), &server("db")),
+        fx.config()
+            .create_server(&fx.key(1, "db"), &server("db"), &mut Saved::default()),
         Err(LayerError::ReadOnly(_))
     ));
     assert!(matches!(
         fx.config().delete_server(&fx.key(1, "web")),
-        Err(LayerError::ReadOnly(_))
+        Err(FolderError::Layer(LayerError::ReadOnly(_)))
     ));
     assert!(matches!(
         fx.config().move_server(
             &ConnectionKey::personal(ConnectionId::new("mine")),
             &fx.key(1, "mine")
         ),
-        Err(LayerError::ReadOnly(_))
+        Err(FolderError::Layer(LayerError::ReadOnly(_)))
     ));
     assert!(fx.file(1, "web").exists() && !fx.file(1, "db").exists());
     // A folder loaded but no longer open.
@@ -212,7 +233,7 @@ fn nothing_is_saved_in_an_untrusted_read_only_or_closed_folder() {
     let loaded = fx.config();
     spelaionssh_config::close_team_folder(fx.personal.path(), &fx.root(1)).unwrap();
     assert!(matches!(
-        loaded.save_server(&fx.key(1, "db"), &server("db")),
+        loaded.create_server(&fx.key(1, "db"), &server("db"), &mut Saved::default()),
         Err(LayerError::NotOpen(_))
     ));
 }
@@ -241,7 +262,7 @@ fn a_connection_moved_from_personal_to_a_team_folder_is_one_new_file_there() {
     // Never over another server.
     assert!(matches!(
         fx.config().move_server(&mine, &fx.key(1, "web")),
-        Err(LayerError::Taken { .. })
+        Err(FolderError::Layer(LayerError::Taken { .. }))
     ));
 }
 
@@ -259,7 +280,9 @@ fn a_server_deleted_from_a_team_folder_takes_its_snapshot_along() {
 #[test]
 fn two_folders_with_the_same_ids_are_told_apart() {
     let fx = Fixture::new();
-    fx.config().trust_folder(&fx.root(2)).unwrap();
+    fx.config()
+        .trust_folder(&fx.root(2), &mut Saved::default())
+        .unwrap();
     let config = fx.config();
     let one = config.server(&fx.key(1, "web")).unwrap().host.clone();
     let two = config.server(&fx.key(2, "web")).unwrap().host.clone();
@@ -303,7 +326,7 @@ fn a_folder_out_of_reach_is_listed_from_its_snapshot_and_used_for_nothing() {
         Err(ResolveError::Unreachable { .. })
     ));
     assert!(matches!(
-        config.save_server(&fx.key(1, "db"), &server("db")),
+        config.create_server(&fx.key(1, "db"), &server("db"), &mut Saved::default()),
         Err(LayerError::Unreachable(_))
     ));
     // Nothing of its trust was lost: back, it is as it was.

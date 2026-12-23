@@ -92,6 +92,9 @@ for (const [name, theme] of THEMES) {
     atLeast(theme, "--fg", "--panel", 4.5, "the chosen segment's text");
     // The focused pane of a split is told by its border alone.
     atLeast(theme, "--accent", "--bg", 3, "the focused pane's border on the window");
+    // An option that is on, as an icon in a narrow files bar, is told by a line around it (SSH-380).
+    atLeast(theme, "--accent", "--panel", 3, "the line around an icon button that is on");
+    atLeast(theme, "--accent", over(theme, "--accent-soft", "--panel"), 3, "the icon of a button that is on, on its fill");
     // A terminal's text on its own surface, inside its panel.
     atLeast(theme, "--terminal-fg", "--terminal-bg", 4.5, "a terminal's text");
   });
@@ -152,3 +155,36 @@ test("the dialog footer's text button is --accent on --panel, not on --sidebar",
   assert.ok(start >= 0, "no rule for the dialog footer");
   assert.match(css.slice(start, css.indexOf("}", start)), /background:\s*var\(--panel\)/);
 });
+
+/** The token a rule gives a property, by the rule's selector as it is written on its line. */
+function tokenOf(selector, property) {
+  const start = css.indexOf(`\n${selector} {`);
+  assert.ok(start >= 0, `no rule for ${selector}`);
+  const body = css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start));
+  const found = new RegExp(`(?:^|[\\s;])${property}:[^;]*var\\((--[a-z-]+)\\);`).exec(body);
+  assert.ok(found, `${selector} gives ${property} no token`);
+  return found[1];
+}
+
+for (const [name, theme] of THEMES) {
+  test(`what a field says while it is empty reads at 4.5:1 (${name})`, () => {
+    // An inherited value is a placeholder, and so is how to filter the tree (SSH-359): information,
+    // on the field's own surface, wherever the field is drawn.
+    for (const [field, placeholder] of [
+      [".input", ".input::placeholder"],
+      [".tree-filter", ".tree-filter-input::placeholder"],
+    ]) {
+      atLeast(theme, tokenOf(placeholder, "color"), tokenOf(field, "background"), 4.5, `${placeholder} on its field`);
+    }
+    // The command bar has the side panel's surface.
+    atLeast(theme, tokenOf(".command-bar-none", "color"), tokenOf(".command-bar", "background"), 4.5, "the command bar's notice that there is no session");
+  });
+}
+
+for (const [name, theme] of THEMES) {
+  test(`a field's border shows where it is at 3:1 (${name})`, () => {
+    // A field's own surface is the panel's, so on a panel its border is all there is (SSH-360).
+    for (const surface of ["--panel", "--sidebar", "--bg"]) atLeast(theme, "--line-field", surface, 3, `--line-field on ${surface}`);
+    for (const field of [".input", ".tree-filter", ".scheme-swatch"]) assert.equal(tokenOf(field, "border"), "--line-field", field);
+  });
+}

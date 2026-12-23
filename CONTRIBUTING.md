@@ -73,6 +73,11 @@ powershell -NoProfile -File scripts\full-smoke.ps1
   `scripts\testenv.ps1`, which it uses as it is: it starts and removes nothing of it. One smoke
   test at a time uses an environment or compose project (a lock of its own), and smoke tests of
   different environments run at the same time.
+- It stays out of your way, so you can keep using the computer: the app's windows are never
+  shown and never take the focus, and your mouse and keyboard do not reach them. Set
+  `SMOKE_SHOW_WINDOW=1` to open them on the screen and watch a run (then leave the mouse and the
+  keyboard alone). On Linux run it under a virtual display (`xvfb-run -a npm run smoke`): without
+  one it refuses to start, unless you ask to watch.
 - The summary is in `target/full-smoke/last-summary.txt`. CI runs every step.
 - The build has WebView2's debugging port inside it. The script picks a free one for its
   folder (or takes `SMOKE_CDP_PORT`), so smoke tests of several checkouts can run at once; by

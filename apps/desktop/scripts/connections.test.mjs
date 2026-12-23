@@ -75,6 +75,7 @@ const NOTHING_SAID = {
   terminalType: null,
   terminalEncoding: null,
   terminalScheme: null,
+  terminalHighlight: null,
   sessionCommand: null,
   sessionStartDirectory: null,
   sessionEnv: null,
@@ -189,6 +190,17 @@ test("a Telnet server saves no user, authentication, key or session options", ()
     assert.equal(ok[field], null, field);
   }
   assert.equal(ok.terminalEncoding, "iso-8859-1", "a Telnet server has a terminal");
+});
+
+test("a folder's defaults need no host, and keep what its SSH servers take whatever its protocol (CONN-2)", () => {
+  const form = { ...EMPTY_FORM, protocol: "telnet", user: "deploy", filesProtocol: "scp", forwardsNone: true };
+  const { ok } = fieldsOf(form, "folder");
+  assert.equal(ok.protocol, "telnet");
+  assert.equal(ok.user, "deploy");
+  assert.equal(ok.filesProtocol, "scp");
+  assert.deepEqual(ok.forwards, []);
+  assert.deepEqual(fieldsOf({ ...form, port: "0" }, "folder"), { problem: { field: "port" } });
+  assert.deepEqual(fieldsOf(EMPTY_FORM), { problem: { field: "host" } }, "a server still needs one");
 });
 
 test("the start directory round-trips and opens the session section", () => {
@@ -418,6 +430,22 @@ test("the legacy algorithms switch is saved for an SSH server, and never for a T
   assert.equal(fieldsOf({ ...on, protocol: "telnet" }).ok.legacyAlgorithms, null);
   assert.equal(formOf({ ...NOTHING_SAID, legacyAlgorithms: true }).legacy, "on");
   assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, legacyAlgorithms: true })], ["general", "route"]);
+});
+
+test("a server's highlighting rules are its own choice, none, or a folder's and the settings'", () => {
+  const saved = (terminalHighlight, rest = {}) => fieldsOf({ ...EMPTY_FORM, host: "h", ...rest, terminalHighlight }).ok.terminalHighlight;
+  assert.equal(saved({ kind: "default" }), null);
+  assert.deepEqual(saved({ kind: "none" }), []);
+  assert.deepEqual(saved({ kind: "chosen", rules: ["warn", "error"] }), ["warn", "error"]);
+  assert.deepEqual(saved({ kind: "chosen", rules: ["warn"] }, { protocol: "telnet" }), ["warn"]);
+  assert.deepEqual(saved({ kind: "chosen", rules: ["warn"] }, { protocol: "local" }), ["warn"]);
+  const read = (terminalHighlight) => formOf({ ...NOTHING_SAID, terminalHighlight }).terminalHighlight;
+  assert.deepEqual(read(null), { kind: "default" });
+  assert.deepEqual(read([]), { kind: "none" });
+  assert.deepEqual(read(["gone", "warn"]), { kind: "chosen", rules: ["gone", "warn"] });
+  for (const list of [[], ["warn"]]) {
+    assert.deepEqual([...sectionsSaid({ ...NOTHING_SAID, terminalHighlight: list })], ["general", "terminal"]);
+  }
 });
 
 test("a server's color scheme is saved by its id, and empty leaves a folder's or the default", () => {

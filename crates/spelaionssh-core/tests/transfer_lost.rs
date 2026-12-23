@@ -329,7 +329,8 @@ async fn a_closed_file_channel_says_so_and_resuming_continues() {
         finished(setup.core.transfers(), id).await,
         TransferState::Done {
             bytes: total,
-            files: 1
+            files: 1,
+            sync: None
         }
     );
     assert_eq!(setup.files.stat(&remote).await.unwrap().size, Some(total));

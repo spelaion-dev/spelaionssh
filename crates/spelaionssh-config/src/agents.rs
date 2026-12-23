@@ -15,28 +15,73 @@
 //! the file give nothing to anyone. `approve_in_app` (ADR-034) goes beside a server itself only
 //! too: it is the person's second look at what an agent runs on that server, and an entry that
 //! sets it for containers or pods names nothing it may, so the file gives nothing to anyone.
+//!
+//! Four fields at the top hold for every agent, wherever it calls (ADR-039, [`AgentRules`]):
+//! `read_only`, `approve_every_write`, `approval_wait_seconds` and `approval_notice`. None of
+//! them gives an agent anything. A wait out of its range makes the file give nothing to anyone.
 
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::SCHEMA_VERSION;
 use crate::problem::{FileProblem, ProblemKind};
-use crate::{AgentAccess, ClusterKey, ConnectionId, ConnectionKey, FolderRoot};
+use crate::{
+    AgentAccess, AgentChange, ClusterKey, ConnectionId, ConnectionKey, FolderRoot, ItemPath,
+};
 
 /// The file of agent access, under the personal folder.
 pub const AGENTS_FILE: &str = "ssh/agents.toml";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgentsFile {
     schema_version: u32,
     /// Agents may propose new connections, which the person reviews in the app (ADR-035).
     #[serde(default)]
     propose_connections: bool,
+    /// Every agent may only read, wherever it calls (ADR-039).
+    #[serde(default)]
+    read_only: bool,
+    /// Every call that runs or writes something waits for the person's approval in the app, on
+    /// every server and in every container and pod (ADR-039).
+    #[serde(default)]
+    approve_every_write: bool,
+    /// How long such a call waits for the answer, in seconds.
+    #[serde(default = "default_wait", deserialize_with = "wait_in_range")]
+    approval_wait_seconds: u32,
+    /// The app shows a notification of the system when a call waits.
+    #[serde(default = "default_notice")]
+    approval_notice: bool,
     #[serde(default)]
     access: Vec<AccessEntry>,
+}
+
+fn default_wait() -> u32 {
+    AgentRules::default().approval_wait_seconds
+}
+
+fn default_notice() -> bool {
+    AgentRules::default().approval_notice
+}
+
+/// `approval_wait_seconds`, refused out of its range where the file says it, so the problem
+/// names its line.
+fn wait_in_range<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let seconds = i64::deserialize(deserializer)?;
+    u32::try_from(seconds)
+        .ok()
+        .filter(|seconds| APPROVAL_WAIT_SECONDS.contains(seconds))
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "approval_wait_seconds goes from {} to {}, not {seconds}",
+                APPROVAL_WAIT_SECONDS.start(),
+                APPROVAL_WAIT_SECONDS.end()
+            ))
+        })
 }
 
 /// One server, one server's containers or one cluster, and what agents may do there.
@@ -81,6 +126,45 @@ pub enum AgentTarget {
     Cluster(ClusterKey),
 }
 
+/// How long a call may wait for the person's answer (`approval_wait_seconds`): from 10 seconds
+/// to 10 minutes.
+pub const APPROVAL_WAIT_SECONDS: RangeInclusive<u32> = 10..=600;
+
+/// What the person's `ssh/agents.toml` says of every agent, wherever it calls (ADR-039). It
+/// only takes away or asks: it gives no agent access to anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRules {
+    /// Every agent may only read: whatever runs, writes or types is refused.
+    pub read_only: bool,
+    /// Whatever runs, writes or types waits for the person's approval in the app, on every
+    /// server and in every container and pod.
+    pub approve_every_write: bool,
+    /// How long it waits, within [`APPROVAL_WAIT_SECONDS`].
+    pub approval_wait_seconds: u32,
+    /// The app shows a notification of the system when a call waits and no window has the focus.
+    pub approval_notice: bool,
+}
+
+impl Default for AgentRules {
+    fn default() -> Self {
+        Self {
+            read_only: false,
+            approve_every_write: false,
+            approval_wait_seconds: 120,
+            approval_notice: true,
+        }
+    }
+}
+
+/// One of [`AgentRules`], as the person sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRule {
+    ReadOnly(bool),
+    ApproveEveryWrite(bool),
+    ApprovalWaitSeconds(u32),
+    ApprovalNotice(bool),
+}
+
 /// `ssh/agents.toml` as loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AgentsState {
@@ -89,6 +173,7 @@ pub(crate) enum AgentsState {
         entries: Vec<(AgentTarget, AgentAccess)>,
         /// `propose_connections` (ADR-035): off when the file does not say it.
         propose: bool,
+        rules: AgentRules,
     },
     /// It does not load: no agent gets anything until it does.
     Broken(FileProblem),
@@ -122,6 +207,15 @@ impl AgentsState {
             AgentsState::Broken(_) => false,
         }
     }
+
+    /// What holds for every agent (ADR-039). While the file does not load no agent gets
+    /// anything, so there is nothing for a rule to take away.
+    pub(crate) fn rules(&self) -> AgentRules {
+        match self {
+            AgentsState::Loaded { rules, .. } => *rules,
+            AgentsState::Broken(_) => AgentRules::default(),
+        }
+    }
 }
 
 pub(crate) fn load_agents(personal: &Path) -> AgentsState {
@@ -132,6 +226,7 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
             return AgentsState::Loaded {
                 entries: Vec::new(),
                 propose: false,
+                rules: AgentRules::default(),
             };
         }
         Err(error) => {
@@ -170,6 +265,12 @@ pub(crate) fn load_agents(personal: &Path) -> AgentsState {
     AgentsState::Loaded {
         entries,
         propose: parsed.propose_connections,
+        rules: AgentRules {
+            read_only: parsed.read_only,
+            approve_every_write: parsed.approve_every_write,
+            approval_wait_seconds: parsed.approval_wait_seconds,
+            approval_notice: parsed.approval_notice,
+        },
     }
 }
 
@@ -215,7 +316,7 @@ fn target_of(entry: &AccessEntry) -> Result<AgentTarget, &'static str> {
 
 /// A folder as the person wrote it, made the canonical root the app names it by when it can
 /// be (it may be written another way, or not exist now: then as written).
-fn folder_root(written: &str) -> FolderRoot {
+pub(crate) fn folder_root(written: &str) -> FolderRoot {
     crate::open_folders::team_folder_root(Path::new(written.trim()))
         .unwrap_or_else(|_| FolderRoot::new(written.trim()))
 }
@@ -232,6 +333,21 @@ pub enum AgentsWriteError {
         #[source]
         source: io::Error,
     },
+    /// A wait the file could not hold: nothing is written.
+    #[error(
+        "agents' calls wait from {} to {} seconds for an answer, not {seconds}",
+        APPROVAL_WAIT_SECONDS.start(),
+        APPROVAL_WAIT_SECONDS.end()
+    )]
+    WaitOutOfRange { seconds: u32 },
+}
+
+/// Held by whoever changes `ssh/agents.toml`, from reading it to its last write: a move takes
+/// entries out and writes them back later, and what another change took out or turned off
+/// meanwhile would come back with them. In this process; the app is the only one that writes it.
+pub(crate) fn changing_access() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Turns on or off whether agents may propose new connections (ADR-035), as
@@ -240,6 +356,7 @@ pub enum AgentsWriteError {
 /// never overwritten. Turning it on writes nothing else and asks nothing: every proposal is
 /// reviewed by the person in the app before any file is written.
 pub fn set_propose_connections(personal: &Path, on: bool) -> Result<(), AgentsWriteError> {
+    let _changing = changing_access();
     let file = personal.join(AGENTS_FILE);
     let io_error = |source| AgentsWriteError::Io {
         file: file.clone(),
@@ -255,6 +372,46 @@ pub fn set_propose_connections(personal: &Path, on: bool) -> Result<(), AgentsWr
         std::fs::create_dir_all(parent).map_err(io_error)?;
     }
     crate::atomic::replace(&file, document.to_string().as_bytes()).map_err(io_error)
+}
+
+/// Sets what holds for every agent (ADR-039) at the top of the person's `ssh/agents.toml`,
+/// created if missing, under the lock every change of it takes. Every entry and every comment is
+/// kept as written; a file that does not load is refused, never overwritten. This writes and
+/// decides nothing else: what must be confirmed first is the core's to ask (MCP-8).
+pub fn set_agent_rule(personal: &Path, rule: AgentRule) -> Result<(), AgentsWriteError> {
+    if let AgentRule::ApprovalWaitSeconds(seconds) = rule
+        && !APPROVAL_WAIT_SECONDS.contains(&seconds)
+    {
+        return Err(AgentsWriteError::WaitOutOfRange { seconds });
+    }
+    let _changing = changing_access();
+    let file = personal.join(AGENTS_FILE);
+    let mut document = editable(personal, &file)?;
+    let (name, value) = match rule {
+        AgentRule::ReadOnly(on) => ("read_only", toml_edit::Value::from(on)),
+        AgentRule::ApproveEveryWrite(on) => ("approve_every_write", toml_edit::Value::from(on)),
+        AgentRule::ApprovalWaitSeconds(seconds) => (
+            "approval_wait_seconds",
+            toml_edit::Value::from(i64::from(seconds)),
+        ),
+        AgentRule::ApprovalNotice(on) => ("approval_notice", toml_edit::Value::from(on)),
+    };
+    match document.get_mut(name).and_then(|item| item.as_value_mut()) {
+        // In place, with the comment beside it.
+        Some(written) => {
+            let decor = written.decor().clone();
+            *written = value;
+            *written.decor_mut() = decor;
+        }
+        None => document[name] = toml_edit::value(value),
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|source| AgentsWriteError::Io {
+            file: file.clone(),
+            source,
+        })?;
+    }
+    write_document(&file, &document)
 }
 
 /// The person's file as a document to edit, with its `schema_version`: refused when it does not
@@ -287,22 +444,185 @@ fn editable(personal: &Path, file: &Path) -> Result<toml_edit::DocumentMut, Agen
     Ok(document)
 }
 
-/// Sets what agents may do on the server `key` itself: [`set_agent_target_access`] for
-/// [`AgentTarget::Server`].
-pub fn set_agent_access(
-    personal: &Path,
-    key: &ConnectionKey,
-    access: AgentAccess,
-) -> Result<(), AgentsWriteError> {
-    set_agent_target_access(personal, &AgentTarget::Server(key.clone()), access)
+/// The person's `ssh/agents.toml` as it was before a move or a deletion of servers took out what
+/// it said of them ([`take_access`]).
+#[derive(Debug)]
+pub(crate) struct TakenAccess {
+    before: String,
 }
 
-/// Sets what agents may do on `target` in the person's `ssh/agents.toml`, created if missing:
-/// its entries for `target` are replaced by one with `access`, or removed when it turns nothing
-/// on. Every other entry, and every comment, is kept as written. A file that does not load is
-/// refused, never overwritten. This writes and decides nothing else: whether a guarded server
-/// or cluster may be turned on here is the core's to ask (MCP-8).
-pub fn set_agent_target_access(
+impl TakenAccess {
+    /// Writes the whole file back as it was: nothing the entries were taken out for was done.
+    pub(crate) fn put_back(&self, personal: &Path) -> Result<(), AgentsWriteError> {
+        write_text(&personal.join(AGENTS_FILE), &self.before)
+    }
+}
+
+/// Takes out of the person's `ssh/agents.toml` every entry of a server that is one of `theirs`,
+/// or of its containers, before the servers' files change: whatever fails afterwards, no entry is
+/// left naming a path where another server could be. `None` when it says nothing of them, and
+/// then nothing is written. A file that does not load is refused, and with it the change: what
+/// it would give once it loads cannot be told. The caller holds [`changing_access`] until its
+/// change is done.
+pub(crate) fn take_access(
+    personal: &Path,
+    theirs: &dyn Fn(&ConnectionKey) -> bool,
+) -> Result<Option<TakenAccess>, AgentsWriteError> {
+    take_access_at(personal, &|path| match path {
+        ItemPath::Server(key) => theirs(key),
+        ItemPath::Cluster(_) => false,
+    })
+}
+
+/// [`take_access`], of a server's path or a cluster's: every entry of agent access goes through
+/// here to be taken out.
+pub(crate) fn take_access_at(
+    personal: &Path,
+    theirs: &dyn Fn(&ItemPath) -> bool,
+) -> Result<Option<TakenAccess>, AgentsWriteError> {
+    let file = personal.join(AGENTS_FILE);
+    let mut document = editable(personal, &file)?;
+    let before = document.to_string();
+    let mut taken = false;
+    each_access(&mut document, &mut |entry| {
+        let named = path_named(entry).is_some_and(|path| theirs(&path));
+        taken |= named;
+        !named
+    });
+    if !taken {
+        return Ok(None);
+    }
+    write_document(&file, &document)?;
+    Ok(Some(TakenAccess { before }))
+}
+
+/// Writes back what [`take_access`] took out, each entry as `place` says: at the server
+/// it now names, or not at all (`None`). Every other entry, and every comment, is as it was
+/// written.
+pub(crate) fn give_access(
+    personal: &Path,
+    access: &TakenAccess,
+    place: &dyn Fn(&ConnectionKey) -> Option<ConnectionId>,
+) -> Result<(), AgentsWriteError> {
+    let file = personal.join(AGENTS_FILE);
+    let mut document: toml_edit::DocumentMut =
+        access
+            .before
+            .parse()
+            .map_err(|error: toml_edit::TomlError| {
+                AgentsWriteError::Broken(FileProblem::new(
+                    &file,
+                    ProblemKind::Invalid,
+                    error.message().to_owned(),
+                ))
+            })?;
+    each_access(&mut document, &mut |entry| {
+        let Some(key) = server_named(entry) else {
+            return true;
+        };
+        let Some(id) = place(&key) else {
+            return false;
+        };
+        if id != key.id
+            && let Some(value) = entry.get_mut("server").and_then(|item| item.as_value_mut())
+        {
+            let decor = value.decor().clone();
+            *value = toml_edit::Value::from(id.as_str());
+            *value.decor_mut() = decor;
+        }
+        true
+    });
+    write_document(&file, &document)
+}
+
+/// Runs `keep` over every access entry, written as `[[access]]` or in one line, and leaves out
+/// those it says no to.
+fn each_access(
+    document: &mut toml_edit::DocumentMut,
+    keep: &mut dyn FnMut(&mut dyn toml_edit::TableLike) -> bool,
+) {
+    let Some(access) = document.get_mut("access") else {
+        return;
+    };
+    if let Some(tables) = access.as_array_of_tables_mut() {
+        let kept: Vec<bool> = tables.iter_mut().map(|table| keep(table)).collect();
+        let mut kept = kept.into_iter();
+        tables.retain(|_| kept.next().unwrap_or(true));
+    } else if let Some(tables) = access.as_array_mut() {
+        let kept: Vec<bool> = tables
+            .iter_mut()
+            .map(|value| value.as_inline_table_mut().is_none_or(|table| keep(table)))
+            .collect();
+        let mut kept = kept.into_iter();
+        tables.retain(|_| kept.next().unwrap_or(true));
+    }
+}
+
+/// The server an access entry is about, itself or its containers; `None` for a cluster's.
+fn server_named(entry: &dyn toml_edit::TableLike) -> Option<ConnectionKey> {
+    let text = |name: &str| entry.get(name).and_then(|item| item.as_str());
+    Some(ConnectionKey {
+        id: ConnectionId::new(text("server")?.trim()),
+        folder: text("folder").map(folder_root),
+    })
+}
+
+/// The path an access entry is about: a server's, for itself or its containers, or a cluster's.
+fn path_named(entry: &dyn toml_edit::TableLike) -> Option<ItemPath> {
+    let text = |name: &str| entry.get(name).and_then(|item| item.as_str());
+    match (server_named(entry), text("cluster")) {
+        (Some(key), _) => Some(ItemPath::Server(key)),
+        (None, Some(cluster)) => Some(ItemPath::Cluster(ClusterKey {
+            folder: text("folder").map(folder_root),
+            id: cluster.trim().to_owned(),
+        })),
+        (None, None) => None,
+    }
+}
+
+fn write_document(file: &Path, document: &toml_edit::DocumentMut) -> Result<(), AgentsWriteError> {
+    write_text(file, &document.to_string())
+}
+
+fn write_text(file: &Path, text: &str) -> Result<(), AgentsWriteError> {
+    crate::atomic::replace(file, text.as_bytes()).map_err(|source| AgentsWriteError::Io {
+        file: file.to_path_buf(),
+        source,
+    })
+}
+
+/// Makes one change to what agents may do on `target`, in the person's `ssh/agents.toml`, created
+/// if missing, and leaves the rest of what it says there as it is now. It is the only way to write
+/// it: there is none for a whole [`AgentAccess`], which whoever sends it may have read long ago.
+/// `allowed` is given what the file says now
+/// and refuses the change, or not: nobody changes the file between its answer and the write
+/// (SSH-368). This decides nothing itself: whether a guarded server or cluster may be turned on is
+/// the core's to ask (MCP-8). A change to what is so already writes nothing, and a file that does
+/// not load is refused, never overwritten.
+pub fn change_agent_access<E: From<AgentsWriteError>>(
+    personal: &Path,
+    target: &AgentTarget,
+    change: AgentChange,
+    allowed: impl FnOnce(AgentAccess) -> Result<(), E>,
+) -> Result<(), E> {
+    let _changing = changing_access();
+    let state = load_agents(personal);
+    let before = state.access(target);
+    if let AgentsState::Broken(problem) = state {
+        return Err(AgentsWriteError::Broken(problem).into());
+    }
+    allowed(before)?;
+    let after = change.applied(before);
+    if after != before {
+        write_access(personal, target, after)?;
+    }
+    Ok(())
+}
+
+/// Writes `access` as what agents may do on `target`, for whoever holds [`changing_access`]: its
+/// entries are replaced by one, or removed when it turns nothing on. Every other entry, and every
+/// comment, is kept as written.
+fn write_access(
     personal: &Path,
     target: &AgentTarget,
     access: AgentAccess,

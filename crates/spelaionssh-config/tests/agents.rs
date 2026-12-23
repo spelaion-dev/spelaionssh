@@ -7,7 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    AGENTS_FILE, AgentAccess, Config, ConnectionId, ConnectionKey, Listing, team_folder_root,
+    AGENTS_FILE, AgentAccess, AgentRule, AgentRules, AgentsWriteError, Config, ConnectionId,
+    ConnectionKey, Listing, set_agent_rule, team_folder_root,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -417,7 +418,9 @@ fn a_cluster_file_cannot_turn_agent_access_on() {
 
 #[test]
 fn turning_containers_and_clusters_on_and_off_keeps_every_other_entry() {
-    use spelaionssh_config::{AgentTarget, set_agent_target_access};
+    use spelaionssh_config::{
+        AgentChange, AgentSwitch, AgentTarget, AgentsWriteError, change_agent_access,
+    };
     let fx = Fixture::new();
     write(fx.personal.path(), "clusters/shop.toml", CLUSTER);
     fx.agents(
@@ -425,8 +428,13 @@ fn turning_containers_and_clusters_on_and_off_keeps_every_other_entry() {
     );
     let containers = AgentTarget::Containers(personal("lab/sandbox"));
     let shop = AgentTarget::Cluster(cluster("shop"));
-    set_agent_target_access(fx.personal.path(), &containers, only(false, true, false)).unwrap();
-    set_agent_target_access(fx.personal.path(), &shop, only(true, false, false)).unwrap();
+    let turn = |target: &AgentTarget, switch, on| {
+        let change = AgentChange { switch, on };
+        change_agent_access::<AgentsWriteError>(fx.personal.path(), target, change, |_| Ok(()))
+            .unwrap();
+    };
+    turn(&containers, AgentSwitch::ReadFiles, true);
+    turn(&shop, AgentSwitch::RunCommands, true);
     let config = fx.config();
     assert_eq!(
         config.agent_access(&personal("lab/sandbox")),
@@ -444,8 +452,8 @@ fn turning_containers_and_clusters_on_and_off_keeps_every_other_entry() {
     assert!(text.contains("# mine"), "{text}");
 
     // Off again: only that entry goes, never the server's own.
-    set_agent_target_access(fx.personal.path(), &containers, only(false, false, false)).unwrap();
-    set_agent_target_access(fx.personal.path(), &shop, only(false, false, false)).unwrap();
+    turn(&containers, AgentSwitch::ReadFiles, false);
+    turn(&shop, AgentSwitch::RunCommands, false);
     let config = fx.config();
     assert_eq!(
         config.agent_access(&personal("lab/sandbox")),
@@ -513,5 +521,155 @@ fn approval_in_the_app_goes_beside_a_server_itself_and_gives_nothing_alone() {
             config.agent_access(&personal("prod/db")),
             AgentAccess::default()
         );
+    }
+}
+
+/// ADR-039: what holds for every agent, at the top of the person's file. With no file, or no
+/// field, nothing is taken away, nothing more is asked, a call waits two minutes and the app
+/// shows its notification.
+#[test]
+fn what_holds_for_every_agent_is_read_from_the_top_of_the_file() {
+    let fx = Fixture::new();
+    let defaults = AgentRules {
+        read_only: false,
+        approve_every_write: false,
+        approval_wait_seconds: 120,
+        approval_notice: true,
+    };
+    assert_eq!(fx.config().agent_rules(), defaults);
+    fx.agents("schema_version = 1\n");
+    assert_eq!(fx.config().agent_rules(), defaults);
+    fx.agents(
+        "schema_version = 1\nread_only = true\napprove_every_write = true\n\
+         approval_wait_seconds = 600\napproval_notice = false\n",
+    );
+    let config = fx.config();
+    assert_eq!(
+        config.agent_rules(),
+        AgentRules {
+            read_only: true,
+            approve_every_write: true,
+            approval_wait_seconds: 600,
+            approval_notice: false,
+        }
+    );
+    // None of them gives an agent anything.
+    assert!(config.agent_connections().is_empty());
+}
+
+#[test]
+fn a_wait_out_of_its_range_makes_the_file_give_nothing_and_names_its_line() {
+    let fx = Fixture::new();
+    let access = "\n[[access]]\nserver = \"lab/sandbox\"\nrun_commands = true\n";
+    for wait in ["9", "601", "0", "-1", "99999999999", "\"60\"", "60.5"] {
+        fx.agents(&format!(
+            "schema_version = 1\nread_only = false\napproval_wait_seconds = {wait}\n{access}"
+        ));
+        let config = fx.config();
+        let problem = config
+            .agents_problem()
+            .unwrap_or_else(|| panic!("{wait} loaded"));
+        assert_eq!(problem.line, Some(3), "{wait}: {problem}");
+        assert!(config.agent_connections().is_empty(), "{wait}");
+        assert_eq!(
+            config.agent_access(&personal("lab/sandbox")),
+            AgentAccess::default(),
+            "{wait}"
+        );
+        // Nor is it written over.
+        assert!(matches!(
+            set_agent_rule(fx.personal.path(), AgentRule::ReadOnly(true)),
+            Err(AgentsWriteError::Broken(_))
+        ));
+    }
+    fx.agents("schema_version = 1\napproval_wait_seconds = 9\n");
+    let said = fx.config().agents_problem().unwrap().to_string();
+    assert!(said.contains("from 10 to 600, not 9"), "{said}");
+    for wait in [10, 600] {
+        fx.agents(&format!(
+            "schema_version = 1\napproval_wait_seconds = {wait}\n{access}"
+        ));
+        let config = fx.config();
+        assert_eq!(config.agents_problem(), None, "{wait}");
+        assert_eq!(config.agent_rules().approval_wait_seconds, wait);
+        assert_eq!(config.agent_connections().len(), 1);
+    }
+}
+
+#[test]
+fn a_repository_cannot_say_what_holds_for_every_agent() {
+    let fx = Fixture::new();
+    let theirs = "schema_version = 1\nread_only = false\napprove_every_write = false\n\
+                  approval_wait_seconds = 600\napproval_notice = false\n";
+    fx.agents("schema_version = 1\nread_only = true\napprove_every_write = true\n");
+    let before = fx.config().agent_rules();
+    for place in [
+        "agents.toml",
+        ".spelaion/agents.toml",
+        ".spelaion/ssh/agents.toml",
+        ".spelaion/servers/agents.toml",
+    ] {
+        write(fx.team.path(), place, theirs);
+        assert_eq!(fx.config().agent_rules(), before, "{place}");
+    }
+    // Nor turn any of it on where the person has no file.
+    fs::remove_file(fx.personal.path().join("ssh").join("agents.toml")).unwrap();
+    write(
+        fx.team.path(),
+        ".spelaion/ssh/agents.toml",
+        "schema_version = 1\nread_only = true\n",
+    );
+    assert_eq!(fx.config().agent_rules(), AgentRules::default());
+}
+
+#[test]
+fn setting_what_holds_for_every_agent_keeps_the_rest_as_written() {
+    let fx = Fixture::new();
+    let file = fx.personal.path().join("ssh").join("agents.toml");
+    let read = || fs::read_to_string(&file).unwrap();
+    // Created when missing.
+    set_agent_rule(fx.personal.path(), AgentRule::ReadOnly(true)).unwrap();
+    assert_eq!(read(), "schema_version = 1\nread_only = true\n");
+
+    fx.agents(
+        "# mine\nschema_version = 1\n# while away\nread_only = true # for now\n\n\
+         # the lab\n[[access]]\nserver = \"lab/sandbox\"\nrun_commands = true\n",
+    );
+    for rule in [
+        AgentRule::ReadOnly(false),
+        AgentRule::ApproveEveryWrite(true),
+        AgentRule::ApprovalWaitSeconds(300),
+        AgentRule::ApprovalNotice(false),
+    ] {
+        set_agent_rule(fx.personal.path(), rule).unwrap();
+    }
+    let text = read();
+    for kept in [
+        "# mine\n",
+        "# while away\nread_only = false # for now\n",
+        "# the lab\n[[access]]\nserver = \"lab/sandbox\"\nrun_commands = true\n",
+    ] {
+        assert!(text.contains(kept), "{text}");
+    }
+    let config = fx.config();
+    assert_eq!(config.agents_problem(), None, "{text}");
+    assert_eq!(
+        config.agent_rules(),
+        AgentRules {
+            read_only: false,
+            approve_every_write: true,
+            approval_wait_seconds: 300,
+            approval_notice: false,
+        }
+    );
+    assert_eq!(config.agent_connections().len(), 1);
+
+    // A wait the file could not hold is never written.
+    for seconds in [9, 601] {
+        assert!(matches!(
+            set_agent_rule(fx.personal.path(), AgentRule::ApprovalWaitSeconds(seconds)),
+            Err(AgentsWriteError::WaitOutOfRange { .. })
+        ));
+        assert_eq!(read(), text);
     }
 }

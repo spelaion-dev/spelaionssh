@@ -7,6 +7,7 @@ confirm_data_changes = true
 
 [types.prod]
 smart_commit = false
+waive_smart_commit = true
 
 [types.ledger]
 smart_commit = true
@@ -18,3 +19,10 @@ mask_columns = ["*.iban", "customers.email"]
 [types.dev]
 manual_commit = true
 waive_confirm_execution = true
+
+[types.lab]
+name = "Lab"
+manual_commit = true
+smart_commit = true
+close_idle_transaction_after = 600
+waive_smart_commit = true

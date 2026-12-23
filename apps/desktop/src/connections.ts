@@ -30,6 +30,7 @@ import {
   removeFromLayout,
   splitLayout,
 } from "./panes.ts";
+import { countedKey } from "./counted.ts";
 import { argumentsOf, argumentsText } from "./settings.ts";
 import { problemSaid } from "./problems.ts";
 import { idProblemSaid, reasonSaid, settingProblemSaid } from "./reasons.ts";
@@ -182,6 +183,8 @@ export type Form = {
   readonly terminalEncoding: string;
   /** A color scheme's id; empty for a folder's, else the person's default (SSH-49). */
   readonly terminalScheme: string;
+  /** Which of the person's highlighting rules its sessions use (TERM-14). */
+  readonly terminalHighlight: HighlightChoice;
   readonly sessionCommand: string;
   /** `[session] start_directory` (SSH-120); empty for a folder's, else the home directory. */
   readonly sessionStartDirectory: string;
@@ -234,6 +237,7 @@ export const EMPTY_FORM: Form = {
   terminalType: "",
   terminalEncoding: "",
   terminalScheme: "",
+  terminalHighlight: { kind: "default" },
   sessionCommand: "",
   sessionStartDirectory: "",
   sessionEnv: [],
@@ -320,6 +324,7 @@ export function formOf(fields: ConnectionFields_Serialize): Form {
     terminalType: text(fields.terminalType),
     terminalEncoding: text(fields.terminalEncoding),
     terminalScheme: text(fields.terminalScheme),
+    terminalHighlight: highlightOf(fields.terminalHighlight ?? null),
     sessionCommand: text(fields.sessionCommand),
     sessionStartDirectory: text(fields.sessionStartDirectory),
     sessionEnv: (fields.sessionEnv ?? []).map((variable) => ({ name: variable.name, value: variable.value })),
@@ -374,9 +379,15 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** What the form saves, or the first field to change. A Telnet server has no user,
  *  authentication, key or session options: the device asks, and the person answers. */
-export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
-  if (form.protocol === "local") return { ok: localFieldsOf(form) };
-  if (form.host.trim() === "") return { problem: { field: "host" } };
+export function fieldsOf(
+  form: Form,
+  of: "server" | "folder" = "server",
+): { readonly ok: ConnectionFields_Deserialize } | { readonly problem: FormProblem } {
+  // A folder's defaults (CONN-2) have no host, and keep every field whatever their protocol: the
+  // servers below may have another, and each takes only what its own has.
+  const folder = of === "folder";
+  if (form.protocol === "local" && !folder) return { ok: localFieldsOf(form) };
+  if (form.host.trim() === "" && !folder) return { problem: { field: "host" } };
   const port = wholeNumber(form.port, 1, 65535);
   if (Number.isNaN(port)) return { problem: { field: "port" } };
   const filesPort = wholeNumber(form.filesPort, 1, 65535);
@@ -428,7 +439,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
     if (!ENV_NAME.test(variable.name.trim())) return { problem: { field: "sessionEnv", row } };
     env.push(variable);
   }
-  const ssh = form.protocol === "ssh";
+  const ssh = folder || form.protocol === "ssh";
   const loginCommands = loginCommandsOf(form.sessionLoginCommands);
   const tags = form.tags
     .split(",")
@@ -460,6 +471,7 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       terminalType: said(form.terminalType),
       terminalEncoding: said(form.terminalEncoding),
       terminalScheme: said(form.terminalScheme),
+      terminalHighlight: highlightSaid(form.terminalHighlight),
       sessionCommand: ssh ? said(form.sessionCommand) : null,
       sessionStartDirectory: ssh ? said(form.sessionStartDirectory) : null,
       sessionEnv: ssh && env.length > 0 ? env.map((v) => ({ name: v.name.trim(), value: v.value })) : null,
@@ -473,6 +485,30 @@ export function fieldsOf(form: Form): { readonly ok: ConnectionFields_Deserializ
       legacyAlgorithms: ssh ? flagOf(form.legacy) : null,
     },
   };
+}
+
+/** The highlighting rules a file names: none said (a folder's, else the ones on in the
+ *  settings), none at all, or these. */
+export type HighlightChoice = { readonly kind: "default" } | { readonly kind: "none" } | { readonly kind: "chosen"; readonly rules: readonly string[] };
+
+function highlightOf(rules: readonly string[] | null): HighlightChoice {
+  if (rules === null) return { kind: "default" };
+  return rules.length === 0 ? { kind: "none" } : { kind: "chosen", rules };
+}
+
+function highlightSaid(choice: HighlightChoice): string[] | null {
+  switch (choice.kind) {
+    case "default":
+      return null;
+    case "none":
+      return [];
+    case "chosen":
+      return [...choice.rules];
+    default: {
+      const unknown: never = choice;
+      return unknown;
+    }
+  }
 }
 
 /** What a local shell's form saves (SSH-108): its name, tags, environment type, terminal and
@@ -507,6 +543,7 @@ function localFieldsOf(form: Form): ConnectionFields_Deserialize {
     terminalType: said(form.terminalType),
     terminalEncoding: said(form.terminalEncoding),
     terminalScheme: said(form.terminalScheme),
+    terminalHighlight: highlightSaid(form.terminalHighlight),
     sessionCommand: null,
     sessionEnv: null,
     sessionLoginCommands: null,
@@ -644,7 +681,7 @@ export function sectionsSaid(fields: ConnectionFields_Serialize): Set<Section> {
   ) {
     said.add("route");
   }
-  if (fields.terminalType !== null || fields.terminalEncoding !== null || (fields.terminalScheme ?? null) !== null) {
+  if (fields.terminalType !== null || fields.terminalEncoding !== null || (fields.terminalScheme ?? null) !== null || (fields.terminalHighlight ?? null) !== null) {
     said.add("terminal");
   }
   if (
@@ -759,9 +796,24 @@ export type QuickItem = QuickItem_Serialize;
 /** The window's tabs: every pane (`tabs`, the strip's tabs first, in order, then the panes
  *  of split tabs that are not their leader), the strip's tab in front, and each split tab's
  *  layout (SSH-40, `panes.ts`). */
-export type Tabs = { readonly tabs: readonly Tab[]; readonly active: number | null; readonly groups: Groups };
+export type Tabs = {
+  readonly tabs: readonly Tab[];
+  readonly active: number | null;
+  readonly groups: Groups;
+  /** The panel a tab is drawn in, by its leader, when another pane led the tab before it
+   *  (`panelOf`). */
+  readonly panels: ReadonlyMap<number, number>;
+};
 
-export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map() };
+export const NO_TABS: Tabs = { tabs: [], active: null, groups: new Map(), panels: new Map() };
+
+/** What tells the panel of `leader`'s tab apart on the page: the id of the pane that led the tab
+ *  first. It stays when that pane closes and another leads, so the panes left are not drawn
+ *  anew (SSH-290). Ids are never reused and a panel passes on only from a pane that closed, so
+ *  no two tabs share one. */
+export function panelOf(tabs: Tabs, leader: number): number {
+  return tabs.panels.get(leader) ?? leader;
+}
 
 /** `tab`, its session already open, added to the strip and in front: a tab moved here from
  *  another window (SSH-41), or a container's (SSH-95). */
@@ -796,7 +848,7 @@ export function splitTab(tabs: Tabs, id: number, direction: Direction, pane: Tab
   const group = tabs.groups.get(leader);
   const layout = splitLayout(group?.layout ?? { kind: "pane", id: leader }, id, direction, pane.id);
   const groups = new Map(tabs.groups).set(leader, { layout, focused: pane.id, zoomed: false });
-  return { tabs: [...tabs.tabs, pane], active: leader, groups };
+  return { ...tabs, tabs: [...tabs.tabs, pane], active: leader, groups };
 }
 
 /** The tab whose leader is `leader` with its group changed by `change`. */
@@ -956,6 +1008,19 @@ export function quickForm(target: QuickItem): Form {
   };
 }
 
+/** Servers are at other paths now, moved or their folder renamed or moved (CONN-6): the tabs of each are
+ *  the same server's still. The tabs `except` names are at their new paths already. */
+export function withMovedServers(
+  tabs: Tabs,
+  moves: readonly { readonly from: ConnectionKey; readonly to: ConnectionKey }[],
+  except: ReadonlySet<number> = new Set(),
+): Tabs {
+  const now = new Map(moves.map((move) => [keyText(move.from), move.to]));
+  const follows = (tab: Tab) => !except.has(tab.id) && now.has(keyText(tab.key));
+  if (!tabs.tabs.some(follows)) return tabs;
+  return { ...tabs, tabs: tabs.tabs.map((tab) => (follows(tab) ? { ...tab, key: now.get(keyText(tab.key)) ?? tab.key } : tab)) };
+}
+
 /** The core opened the session of tab `id`, or the configuration refused it. */
 export function withSession(tabs: Tabs, id: number, session: TabSession): Tabs {
   return {
@@ -976,6 +1041,8 @@ export function closed(tabs: Tabs, id: number): Tabs {
   if (index < 0) return tabs;
   const leader = leaderOf(tabs.groups, id);
   const group = tabs.groups.get(leader);
+  const panels = new Map(tabs.panels);
+  panels.delete(id);
   if (group) {
     // A pane of a split tab: the others take its room; the tab stays.
     const layout = removeFromLayout(group.layout, id);
@@ -983,7 +1050,8 @@ export function closed(tabs: Tabs, id: number): Tabs {
     const next = id === leader ? (remaining[0] ?? leader) : leader;
     let rest = tabs.tabs.filter((tab) => tab.id !== id);
     if (next !== leader) {
-      // The new leader takes the old one's place in the strip.
+      // The new leader takes the old one's place in the strip, and its panel.
+      panels.set(next, panelOf(tabs, leader));
       const promoted = rest.find((tab) => tab.id === next);
       rest = rest.filter((tab) => tab.id !== next);
       if (promoted) rest.splice(index, 0, promoted);
@@ -994,14 +1062,14 @@ export function closed(tabs: Tabs, id: number): Tabs {
       const focused = group.focused === id ? (remaining[0] ?? next) : group.focused;
       groups.set(next, { layout, focused, zoomed: group.zoomed && group.focused !== id });
     }
-    return { tabs: rest, active: tabs.active === leader ? next : tabs.active, groups };
+    return { tabs: rest, active: tabs.active === leader ? next : tabs.active, groups, panels };
   }
   const rest = tabs.tabs.filter((tab) => tab.id !== id);
   const others = followers(tabs.groups);
   const strip = rest.filter((tab) => !others.has(tab.id));
   const active =
     tabs.active === id ? (strip[index] ?? strip[index - 1] ?? null)?.id ?? null : tabs.active;
-  return { ...tabs, tabs: rest, active };
+  return { ...tabs, tabs: rest, active, panels };
 }
 
 /** Why the configuration refused to save, move or delete a connection, as a text (SSH-153):
@@ -1031,6 +1099,28 @@ export function refusalSaid(reason: RefusalItem): StateText {
       return { key: "errors.refusal.wouldNotReadBack", values: { file: reason.file, detail: reason.detail } };
     case "io":
       return { key: "errors.refusal.io", values: { file: reason.file, detail: reason.detail } };
+    case "invalidFolderName":
+      return { key: "errors.refusal.invalidFolderName", values: { name: reason.name }, lists: { why: [idProblemSaid(reason.problem)] } };
+    case "folderNotFound":
+      return { key: "errors.refusal.folderNotFound", values: { path: reason.path } };
+    case "folderTaken":
+      return { key: "errors.refusal.folderTaken", values: { path: reason.path } };
+    case "folderIntoItself":
+      return { key: "errors.refusal.folderIntoItself", values: {} };
+    case "folderHasLink":
+      return { key: "errors.refusal.folderHasLink", values: { file: reason.file } };
+    case "folderUsedByClusters":
+      return { key: "errors.refusal.folderUsedByClusters", values: { clusters: reason.clusters.join(", ") } };
+    case "folderChanged":
+      return { key: "errors.refusal.folderChanged", values: { servers: String(reason.servers), folders: String(reason.folders) } };
+    case "folderInUse":
+      return { key: "errors.refusal.folderInUse", values: { servers: reason.servers.join(", ") } };
+    case "usedByClusters":
+      return { key: "errors.refusal.usedByClusters", values: { clusters: reason.clusters.join(", ") } };
+    case "inUse":
+      return { key: "errors.refusal.inUse", values: {} };
+    case "leftAccessChanged":
+      return { key: "errors.refusal.leftAccessChanged", values: {} };
     default: {
       const unknown: never = reason;
       return unknown;
@@ -1086,7 +1176,7 @@ export function errorDetail(error: CommandError): StateText {
     case "updateCheckFailed":
       return { key: "errors.updateCheckFailed", values: { detail: error.detail } };
     case "liveSessions":
-      return { key: "errors.liveSessions", values: { count: String(error.count) } };
+      return { key: countedKey("errors.liveSessions", error.count), values: { count: String(error.count) } };
     case "updateGone":
       return { key: "errors.updateGone", values: {} };
     case "updateRefused":

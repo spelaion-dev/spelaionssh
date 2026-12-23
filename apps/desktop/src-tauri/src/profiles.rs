@@ -46,6 +46,8 @@ pub struct ProfileItem {
 #[serde(rename_all = "camelCase")]
 pub enum ProxyKindItem {
     Socks5,
+    /// A user id and no password.
+    Socks4,
     Http,
 }
 
@@ -102,6 +104,7 @@ impl ProfileFields {
             proxy: profile.proxy.as_ref().map(|proxy| ProxyFields {
                 kind: match proxy.kind {
                     ProfileProxyKind::Socks5 => ProxyKindItem::Socks5,
+                    ProfileProxyKind::Socks4 => ProxyKindItem::Socks4,
                     ProfileProxyKind::Http => ProxyKindItem::Http,
                 },
                 host: proxy.host.clone(),
@@ -133,6 +136,7 @@ impl ProfileFields {
         profile.proxy = self.proxy.map(|proxy| ProfileProxy {
             kind: match proxy.kind {
                 ProxyKindItem::Socks5 => ProfileProxyKind::Socks5,
+                ProxyKindItem::Socks4 => ProfileProxyKind::Socks4,
                 ProxyKindItem::Http => ProfileProxyKind::Http,
             },
             host: proxy.host.trim().to_owned(),

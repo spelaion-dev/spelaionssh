@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tokio::io::{BufReader, split};
 
-use super::endpoint::{EndpointAddress, connect, key_file};
+use super::endpoint::{EndpointAddress, connect, key_file, no_room};
 use super::wire::{self, Key, Side, ToApp, ToMcp, WireError, WireRequest};
 use super::{ApprovalLimits, NotApproved};
 
@@ -92,10 +92,17 @@ pub(crate) async fn ask(
     // No key: no app runs for this folder (it removes its key when it quits).
     let key = Key::read(&key_file(personal)).map_err(|_| NotApproved::NoApp)?;
     let address = EndpointAddress::of(personal);
+    // Something holds the endpoint and gives no sign in time: the app is there, and busy.
     let stream = tokio::time::timeout(limits.connect_within, connect(&address))
         .await
-        .map_err(|_| NotApproved::NoApp)?
-        .map_err(|_| NotApproved::NoApp)?;
+        .map_err(|_| NotApproved::AppTooSlow)?
+        .map_err(|error| {
+            if no_room(&error) {
+                NotApproved::AppTooSlow
+            } else {
+                NotApproved::NoApp
+            }
+        })?;
     let (reader, mut writer) = split(stream);
     let mut reader = BufReader::new(reader);
     let session = tokio::time::timeout(
@@ -103,7 +110,7 @@ pub(crate) async fn ask(
         wire::prove_as_mcp(&key, &mut reader, &mut writer),
     )
     .await
-    .map_err(|_| NotApproved::NoApp)?
+    .map_err(|_| NotApproved::AppTooSlow)?
     .map_err(|error| match error {
         WireError::AppDidNotProve => NotApproved::Unproven,
         WireError::Io(_)
@@ -116,7 +123,7 @@ pub(crate) async fn ask(
     })?;
     let id = request.id.clone();
     let line = session
-        .seal(Side::Mcp, &ToApp::Request(request))
+        .seal(Side::Mcp, &ToApp::Request(Box::new(request)))
         .map_err(|error| match error {
             WireError::TooLong => NotApproved::TooLong,
             WireError::Io(_)
@@ -144,7 +151,10 @@ pub(crate) async fn ask(
                     if approved { Ok(()) } else { Err(NotApproved::Refused) }
                 }
                 Ok(ToMcp::Busy { id: busy }) if busy == id => Err(NotApproved::Waiting),
-                Ok(ToMcp::Answer { .. } | ToMcp::Busy { .. }) => Err(NotApproved::Untrusted),
+                Ok(ToMcp::TooMany { id: full }) if full == id => Err(NotApproved::TooManyWaiting),
+                Ok(ToMcp::Answer { .. } | ToMcp::Busy { .. } | ToMcp::TooMany { .. }) => {
+                    Err(NotApproved::Untrusted)
+                }
                 Err(_) => Err(NotApproved::Untrusted),
             },
             Ok(None) | Err(_) => Err(NotApproved::AppClosed),

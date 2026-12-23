@@ -42,8 +42,8 @@ hosts…" opens Settings' Known hosts searching for that host (SSH-132: `known_h
 `components/KnownHostsPage.tsx`, `src/knownHosts.ts`): the app's accepted keys and trusted
 host certificate authorities, each removed after a question that shows the line, an authority
 added; revoked keys; the person's own file and each team folder's, read-only. The commands take
-no path, only a line and its text, so the page cannot name another file. Settings' MCP agents
-(SSH-64, `agents.rs`, `components/AgentsPage.tsx`, `src/agents.ts`) turns each capability on
+no path, only a line and its text, so the page cannot name another file. The MCP agents page's
+Security (SSH-64, SSH-299, `agents.rs`, `components/McpSecurity.tsx`, `src/agents.ts`) turns each capability on
 per server, apart in its containers, and per cluster entry (SSH-232: `AgentTargetItem`)
 through the core; a guarded server or cluster asks twice, and `confirmed_twice` only says the
 page asked: the core refuses a guarded server without it (`docs/agent-map/mcp-and-cli.md`). The settings (SSH-48): a floating dialog with categories, as in SpelaionDB (SSH-154), saved by the
@@ -80,15 +80,30 @@ save. At start the main window's page asks `restore_workspace`: the first saved 
 back there and the others open, each taking its own. A restored pane is a `Tab` whose session
 is `{ kind: "waiting" }`, with a Connect button; it connects by itself only when the core says
 so (`RestoredWindowItem.connect`). A quick connection is not saved, and a pane whose connection
-is gone is left out. The smoke test closes the app, opens it again, and kills it with the
+is gone is left out. A tab never comes back on another server that took its old path (SSH-339,
+SSH-340): `WorkspaceState::moving` makes each move one at a time, from its change of the files to
+its `ConnectionsMoved`, numbers it and applies it to the layouts it still holds; the answer to
+`restore_workspace` has the layout, the connections it names and the last move both have
+(`moves`), all of one moment. The page asks once it hears `ConnectionsMoved`, and applies only the
+later ones (`restoreWindow` and `WindowMoves` in `src/workspace.ts`). Every command that moves
+servers goes through `folders::moving`. The smoke test closes the app, opens it again, and kills it with the
 setting on: both times the tabs wait and the core has no session.
 Split panes (SSH-40, WORK-2): every pane is a `Tab` with its session; a split tab is a group
 (`src/panes.ts`, tested in `scripts/panes.test.mjs`): its leader is the tab the strip lists
 (`stripTabs` shows it as its focused pane), the group holds the layout, the focused pane and
 whether it fills the tab. Panes that are not leaders come after every leader in `Tabs.tabs`,
 so `moved`, `cycled` and `closed` work on the strip; closing a leader passes the tab to the
-next pane. `components/Panes.tsx` draws the layout with draggable dividers; a terminal refits
-on its own (`ResizeObserver`). The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
+next pane. `components/Panes.tsx` draws the layout with draggable dividers, and a tab that is not
+split the same way; a terminal refits on its own (`ResizeObserver`). **A pane that stays is never
+drawn anew** (SSH-290): mounted again, its terminal's view detaches and another attaches, and
+what is typed until that one has drawn its rebuilt screen is dropped (ADR-020). So the panes are
+one flat list keyed by pane id, in reading order (`placed`), never nested as the layout is, and
+the tab's panel is keyed by `panelOf` (`Tabs.panels`), which a new leader takes from the pane
+that closed. `scripts/panes.test.mjs` checks both keys; the smoke test marks each terminal
+(`markViews`) and finds it again after every split and close (`viewsKept`), and types a line the
+moment a pane beside closes. Only gathering tabs into a grid, spreading it and moving to another
+window attach views again. A pane that stops being the focused one gives up the keys at once
+(`setVisible`), even while the new pane still connects. The panes' keys (`PANE_KEYS` in `shortcuts.ts`) are let through
 by a focused terminal's key handler instead of being sent, and the window acts on them.
 Each pane's status line (SSH-264) starts with its tab's `name` (the connection's, a container's
 or pod's, a local shell's program; never the person's name for the tab nor the server's title),
@@ -96,6 +111,15 @@ cut first with an ellipsis and whole in its `title`; the state and the padlock a
 the line's end, in `.session-state`, which the smoke test reads. Before the name, in
 `.session-who`, goes the environment type's badge (SSH-268, `.session-badge`), cut after the
 name down to `--status-badge-min`.
+A server's CPU, memory and disk (ADR-041) go between the name and the state
+(`components/ServerFigures.tsx`, `src/serverFigures.ts`, `scripts/serverFigures.test.mjs`), from
+`SessionEvent::ServerFigures` or the listing. What is announced is `.session-said`
+(`role="status"`, `display: contents`), and they are outside it. They take only the room the
+name and the state leave: `.session-figures` is one line tall and wraps, so a figure that does
+not fit goes whole. `src-tauri/src/server_figures.rs` has the tree's menu's command and
+`InView`: the page says which sessions it shows (`sessions_in_view`, from `tell.ts`'s
+`sessionsInView` whether or not the window has the focus; none while the page is hidden) and the
+window's events say when it is minimised, which WebView2 does not tell its page.
 The connection log (SSH-156): the tab's menu's "Connection log" opens a panel over the status
 line (its text stays as it was: the smoke test reads it), with
 the core's lines (`session_log`, then `SessionEvent::LogLine` as they come) and "Save to a
@@ -116,6 +140,57 @@ the list and each tab's choice (`src/schemes.ts`'s `chooseScheme`), and a termin
 scheme at once (`TerminalController::setScheme`), so a scheme edited in Settings' Color schemes
 shows in the open sessions that use it as it is edited. A name the person lacks says so in the
 tab. The server editor's Terminal section and Settings' Terminal (the default) choose one.
+Highlighted words (SSH-306, TERM-14): `src/highlight.ts` matches and `src/highlighter.ts` draws.
+A pattern never goes to JavaScript's `RegExp`, which nothing can stop once it runs: it is
+compiled to a small program whose ways are followed at once (Pike's machine), at most
+`MAX_STEPS` a line and rule, and tested against `RegExp` on random patterns. The marks are
+xterm.js decorations (the one proposed API used, so `allowProposedApi` is on), which change the
+colors of cells and nothing of the buffer: what is copied, searched and in the core is
+untouched. `Highlighter` looks at the rows in view and a few beyond, when output is parsed and
+at most once a frame, for `FRAME_MS`, and then rests for `RESTS` times what that took: marks cost
+xterm.js more than finding them, and a flood with a look in every frame was five times slower
+(`measurements/windows-highlight.md`). It leaves cells with
+colors of the program's own and the alternate screen alone, since decorations know no buffer,
+and keeps one marker a row: each marker costs something on every line the scrollback drops. App
+keeps the ids each tab's files name (`connection_highlight`) as it does the schemes, and
+Settings' Highlighting (`HighlightPage.tsx`) and the editor's Terminal section
+(`HighlightField.tsx`, not for a team folder's) choose them.
+Being told when a session finishes (SSH-307, TERM-15): a watch the person starts on one session,
+answered once, and as a setting (`[notices] connection_lost`) a connection lost out of view.
+- **Knowing it ended** is `FinishWatch` (`src/finish.ts`, `scripts/finish.test.mjs`), one per
+  `TerminalController`. OSC 133 is read by the page's xterm.js, as OSC 7 is. Only the mark's
+  letter is read: some shells put the command line after it, which must go nowhere. Once a `C` or
+  a `D` is seen, silence means nothing; before that, `QUIET_MS` without output, out of view, is
+  "quiet", never "finished". The replay of a view being rebuilt says where the shell is and ends
+  nothing (`Feed.replaying`). Marks are the server's text: they can end a watch the person
+  started, falsely at worst, and nothing else. Keep it so: a server that raises a notice nobody
+  asked for is a decision of its own.
+- **What is told** is `src/tell.ts` (`scripts/tell.test.mjs`): a `Tell` per session, `watching`
+  or `told`, never text of the session. "In view" is `sessionsInView`: the window has the focus,
+  no page covers the tabs, and the pane is shown. A clean exit out of view keeps its pane, or
+  there would be no tab to say it on. The watch moves with its tab (`MovedTab.tell_when_done`).
+- **The system notification** is `src-tauri/src/notifications.rs`, the one place that raises one,
+  over `notify-rust` (not Tauri's plugin: its packages for Linux are unmaintained, ADR-039).
+  `tell()` in `App.tsx`, which every notice goes through, calls `notify_session` with the session
+  and which of the three things happened. The command does nothing unless `[notices] system` is
+  on, and takes the name from the core: the page can give no text.
+  - *Another use of it* adds a variant to `Notice`, its words to `Texts` and to both
+    `locales/*/notifications.json`, and calls `raise`, as an agent's call waiting does
+    (`approvals.rs`, ADR-039). The module
+    has no setting and no default: the caller checks its own (a session's is off by default,
+    ADR-039's on), and that the person is not looking; `raise` returns at once and fails to
+    standard error only. The title is a name, or a sentence with names in it (cut and
+    kept from breaking the line or turning its direction by `one_line`); the body may hold one too (Linux reads the body as
+    markup, and `unmarked` takes that away), but never a command, a path or output.
+  - *The language* is what the page shows, told by `applyLanguage` (`set_interface_language`): the
+    app does not know the system's languages by itself.
+  - *Each system has its trap.* Linux: some services take a notification away when the
+    connection that sent it closes, so the last handles are kept. macOS: letting the handle go is
+    what sends it, so none is kept. Windows: nothing shows from a build that was never
+    installed, whose id Windows does not know.
+  - Nothing is raised with `SPELAION_E2E_OFFSCREEN` (SSH-326), so no test shows that one appears.
+    To try the Linux side, run it in `dbus-run-session` with a stand-in for
+    `org.freedesktop.Notifications`: nothing reaches the desktop.
 The file explorer (SSH-53, FILE-2, ADR-010): a panel beside the terminal, shown from the tab's
 menu ("Show files"; hidden again from the same menu or the × at the end of the panel's bar,
 SSH-277, which gives the terminal the focus back), or a tab of its own with no terminal, from
@@ -125,7 +200,14 @@ when it goes. The page holds only listings and paths: a file's contents never pa
 Only the rows in view are drawn (`rowWindow`, rows `--row-h` tall), so a folder of 50,000
 entries is as quick as one of fifty; every action has a key (arrows, Page Up/Down, Home/End,
 Enter, Backspace, F2, Delete, F5, Ctrl+Shift+N, Ctrl+., the menu key). A delete is always asked,
-naming what goes. A server without SFTP says so in the explorer's status line (SSH-57).
+naming what goes. Type-ahead (SSH-298, FILE-2) is `useTypeAhead` (`components/typeAhead.ts`),
+called first by both lists' key handlers (`FileExplorer`'s and `LocalPane`'s), over
+`src/typeAhead.ts` (`scripts/typeAhead.test.mjs`): a character with no Ctrl, Cmd or Alt (AltGr
+is a character) selects through the list's own `select`, so the row scrolls into view and
+`aria-activedescendant` announces it; a key in a text field is never taken, a space starting a
+prefix is left alone, and what was typed starts again when the rows change. A new file list
+calls it too. The smoke test types with `driver.pressCharacter`: `typeInto` inserts text,
+which raises no key events in a list. A server without SFTP says so in the explorer's status line (SSH-57).
 It opens in the server's start directory (SSH-120: `ExplorerItem::home` is
 `Files::start_folder`), or in the home folder, saying in the status line which directory it
 could not open (`startNotOpened`) until the person goes elsewhere. A shell that did not start
@@ -139,7 +221,7 @@ for from the terminal's menu; states of the page only, kept while the explorer i
   `src/terminalPath.ts` decodes `%XX` as UTF-8 and leaves a report that is not an absolute
   path, is not UTF-8 or holds a control character. The host is not checked. A view rebuilt
   from the core's buffer reads the reports it replays, so it ends on the latest one.
-- **Following** is a checkbox in the explorer's bar. Each report moves the explorer while it
+- **Following** is a checkbox in the explorer's bar (an icon button in a narrow one, an item of its … menu in a narrower one). Each report moves the explorer while it
   is on. Before the shell has reported, the explorer shows a snippet to add to its startup
   file for bash, zsh and sh, checked in bash 5, zsh 5 and BusyBox ash. Its text is the core's
   (`StartupShell::snippet`, through `follow_snippet`): the page never holds a copy. Nothing is
@@ -200,20 +282,29 @@ uploading to every member is not built. The smoke test drives it with Tauri's ow
 A real drag from Explorer, Finder or a Linux file manager is not driven by the smoke test.
 The transfers panel (SSH-55, FILE-4): a view of the side panel, "Transfers" in the activity bar
 with the count of jobs that still have work. It lists the core's queue (`transfers_list`) and
-keeps it from `TransferChanged`, which every window receives; `QueueKeeper` in
-`src/transfers.ts` makes sure a listing that answers late never brings back an older state.
+keeps it from `TransferChanged`, which every window receives; `followQueue` in
+`src/transfers.ts` lists it once the window listens, and its `QueueKeeper` makes sure a listing
+that answers late never brings back an older state.
 Pause, resume, retry (`Core::resume_transfer`: a failed job holds no connection, so its
 server's files are opened again, asking in that window what a new connection asks; SSH-204),
 cancel, and "Clear finished", which tells every window (`TransfersCleared`). The explorer's "Download" queues a file or a folder to
 the system's Downloads folder under its remote name: Rust picks the local path
 (`transfers::local_name` refuses a name that would be a path or a device here), and asks first,
-once, when something is there already (replace, continue, skip). The queue's commands are
+once, when something is there already (replace, newer only, rename, continue, skip). The queue's commands are
 async: the core starts its transfers as tasks of the runtime.
 With two windows (SSH-172) the smoke test makes a sparse 1 GiB file on its server, downloads it
 from the first window's explorer and pauses it at once, sees it paused in a second window,
 cancels it there, sees it cancelled in the first, and clears it from the second, which empties
 both lists. The download goes to the Downloads folder (on Linux the smoke test's own), and the
 file is removed after.
+Comparing the explorer's two folders (FILE-11): `components/CompareDialog.tsx`, opened from the
+explorer's bar while the local pane shows, over `src-tauri/src/sync.rs`, which holds the core's
+comparison by a number until the dialog or its explorer closes (closing it stops the reading).
+The rows never cross whole: the dialog asks for those near the view (`compare_rows`), and every
+change of the choice is the core's answer (`ReviewItem`). `sync_start` names the revision shown,
+and the guarded question is the core's refusal (`mustConfirm`), never the page's guess. The job
+is one line of the transfers panel; what it skipped or failed is asked for when shown
+(`transfer_sync_problems`). `src/compare.ts` holds the texts.
 A host's containers (SSH-95, CONT-1 to CONT-4): `components/ContainersPanel.tsx` beside a
 pane's session (`.pane-content`, the tab's menu or Ctrl+Shift+K), over `src-tauri/src/
 containers.rs`, whose commands only carry the person's choice to the core, which checks every
@@ -222,15 +313,11 @@ says which one, so a split or a duplicate opens the same container again on the 
 connection; a change asks first, twice on a guarded environment (`src/containers.ts`,
 `scripts/containers.test.mjs`). What is typed before a container's shell prints its prompt is
 lost, so the smoke step waits for the prompt before typing.
-The first split of a tab renders its pane inside `Panes` instead of bare, so React mounts the
-pane's subtree again, the containers panel with it, and the panel lists the containers again.
 When the panel opens its filter takes the focus (the list is not there until the listing
 arrives); when a listing arrives the list takes the focus only from the panel or from nowhere.
-Mounted again by a split, the panel focuses its filter first and the new pane's terminal, later
-in the page, takes the focus after it. Taking it from the new shell's terminal, as it once did, sent the rest
-of what was being typed there to the list (SSH-260: in 2 Linux smoke runs of about 390, "echo
-in" ran and the rest of the line was lost). The smoke step checks that the shell still has the
-focus once the panel has listed again.
+Taking it from a new shell's terminal, as it once did, sent the rest of what was being typed
+there to the list (SSH-260). Opening a container's shell beside keeps the panel as it was, its
+containers listed (SSH-290); the smoke step checks that, and that the shell has the focus.
 A container's tab moves to another window with its container (`MovedTab.container`), and is
 left out of the saved workspace like a quick connection: restored, it would be the host's.
 A container's files (SSH-97, CONT-5): the panel's "Files" opens a pane or tab with no terminal
@@ -256,7 +343,18 @@ the components read with `getComputedStyle`. What the person chose is the window
 store's migration 6) and restored at start; the width chosen is kept as it was when the window
 shrinks, so it comes back when it grows. A list too narrow for its columns gets `data-columns`
 (`components/fittingColumns.ts`, from `--files-name-min-w` and the columns' tokens) and hides them
-from the right. The panel under the terminal does not exist, so there is no horizontal one. The
+from the right.
+
+Both path bars are `FilesBar` (`components/filesBar.tsx`), given their controls as a list, so a
+control is the same in the bar and in its menu. `barForm` (`src/filesPanel.ts`) chooses the form,
+each only where the one before does not fit: tick boxes with texts, icon buttons (SSH-380), or as
+many of them as fit and a "…" button whose menu has the others (SSH-385; `STAYING` is who stays
+longest, `--files-path-min-w` what the path keeps). The texts' widths are measured, so a new control
+or language needs no number. The focus stays on a control that changes, passes to "…" when it goes to
+the menu and comes back with it. A smoke step that uses a control accepts its forms (`data-narrow` is
+on the bar in the last two): CI's window is narrower.
+
+The panel under the terminal does not exist, so there is no horizontal one. The
 smoke step drags the panel's splitter, moves it with an arrow, resets it, and checks both lists
 over their minimum with this computer's shown.
 The local pane and drag and drop (SSH-54, FILE-3): the explorer's "This computer's files"
@@ -270,8 +368,14 @@ pane is downloaded there (`download_place` and `transfer_download` with its `fol
 there already is asked once for the whole drop. Files from the system's file manager arrive by
 Tauri's own drop (`onDragDropEvent`, its position in physical pixels): the webview's drag and
 drop stays Tauri's, so HTML5 drag and drop is not used anywhere in the app. Dragging out to the
-file manager is not done. When an upload the explorer queued ends, the server's folder is listed
-again (what the status line says stays); when a download ends, the local pane's.
+file manager is not done.
+Uploading without dragging (SSH-357, FILE-3): a row of the local pane has a menu whose one item
+uploads it into the folder the server's side shows (`dropped`, as a drag does), and the server's
+menu and Ctrl+U choose files or a folder in the system's dialog, opened from Rust
+(`browse_to_upload`), whose paths go through the same `upload`. The smoke test drives the local
+pane's menu; it never opens the system's dialog. When an upload the explorer queued ends, the
+server's folder is listed again (what the status line says stays); when a download ends, the local
+pane's.
 The panel is also the palette's "containers" command, with Ctrl+Shift+K as its fixed keys.
 This machine's containers (SSH-183, CONT-13): the same panel (`ContainersOf` `{ kind: "local" }`)
 as a view of the side panel, "This machine's containers" in the activity bar and the palette's
@@ -328,29 +432,44 @@ settings, and drives the tree from the keyboard (the arrows, Enter, Shift+F10 fo
 without a `kubectl` or the cluster it says it was skipped. The host's step double-clicks a pod
 and uses its menu's Files and Open all pods of trio.
 Not here: a pod's files (SSH-97).
-The MCP agents view (SSH-261, MCP-5): `components/AgentsPanel.tsx`, the side panel's view
-"MCP agents" (`SidePanel` `agents`), always in the activity bar right above Settings, and the
-palette's `agents_panel` (Ctrl+Shift+Y). It is the app's one audit list: Settings' MCP agents
-keeps the capabilities and the client setup and leads here ("Show the activity", which closes
-Settings). A status line from `agent_servers` (servers and cluster entries with anything turned
-on, `openToAgents`) and the latest entry; then `agent_audit`'s calls, newest first, as rows that
-open in place. Every filter and the text search go to the core in `AuditFilterItem`
+The MCP agents page (SSH-299, SSH-261, MCP-5): the app's one full page, laid out as SpelaionDB's
+MCP page (`components/McpPage.tsx` with `FullPage.tsx`'s header, banners and panels and the
+`Segmented` sections). The activity bar's "MCP agents" (`SidePanel` `agents`, always right above
+Settings) and the palette's `agents_panel` (Ctrl+Shift+Y) open it: `App.tsx` draws it instead of
+a side panel and sets `hidden` on `<main>`, so the sessions stay mounted and their terminals are
+told they are not visible (`refit` does nothing without a size); a change of the tab in front or
+of the number of tabs leaves it for the connections, and so does its button again (`pressed`,
+`toggled`). The section is kept in `App.tsx`; with proposals waiting the button opens Activity.
+Settings has no MCP agents category. Configuration (`McpConfiguration.tsx`, SSH-300):
+`mcp_clients` lists each client's file, state and texts to copy, `mcp_client_change` gives the
+change to show, and `set_up_mcp_client` writes it by its fingerprint. Security: `McpSecurity.tsx` (below). Activity:
+`McpActivity.tsx`, the waiting approvals (`useWaitingApprovals` and `ApprovalBody` of
+`Approvals.tsx`, the cards' own answer), the waiting proposals, and the app's one audit list.
+The header's state is the latest audit entry (`agent_audit` with `limit: 1`): the last call;
+with none, how many clients are set up. Then `agent_audit`'s calls, newest first, as a table. Every filter and the text search go to the core in `AuditFilterItem`
 (`search` is a `LIKE` with its wildcards escaped in the store); "Load more" asks for what is
 `olderThan` the last row shown, the store's sequence, a cursor that stays right while
 `spelaionssh mcp` appends. The page asks for one more than a page (`AUDIT_PAGE` + 1) to know
 whether there is more (`src/agentActivity.ts`, `scripts/agentActivity.test.mjs`), and only the
 latest question's answer is shown. It reads when it opens and on Refresh: no polling, no file
 watcher, no event. The smoke step appends 450 calls to the person's `ssh/state.db` with
-`node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal),
-filters and opens one; `guide-shots.mjs` pictures the view.
+`node:sqlite` while the app runs, as the MCP process would, and pages, searches (`%` literal)
+and filters. `RecordedCalls` shows `Events` or `AgentSessions` (SSH-301, `agent_audit_sessions`),
+and a session opened is `Events` with its id in the filter. The count is the page's `total`, of
+every call the filters keep. `ExportEvents` asks for the file and calls `export_agent_audit` with
+the same filter; the core ignores its page. `ClearActivity` (SSH-317, ADR-038) is "Clear log…",
+off while `agent_audit_clearable` finds nothing, whatever the filters keep: it is asked again when
+the dialog opens, and `clear_agent_audit` gets its `upTo`. Then everything is read again with no
+filter and no session open, and the header too (`onCleared`), which asks with `callsOnly`: the
+record of a clearing is a row, with its own text from `cleared`, but no call. `guide-shots.mjs` pictures the page's three sections.
 Agents' proposals of connections (SSH-276, ADR-035 §6): `src-tauri/src/proposals.rs` holds the
 core's `Proposals` (opened once, at setup) and its commands, `waiting_proposals`,
 `proposal_review`, `accept_proposal`, `refuse_proposal`, `proposal_marks` and
-`clear_proposal_mark`; `agents::set_propose_connections` is the switch in Settings' MCP agents
-(`AgentsPage.tsx`, saved at once through the core). A thread compares the waiting proposals'
+`clear_proposal_mark`; `agents::set_propose_connections` is the switch in the MCP agents page's
+Security (`McpSecurity.tsx`, saved at once through the core). A thread compares the waiting proposals'
 ids every 2 s and emits `ProposalsChanged` when they change, since `spelaionssh mcp` is another
 program; it opens nothing. `App.tsx` keeps the waiting list for the activity bar's count and
-`AgentsPanel.tsx`'s list above the calls; `ProposalReview.tsx` is the review, built like the
+`McpActivity.tsx`'s list above the calls; `ProposalReview.tsx` is the review, built like the
 importers' preview. Every decision is the core's review: which connections are flagged and
 ticked, the ids, the destination's rules (a bad one is the typed `proposalDestination` reason,
 shown under the field), what is written. `src/proposals.ts` words the flags, the summary at the
@@ -368,15 +487,40 @@ tasks) and closes it at `RunEvent::Exit`; `approval_endpoint` says whether this 
 lists the questions and `answer_approval` passes the person's answer (`false` when the
 question already ended). Each notice emits `ApprovalsChanged`, and a new question asks every
 window not in front for attention (`request_user_attention`, informational), never the focus.
+With no window in front and `approval_notice` on in the person's `agents.toml`, read again then,
+it also raises `Notice::Approval` (ADR-039, SSH-318), which holds the client's name, the server's
+or the cluster entry's, and the kind of call: `waiting` builds it, and nothing else of the call
+has a way in.
+`src/approvals.ts` follows them, through the generated commands and events
+(`scripts/approvals.test.mjs`).
 `components/Approvals.tsx`, beside `Prompts` in `App.tsx`, draws one card per question at the
-bottom right, above every layer (`--z-toast`), with exactly what would run or be sent and, for
-input, the shell's screen as the server sent it; it is not a dialog, takes no focus, and its
-Approve and Refuse are both plain buttons, so no key typed elsewhere answers it. The agents
+bottom right, above every layer (`--z-toast`) and every dialog, with exactly what would run or be sent and, for
+input, the shell's screen as the server sent it, and the time left, counted down from the
+question's `leftMs` on the page's own clock; it is not a dialog, takes no focus, and its three
+answers (`ApprovalButtons`, the Activity's too) are plain buttons, so no key typed elsewhere
+answers it. A modal dialog makes everything outside it inert, so the cards are a portal into one
+live region, always mounted, which `src/approvalsPlace.ts` moves into the dialog in front
+(SSH-351, `scripts/approvalsPlace.test.mjs`): `Dialog` says when it opens and closes, the latter
+in a layout effect, before React removes the dialog with the region in it. `showModal()` is
+called only by `Dialog`, or the cards would stay behind. The cards cover nothing of a dialog
+(SSH-375): `makeRoom` marks the one in front `data-makes-room` when they would, with their height
+in `--approvals-h`, and it is centered in what is left above them until no card is left; in a
+dialog the cards take half the window at most, and a card alone shortens its command, never its
+buttons. The smoke test's `coversNothing` checks each button and the Tab order at 600 × 400
+(`driver.viewport`, CDP only: on Linux, only at the window's own size). A dialog never gives the focus back to a
+card (`focusToGiveBack`): an Enter still held would answer it. The third, `refuse_and_make_agents_read_only`, refuses in the core first and then
+writes the file; when that fails the card says so. The agents
 page's server place has the box "Approve each in the app" (`SERVER_SWITCHES`, `Switch` in
-`agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, with a
-line saying calls will run unapproved. The smoke step turns it on for a server, approves one
+`agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, in words of
+its own: `guardedQuestion` gives both dialogs' texts for each case (SSH-353), and says so when
+agents may do nothing there, where the list would be empty. It takes the rules that hold for every
+agent: with every write asked about, or every agent read-only, it says that too (SSH-375). What holds for every agent is `McpEveryAgent.tsx`, at the
+top of the Security: `loosened` in `agents.ts` finds where turning one off loosens something, as
+the core's `first_loosened`, for the question that says what comes back and the second one for
+guarded places; `AgentRulesChanged` makes every open page read them again. The smoke step turns it on for a server, approves one
 command sent through the built `spelaionssh mcp` (`startAgent` in `smoke/agent.mjs`) and
-refuses another. `spelaionssh mcp` asks nothing, so the server's login must be kept: the
+refuses another, then answers two with dialogs open (`approveOverDialogs`). `spelaionssh mcp`
+asks nothing, so the server's login must be kept: the
 follow login's key where testing/docker gives it, else (CI's Windows runner, its own OpenSSH
 with cmd) the smoke's user with its password given once in the app as the named secret
 `keychain:smoke-approve`, removed at the end. Its commands are the shell table's `approved`
@@ -418,6 +562,14 @@ its own banner too (ADR-019: never silent). Every tab's tooltip says
 each hop's exchange too. `src/keyExchange.ts` (`scripts/keyExchange.test.mjs`) picks the
 tone and the words. No text may call a connection safe against quantum computers: host keys
 and user keys are classical, and the indicator's detail says so.
+A post-quantum host key the server proved (ADR-029, SSH-219) is offered over the terminal, in
+the quiet banner of a quick connection (`components/HostKeyOffers.tsx`, `src/hostKeyOffers.ts`,
+`scripts/hostKeyOffers.test.mjs`), from `SessionEvent::HostKeyOffers` or the listing: its host
+and fingerprint, that the host is then asked for it alone and that SpelaionDB older than 0.21.0
+will refuse it, and "Add the key" (`add_host_key`, by session and hop); for a team's host,
+"Copy the line" and the team's file. It stays until added or dismissed in that window, and an
+error of adding it is said in it. The smoke test's step uses testing/docker's hybrid listener
+with both keys (`SMOKE_HYBRID_BOTH`).
 The servers at hand (SSH-137, CONN-9): `src-tauri/src/at_hand.rs` carries the core's
 `AtHand` (`at_hand`, `pin_connection`, `unpin_connection`, `AtHandChanged`) and records a session
 the person opened (`open_session`), a move and a deletion. In the page, `useAtHand`
@@ -527,8 +679,10 @@ tree, which ticks that folder's SSH servers. It plans with `plan_run`, shows eac
 with the guarded ones apart (a refused value is the plan's refusal `refused`, SSH-245, said
 before any review), and starts with `start_run` (`servers`); a `mustConfirmGuarded`
 answer opens the second question, and only its yes starts with `serversAndGuarded`. The table
-reads `run_state` again on each `RunChanged` for its run; a row's output (`run_output`) is
-read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close
+reads `run_state` once its `RunChanged` listener has registered and again on each one for its
+run, and drops an answer older than the one shown (`followChanges` in `src/follow.ts`,
+`scripts/follow.test.mjs`): a command that ended before the listener was there left its row
+"Running" for good. A row's output (`run_output`) is read once its command ended. Run again, Stop, Save (`save_run`, a path typed) and Close
 (`forget_run`: nothing is kept). Its output is a result, not a session's: it is the one
 command output a page holds in state. Why a row never ran is `NotReachedItem` (SSH-246),
 worded by `notReachedSaid` with the session's `failureText`; a plan's `invalid` and `unknown`
@@ -594,7 +748,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   `team_folder_review` and `accept_team_changes` pass the person's choice and the items they
   were shown to the configuration, which decides. `watch` compares the configuration's
   `files_fingerprint` every two seconds on a thread of its own and emits
-  `ConnectionsChanged` to every window when it differs. A command that changes the open team
+  `ConnectionsChanged` to every window when it differs, or when a file that a read of the tree
+  could not open can be read (`UnreadFiles`, SSH-374). A command that changes the open team
   folders or their trust (`open_team_folder`, `close_team_folder`, `set_team_folder_read_only`,
   `trust_team_folder`, `accept_team_changes`) emits it itself once it succeeds: the main
   window's own copy of the tree (`useAtHand`, which names the folder a cluster's review shows)
@@ -604,23 +759,46 @@ only for the personal folder and hides host, route, session, files and forwards 
   `reconnect_session` turn the core's `Untrusted` and `NeedsReview` into
   `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
 - Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
-  `edit_connection`, `duplicate_connection` (same layer), `delete_connection` and
-  `move_connection(key, folder, team)` work in any layer through the configuration's
-  `save_server`, `delete_server` and `move_server`; `layer_error` (`refusals.rs`) turns a
+  `edit_connection` and `duplicate_connection` (same layer) work in any layer, a new one through the
+  core's `create_server` and an edit through the configuration's `save_server`; `delete_connection` and `move_connection(key, folder, team)`
+  through the core's `delete_server` and `move_server` (SSH-314), which take along or remove what
+  names the server by its path. They answer what did not follow, which the side panel says
+  (`sayNotFollowed`, as for a folder); a refusal is `server_change_error`'s. `layer_error` (`refusals.rs`) turns a
   read-only or unreachable folder into `CommandError::TeamFolderReadOnly` /
   `TeamFolderUnreachable`, and any other refusal into `CommandError::Refused`.
   `set_team_folder_read_only` is the group menu's "Open read-only". The editor's "Save in"
   lists `savePlaces` (personal, then team folders `canWrite` allows); "Move to…" lists
   `moveTargetsAcross`; a read-only folder's server opens in the editor as `view`, every field
   in a disabled `fieldset`. Dragging moves only within the personal folder.
+- What an earlier server left at a path (SSH-319, ADR-040): the core removes it before anything new
+  is there, and each command that creates answers it as `ClearedItem`s (`src-tauri/src/left.rs`).
+  `src/left.ts` words them (`scripts/left.test.mjs`): `clearedHere` for the one just made, which the
+  side panel says in its notice, and `clearedAtPaths` for several, in an import's or a proposal's
+  result, after trusting a folder and in "Review changes", which says beforehand that accepting an
+  item removes the access at its path (`ReviewItemView::removes_agent_access`). A new command that
+  creates a server answers it too. Security lists `AgentServersItem::left` in two panels, only when
+  they have rows, each removed after one question (`remove_left_access`).
+- The tree's folders (SSH-304): `src-tauri/src/folders.rs` passes what the page asks to the
+  configuration (`folder_contents`, `folder_fields`, `create_folder`, `edit_folder`) and the core
+  (`rename_folder`, `move_folder`, `duplicate_folder`, `delete_folder`), and emits
+  `ConnectionsMoved` to every window, which App turns into the open tabs' new keys
+  (`withMovedServers`, `scripts/tabs.test.mjs`). In the page: `components/FolderName.tsx` (make
+  and rename), `DeleteFolder.tsx`, `MoveFolder` in `MoveConnection.tsx`, and the connection
+  editor's `folder` mode for the defaults, whose fields are `fieldsOf(form, "folder")`. Dragging a
+  folder and a layer's own top `_folder.toml` are not there.
+- What a change made or moved is shown in the tree by `showChanged` (`Sidebar.tsx`, SSH-372),
+  never by a `setSelection` after `reload`: the change's own `connectionsChanged` can have the tree
+  read before the command answers, and the focus a dialog gives back would take the first row. The
+  smoke step forces those orders by holding the core's answers in the page.
 - `src-tauri/src/transfer.rs` and `components/MoveConnections.tsx` (SSH-74): export and import
   of personal servers, in Settings → Connections; the file by its path (no file dialog yet),
   the passphrase as `SecretText`, read from its field when sent and the field emptied after.
   `src/transfer.ts` (`scripts/transfer.test.mjs`) gives each item's and outcome's text. The
   preview lists each server's host and warns when it forwards the agent (both from the core).
-- The split panes' layout (SSH-173): `.panes`, `.pane-split-row|column`, `.pane-slot` (its
-  inline `flex-grow` is the layout's share), `.pane` (a zoomed one covers the tab, absolutely
-  placed) and `.pane-divider` (a `Splitter` since SSH-266: the 6px gap, `--space-sm`,
+- The split panes' layout (SSH-173, SSH-290): `.panes` holds every `.pane` and `.pane-divider`,
+  each absolutely placed by its inline style (`placed` and `cssLength` in `src/panes.ts`: a share
+  of the tab and a number of gaps; a pane gives up the gap after it); a zoomed `.pane` covers
+  the tab. `.pane-divider` (a `Splitter` since SSH-266: the 6px gap, `--space-sm`,
   transparent, `--accent` on hover).
   They shipped with SSH-40 without styles, so a terminal filled half its tab. The smoke test
   measures a terminal against its tab, and each pane of a split to the right and down against
@@ -654,8 +832,9 @@ only for the personal folder and hides host, route, session, files and forwards 
   ADR-102): `Dialog` draws every modal's frame (header, optional `description`, scrolling body,
   close button). A dialog adds nothing for it: its `.dialog-actions`, kept as the body's last
   element, become the sticky footer bar. The close button is the dialog's last element so the
-  first focus does not move; it calls `onCancel`, as Escape does. Settings (`closeLabel`) keeps
-  its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
+  first focus does not move; it calls `onCancel`, as Escape does. Escape cancels only
+  the dialog in front: React hands its `cancel` to every `Dialog` around it as well, so each one
+  ignores what is not its own (SSH-367), and the same with its keys (`onKeyDown`, SSH-375). Settings (`closeLabel`) keeps its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
   `runCommand` with palette ids, so their labels and keys come from `palette.commands.*` and
   the keymap, never from texts of their own.
 - The keyboard and accessibility pass (SSH-79): `Dialog` keeps what had the focus when it
@@ -679,11 +858,13 @@ only for the personal folder and hides host, route, session, files and forwards 
   owner chose them over F6, which a terminal's programs use) run `moveRegion` in
   `src/regions.ts`. The regions are found in the page each time, in order: `.activity-bar`,
   `aside.sidebar`, the tab strip or `.welcome`, then within the focused pane (a tab that is not
-  split has no `.pane`: its `.tab-panel`) `.xterm`, `.files`
+  split marks none with `data-focused`: its `.tab-panel`) `.xterm`, `.files`
   and `.containers-panel` (the pods panel is one too). A `focusin` listener keeps what last had
   the focus in each (a `WeakMap` of App's), and a region gets it back there, else at its entry:
-  a terminal's input, else its first control in the tab order. Nothing moves while a dialog is
-  open. A new region of the window adds its selector there, and to the smoke test's
+  a terminal's input, else its first control in the tab order. The agents' calls waiting for
+  approval (`.approvals`) are the last region while there is one. While a dialog is open the
+  regions are those calls and the dialog, and there are none when no call waits (SSH-351):
+  `scripts/regions.test.mjs`, on the small page of `scripts/fakePage.mjs`. A new region of the window adds its selector there, and to the smoke test's
   `regionKeys`.
 - A session's environment type (SSH-131, CONN-3): `Tab::environment` (name and tone, from the
   listing's `EnvironmentItem::Type`), a badge in the tab strip and in the pane's status line
@@ -718,7 +899,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   `Windows` under the target's label until its page takes them (`take_arriving_tabs`, on start
   and on `TabsArriving`), so a window still loading loses none. Only an open session moves;
   a split tab moves its panes, which arrive as tabs (its layout is not carried). A window asked
-  to close tells its page (`WindowCloseRequested`, once the page said `page_closes_window`):
+  to close tells its page (`WindowCloseRequested`, once the page listens and said `page_closes_window`):
   the page closes its tabs, asking first as the settings say, then calls `close_window`; a page
   that never started never holds its window open. Questions already go to the window that
   asked (`prompts::interaction`). The smoke test moves a running program (`top` on sh,
@@ -745,6 +926,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   `new_window` and `move_to_new_window` (SSH-179) are commands, Ctrl+Shift+N and Ctrl+Shift+M
   by default, no longer pane keys: a focused explorer still takes Ctrl+Shift+N for a new folder
   (it prevents the default, which App's listener respects).
+  App's listener leaves every key alone while a `dialog[open]` is in the page, but for the regions'
+  (SSH-379): what a dialog does with a key is the dialog's own `onKeyDown`.
 - `src-tauri/src/import_from.rs` (SSH-167, SSH-70, CONN-7): "Import from OpenSSH…", "…PuTTY…"
   and "…WinSSHTerm…", in the menu of the side panel's New connection arrow and the
   palette. `import_preview(source, path)` reads the file (each source's default place when
@@ -770,7 +953,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   questions in this window); the Forwards view of the side panel lists the core's forwards with
   their state (where each listens, or why it failed, in the core's words), Stop and "Clear
   stopped and failed"; `ForwardChanged` and `ForwardsCleared` go to every window, kept with the
-  transfers' `QueueKeeper`. The editor's Forwards section edits a server's own list.
+  transfers' `followQueue`. The editor's Forwards section edits a server's own list.
   `src/forwards.ts` is the logic that needs no window (`scripts/forwards.test.mjs`).
 - `src-tauri/src/tools.rs` (SSH-128, CONN-8, ADR-018): external tools. `tool_start` carries the
   person's choice (a server's menu in the tree, the palette, or opening a server whose tool says
@@ -863,6 +1046,17 @@ only for the personal folder and hides host, route, session, files and forwards 
   `list_sessions` only once its `SessionEvent` listener has registered (`followSessions` in
   `src/openSessions.ts`, SSH-289); a part of a session an event changed while that reply was on
   its way keeps the event's value, since the reply and the events travel apart.
+- `src/follow.ts` (`scripts/follow.test.mjs`): whatever a page reads from the core and keeps by
+  an event is read once that event's listener has registered, never only before. Registering is
+  itself a question to the core, and a change made in between is announced to nobody there: an
+  approval card would never show (SSH-334). `followChanges` is for what is announced only as
+  "changed" (the approvals, the proposals, the servers at hand, the other windows);
+  `onceListening` for a read asked for elsewhere too, or whose every answer counts (the tree, what
+  agents may do, the tabs moved to a window); `followQueue` in `src/transfers.ts` for the
+  transfers, forwards and tools; `followPrompts` in `src/prompts.ts` for the questions. Reads that overlap can answer in
+  another order: `inOrder` drops the older answer, for `followChanges`, for the tree and its
+  marks (`Sidebar.tsx`) and for what agents may do (`McpSecurity.tsx`). A transfer's end can come before the reply with its number:
+  `OwnTransfers` in `src/transfers.ts` remembers it for the file explorer (SSH-339).
 - `src-tauri/src/prompts.rs` (SSH-22): the window's side of the core's `Prompts`.
   `WindowAsker` emits `PromptEvent` to the window that opened the session and to no other
   (`emit_to` its label); `answer_prompt` and `pending_prompts` take the window from the call,
@@ -915,7 +1109,9 @@ only for the personal folder and hides host, route, session, files and forwards 
   the window to 120 columns where the driver can, fills sessions and reads the app's memory,
   opens the sessions, types the flood command, probes the page's animation frames, and writes
   `measurements/<label>.{json,md}`; with `--out`, the figures `budgets.mjs report` reads. CI
-  does not build the feature; the release workflow runs the script on its Linux runner.
+  does not build the feature; the release workflow runs the script on its Linux runner, and
+  twice more with `--highlight off` and `on`: `budgets.mjs` shows those two under its table and
+  never reads them as the budgets' own figures.
 - `src/bindings.ts`: generated by tauri-specta (`npm run bindings`, and on every start of a
   development build), never edited. CI's Linux "Rust" job regenerates it and fails when the
   committed file differs.
@@ -975,6 +1171,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   spike drew ~29 MB/s. SSH-161: the session sent one batch per SSH packet (~2.2 KB), each a
   channel message and an acknowledgement. Gathered into batches it is 23.3–24.6 MB/s, and the
   longest frame gap 18.2 ms (`measurements/windows-batched.md`): PERF-6 met.
+- **With highlighting rules on** (SSH-306) a flood of a log is 13 to 15 MB/s against 20 to 23
+  with them off, the longest frame gap 24.5 ms (`measurements/windows-highlight.md`).
 - Measured with tabs only: the flooding session was behind while keys were timed.
 
 ## What phase 0 found about windows (ADR-004's evidence)
@@ -1038,6 +1236,10 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
   which run with all their checks. Every step passed alone on Windows when this was written;
   a new step is run with `--only` before it is called done. Window labels count up
   (`window-1`…): a step uses the label `open_window` returns, never a number it assumes.
+- The page can draw an element again, as another one, between two calls: a step finds an element
+  and acts on it in one (`Page.act`, `openMenu`), and `mark` is only for what the driver types in.
+  A dialog can close before the list behind it is read again: after a move a step waits for the
+  row at its new path (`movedInTree`), or it acts on the old one (SSH-348).
 - `scripts/full-smoke.ps1` (SSH-194, after SpelaionDB's): the whole Windows smoke with one
   command that builds, starts the testing/docker services whose host ports `run.mjs` names,
   runs it with every argument it does not know, and always removes only the containers,
@@ -1063,6 +1265,35 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
 - `smoke/drivers.mjs`: CDP (Windows; the environment variable too, for a workstation) or WebDriver (Linux, `tauri-driver`, started by the script with the test's environment,
   which the app inherits); `smoke/page.mjs`: finding things as a person does (a button by its
   text, a field by its label) and waiting for what the app shows.
+- **The tests never take the focus or show a window on the computer they run on** (SSH-326):
+  its owner uses it meanwhile, and what they type would fail a step. `smoke/offscreen.mjs` says
+  how the app is started, and whatever starts it for a test takes its environment from there
+  (`scripts/offscreen.test.mjs` fails otherwise). On Windows it sets `SPELAION_E2E_OFFSCREEN`:
+  `build_window` (`src-tauri/src/windows.rs`, where every window is built) makes the window hidden
+  and not focusable, moves it left of every monitor and never shows it, and `approvals.rs` asks for
+  no attention. WebView2 draws such a window at the display's rate, its page `visible`, and
+  pictures it: the smoke build's switches (`smoke/build.mjs`) keep Chromium from treating it as
+  hidden. The window driven is told it has the focus (`Emulation.setFocusEmulationEnabled`), and
+  the app gets a console that is not shown (`windowsHide`), which the programs it starts inherit.
+  On Linux `xvfb-run` does it, and `run.mjs` refuses to start without one.
+  `SMOKE_SHOW_WINDOW=1` shows the windows, to watch a run by hand or through `full-smoke.ps1`.
+  - Never make a step depend on the window being on the screen or in front, and never find it by
+    a process's `MainWindowHandle`, which only a window that is shown has.
+  - Why it is never shown, when SpelaionDB's are shown off the screen: the title bar's step
+    maximises the window, and Windows maximises a shown window onto the nearest monitor, wherever
+    it was, and activates it. tao does not call Windows' maximise on a window that is not shown,
+    so the step goes through the page, Tauri and tao with nothing on the screen. Making the
+    window layered with no attributes does not hide it: WebView2's page still shows.
+  - It is kept narrower than every monitor's work area (`too_wide_by`). Windows takes a hidden
+    window at least as wide and as tall as one for a full screen window when it is maximised, and
+    gives it the maximised place for good: on the runner's 1024 × 768 screen the restored window
+    was 52 pixels shorter, and a later step's file was below the rows the file list draws.
+  - `scripts/measure.mjs` (real keys, the window in front) and `scripts/budgets.mjs launch` (the
+    window as people see it) cannot do this: on Windows they refuse without `--take-focus` and
+    `--show-window`, which the release workflow passes.
+- A window's page may still be listed by the debugging port as the window closes: it takes a call
+  and closes its connection with no answer. `cdpCalls` fails the calls of a closed connection at
+  once; waiting out their 20 s held the steps that close a window.
 - CDP's keys and text (`Input.insertText`, `Input.dispatchKeyEvent`) are answered once the page
   has handled them. Right after a tab moved back and its window closed, WebView2 on a Windows
   runner sometimes holds `Input.insertText` (SSH-287), though the window is visible, focused and

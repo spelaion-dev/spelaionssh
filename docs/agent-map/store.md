@@ -17,7 +17,7 @@ is running, so the next start knows a crash from a close. A tab whose rows make 
 left out when read, never an error. Pinned servers, migration 4 (SSH-137): `pinned_connection`,
 keyed as `recent_connection` is, in the order they were pinned; a server's move carries its pin
 and its recent row to its new key (`moved`, one transaction) and its deletion drops both
-(`forget`). The files panel's sizes, migration 6 (SSH-266): `workspace_window`'s
+(`forget`); a folder's servers go together, in one transaction (`all_moved`, `forget_all`, SSH-304). The files panel's sizes, migration 6 (SSH-266): `workspace_window`'s
 `files_width` and `files_local_share`, NULL for the default, and anything that cannot be a size
 (`FilesPanel::checked`) written and read as NULL. Proposals of connections, migration 7 (SSH-275, ADR-035): `proposal` (waiting, then accepted
 or refused once: a trigger refuses any other change, and a delete), `proposal_item` (each
@@ -26,8 +26,27 @@ checked item as JSON, by its number in the agent's call; never changed or delete
 moved by `moved` and dropped by `forget`), and `audit_entry.proposal`. `add_proposal` counts
 the waiting items, stores the proposal and appends its call's audit entry in one transaction;
 `answer_proposal` changes the state, writes the marks and appends the answer's entry together.
-Its tests are `tests/proposals.rs`. Each adds its tables as a new migration. Retention (ADR-013: a setting)
-will need a migration that replaces the delete trigger with a rule of its own.
+Its tests are `tests/proposals.rs`. A call's session and duration, migration 8 (SSH-301):
+`audit_entry.session` (one run of `spelaionssh mcp`) and `duration_ms`, both written with the
+entry and NULL in the ones from before and in what the person did in the app. `audit_page` is
+`audit_query` with how many entries the filters keep in all, one condition (`AUDIT_KEPT`) for
+both in one read transaction; `audit_sessions` groups the entries by session, its counts without
+`approve_in_app`, which is the person's answer and no call. `tests/fixtures/state-0.10.0.db` is a
+file the released 0.10.0's own store wrote, kept to see it migrated. The person's clearing of the audit, migration 9
+(SSH-317, ADR-038): `audit_entry.cleared_count`, `cleared_oldest_ms` and `cleared_newest_ms`,
+which a `clear_audit` entry must have and no other may (`CHECK`), so `append_audit` cannot write
+one; and the rule that replaces "never deleted": an entry goes only when a later `clear_audit`
+exists, and a `clear_audit` never goes. An insert over an entry is refused by a trigger too:
+`REPLACE` deletes the row in its way without firing a delete trigger. `clear_audit` appends the
+record and then deletes, in one transaction, so the record takes the next number before any is
+free; `audit_clearable` counts first, and its `up_to` keeps what is appended meanwhile. Then
+`wipe_deleted` leaves nothing of it in the file: `secure_delete` blanks the pages freed, the log is
+truncated, and the file is rewritten (`VACUUM`), because SQLite does not blank what is unused in a
+page it still uses and a small table's text stayed there. `calls_only` leaves the clearings out.
+Its tests are `tests/clearing.rs`. Migration 10 (SSH-331) refuses an insert over a `proposal` or a
+`proposal_item` too; a new table whose rows are never deleted needs the same rule beside its delete
+trigger. Each adds its tables as a new migration. Retention (ADR-013: a
+setting) fits the same rule: it writes its record first.
 
 ## How it is built
 - `Store` is a handle to an actor: one thread owns the `rusqlite` connection and runs the
@@ -52,7 +71,8 @@ will need a migration that replaces the delete trigger with a rule of its own.
 - Typed functions only: no SQL leaves the crate.
 - WAL mode. The app and `spelaionssh mcp` open it at the same time.
 - Migrations are numbered and run at open. A file from a newer version is refused.
-- Audit entries are appended, never changed. An agent's call is written before its result is
+- Audit entries are appended, never changed, and deleted only by the person's clearing, which
+  leaves its record (ADR-038). An agent's call is written before its result is
   returned, and a refused call is written too.
 - Never a secret, and never a session's output.
 - Losing the file loses history and layout, never a connection: connections are files.

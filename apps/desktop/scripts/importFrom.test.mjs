@@ -36,6 +36,7 @@ const DONE = {
     { path: "/p/servers/putty/app.toml", error: { kind: "notSaved", reason: { kind: "importProfileNotWritten", profile: "putty/via-socks-x" } } },
     { path: "/p/x.toml", error: { kind: "refused", reason: { kind: "invalidId", id: "putty/con", problem: "reserved" } } },
   ],
+  cleared: [{ id: "putty/web", agents: true, password: "removed" }],
 };
 
 /** A `t` of one language, as i18next fills `{{placeholders}}`; a missing key or value fails. */
@@ -71,7 +72,6 @@ function namesOf(type) {
 }
 
 const PROXIES = [
-  { kind: "socks4" },
   { kind: "telnet" },
   { kind: "localCommand", command: "plink -nc %host:%port gw" },
   { kind: "sshCommand" },
@@ -80,7 +80,10 @@ const PROXIES = [
   { kind: "noHost" },
   { kind: "sshProxyNoHost" },
   { kind: "sessionNoHost", session: "gw session" },
+  { kind: "sessionNotSsh", session: "console session", protocol: "telnet" },
   { kind: "jumpServerNoHost" },
+  { kind: "circle", session: "loop session" },
+  { kind: "tooManyJumps", most: 16 },
 ];
 const FORWARDS = [
   { kind: "notAForward" },
@@ -94,7 +97,7 @@ const JUMPS = [
   { kind: "circle", name: "loop.example" },
   { kind: "proxyCommand", name: "old.example" },
 ];
-const SETTINGS = ["remoteCommand", "compression", "tcpKeepalives", "localUserName", "userNameFromEnvironment", "manualHostKeys", "proxyExcludeList", "proxyLocalhost", "noShell", "noPty", "gssapi", "sshVersion"];
+const SETTINGS = ["remoteCommand", "compression", "tcpKeepalives", "localUserName", "userNameFromEnvironment", "manualHostKeys", "proxyExcludeList", "proxyLocalhost", "proxyDns", "noShell", "noPty", "gssapi", "sshVersion"];
 const PATHS = ["environmentVariable", "token"];
 
 /** Every reason of the report (SSH-248), and the values its line must keep as the source wrote
@@ -123,12 +126,14 @@ const REASONS = [
   [{ kind: "renamed", id: "putty/web-1" }, ["putty/web-1"]],
   [{ kind: "noHost" }, []],
   ...PROXIES.map((problem) => [{ kind: "proxy", problem }, Object.values(problem).slice(1).map(String)]),
+  ...PROXIES.map((problem) => [{ kind: "jumpSession", session: "outer gw", problem }, ["outer gw", ...Object.values(problem).slice(1).map(String)]]),
   [{ kind: "deletesKey", key: "-HKEY_CURRENT_USER\\Software\\X" }, ["-HKEY_CURRENT_USER\\Software\\X"]],
   [{ kind: "insideSession", key: "HKEY_CURRENT_USER\\S\\web\\Sub" }, ["HKEY_CURRENT_USER\\S\\web\\Sub"]],
   [{ kind: "notASession", key: "HKEY_CURRENT_USER\\Other" }, ["HKEY_CURRENT_USER\\Other"]],
   [{ kind: "defaultSettings" }, []],
   [{ kind: "otherProtocol", protocol: "serial" }, ["serial"]],
   [{ kind: "proxyPassword" }, []],
+  [{ kind: "socks4ProxyPassword" }, ["SOCKS4"]],
   [{ kind: "sshProxyPassword" }, []],
   [{ kind: "telnetUser" }, []],
   [{ kind: "codePage", page: "ISO-8859-1:1998 (Latin-1, West Europe)" }, ["ISO-8859-1:1998 (Latin-1, West Europe)"]],
@@ -158,7 +163,7 @@ test("the preview and the report say every server, profile and line, in both lan
     previewSummary({ ...PREVIEW, servers: [] }),
     ...PREVIEW.servers.map(serverText),
   ];
-  const fixed = ["read", "reading", "servers", "profiles", "report", "reportNone", "confirm", "close", "profileHops"];
+  const fixed = ["read", "reading", "servers", "profiles", "report", "reportNone", "confirmOne", "confirmMany", "close", "profileHops"];
   for (const locale of LOCALES) {
     const all = texts(locale);
     for (const part of shown) {
@@ -194,7 +199,7 @@ test("a server says where it goes and through which profile; its line when the s
   assert.equal(previewSummary({ ...PREVIEW, servers: [] }).key, "import.nothing");
   assert.deepEqual(previewSummary(PREVIEW).values, { file: "/home/ana/.ssh/config", servers: "4", profiles: "1" });
   assert.deepEqual(writtenTexts(DONE, errorDetail)[0], { key: "import.written", values: { count: "1", folder: "putty" } });
-  assert.deepEqual(writtenTexts(DONE, errorDetail).map((part) => part.key), ["import.written", "import.kept", "import.failed", "import.failed"]);
+  assert.deepEqual(writtenTexts(DONE, errorDetail).map((part) => part.key), ["import.written", "import.kept", "import.failed", "import.failed", "left.accessAt", "left.passwordAt"]);
 });
 
 test("every reason of the report has an example here, down to each kind it holds", () => {
@@ -241,6 +246,7 @@ test("a file not written says why in each language, with its values", () => {
   for (const locale of LOCALES) {
     const said = writtenTexts(DONE, errorDetail).map((part) => sayText(translator(locale), part));
     assert.ok(said[2].includes("/p/servers/putty/app.toml") && said[2].includes("putty/via-socks-x"), `${locale}: ${said[2]}`);
+    assert.ok(said[4].includes("putty/web") && said[5].includes("putty/web"), `${locale}: ${said[4]} ${said[5]}`);
     assert.ok(said[3].includes("/p/x.toml") && said[3].includes("putty/con"), `${locale}: ${said[3]}`);
   }
 });

@@ -5,12 +5,14 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::json;
 use spelaionssh_config::{AgentAccess, ConnectionId, set_propose_connections};
 use spelaionssh_core::agents::{AgentError, CommandLimits};
 use spelaionssh_core::proposals::{NotAdded, ProposalError, ProposalReceipt};
-use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts};
+use spelaionssh_core::secrets::{Keychain, KeychainError};
+use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts, Secret};
 use spelaionssh_store::{AuditAction, AuditOutcome, AuditQuery, FILE_NAME, ProposalState, Store};
 
 fn write(root: &Path, relative: &str, text: &str) {
@@ -19,6 +21,24 @@ fn write(root: &Path, relative: &str, text: &str) {
         .fold(root.to_path_buf(), |path, part| path.join(part));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
+}
+
+/// No keychain in this system.
+struct NoKeychain;
+
+impl Keychain for NoKeychain {
+    fn available(&self) -> bool {
+        false
+    }
+    fn get(&self, _: &str) -> Result<Option<Secret>, KeychainError> {
+        Err(KeychainError::Unavailable)
+    }
+    fn set(&self, _: &str, _: &Secret) -> Result<(), KeychainError> {
+        Err(KeychainError::Unavailable)
+    }
+    fn delete(&self, _: &str) -> Result<(), KeychainError> {
+        Err(KeychainError::Unavailable)
+    }
 }
 
 struct Fixture {
@@ -40,13 +60,15 @@ impl Fixture {
             "tunnels/bastion-eu.toml",
             "schema_version = 1\n[[hops]]\nhost = \"bastion\"\nuser = \"u\"\n",
         );
-        let core = Core::new(
+        // Accepting one removes a password left at its path: never from the real keychain.
+        let core = Core::with_keychain(
             Config::load(personal.path(), &[]),
             KnownHosts {
                 team_files: Vec::new(),
                 user_file: None,
                 app_file: personal.path().join("known_hosts"),
             },
+            Arc::new(NoKeychain),
         );
         let store = Store::open(personal.path().join("ssh").join(FILE_NAME))
             .await
@@ -101,7 +123,7 @@ async fn a_call_while_proposing_is_off_is_refused_with_what_to_do_and_audited() 
     let refused = fx.propose(&hosts(1)).await.unwrap_err();
     assert_eq!(*refused, AgentError::ProposingOff);
     assert!(
-        refused.to_string().contains("Settings → MCP agents"),
+        refused.to_string().contains("MCP agents → Security"),
         "{refused}"
     );
     let calls = fx.calls().await;
@@ -275,6 +297,11 @@ async fn only_the_person_accepts_and_an_accepted_connection_is_invisible_to_agen
         .unwrap();
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].entry.proposal, Some(id));
+    // The person's, in the app: no call of a session of agents.
+    assert_eq!(
+        (&answers[0].entry.session, answers[0].entry.duration),
+        (&None, None)
+    );
     assert!(
         answers[0]
             .entry

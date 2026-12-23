@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Links followed before giving up (Linux's own limit).
 const MAX_LINKS: usize = 40;
 
-/// Replaces `path` with `bytes`.
-pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Replaces `path` with `bytes`: whole, or not at all. On Unix a new file is its owner's only.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace_with(path, |file| file.write_all(bytes))
 }
 

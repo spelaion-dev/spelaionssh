@@ -21,6 +21,7 @@ export type Action =
   | "readKnownHosts"
   | "removeKnownHost"
   | "trustAuthority"
+  | "addHostKey"
   | "saveLog"
   | "saveScheme"
   | "deleteScheme"
@@ -31,6 +32,7 @@ export type Action =
   | "trust"
   | "pin"
   | "unpin"
+  | "showFigures"
   | "joinGroup"
   | "review"
   | "accept"
@@ -45,12 +47,17 @@ export type Action =
   | "startXServer"
   | "readAgents"
   | "saveAgents"
+  | "readClients"
+  | "setUpClient"
   | "readAudit"
+  | "exportAudit"
+  | "clearAudit"
   | "openFiles"
   | "listFiles"
   | "findPath"
   | "addToStartupFile"
   | "changeFiles"
+  | "compareFolders"
   | "changeTransfer"
   | "download"
   | "upload"
@@ -77,7 +84,15 @@ export type Action =
   | "acceptProposal"
   | "refuseProposal"
   | "saveProposing"
-  | "clearMark";
+  | "makeReadOnly"
+  | "clearMark"
+  | "createFolder"
+  | "renameFolder"
+  | "moveFolder"
+  | "duplicateFolder"
+  | "deleteFolder"
+  | "readFolder"
+  | "saveFolder";
 
 function actionText(t: TFunction<"shell">, action: Action): string {
   switch (action) {
@@ -111,6 +126,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.removeKnownHost");
     case "trustAuthority":
       return t("shell:errors.actions.trustAuthority");
+    case "addHostKey":
+      return t("shell:errors.actions.addHostKey");
     case "saveLog":
       return t("shell:errors.actions.saveLog");
     case "saveScheme":
@@ -153,8 +170,16 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.readAgents");
     case "saveAgents":
       return t("shell:errors.actions.saveAgents");
+    case "readClients":
+      return t("shell:errors.actions.readClients");
+    case "setUpClient":
+      return t("shell:errors.actions.setUpClient");
     case "readAudit":
       return t("shell:errors.actions.readAudit");
+    case "exportAudit":
+      return t("shell:errors.actions.exportAudit");
+    case "clearAudit":
+      return t("shell:errors.actions.clearAudit");
     case "openFiles":
       return t("shell:errors.actions.openFiles");
     case "listFiles":
@@ -165,6 +190,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.findPath");
     case "changeFiles":
       return t("shell:errors.actions.changeFiles");
+    case "compareFolders":
+      return t("shell:errors.actions.compareFolders");
     case "changeTransfer":
       return t("shell:errors.actions.changeTransfer");
     case "changeForward":
@@ -205,6 +232,8 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.pin");
     case "unpin":
       return t("shell:errors.actions.unpin");
+    case "showFigures":
+      return t("shell:errors.actions.showFigures");
     case "joinGroup":
       return t("shell:errors.actions.joinGroup");
     case "readCluster":
@@ -223,8 +252,24 @@ function actionText(t: TFunction<"shell">, action: Action): string {
       return t("shell:errors.actions.refuseProposal");
     case "saveProposing":
       return t("shell:errors.actions.saveProposing");
+    case "makeReadOnly":
+      return t("shell:errors.actions.makeReadOnly");
     case "clearMark":
       return t("shell:errors.actions.clearMark");
+    case "createFolder":
+      return t("shell:errors.actions.createFolder");
+    case "renameFolder":
+      return t("shell:errors.actions.renameFolder");
+    case "moveFolder":
+      return t("shell:errors.actions.moveFolder");
+    case "duplicateFolder":
+      return t("shell:errors.actions.duplicateFolder");
+    case "deleteFolder":
+      return t("shell:errors.actions.deleteFolder");
+    case "readFolder":
+      return t("shell:errors.actions.readFolder");
+    case "saveFolder":
+      return t("shell:errors.actions.saveFolder");
     default: {
       const unknown: never = action;
       return unknown;

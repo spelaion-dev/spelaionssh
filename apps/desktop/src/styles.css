@@ -25,6 +25,8 @@
   /* Lines */
   --line: #dfe2e7;
   --line-strong: #c4c9d1;
+  /* A field's border, which alone shows where the field is: 3:1 on every surface (SSH-360). */
+  --line-field: #828996;
   /* Interaction: one accent, blue. */
   --hover: rgba(31, 35, 40, 0.05);
   --accent: #3b6fd8;
@@ -89,6 +91,7 @@
   --shadow-drop-before: inset var(--edge) 0 var(--accent);
   --shadow-drop-after: inset calc(-1 * var(--edge)) 0 var(--accent);
   --shadow-drop-into: inset 0 0 0 var(--edge) var(--accent);
+  --shadow-pressed: inset 0 0 0 var(--hairline) var(--accent);
   /* Scrollbars: a transparent track and a thumb inset in it that widens on hover. */
   --scrollbar-size: 10px;
   --scrollbar-thumb-inset: 3px;
@@ -144,6 +147,9 @@
   --hairline: 1px;
   --edge: 2px;
   --focus-ring: 2px;
+  /* What a ring drawn outside its control takes, its gap and itself: a box that scrolls keeps it
+     when the focus brings a control in (SSH-369). */
+  --focus-ring-room: calc(2 * var(--focus-ring));
   /* Icons: 16px everywhere, 20px in the activity bar, 24px in an empty state. */
   --icon-md: 16px;
   --icon-lg: 20px;
@@ -161,15 +167,18 @@
   --titlebar-search-w: 360px;
   --activity-button-h: 44px;
   --sidebar-w: 280px;
-  --tab-label-max: 200px;
+  /* A tab's name (SSH-371): what stands beside it, its badges and its state, never takes its room. */
+  --tab-name-max: 138px;
   /* The command palette (SSH-47): how tall its list grows before it scrolls. */
   --palette-list-max-h: 360px;
   /* The file explorer (SSH-53): its width beside a terminal, and its columns. */
   --files-panel-w: 520px;
   /* Beside a terminal (SSH-266): the narrowest the terminal and a list of files get, and the
-     room a list's name keeps before its other columns are hidden from the right. */
+     room a list's name keeps before its other columns are hidden from the right; and what its
+     path field keeps beside the menu of a bar too narrow for its controls (SSH-385). */
   --terminal-min-w: 240px;
   --files-list-min-w: 160px;
+  --files-path-min-w: 56px;
   --files-name-min-w: 120px;
   --files-col-size: 80px;
   --files-col-date: 132px;
@@ -188,6 +197,10 @@
   --disabled-opacity: 0.6;
   /* The connection tree: the indent of each level. */
   --tree-indent: 16px;
+  /* The side panel (SSH-356): how much of its height the pinned and recent servers take before
+     they scroll, and the least the tree under them keeps, four rows. */
+  --at-hand-max-h: 50%;
+  --tree-min-h: calc(4 * var(--row-h) + 2 * var(--space-xs));
   /* A connected session's dot on the corner of its icon (SpelaionDB's ADR-106), in a ring of
      the surface under it that parts it from the icon. */
   --status-dot: 8px;
@@ -204,6 +217,9 @@
   /* The command runner's list of servers and its table of results (SSH-139). */
   --runner-list-h: 220px;
   --runner-table-h: 280px;
+  --compare-list-h: 300px;
+  --compare-col-side: 172px;
+  --compare-col-does: 92px;
   --settings-field-w: 360px;
   --settings-number-w: 160px;
   /* Stacking order, lowest first. */
@@ -237,6 +253,7 @@
   --faint: #5f6670;
   --line: #2d3138;
   --line-strong: #434a54;
+  --line-field: #6b7380;
   --hover: rgba(228, 230, 234, 0.06);
   --accent: #6c9cff;
   --accent-text: #101c32;
@@ -844,18 +861,21 @@ button {
   flex: none;
   width: var(--field-port-w);
 }
+.field-port > .field-help {
+  overflow-wrap: anywhere;
+}
 .input {
   width: 100%;
   height: var(--control-md);
   padding: 0 var(--space-md);
-  border: var(--hairline) solid var(--line-strong);
+  border: var(--hairline) solid var(--line-field);
   border-radius: var(--radius-md);
   color: var(--fg);
   background: var(--panel);
   font: inherit;
 }
 .input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
 }
 .input[aria-invalid="true"] {
   border-color: var(--danger);
@@ -890,6 +910,12 @@ button {
   color: var(--fg);
   background: var(--panel);
   box-shadow: var(--shadow-dialog);
+}
+/* The agents' calls waiting for approval would cover it (approvalsPlace.ts, SSH-375): it is
+   centered in what is left above them, and scrolls. */
+.dialog[data-makes-room] {
+  bottom: calc(var(--approvals-h) + var(--space-xl));
+  max-height: calc(100vh - var(--approvals-h) - var(--space-xl) - 2 * var(--space-md));
 }
 .dialog::backdrop {
   background: var(--backdrop);
@@ -933,6 +959,8 @@ button {
   min-height: 0;
   padding: 0 var(--space-2xl) var(--space-2xl);
   overflow: auto;
+  /* What gets the focus is not left under the footer bar. */
+  scroll-padding-bottom: calc(var(--control-md) + 2 * var(--space-lg) + var(--hairline));
 }
 /* The actions are the footer bar: the body's width, under a --line, kept in sight at the bottom
    while the body scrolls; a secondary path at the left (`.dialog-actions-start`). */
@@ -1082,6 +1110,7 @@ button {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-md);
   margin-top: var(--space-2xl);
@@ -1091,33 +1120,48 @@ button {
 }
 
 /* ---------------------------------------------------------------- menus */
+/* Never taller than the window: its items scroll inside it, and nothing behind it does. */
 .menu {
   position: fixed;
   z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   min-width: var(--menu-min-w);
+  max-height: 100vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Menu.tsx keeps the focused item in place when the items change. */
+  overflow-anchor: none;
   padding: var(--space-xs);
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-popover);
 }
+.menu > * {
+  flex: none;
+}
 .menu-item {
   display: flex;
   align-items: center;
-  height: var(--row-h);
-  padding: 0 var(--space-md);
+  min-height: var(--row-h);
+  padding: var(--space-2xs) var(--space-md);
+  /* A folder's path in it may take more than one line. */
+  overflow-wrap: anywhere;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   text-align: start;
   cursor: pointer;
 }
-.menu-item:hover,
-.menu-item:focus-visible {
-  outline: none;
+.menu-item:hover {
   background: var(--hover);
+}
+/* The menu has it itself when its focused item is gone. */
+.menu:focus-visible,
+.menu-item:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 .menu-item[aria-disabled="true"] {
   color: var(--faint);
@@ -1138,13 +1182,19 @@ button {
   padding-inline-start: var(--space-lg);
   color: var(--muted);
 }
+/* The mark of an item that is on, and its place in one that is off (SSH-385). */
+.menu-item-check {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon-md);
+  margin-inline-end: var(--space-sm);
+  color: var(--accent);
+}
 /* An item with a second line (a tool that cannot start here, and why: SSH-128). */
 .menu-item-detailed {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  height: auto;
-  min-height: var(--row-h);
   padding-block: var(--space-xs);
 }
 .menu-item-detail {
@@ -1262,7 +1312,7 @@ button {
   margin: var(--space-md) var(--space-md) var(--space-xs);
   padding: 0 var(--space-md);
   height: var(--control-md);
-  border: var(--hairline) solid var(--line-strong);
+  border: var(--hairline) solid var(--line-field);
   border-radius: var(--radius-md);
   color: var(--muted);
   background: var(--panel);
@@ -1283,7 +1333,7 @@ button {
   font: inherit;
 }
 .tree-filter-input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
 }
 .tree-count {
   flex: none;
@@ -1295,7 +1345,7 @@ button {
 }
 .connection-tree {
   flex: 1;
-  min-height: 0;
+  min-height: var(--tree-min-h);
   margin: 0;
   padding: var(--space-xs) 0;
   overflow-y: auto;
@@ -1311,9 +1361,13 @@ button {
 .connection-tree[data-dragging] {
   cursor: grabbing;
 }
-/* The pinned and recent servers above the tree (SSH-137): its rows are the tree's. */
+/* The pinned and recent servers above the tree (SSH-137): its rows are the tree's. However many
+   are pinned, they scroll before they push the tree out (SSH-356). */
 .at-hand {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: var(--at-hand-max-h);
+  overflow-y: auto;
   padding: var(--space-xs) 0 var(--space-md);
 }
 .at-hand:focus-visible {
@@ -1447,40 +1501,19 @@ button {
   white-space: nowrap;
 }
 /* ---------------------------------------------------------------- split panes */
-/* A split tab's panes (SSH-40, SSH-173): a split lays its places out side by side (row) or one
-   under another (column), each growing by its share; the divider sits after each place but the
-   last, on the split's axis. A pane fills its place; the focused one of a split shows it. A
-   zoomed pane covers the whole tab, the others keeping their place under it. */
+/* A tab's panes (SSH-40, SSH-173), split or not, and the dividers between them: each is put
+   where the layout says (`placed` in panes.ts, inline), a divider in the gap between two panes.
+   A pane fills its place; the focused one of a split shows it. A zoomed pane covers the whole
+   tab, the others keeping their place under it. */
 .panes {
   position: relative;
-  display: flex;
   flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.pane-split {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.pane-split-row,
-.pane-split-row > .pane-slot {
-  flex-direction: row;
-}
-.pane-split-column,
-.pane-split-column > .pane-slot {
-  flex-direction: column;
-}
-.pane-slot {
-  display: flex;
-  flex-basis: 0;
   min-width: 0;
   min-height: 0;
 }
 .pane {
+  position: absolute;
   display: flex;
-  flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -1493,8 +1526,10 @@ button {
 .pane[hidden] {
   display: none;
 }
-.pane-zoomed {
+.pane-divider {
   position: absolute;
+}
+.pane-zoomed {
   inset: 0;
   z-index: var(--z-sticky);
   background: var(--bg);
@@ -1546,6 +1581,8 @@ button {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  /* What does not fit in a narrow pane comes in with the focus, and its ring with it. */
+  scroll-padding-inline: var(--focus-ring-room);
   border: var(--hairline) solid var(--line-strong);
   border-radius: var(--radius-panel);
   background: var(--panel);
@@ -1608,6 +1645,10 @@ button {
   padding: 0;
   overflow-y: auto;
   list-style: none;
+}
+.containers-list:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 .containers-row {
   display: grid;
@@ -1720,6 +1761,8 @@ button {
 /* ---------------------------------------------------------------- tabs */
 .tab-strip[role="tablist"] {
   overflow-x: auto;
+  /* A tab brought into sight (TabStrip.tsx) stays off the strip's edge. */
+  scroll-padding-inline: var(--space-xs);
 }
 /* A tab is a chip (SpelaionDB's ADR-099): the active one is the one with a surface, --panel
    inside a --line border; the others have none. Every tab keeps a border's width, so none
@@ -1729,7 +1772,6 @@ button {
   flex: none;
   align-items: center;
   height: var(--control-md);
-  max-width: var(--tab-label-max);
   padding-right: var(--space-2xs);
   border: var(--hairline) solid transparent;
   border-radius: var(--radius-md);
@@ -1765,7 +1807,8 @@ button {
   outline-offset: calc(-1 * var(--focus-ring));
 }
 .tab-name {
-  min-width: 0;
+  flex: none;
+  max-width: var(--tab-name-max);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1779,6 +1822,17 @@ button {
 }
 .tab-state-trouble {
   color: var(--danger-fg);
+}
+/* A session the person asked to be told about, and what they were told (SSH-307). */
+.tab-watched {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.tab-told {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
 }
 /* Where a dragged tab would land. */
 .tab[data-drop="before"] {
@@ -1887,8 +1941,42 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* What is announced when it changes: the name and the state, never the figures (ADR-041). Its
+   parts are laid out in the line itself, the figures between them. */
+.session-said {
+  display: contents;
+}
+/* The server's CPU, memory and disk (ADR-041): they take only the room the name and the state
+   leave. One line tall, so a figure that does not fit wraps out of sight, whole; the empty
+   first item lets the first one do so too. */
+.session-figures {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  height: var(--leading-sm);
+  margin-right: var(--space-sm);
+  overflow: hidden;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.session-figures::before {
+  content: "";
+  height: 100%;
+}
+.session-figures[data-muted] {
+  color: var(--muted);
+}
+.session-figure {
+  white-space: nowrap;
+}
+.session-figure + .session-figure::before {
+  content: "\00a0·\00a0";
+}
 .session-state {
   display: flex;
+  order: 1;
   flex: none;
   align-items: center;
   gap: var(--space-sm);
@@ -2035,6 +2123,7 @@ button {
   max-width: var(--settings-max-w);
   padding: var(--space-xl) var(--space-2xl) var(--space-2xl);
   overflow-y: auto;
+  scroll-padding: var(--focus-ring-room);
 }
 .settings-intro,
 .settings-note {
@@ -2620,6 +2709,18 @@ button {
 .session-quick > span {
   flex: 1;
 }
+/* A post-quantum host key the server proved (ADR-029): a long fingerprint, and why it was not
+   added when it was not. */
+.host-key-offer > span {
+  overflow-wrap: anywhere;
+}
+.host-key-offer .button {
+  flex: none;
+}
+.host-key-offer-failure {
+  display: block;
+  color: var(--danger-fg);
+}
 
 /* ---------------------------------------------------------------- known hosts */
 /* The known hosts page in Settings (SSH-132): the app's keys and authorities, revoked keys, and
@@ -2732,173 +2833,503 @@ button {
 .tool-title {
   font-weight: 600;
 }
+/* A highlighting rule's text in its tone (TERM-14), as a session shows what it finds. */
+.highlight-sample {
+  padding: 0 var(--space-xs);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 /* ------------------------------------------------------------------ agents */
-/* The agents page (SSH-64): servers with a box per capability, a client's snippet, the audit. */
+/* A page of Settings drawn on its own (Tools, Snippets): its sections one under another. */
 .agents {
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
 }
-/* The boundary is guidance, not a failure: the informational tone, not the danger one. */
-.settings-banner.agents-boundary {
-  color: var(--tone-blue-fg);
-  background: var(--tone-blue-soft);
+
+/* ---------------------------------------------------------------- full page */
+/* The full page archetype (SpelaionDB's ADR-100 point 5; FullPage.tsx): what the activity bar
+   opens in place of the side panel and the workspace (the MCP agents page). On --panel, with
+   --space-2xl at the top and --space-3xl at the sides; a header (the title in --text-xl, one
+   sentence, the page's state at the right), its sections as the segmented control, soft
+   banners, and --line panels without shadow, each with its header. */
+.app[data-side-panel="agents"] {
+  grid-template-columns: var(--activity-w) minmax(0, 1fr);
 }
-.agents-row {
-  flex-wrap: wrap;
+.app[data-sidebar-side="right"][data-side-panel="agents"] {
+  grid-template-columns: minmax(0, 1fr) var(--activity-w);
 }
-.agents-capabilities {
+.app[data-sidebar-side="right"] > .full-page {
+  order: -1;
+}
+.full-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xl);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding: var(--focus-ring-room);
+  padding: var(--space-2xl) var(--space-3xl);
+  background: var(--panel);
+}
+.full-page .muted {
+  color: var(--muted);
+}
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-xl);
+}
+.page-heading {
+  min-width: 0;
+}
+.page-header h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: 600;
+}
+.page-description {
+  margin: var(--space-xs) 0 0;
+  max-width: var(--measure-prose);
+  line-height: var(--leading-prose);
+  color: var(--muted);
+}
+.page-state {
+  flex: none;
+}
+/* A banner of the page: a soft fill with its icon and its sentence. */
+.page-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-panel);
+  overflow-wrap: anywhere;
+}
+.page-banner-warning {
+  background: var(--warning-soft);
+  color: var(--warning-fg);
+}
+.page-banner-danger {
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+}
+.page-banner > .icon {
+  flex: none;
+}
+.page-banner-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  line-height: var(--leading-prose);
+}
+/* A --line panel without shadow; its header holds the title and at most one action. */
+.page-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+.page-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-lg);
+  min-height: calc(var(--control-lg) + var(--space-md));
+  padding: 0 var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.page-panel-header h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  font-weight: 600;
+}
+.page-panel-header .segment-control {
+  align-self: center;
+}
+.page-panel-body {
+  padding: var(--space-lg);
+  min-width: 0;
+}
+.page-panel-body > :first-child {
+  margin-top: 0;
+}
+.page-panel-body > :last-child {
+  margin-bottom: 0;
+}
+/* A line of text in a panel outside its body (above or below a list or a table). */
+.page-panel-note {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+}
+.page-panel-note + .page-panel-note {
+  padding-top: 0;
+}
+/* A list in a panel: rows divided by --line. */
+.page-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.page-list > li + li {
+  border-top: var(--hairline) solid var(--line);
+}
+/* A list whose rows are selected: each row's soft fill is inset from the lines and the
+   panel's edges. */
+.page-list-select > li {
+  padding: var(--space-xs);
+}
+/* A state as a chip: the status's soft fill and -fg text; neutral on --bg. A page's state has
+   its dot: a ring of the chip's text color, filled when the state holds, so color is not the
+   only cue. */
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status-chip-neutral {
+  background: var(--bg);
+  color: var(--muted);
+}
+.status-chip-success {
+  background: var(--success-soft);
+  color: var(--success-fg);
+}
+.status-chip-warning {
+  background: var(--warning-soft);
+  color: var(--warning-fg);
+}
+.status-chip-dot {
+  gap: var(--space-xs);
+}
+.status-chip-dot::before {
+  content: "";
+  flex: none;
+  width: var(--status-dot);
+  height: var(--status-dot);
+  box-sizing: border-box;
+  border: var(--status-dot-ring) solid currentColor;
+  border-radius: var(--radius-round);
+}
+.status-chip-dot-filled::before {
+  background: currentColor;
+}
+
+/* ---------------------------------------------------------------- MCP agents page */
+/* The MCP agents page (SSH-261, SSH-64), laid out as SpelaionDB's MCP page: Configuration,
+   Activity and Security. */
+.mcp-section,
+.mcp-configuration,
+.mcp-activity-tab,
+.mcp-security {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xl);
+  min-width: 0;
+}
+.mcp-configuration-panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xl);
+  align-items: start;
+}
+.mcp-cli {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.mcp-cli code,
+.mcp-client-path {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+/* A client: its name, state and file at the left, its one button at the right; the selected
+   one, whose configuration shows, has the soft fill, its secondary text --fg on it. */
+.mcp-client-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.mcp-client-row:hover {
+  background: var(--hover);
+}
+.mcp-client-row.selected {
+  background: var(--accent-soft);
+}
+.mcp-client-row > .button {
+  flex: none;
+}
+.mcp-client-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  flex: 1;
+  min-width: 0;
+}
+.mcp-client-head {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-sm) var(--space-lg);
-}
-/* A server's two places agents may be allowed in (SSH-232): the server itself and its
-   containers, each with its own boxes, which wrap where the page is narrower than them. */
-.agents-places {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  flex-basis: 100%;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
   min-width: 0;
+}
+.mcp-client-name {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.mcp-client-name:focus-visible,
+.mcp-diff:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-ring);
+}
+.mcp-client-problem {
+  margin: 0;
+  color: var(--danger-fg);
+  overflow-wrap: anywhere;
+}
+.mcp-notice {
+  margin: 0;
+  color: var(--success-fg);
+  overflow-wrap: anywhere;
+}
+.mcp-client-path {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.mcp-client-row.selected .mcp-client-path {
+  color: var(--fg);
+}
+.mcp-manual .page-panel-body > p {
+  margin: 0 0 var(--space-md);
+}
+.mcp-code {
+  position: relative;
+  margin-bottom: var(--space-lg);
+}
+.mcp-code pre,
+.mcp-diff {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: var(--paste-preview-h);
+}
+.mcp-code pre {
+  padding-inline-end: calc(var(--control-lg) * 3);
+}
+/* The change to a client's file: its signs say what changes, the colors only help. */
+.mcp-install {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+}
+.mcp-install .input-code {
+  overflow-wrap: anywhere;
+}
+.mcp-diff-added {
+  color: var(--success-fg);
+}
+.mcp-diff-removed {
+  color: var(--danger-fg);
+}
+.mcp-diff-gap {
+  color: var(--muted);
+}
+.mcp-code .button {
+  position: absolute;
+  top: var(--space-sm);
+  right: var(--space-sm);
+}
+/* What waits for the person: a row each, the text at the left, its buttons at the right. */
+.mcp-pending-list > li {
+  display: flex;
+  gap: var(--space-lg);
+  align-items: flex-start;
+  padding: var(--space-md) var(--space-lg);
+}
+.mcp-pending-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  flex: 1;
+  min-width: 0;
+}
+.mcp-pending-head {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs) var(--space-lg);
+  min-width: 0;
 }
-.agents-place {
-  display: contents;
-}
-.agents-place-name {
-  color: var(--muted);
+.mcp-pending-note {
+  margin: 0;
   font-size: var(--text-sm);
 }
-.agents-snippet {
+.mcp-pending-actions {
+  display: flex;
+  gap: var(--space-xs);
+  flex: none;
+}
+/* A waiting call's three answers go under it: the third says too much to stand beside it. */
+.mcp-pending-list > .mcp-pending-approval {
+  flex-direction: column;
+  align-items: stretch;
+}
+.mcp-pending-approval .mcp-pending-actions {
+  flex-wrap: wrap;
+}
+/* The recorded calls: the filters in one row, then the table. */
+.mcp-activity-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+.mcp-activity-bar input[type="search"] {
+  flex: 1 1 var(--settings-field-w);
+  min-width: 0;
+}
+.mcp-activity-bar select {
+  width: auto;
+}
+.mcp-count {
+  margin-left: auto;
+}
+.mcp-activity-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+/* The session whose calls show, with the way back to every call; and what an export wrote. */
+.mcp-session-filter,
+.mcp-exported {
+  margin: 0 0 var(--space-md);
+  overflow-wrap: anywhere;
+}
+.mcp-session-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.mcp-activity .page-banner {
+  margin-bottom: var(--space-md);
+}
+.mcp-events-table,
+.mcp-access {
+  width: 100%;
+  border-collapse: collapse;
+}
+.mcp-events-table th,
+.mcp-events-table td {
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: var(--hairline) solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+.mcp-events-table th,
+.mcp-access th {
+  font-weight: 600;
+  color: var(--muted);
+}
+.mcp-events-table .nowrap {
+  white-space: nowrap;
+}
+.mcp-statement {
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Settings' one line that leads to the MCP agents view (SSH-261). */
-.agents-activity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-md);
+.mcp-detail {
+  margin-top: var(--space-2xs);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
-/* The MCP agents view of the side panel (SSH-261): a status line under the header, the
-   filters, and the calls as compact rows that open in place. */
-.agents-view-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2xs) var(--space-md);
+.mcp-more {
+  margin-top: var(--space-md);
+}
+.mcp-empty {
+  padding: var(--space-3xl) var(--space-md);
+  text-align: center;
+  color: var(--muted);
+}
+.mcp-empty p {
   margin: 0;
+}
+/* What agents may do: a row per server or cluster entry under its folder's row. */
+.mcp-access th,
+.mcp-access td {
   padding: var(--space-sm) var(--space-lg);
   border-bottom: var(--hairline) solid var(--line);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  text-align: start;
+  vertical-align: top;
 }
-.agents-view {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-sm);
-  min-height: 0;
-  padding: var(--space-md);
+.mcp-access .mcp-folder-row th {
+  padding-top: var(--space-md);
+  border-bottom-color: var(--line-strong);
+  color: var(--fg);
 }
-.agents-view-filters {
+.mcp-access-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mcp-access-guarded {
+  color: var(--tone-amber-fg);
+}
+.agents-capabilities {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
 }
-.agents-view-note {
+.mcp-access-filter {
   margin: 0;
-  padding: var(--space-sm) var(--space-lg);
-  color: var(--muted);
+  width: var(--settings-field-w);
 }
-.agents-view .agents-view-note {
-  padding: 0 var(--space-xs);
-}
-.agents-view-list {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-.agents-view-call {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2xs) var(--space-sm);
-  width: 100%;
-  padding: var(--space-xs) var(--space-sm);
-  border: 0;
-  border-radius: var(--radius-md);
-  color: var(--fg);
-  background: transparent;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-.agents-view-call:hover {
-  background: var(--hover);
-}
-.agents-view-call[aria-expanded="true"] {
-  background: var(--accent-soft);
-}
-.agents-view-call:focus-visible {
-  outline: var(--focus-ring) solid var(--accent);
-  outline-offset: calc(-1 * var(--focus-ring));
-}
-.agents-view-tool,
-.agents-view-where {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.agents-view-time,
-.agents-view-where {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-}
-.agents-view-call[aria-expanded="true"] .agents-view-time,
-.agents-view-call[aria-expanded="true"] .agents-view-where {
-  color: var(--fg);
-}
-.agents-view-time {
-  align-self: center;
-  justify-self: end;
-  white-space: nowrap;
-}
-.agents-view-call .badge {
-  justify-self: end;
-}
-.agents-view-detail {
+/* What holds for every agent (SSH-318): its switches and the wait, one under the other. */
+.agents-every {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2xs);
-  padding: var(--space-xs) var(--space-sm) var(--space-sm);
-  color: var(--muted);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  gap: var(--space-lg);
 }
-.agents-view-more {
-  align-self: center;
+.mcp-switch-label {
+  font-weight: 600;
 }
 
-/* Agents' proposals of connections (SSH-276, ADR-035 §6): the waiting list above the calls,
-   the switch in Settings, the review built like the importers' preview, and the mark of a
-   connection added from one. */
-.agents-proposals {
-  flex: none;
-  padding: var(--space-xs) var(--space-md) var(--space-sm);
-  border-bottom: var(--hairline) solid var(--line);
-}
-.agents-proposals .agents-view-list {
-  overflow: visible;
-}
-.agents-propose {
-  padding: var(--space-md) 0;
-}
+/* Agents' proposals of connections (SSH-276, ADR-035 §6): their review, built like the
+   importers' preview, and the mark of a connection added from one. */
 .proposal-review {
   display: flex;
   flex-direction: column;
@@ -3035,6 +3466,8 @@ button {
 /* The command palette (SSH-47): a field, and the commands with their keys. */
 .palette-search {
   width: 100%;
+  /* The dialog's body scrolls: without this it cuts the top of the field's focus ring. */
+  margin-top: calc(2 * var(--focus-ring));
 }
 .palette-list {
   max-height: var(--palette-list-max-h);
@@ -3276,7 +3709,7 @@ button {
   width: var(--control-md);
   height: var(--control-md);
   padding: 0;
-  border: var(--hairline) solid var(--line-strong);
+  border: var(--hairline) solid var(--line-field);
   border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
@@ -3453,6 +3886,11 @@ button {
   color: var(--accent);
   background: var(--accent-soft);
 }
+/* In a path bar whose tick boxes are icons, a line around what is on says it, not only its color
+   (SSH-380). */
+.files-bar[data-narrow] .icon-button[aria-pressed="true"] {
+  box-shadow: var(--shadow-pressed);
+}
 /* Where a drag would drop: a folder row, or a side's list. */
 .files-list.files-drop-target,
 .files-row.files-drop-target {
@@ -3482,6 +3920,11 @@ button {
   height: var(--bar-h);
   padding: 0 var(--space-md);
   border-bottom: var(--hairline) solid var(--line);
+}
+/* Inside the button: in a narrow pane the bar's last ones reach its edge, which would cut a ring
+   drawn around them. */
+.files-bar .icon-button:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 .files-path {
   flex: 1;
@@ -3784,6 +4227,83 @@ button {
   background: var(--accent);
 }
 
+.transfer-problems-button {
+  align-self: flex-start;
+}
+.transfer-problems {
+  max-height: var(--runner-list-h);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.transfer-problems > li {
+  padding: var(--space-2xs) 0;
+}
+
+/* Comparing an explorer's two folders (FILE-11): the choice over a list of its own height,
+   whose rows are the explorer's with a box first and a column for each side. */
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+.compare-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-lg);
+}
+.compare-shown {
+  align-self: flex-start;
+}
+.compare-columns,
+.compare-row {
+  display: grid;
+  grid-template-columns:
+    var(--icon-md) minmax(0, 1fr) var(--compare-col-side) var(--compare-col-side)
+    var(--compare-col-does);
+  align-items: center;
+  gap: var(--space-md);
+  padding: 0 var(--space-md);
+}
+.compare-columns {
+  margin-bottom: calc(-1 * var(--space-md));
+  padding: 0 calc(var(--space-md) + var(--space-xs));
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.compare-list {
+  flex: none;
+  height: var(--compare-list-h);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.compare-row .checkbox {
+  margin: 0;
+}
+.compare-does {
+  font-size: var(--text-sm);
+}
+.compare-why {
+  grid-column: 3 / -1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-row-selected .compare-why {
+  color: var(--fg);
+}
+.compare-plan {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The files being edited in the person's own editor (SSH-56): one line each, over the columns. */
 .files-edits {
   flex: none;
@@ -3931,7 +4451,7 @@ button {
   color: var(--muted);
 }
 .command-bar-none {
-  color: var(--faint);
+  color: var(--muted);
 }
 .command-bar-target {
   display: inline-flex;
@@ -3969,6 +4489,10 @@ button {
 }
 .snippet-button {
   flex: none;
+}
+/* Inside the button: the bar scrolls, and would cut a ring drawn around it. */
+.snippet-button:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring));
 }
 /* A snippet's dialog: the line each session will get, under its name. */
 .snippet-preview-title {
@@ -4035,6 +4559,8 @@ button {
   padding: var(--space-2xs) 0;
 }
 .runner-server .checkbox {
+  /* The list scrolls inside the dialog, which scrolls too: the room is kept in both. */
+  scroll-margin: var(--focus-ring-room);
   margin: 0;
 }
 .runner-none {
@@ -4108,7 +4634,9 @@ button {
 }
 
 /* Agents' calls waiting for the person's approval (ADR-034, SSH-217): cards at the bottom right,
-   above everything so a dialog never hides one, never modal and never taking the focus. */
+   never modal and never taking the focus. A modal dialog is above any z-index, so with one open
+   they are drawn inside it (approvalsPlace.ts, SSH-351): the z-index puts them above the rest of
+   the page, or of that dialog. */
 .approvals {
   position: fixed;
   right: var(--space-xl);
@@ -4121,8 +4649,13 @@ button {
   max-height: calc(100vh - 2 * var(--space-xl));
   overflow: auto;
 }
+/* In a dialog, never more than half the window: the rest is the dialog's. */
+dialog > .approvals {
+  max-height: calc(50vh - var(--space-xl));
+}
 .approval-card {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-lg) var(--space-xl);
@@ -4130,6 +4663,19 @@ button {
   border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-dialog);
+}
+/* One call alone is made shorter where its command and its screen scroll, not its buttons. */
+.approval-card:only-child {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.approval-card > * {
+  flex: none;
+}
+.approval-card > .approval-code,
+.approval-card > .approval-screen {
+  flex: 0 1 auto;
+  min-height: calc(var(--leading-sm) + 2 * var(--space-md) + 2 * var(--hairline));
 }
 .approval-title {
   margin: 0;
@@ -4178,6 +4724,7 @@ button {
 }
 .approval-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-md);
 }

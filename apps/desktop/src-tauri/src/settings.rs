@@ -15,6 +15,7 @@ use spelaionssh_desktop_macros::command;
 use tauri::Manager;
 use tauri_specta::Event;
 
+use crate::connections::{ConnectionKeyItem, ToneItem};
 use crate::error::{CmdResult, CommandError};
 
 macro_rules! mirror_enum {
@@ -72,6 +73,7 @@ mirror_enum!(
     }
 );
 mirror_enum!(LogFormatItem = LogFormat { Text, Raw });
+mirror_enum!(HighlightKindItem = HighlightKind { Word, Pattern });
 mirror_enum!(
     XServerStartItem = XServerStart {
         Never,
@@ -79,6 +81,43 @@ mirror_enum!(
         FirstSession
     }
 );
+
+/// A rule of what stands out in a session's output (TERM-14). The page has the matcher: it says
+/// whether a pattern is one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HighlightRuleItem {
+    pub id: String,
+    pub text: String,
+    pub kind: HighlightKindItem,
+    pub tone: ToneItem,
+    /// Every session uses it, but for a server or a folder that names its own.
+    pub on: bool,
+}
+
+impl From<&config::HighlightRule> for HighlightRuleItem {
+    fn from(rule: &config::HighlightRule) -> Self {
+        Self {
+            id: rule.id.clone(),
+            text: rule.text.clone(),
+            kind: rule.kind.into(),
+            tone: rule.tone.into(),
+            on: rule.on,
+        }
+    }
+}
+
+impl From<HighlightRuleItem> for config::HighlightRule {
+    fn from(rule: HighlightRuleItem) -> Self {
+        Self {
+            id: rule.id,
+            text: rule.text,
+            kind: rule.kind.into(),
+            tone: rule.tone.into(),
+            on: rule.on,
+        }
+    }
+}
 
 /// Every setting, as the settings page shows and saves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -106,6 +145,8 @@ pub struct SettingsItem {
     /// The color scheme of a server whose files name none: `system`, `light`, `dark` or one of
     /// the person's (SSH-49).
     pub scheme: String,
+    /// What stands out in a session's output (TERM-14).
+    pub highlight_rules: Vec<HighlightRuleItem>,
     pub on_output: OnOutputItem,
     pub right_button: RightButtonItem,
     pub middle_button: MiddleButtonItem,
@@ -124,6 +165,10 @@ pub struct SettingsItem {
     /// The X display for X11 forwarding (SSH-72); empty, the app's `DISPLAY`.
     pub x11_display: String,
     pub follow_active_tab: bool,
+    /// Tell when a session out of view loses its connection (SSH-307).
+    pub tell_lost_connections: bool,
+    /// Say what is told about a session in a system notification too (SSH-307).
+    pub system_notifications: bool,
     /// Ask for a newer version when the app starts (SSH-76).
     pub check_updates_on_start: bool,
     /// Offer pre-releases too, not only releases (SSH-76).
@@ -177,6 +222,7 @@ impl From<&config::Settings> for SettingsItem {
             environment_border: s.terminal.environment_border,
             environment_tint: s.terminal.environment_tint,
             scheme: s.terminal.scheme.clone(),
+            highlight_rules: s.terminal.highlight_rules.iter().map(Into::into).collect(),
             on_output: s.scrolling.on_output.into(),
             right_button: s.mouse.right_button.into(),
             middle_button: s.mouse.middle().into(),
@@ -191,6 +237,8 @@ impl From<&config::Settings> for SettingsItem {
             lock_unused_keys_after: s.connection.lock_unused_keys_after,
             x11_display: s.connection.x11_display.clone(),
             follow_active_tab: s.tree.follow_active_tab,
+            tell_lost_connections: s.notices.connection_lost,
+            system_notifications: s.notices.system,
             check_updates_on_start: s.updates.check_on_start,
             offer_prereleases: s.updates.prereleases,
             log_every_session: s.session_log.every_session,
@@ -236,6 +284,7 @@ impl From<SettingsItem> for config::Settings {
                 environment_border: s.environment_border,
                 environment_tint: s.environment_tint,
                 scheme: s.scheme.trim().to_owned(),
+                highlight_rules: s.highlight_rules.into_iter().map(Into::into).collect(),
             },
             scrolling: config::Scrolling {
                 on_output: s.on_output.into(),
@@ -265,6 +314,10 @@ impl From<SettingsItem> for config::Settings {
             },
             tree: config::TreeSettings {
                 follow_active_tab: s.follow_active_tab,
+            },
+            notices: config::NoticeSettings {
+                connection_lost: s.tell_lost_connections,
+                system: s.system_notifications,
             },
             updates: config::UpdateSettings {
                 check_on_start: s.check_updates_on_start,
@@ -358,6 +411,15 @@ pub async fn get_settings() -> CmdResult<SettingsState> {
             problem: Some((&problem).into()),
         },
     })
+}
+
+/// The highlighting rules a connection's files name (TERM-14), its own or a folder's above it;
+/// `null` for the ones on in the settings, and always for a team folder's.
+#[command]
+pub async fn connection_highlight(key: ConnectionKeyItem) -> CmdResult<Option<Vec<String>>> {
+    let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
+    let config = crate::connections::load_all(&personal);
+    Ok(config.highlight(&key.into()))
 }
 
 #[command]

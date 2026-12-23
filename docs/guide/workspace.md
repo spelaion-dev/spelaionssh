@@ -10,6 +10,9 @@ With no tab open, the window shows **Connect to a server**: **New connection…*
 connect** and **Open a team folder…**, each with its keys when it has some, and a line with the
 keys of the palette and of the side panel.
 
+The title bar has **Servers**, a menu to open or add a server, and **Search**, which opens the
+[command palette](#the-command-palette-and-shortcuts).
+
 ## Tabs
 
 Opening a server opens a tab. The tab is named after its connection, or the name you give it
@@ -20,12 +23,16 @@ amber one while it connects.
 
 - A middle click closes a tab; dragging one reorders it; dropping one outside its window moves
   it to a new window.
-- **A tab's menu** (right click, the menu key, Shift+F10): **Rename…**, **Duplicate**, **Split
-  to the right**, **Split down**, **Local shell beside**, **Tile panes** (a split tab),
-  **Containers** ([Containers](containers.md)), **Reconnect** (a session that is disconnected
-  or failed), **Move to new window**, **Move to** each other window by its title, **Connection
-  log** ([Routes and authentication](routes.md#the-connection-log)), **Show files** or **Hide
-  files** ([Files](files.md)), **Close other tabs** and **Close**.
+- **A tab's menu** (right click, the menu key, Shift+F10): **Rename…**, **Duplicate**, **Split to
+  the right**, **Split down**, **Local shell beside**, **Tile panes** (a split tab),
+  **Containers** and **Kubernetes** ([Containers](containers.md)), **Reconnect** (a session that
+  is disconnected or failed), **Tell me when it finishes**
+  ([below](#being-told-when-a-session-finishes)), **Move to new window**, **Move to** each other
+  window by its title, **Connection log** ([Routes and
+  authentication](routes.md#the-connection-log)), **Show files** or **Hide files**
+  ([Files](files.md)), **Close other tabs** and **Close**. It also has what puts its sessions in
+  an input group ([below](#typing-in-several-sessions-at-once)) and what turns tabs into a grid
+  and back ([Panes](#panes)).
 - **Keys:** Ctrl+W closes the tab in front, Ctrl+PageDown and Ctrl+PageUp go to the next and
   previous tab. With the tab strip focused, ← → move between tabs, Shift+← → move the tab, and
   Home End go to the first and last.
@@ -57,11 +64,70 @@ before the server's name, always.
 **Settings → Terminal** can also draw a border of its color around the pane, or tint the
 terminal's background.
 
+### Being told when a session finishes
+
+**Tell me when it finishes**, in a connected session's tab menu, is for a long job you leave
+running while you look at something else. A bell on the tab says the session is being watched.
+When it finishes and you are not looking at it, the bell becomes a mark, which goes away when you
+look at the tab. You are told once: ask again for the next job. **Stop waiting for it to finish**
+takes the bell away, and **Tell me when the session finishes, or stop** in the palette does both
+for the focused pane.
+
+- **Finished** means the shell said that the command ended, or that the session itself did.
+  Shells say it with marks called OSC 133, or "shell integration": some send them on their own,
+  such as fish 4, and others need a line in their startup file. The app never types anything in
+  your shell to find out.
+- **Gone quiet** is what you get from a shell without those marks: nothing has come for 30
+  seconds. It may have finished, or still be working without a word.
+- If you open another shell inside one with marks (`ssh` to another server, `sudo -i`), and the
+  inner one has none, the outer shell counts it all as one command: you are told when you leave it.
+- **Connection lost** is told too for a session you asked about.
+
+You are looking at a session when its window has the focus and its pane is on screen. While you
+are not, the pane of a session you asked about stays open when it ends, to have a tab to say it on.
+
+**Settings → Tabs and windows → Tell me when a session I am not looking at loses its connection**,
+off by default, marks the tab of any session that does, asked about or not.
+
+**Settings → Tabs and windows → Show system notifications about my sessions**, off by default,
+shows one from Windows, macOS or your Linux desktop each time a tab is marked, so you learn of it
+in another program too. If your system shows none (its own settings silence the app, or a Linux
+desktop has no notification service), the mark on the tab is still there. On Windows they need the
+app installed.
+
+A mark says only what is above, and a notification adds only the session's name: never its output
+nor the command.
+
+### A server's CPU, memory and disk
+
+**Show CPU, memory and disk**, in the menu of a server or a folder of the tree, puts them in the
+line under its terminals, before the state: `CPU 12 % · Memory 5.1 of 15.5 GB · Disk 62 %`. It is
+off until you turn it on. A folder's choice is for every server in it, one added later too, and
+a server's own choice wins; **Hide CPU, memory and disk** turns it off again. It is your choice
+alone, for a team folder's servers as well: the team folder does not know.
+
+- They are for Linux servers over SSH, and are what the server says of itself: in a container
+  they may be the host's. **Disk** is the server's `/`.
+- No command runs on the server. They are read over SFTP, on the connection you already have,
+  every 5 seconds and only while the pane is on screen, whether or not its window has the
+  focus. After 10 minutes with nothing typed or
+  printed they pause, dimmed, and go on with your next key.
+- **No CPU, memory or disk data** says that the server cannot tell; point at it to read why.
+- If a server allows few sessions per connection, they give theirs up when you open something
+  that needs it.
+- In a narrow pane they are the first to go. Nothing of them is stored, and agents do not see
+  them.
+
 ## Panes
 
 A tab splits into panes, each with its own session. **Split to the right** and **Split down**
 open a second session of the same server beside the first; **Local shell beside** opens a shell
 of this computer there instead. A divider is dragged to resize; a click gives a pane the focus.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/workspace-panes-dark.png">
+  <img src="images/workspace-panes-light.png" alt="A split tab, with a session of a server in each pane" width="1280">
+</picture>
 
 | Keys | In a split tab, a terminal focused or not |
 | --- | --- |
@@ -74,7 +140,75 @@ of this computer there instead. A divider is dragged to resize; a click gives a 
 | Ctrl+Shift+W | close the focused pane, asking first when its session is live |
 | Ctrl+Shift+K | show the focused pane's host's containers beside it, or hide them |
 
-**Tile panes** lays a tab's panes out as an even grid.
+**Tile panes** lays a tab's panes out as an even grid. **Gather all tabs into a grid**, in a tab's
+menu or the palette, brings every tab of the window into that tab as panes; **Spread the grid into
+tabs** gives each pane a tab of its own again. The sessions stay as they are: none reconnects.
+
+## Typing in several sessions at once
+
+An **input group** repeats what you type or paste in one of its sessions to all of them, in any
+window. A session is in one group at most. To make one or add to it:
+
+- a tab's menu: **New input group with this tab**, or **Add to input group N**, for all the panes of
+  the tab;
+- in a grid, a tab's menu: **Add this row to the input group** or **Add this column to the input
+  group**, for the row or column of the focused pane, and **Take this row out of its input group**
+  or **Take this column out of its input group**;
+- a folder's menu in the tree: **Put its open sessions in an input group**;
+- opening a folder, or the servers chosen, with **Open all as a grid, typing into all**
+  ([Connections](connections.md#opening-several-servers-at-once)), or every pod of a workload
+  ([Containers](containers.md#a-hosts-kubernetes)).
+
+While a session is in a group, a line above its terminal says so, with how many sessions the group
+has and how many of them are not connected, and its tab says **Group N**. The × on that line, or
+**Leave the input group** in the tab's menu or the palette, takes it out at once.
+
+A guarded server, such as a production one, asks before it joins (**Join the input group?**). A paste
+of several lines says how many sessions it goes to. A session that is not connected gets nothing,
+then or later. Only what you type and paste is repeated: never what an agent types, nor what a
+terminal answers to a program. Groups do not come back at the next start.
+
+## The command bar
+
+**Show or hide the command bar**, in the palette, opens a line at the bottom of the window to send to
+the sessions you choose without putting them in a group. Tick them under **Send to**, which lists
+those of every window (a container's logs are left out), write the line, and press Enter or **Send
+line**. It goes to the sessions ticked and to nobody else, even when one is in an input group. The
+bar then names those it was sent to, and those skipped because they were not connected; they do not
+get it later.
+
+A guarded server is named and asked about first (**Send to production servers?**). ↑ and ↓ bring back
+the last 100 lines sent, to send again if you choose to; they are kept in memory only, until the app
+closes. Escape closes the bar.
+
+## Snippets
+
+A snippet is a saved line that you send with one action. **Settings → Snippets** has **Add a
+snippet**, a search by name, and **Edit** and **Delete** for each:
+
+- **Name**, **Description** and **Line**: one line, sent followed by Enter.
+- **Keys**, optional, such as Ctrl+Alt+U. Keys that a command, the panes, the search or another
+  snippet already has are refused.
+- **A button above the terminal**.
+
+A line can use `${server.name}`, `${server.host}`, `${server.port}`, `${server.user}` and
+`${server.tags}`: each session gets its own server's values. `$$` writes a `$`, so a shell's
+`${PATH}` is written `$${PATH}`. No variable gives a password, and a snippet is a plain file in your
+personal folder's `ssh/snippets/`: write no secret in one.
+
+**Sending one.** Its keys or its button send it at once to the session in front. From the palette
+(**Send snippet: …**, once you type part of its name) it opens a dialog: under **Send to**, choose
+**This session**, **Its input group** or **Sessions I choose**, look at **What each session will
+get**, and press **Send**. A guarded server is asked about first, however you send it.
+
+A server's name, host or user that someone else wrote (a team folder's server, a container's or a
+pod's name) goes into a line only when it holds nothing but ASCII letters, digits and
+`. _ - : @`, does not start with `-` or `@`, and is not only dots. Otherwise the snippet goes to no
+session, and the app says which value and why.
+
+**Export and import** writes all your snippets to a file, and adds those of a file whose names you do
+not have; yours are never replaced. A team folder's snippets are listed apart, to send but not to
+change ([Teams](teams.md)).
 
 ## Windows
 
@@ -98,7 +232,8 @@ waits for you.
 filter by words; ↑ ↓ select; Enter runs; Escape closes, and the focus goes back where it was, the
 terminal you were typing in included. A command that acts on a tab says so
 while there is none. Once something is typed, the servers' tools that match follow the commands,
-as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
+as "Open web-1 in Remote Desktop" ([Tools](tools.md)), and the snippets that match
+([Snippets](#snippets)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/workspace-palette-dark.png">
@@ -115,7 +250,7 @@ as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
 | New window | Ctrl+Shift+N |
 | Move to a new window | Ctrl+Shift+M |
 | Open the settings | Ctrl+, |
-| Show or hide the MCP agents' activity | Ctrl+Shift+Y |
+| Open or leave the MCP agents page | Ctrl+Shift+Y |
 | Close the tab | Ctrl+W |
 | Next tab, Previous tab | Ctrl+PageDown, Ctrl+PageUp |
 | Split to the right, Split down | Shift+Alt+=, Shift+Alt+- (the panes' own) |
@@ -125,11 +260,15 @@ as "Open web-1 in Remote Desktop" ([Tools](tools.md)).
 | Show or hide the server's containers | Ctrl+Shift+K (the panes' own) |
 
 These have no keys by default: **Show or hide the transfers**, **Show or hide the forwards**,
-**Show or hide this machine's containers** (only where it has Docker or Podman), **New
-connection…**, **Quick connect**, **Open a team folder…**, **Network profiles…**, **Import from
-OpenSSH…**, **Rename the tab…**, **Duplicate the tab**, **Reconnect the tab**, **Tile the
-panes**, **Show or hide the server's files**, **Keys and agents**, **Known hosts**, **New local
-shell** and **Local shell beside the pane**.
+**Show or hide this machine's containers** (only where it has Docker or Podman), **Show or hide
+your Kubernetes clusters** (only where it has `kubectl`), **Show or hide the server's
+Kubernetes**, **New connection…**, **Quick connect**, **Servers menu**, **Open a team folder…**,
+**Network profiles…**, **Import from OpenSSH…**, **Import from PuTTY…**, **Import from
+WinSSHTerm…**, **Rename the tab…**, **Duplicate the tab**, **Reconnect the tab**, **Tell me when
+the session finishes, or stop**, **Tile the panes**, **Gather all tabs into a grid**, **Spread the
+grid into tabs**, **New input group with the tab**, **Leave the input group**, **Show or hide the
+command bar**, **Run a command on several servers**, **Show or hide the server's files**, **Keys
+and agents**, **Known hosts**, **New local shell** and **Local shell beside the pane**.
 
 **Settings → Shortcuts** changes them: **Change…**, then press the new keys (Escape cancels);
 **No shortcut** takes a command's keys away; **Default** puts them back. They are saved in
@@ -148,9 +287,10 @@ terminal has the focus. Ctrl+Shift keys, function keys and Ctrl+, act everywhere
 A focused terminal keeps Tab for the shell. **Ctrl+F6** takes the focus out of it to the next
 region of the window, and **Ctrl+Shift+F6** to the previous one. The regions are the activity
 bar, the side panel, the tab strip (or the welcome screen), then the focused pane's terminal and
-what is beside it: its files, this computer's files, its containers or Kubernetes. The keys go
-around, so they also bring you back to the terminal, and each region takes the focus back where
-you left it. They do nothing while a dialog is open.
+what is beside it: its files, this computer's files, its containers or Kubernetes, and last the
+agents' calls waiting for your approval, if there is one. The keys go around, so they also bring
+you back to the terminal, and each region takes the focus back where you left it. While a dialog
+is open they go only between it and those calls.
 
 Plain F6 is left to the programs in a terminal (Midnight Commander's Move, htop's sort); if you
 use none of them, **Settings → Shortcuts** can make it F6 and Shift+F6.
@@ -179,6 +319,8 @@ much is kept, 2,000 lines by default.
   so. Cancel has the focus.
 - **The terminal's menu:** **Copy**, **Paste**, **Select all**, **Search…** and **Clear**.
 - **Links:** Ctrl+click (⌘ on macOS) opens an http or https link in the system's browser.
+- **Files** dropped on a terminal are uploaded to the shell's directory
+  ([Files](files.md#dropping-files-on-a-terminal)).
 
 ## Color schemes
 
@@ -196,6 +338,29 @@ Each is a file in your personal folder's `ssh/schemes/`.
 
 Font, size, cursor, bell, scrollbar and the renderer are in **Settings → Terminal**, and apply
 to the sessions already open.
+
+## Highlighting
+
+**Settings → Highlighting** makes words stand out in a session's output, for reading logs. A few
+rules are there from the start (**ERROR**, **FATAL**, **FAILED**, **WARN**, **WARNING** and
+**INFO**), all off: tick the ones you want. **Add rule** makes another, and each
+rule has **Edit** and a button that deletes it:
+
+- **Matches:** a **Word**, found whole and in upper or lower case, or a **Pattern**, a regular
+  expression such as `\b\d+ ms\b`, whose upper and lower case matter. A pattern takes characters,
+  classes, groups, alternatives and repeats; anything else is refused when you save it, saying
+  where.
+- **Color:** **Red**, **Amber**, **Green**, **Blue** or **Gray**.
+
+Where two rules meet, the first of the list wins. The rules ticked apply to every session, those
+already open too. A server or a folder of your own can use others: **Highlighting** in its
+editor's **Terminal** tab is **As in Settings** (or as its folder says), **Nothing**, or **These
+rules**, ticked there whether or not they are on in Settings. A team folder cannot choose for
+you: its connections use the rules ticked in Settings.
+
+Only how the text looks changes: what you copy, search, log or give to an agent is the same.
+Text a program colors itself keeps its colors, and full-screen programs such as `vim` or `top`
+are left alone.
 
 ## Session log
 
@@ -236,11 +401,6 @@ shell**, a program and its arguments, for example `wsl.exe` with `-d Ubuntu`. On
 folder can hold one: a team folder cannot name a program to run. Agents never get a local
 shell, and it has no files or forwards.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/workspace-panes-dark.png">
-  <img src="images/workspace-panes-light.png" alt="A split tab with a server and a local shell" width="1280">
-</picture>
-
 ## Running a command on several servers
 
 **Run a command on several servers**, in the palette, or **Run a command on its servers…** in
@@ -259,14 +419,15 @@ servers once more, on their own, before anything runs on any server.
 
 Each server is connected first. A host key you have not seen yet, or a password that is not
 kept, is asked for then, before any command starts. Each command then runs on a channel of its
-own with no terminal, a few servers at a time. Tick **Give each command a terminal** for a
-command that needs one.
+own with no terminal, on a few servers at a time (**Servers at once (1 to 16)**, 4 unless you change
+it). Tick **Give each command a terminal** for a command that needs one.
 
-A command ends at its time limit, and only the first part of a long output is kept, marked as
-cut. The table shows each server's state, exit status and how long it took. **Output** shows
-what that server printed, with a search. **Run again** runs that server again, and only it,
-once the run has ended: nothing runs twice by itself. **Stop** ends the commands that are
-running, and the servers that had not started show **Not run**.
+A command ends at its time limit (**Time limit of each command, in seconds**, 60 unless you change
+it), and only the first part of a long output is kept, marked as cut. The table shows each
+server's state, exit status and how long it took. **Output** shows what that server printed, with
+a search. **Run again** runs that server again, and only it, once the run has ended: nothing runs
+twice by itself. **Stop** ends the commands that are running, and the servers that had not started
+show **Not run**.
 
 **Save** writes every server's command, result and output to the text file you name. The
 results are kept nowhere else: closing the runner lets them go.

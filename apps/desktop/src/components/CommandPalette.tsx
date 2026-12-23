@@ -1,9 +1,10 @@
-import { type KeyboardEvent, useEffect, useId, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AtHand } from "../atHand";
 import { type ConnectionItem_Serialize, type ConnectionKeyItem_Serialize, commands } from "../bindings";
 import { type Connection, displayName, keyText } from "../connections";
 import { type CommandId, filtered, keysText, needsTab, onMac, shownKeys } from "../keymap";
+import { type PointerAt, pointerMoved } from "../pointer";
 import { matchingOffered, type Offered, offeredKey } from "../snippets";
 import { paletteEntries, setupText, toolName } from "../tools";
 import { Dialog } from "./Dialog";
@@ -28,8 +29,10 @@ type Entry =
  *  by the words typed, each with its keys. Before anything is typed, the pinned and recent
  *  servers come first (SSH-137), each opened as from the side panel. Once something is typed,
  *  the servers' tools that match follow the commands (SSH-128): "Open web-1 in Remote Desktop".
- *  The arrows move, Enter runs the one selected, Escape closes. A command that needs a tab says
- *  so while there is none. */
+ *  The arrows move, bringing the one selected into sight (SSH-354), Enter runs it, Escape closes.
+ *  The servers come and go while it is open: the one selected stays so, and when it is gone
+ *  nothing is selected until the person chooses, so Enter never runs another (SSH-377).
+ *  A command that needs a tab says so while there is none. */
 export function CommandPalette({
   hasTab,
   hidden,
@@ -59,7 +62,11 @@ export function CommandPalette({
   const { t } = useTranslation("shell");
   const id = useId();
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState(0);
+  // What is selected, by what it is, and the place it was last at; `null` until there is an entry
+  // to select, which is then the first one.
+  const [selected, setSelected] = useState<{ readonly name: string; readonly at: number } | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const pointer = useRef<PointerAt | null>(null);
   const [connections, setConnections] = useState<readonly ConnectionItem_Serialize[]>([]);
   useEffect(() => {
     let gone = false;
@@ -78,8 +85,8 @@ export function CommandPalette({
   const servers: Entry[] =
     query.trim() === ""
       ? [
-          ...atHand.pinned.map((connection): Entry => ({ kind: "server", id: `pinned-${keyText(connection.key)}`, connection, pinned: true })),
-          ...atHand.recent.map((connection): Entry => ({ kind: "server", id: `recent-${keyText(connection.key)}`, connection, pinned: false })),
+          ...atHand.pinned.map((connection): Entry => ({ kind: "server", id: keyText(connection.key), connection, pinned: true })),
+          ...atHand.recent.map((connection): Entry => ({ kind: "server", id: keyText(connection.key), connection, pinned: false })),
         ]
       : [];
   const rest: Entry[] = [
@@ -100,7 +107,24 @@ export function CommandPalette({
     ...(query.trim() === "" ? [] : matchingOffered(snippets, query)).map((snippet): Entry => ({ kind: "snippet", id: offeredKey(snippet), snippet })),
   ];
   const found = [...servers, ...rest];
-  const index = Math.min(selected, Math.max(found.length - 1, 0));
+  const nameOf = (entry: Entry) => `${entry.kind}-${entry.id}`;
+  // -1 when the selected entry is gone, or there is none.
+  const index = selected === null ? Math.min(found.length, 1) - 1 : found.findIndex((entry) => nameOf(entry) === selected.name);
+  const select = (at: number) => {
+    const entry = found[at];
+    if (entry) setSelected({ name: nameOf(entry), at });
+  };
+  // The first entry is selected from when it is shown, and a selected one's place is kept.
+  if (index >= 0 && selected?.at !== index) select(index);
+  // Entries before the selected one came or went: it stays in sight.
+  const shown = useRef(selected);
+  useLayoutEffect(() => {
+    const last = shown.current;
+    shown.current = selected;
+    if (selected !== null && last?.name === selected.name && last.at !== selected.at) {
+      list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    }
+  }, [selected]);
   const usable = (entry: Entry) => {
     switch (entry.kind) {
       case "server":
@@ -142,8 +166,14 @@ export function CommandPalette({
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      setSelected((index + step + found.length) % Math.max(found.length, 1));
+      const down = event.key === "ArrowDown";
+      // The selected entry is gone: ↓ goes to the one now at its place, ↑ to the one before.
+      const gone = Math.min(selected?.at ?? 0, found.length);
+      const to = index >= 0 ? index + (down ? 1 : -1) : gone - (down ? 0 : 1);
+      const next = (to + found.length) % Math.max(found.length, 1);
+      select(next);
+      const entry = found[next];
+      if (entry) document.getElementById(optionId(entry))?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter") {
       event.preventDefault();
       const entry = found[index];
@@ -158,14 +188,19 @@ export function CommandPalette({
       "aria-selected": at === index,
       "aria-disabled": enabled ? undefined : true,
       className: at === index ? "palette-item palette-item-selected" : "palette-item",
-      onMouseMove: () => setSelected(at),
+      // Only a pointer that moves selects: the list also scrolls under a resting one.
+      onMouseMove: ({ screenX, screenY }: MouseEvent) => {
+        const moved = pointerMoved(pointer.current, { screenX, screenY });
+        pointer.current = { screenX, screenY };
+        if (moved) select(at);
+      },
       onClick: () => run(entry),
     } as const;
     switch (entry.kind) {
       case "server": {
         const listing = entry.connection.listing;
         return (
-          <li key={`${entry.kind}-${entry.id}`} {...common}>
+          <li key={nameOf(entry)} {...common}>
             <Icon name={entry.pinned ? "pin" : "recent"} />
             <span className="palette-title">{t("palette.openServer", { name: displayName(entry.connection) })}</span>
             {listing.kind === "server" && <span className="palette-keys">{listing.host}</span>}
@@ -174,21 +209,21 @@ export function CommandPalette({
       }
       case "command":
         return (
-          <li key={`${entry.kind}-${entry.id}`} {...common}>
+          <li key={nameOf(entry)} {...common}>
             <span className="palette-title">{title(entry.command)}</span>
             <span className="palette-keys">{enabled ? shownKeys(entry.command) : t("palette.unavailable")}</span>
           </li>
         );
       case "tool":
         return (
-          <li key={`${entry.kind}-${entry.id}`} {...common}>
+          <li key={nameOf(entry)} {...common}>
             <span className="palette-title">{entry.title}</span>
             <span className="palette-keys">{entry.missing ?? ""}</span>
           </li>
         );
       case "snippet":
         return (
-          <li key={`${entry.kind}-${entry.id}`} {...common}>
+          <li key={nameOf(entry)} {...common}>
             <span className="palette-title">
               {entry.snippet.kind === "own"
                 ? t("snippets.paletteEntry", { name: entry.snippet.snippet.name })
@@ -209,8 +244,8 @@ export function CommandPalette({
         className="input palette-search"
         data-autofocus
         role="combobox"
-        aria-expanded="true"
-        aria-controls={`${id}-list`}
+        aria-expanded={found.length > 0}
+        aria-controls={found.length > 0 ? `${id}-list` : undefined}
         aria-activedescendant={found[index] ? optionId(found[index]) : undefined}
         aria-label={t("palette.search")}
         placeholder={t("palette.search")}
@@ -218,14 +253,15 @@ export function CommandPalette({
         spellCheck={false}
         onChange={(event) => {
           setQuery(event.target.value);
-          setSelected(0);
+          setSelected(null);
+          if (list.current) list.current.scrollTop = 0;
         }}
         onKeyDown={onKey}
       />
       {found.length === 0 ? (
         <p className="field-help">{t("palette.none")}</p>
       ) : (
-        <ul id={`${id}-list`} className="palette-list" role="listbox" aria-label={t("palette.title")}>
+        <ul ref={list} id={`${id}-list`} className="palette-list" role="listbox" aria-label={t("palette.title")}>
           {servers.length > 0 && (
             <li role="presentation" className="palette-group">
               {t("palette.servers")}

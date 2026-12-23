@@ -1,9 +1,16 @@
 // The workspace to restore (SSH-46, WORK-6), as logic that needs no window: a window's tabs as
 // the core saves them, and the tabs a saved window comes back as, each waiting to connect.
 // Whether they connect by themselves is the core's to say (`RestoredWindowItem.connect`).
-import type { SavedLayoutItem_Deserialize, SavedLayoutItem_Serialize, SavedWindowItem_Deserialize, SavedWindowItem_Serialize } from "./bindings";
+import type {
+  ConnectionsMoved_Serialize,
+  RestoredWindowItem_Serialize,
+  SavedLayoutItem_Deserialize,
+  SavedLayoutItem_Serialize,
+  SavedWindowItem_Deserialize,
+  SavedWindowItem_Serialize,
+} from "./bindings";
 import type { FilesSizes } from "./filesPanel.ts";
-import { type Connection, isLocalShellTab, NO_TABS, opened, sameKey, type Tab, type Tabs } from "./connections.ts";
+import { type Connection, isLocalShellTab, NO_TABS, opened, sameKey, type Tab, type Tabs, withMovedServers } from "./connections.ts";
 import { followers, type Layout, paneIds } from "./panes.ts";
 
 /** A layout the page sends to be saved. */
@@ -73,7 +80,7 @@ export function savedOf(tabs: Tabs, files: FilesSizes): SavedWindowItem_Deserial
 }
 
 /** The tabs a saved window comes back as, each pane waiting to connect, with ids from
- *  `newId`. A pane whose connection is not in `connections` any more is left out. Each split
+ *  `newId`; A pane whose connection is not in `connections` any more is left out. Each split
  *  tab's leader is its first pane. */
 export function restoredTabs(saved: SavedWindowItem_Serialize, connections: readonly Connection[], newId: () => number): Tabs {
   let result: Tabs = NO_TABS;
@@ -104,7 +111,7 @@ export function restoredTabs(saved: SavedWindowItem_Serialize, connections: read
     }
     if (saved.active === index) active = leader.id;
   });
-  result = { tabs: [...leaders, ...panes], active: active ?? leaders[0]?.id ?? null, groups };
+  result = { ...NO_TABS, tabs: [...leaders, ...panes], active: active ?? leaders[0]?.id ?? null, groups };
   return result;
 }
 
@@ -138,4 +145,49 @@ function toLayout(layout: RestoredLayout, made: ReadonlyMap<Extract<RestoredLayo
 /** The panes of `tabs` that wait to connect, in order. */
 export function waitingPanes(tabs: Tabs): Tab[] {
   return tabs.tabs.filter((tab) => tab.session.kind === "waiting");
+}
+
+/** The moves of servers a window hears, and which of them its restored tabs have already. */
+export class WindowMoves {
+  /** The registration of the listener that hears them. */
+  listening: Promise<unknown> = Promise.resolve();
+  private readonly heard: ConnectionsMoved_Serialize[] = [];
+  /** The tabs that came back, and the last move they had then. */
+  private back: { readonly ids: ReadonlySet<number>; readonly last: number } = { ids: new Set(), last: 0 };
+
+  /** A move was heard: what it does to the window's tabs. One the restored tabs had already, whose
+   *  news came later than they did, is for the others alone. */
+  hear(moved: ConnectionsMoved_Serialize): (tabs: Tabs) => Tabs {
+    this.heard.push(moved);
+    const { ids, last } = this.back;
+    return (tabs) => withMovedServers(tabs, moved.moves, moved.number > last ? undefined : ids);
+  }
+
+  /** The restored `tabs`, which have the moves up to `last`: with the later ones heard so far. */
+  restored(tabs: Tabs, last: number): Tabs {
+    this.back = { ids: new Set(tabs.tabs.map((tab) => tab.id)), last };
+    return this.heard.filter((moved) => moved.number > last).reduce((now, moved) => withMovedServers(now, moved.moves), tabs);
+  }
+}
+
+/**
+ * Brings back a window's saved tabs while servers may be moving. The core answers the layout and
+ * its servers as they are at one moment, with the last move they have; the window's own listener
+ * tells the later ones (`WindowMoves`). It asks once that listener has registered, so every move
+ * is in the answer or heard, and each is applied once: a tab never comes back on another server
+ * that took its old path.
+ *
+ * `read` gives `null` when the core refuses or has nothing, which brings back nothing. `put` gets
+ * the tabs with no wait after the last look at the moves: the next one heard finds them there.
+ */
+export async function restoreWindow(
+  moves: WindowMoves,
+  read: () => Promise<RestoredWindowItem_Serialize | null>,
+  newId: () => number,
+  put: (tabs: Tabs, restored: RestoredWindowItem_Serialize) => void,
+): Promise<void> {
+  await moves.listening;
+  const restored = await read();
+  if (restored === null || restored.window.tabs.length === 0) return;
+  put(moves.restored(restoredTabs(restored.window, restored.connections, newId), restored.moves), restored);
 }

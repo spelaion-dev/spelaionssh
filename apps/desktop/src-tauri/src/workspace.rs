@@ -10,14 +10,18 @@
 //!   as it is, and the run is marked as ended, so the next start may reconnect if asked to.
 //! - At start the main window's page asks for the workspace (`restore_workspace`): it gets the
 //!   first saved window, and the others open, each finding its own when its page asks.
+//! - Servers that move meanwhile (`WorkspaceState::moving`) are followed by the layouts held here.
+//!   Each move has a number, and a page is told the last one its layout has: it applies only the
+//!   later ones it hears, so a tab never comes back on another server that took its old path.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
 use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use spelaionssh_config::ConnectionKey;
 use spelaionssh_core::workspace::{
     FilesPanel, Reopen, Restore, SavedLayout, SavedPane, SavedTab, SavedWindow, SharedLayout,
     SplitDirection, Workspace, Workspaces, connection_key, connection_ref,
@@ -25,7 +29,7 @@ use spelaionssh_core::workspace::{
 use spelaionssh_desktop_macros::command;
 use tauri::{Manager, WebviewWindow};
 
-use crate::connections::ConnectionKeyItem;
+use crate::connections::{ConnectionItem, ConnectionKeyItem};
 use crate::error::CmdResult;
 
 /// How long the app waits, when it ends, for the last save to reach the file.
@@ -81,6 +85,11 @@ pub struct SavedWindowItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct RestoredWindowItem {
     pub window: SavedWindowItem,
+    /// The connections its panes name, of the same moment; one that is not here is gone.
+    pub connections: Vec<ConnectionItem>,
+    /// The last move of servers both have (`ConnectionsMoved::number`): only a later one is
+    /// still to be applied. 0: none in this run.
+    pub moves: u32,
     /// They connect, as when opened: the person asked for it and the last run ended cleanly.
     /// Otherwise each waits for the person.
     pub connect: bool,
@@ -193,6 +202,43 @@ fn window_of_item(item: &SavedWindowItem) -> SavedWindow {
     window
 }
 
+/// `window` names each server of `moved` where it is now; whether it named any.
+fn window_follows(window: &mut SavedWindow, moved: &[(ConnectionKey, ConnectionKey)]) -> bool {
+    window.tabs.iter_mut().fold(false, |changed, tab| {
+        layout_follows(&mut tab.layout, moved) | changed
+    })
+}
+
+fn layout_follows(layout: &mut SavedLayout, moved: &[(ConnectionKey, ConnectionKey)]) -> bool {
+    match layout {
+        SavedLayout::Pane(pane) => {
+            let key = connection_key(&pane.connection);
+            let Some((_, to)) = moved.iter().find(|(from, _)| *from == key) else {
+                return false;
+            };
+            pane.connection = connection_ref(to);
+            true
+        }
+        SavedLayout::Split { children, .. } => children.iter_mut().fold(false, |changed, child| {
+            layout_follows(&mut child.layout, moved) | changed
+        }),
+    }
+}
+
+/// The connections `layout`'s panes name, added to `keys`.
+fn keys_of(layout: &SavedLayout, keys: &mut Vec<ConnectionKeyItem>) {
+    match layout {
+        SavedLayout::Pane(pane) => {
+            keys.push(ConnectionKeyItem::from(&connection_key(&pane.connection)));
+        }
+        SavedLayout::Split { children, .. } => {
+            for child in children {
+                keys_of(&child.layout, keys);
+            }
+        }
+    }
+}
+
 /// The order windows are saved in: the main window first, then the others as they opened.
 fn window_order(label: &str) -> (u32, u32) {
     match label {
@@ -242,11 +288,124 @@ pub struct WorkspaceState {
     /// What the main window's page takes at start, once.
     restore: Mutex<Option<Restore>>,
     /// The saved windows opened at start, waiting for their pages, by label.
-    waiting: Mutex<HashMap<String, SavedWindowItem>>,
+    waiting: Mutex<HashMap<String, SavedWindow>>,
     connect: bool,
+    /// How many times servers moved in this run. Held from before a move changes a file until it
+    /// is told to every window, and while a page is answered its layout with its servers.
+    moves: Mutex<u32>,
+}
+
+/// What a page that asks for its saved tabs is answered, and the windows to open for the others.
+struct Restoring {
+    window: Option<RestoredWindowItem>,
+    others: Vec<String>,
 }
 
 impl WorkspaceState {
+    /// Makes `change`, which moves `servers`; the layouts held here follow, and `announce` tells
+    /// of it: its number and the moves. One at a time, so they are told in the order they were
+    /// made, and no page is answered a layout from before a change with the files from after it.
+    pub(crate) fn moving<T>(
+        &self,
+        change: impl FnOnce() -> CmdResult<T>,
+        servers: impl Fn(&T) -> &[(ConnectionKey, ConnectionKey)],
+        announce: impl FnOnce(u32, &[(ConnectionKey, ConnectionKey)]),
+    ) -> CmdResult<T> {
+        let mut number = self.moves.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = change()?;
+        let moved = servers(&changed);
+        *number = number.saturating_add(1);
+        self.follow(moved);
+        announce(*number, moved);
+        Ok(changed)
+    }
+
+    /// The layouts held here name each server of `moved` where it is now: those not taken yet by
+    /// their page, and the open windows', saved again in case the app ends before their pages do.
+    fn follow(&self, moved: &[(ConnectionKey, ConnectionKey)]) {
+        if let Ok(mut restore) = self.restore.lock()
+            && let Some(restore) = restore.as_mut()
+        {
+            for window in &mut restore.workspace.windows {
+                window_follows(window, moved);
+            }
+        }
+        if let Ok(mut waiting) = self.waiting.lock() {
+            for window in waiting.values_mut() {
+                window_follows(window, moved);
+            }
+        }
+        if let Ok(mut layouts) = self.layouts.lock()
+            && !layouts.frozen
+        {
+            let mut changed = false;
+            for window in layouts.by_label.values_mut() {
+                changed |= window_follows(window, moved);
+            }
+            if changed {
+                self.save_now(&layouts);
+            }
+        }
+    }
+
+    /// The saved tabs of the window `label`, once, with the connections they name out of `list`.
+    /// For the main window, the first saved window; the others wait under labels of `new_label`.
+    fn restoring(
+        &self,
+        label: &str,
+        mut new_label: impl FnMut() -> String,
+        list: impl FnOnce() -> Vec<ConnectionItem>,
+    ) -> Restoring {
+        let number = self.moves.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut others = Vec::new();
+        let window = if label == "main" {
+            let restore = self
+                .restore
+                .lock()
+                .ok()
+                .and_then(|mut restore| restore.take());
+            let mut saved = restore
+                .map(|restore| restore.workspace.windows)
+                .unwrap_or_default()
+                .into_iter();
+            let first = saved.next();
+            if let Ok(mut waiting) = self.waiting.lock() {
+                for other in saved {
+                    let label = new_label();
+                    waiting.insert(label.clone(), other);
+                    others.push(label);
+                }
+            }
+            first
+        } else {
+            self.waiting
+                .lock()
+                .ok()
+                .and_then(|mut waiting| waiting.remove(label))
+        };
+        let window = window.map(|window| {
+            let mut keys = Vec::new();
+            for tab in &window.tabs {
+                keys_of(&tab.layout, &mut keys);
+            }
+            let connections = if keys.is_empty() {
+                Vec::new()
+            } else {
+                list()
+                    .into_iter()
+                    .filter(|connection| keys.contains(&connection.key))
+                    .collect()
+            };
+            RestoredWindowItem {
+                window: item_of_window(&window),
+                connections,
+                moves: *number,
+                connect: self.connect,
+            }
+        });
+        Restoring { window, others }
+    }
+
     /// Opens the store in the personal folder and reads the workspace. Without a personal
     /// folder or a store that opens, nothing is restored or saved, and the app runs as before.
     pub(crate) fn start() -> Self {
@@ -265,6 +424,7 @@ impl WorkspaceState {
                 restore: Mutex::new(None),
                 waiting: Mutex::default(),
                 connect: false,
+                moves: Mutex::default(),
             };
         };
         let (writer, writes) = mpsc::channel::<Write>();
@@ -277,6 +437,7 @@ impl WorkspaceState {
             connect: restore.reopen == Reopen::Connect,
             restore: Mutex::new(Some(restore)),
             waiting: Mutex::default(),
+            moves: Mutex::default(),
         }
     }
 
@@ -380,37 +541,23 @@ pub async fn restore_workspace(
     state: tauri::State<'_, WorkspaceState>,
     windows: tauri::State<'_, crate::windows::Windows>,
 ) -> CmdResult<Option<RestoredWindowItem>> {
-    let connect = state.connect;
-    if window.label() != "main" {
-        let waiting = state
-            .waiting
-            .lock()
-            .ok()
-            .and_then(|mut waiting| waiting.remove(window.label()));
-        return Ok(waiting.map(|window| RestoredWindowItem { window, connect }));
-    }
-    let restore = state
-        .restore
-        .lock()
-        .ok()
-        .and_then(|mut restore| restore.take());
-    let Some(restore) = restore else {
-        return Ok(None);
-    };
-    let mut saved = restore.workspace.windows.iter().map(item_of_window);
-    let first = saved.next();
-    for other in saved {
-        let label = windows.new_label();
-        if let Ok(mut waiting) = state.waiting.lock() {
-            waiting.insert(label.clone(), other);
-        }
+    let restoring = state.restoring(
+        window.label(),
+        || windows.new_label(),
+        || {
+            crate::connections::connection_tree()
+                .map(|tree| tree.connections)
+                .unwrap_or_default()
+        },
+    );
+    for label in restoring.others {
         if crate::windows::build_window(&app, &label).is_err()
             && let Ok(mut waiting) = state.waiting.lock()
         {
             waiting.remove(&label);
         }
     }
-    Ok(first.map(|window| RestoredWindowItem { window, connect }))
+    Ok(restoring.window)
 }
 
 /// A window is gone: it leaves the workspace, or, when it was the last, the app ends with the
@@ -514,6 +661,227 @@ mod tests {
         };
         let back = item_of_window(&window_of_item(&item));
         assert_eq!((back.files_width, back.files_local_share), (None, None));
+    }
+
+    fn key(id: &str) -> ConnectionKey {
+        ConnectionKey::personal(spelaionssh_config::ConnectionId::new(id))
+    }
+
+    fn saved_window(id: &str) -> SavedWindow {
+        window_of_item(&SavedWindowItem {
+            tabs: vec![SavedTabItem {
+                layout: pane(id),
+                focused: 0,
+                zoomed: false,
+            }],
+            active: Some(0),
+            files_width: None,
+            files_local_share: None,
+        })
+    }
+
+    /// The app at start, with a saved window for each of `ids`.
+    fn starting(ids: &[&str]) -> WorkspaceState {
+        WorkspaceState {
+            writer: None,
+            layouts: Mutex::default(),
+            restore: Mutex::new(Some(Restore {
+                workspace: Workspace {
+                    windows: ids.iter().map(|id| saved_window(id)).collect(),
+                },
+                reopen: Reopen::Wait,
+                previous: spelaionssh_core::workspace::PreviousRun::Ended,
+            })),
+            waiting: Mutex::default(),
+            connect: false,
+            moves: Mutex::default(),
+        }
+    }
+
+    /// The servers' files: each server's name by its path.
+    type Files = Mutex<BTreeMap<String, String>>;
+
+    fn files(servers: &[(&str, &str)]) -> Files {
+        Mutex::new(
+            servers
+                .iter()
+                .map(|(path, name)| ((*path).to_owned(), (*name).to_owned()))
+                .collect(),
+        )
+    }
+
+    fn rename(files: &Files, from: &str, to: &str) {
+        let mut files = files.lock().unwrap();
+        let name = files.remove(from).unwrap();
+        files.insert(to.to_owned(), name);
+    }
+
+    fn listed(files: &Files) -> Vec<ConnectionItem> {
+        files
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, name)| ConnectionItem {
+                key: ConnectionKeyItem {
+                    folder: None,
+                    id: path.clone(),
+                },
+                listing: crate::connections::ConnectionListing::Unreachable {
+                    host: Some(name.clone()),
+                },
+            })
+            .collect()
+    }
+
+    /// Moves a server's file and tells of it, as `move_connection` does; its number.
+    fn move_server(state: &WorkspaceState, files: &Files, from: &str, to: &str) -> u32 {
+        let mut told = 0;
+        state
+            .moving(
+                || {
+                    rename(files, from, to);
+                    Ok(vec![(key(from), key(to))])
+                },
+                |moved| moved,
+                |number, _| told = number,
+            )
+            .unwrap();
+        told
+    }
+
+    /// What `label` is answered, as the server each of its panes comes back on.
+    fn servers_of(state: &WorkspaceState, files: &Files, label: &str) -> (Vec<String>, u32) {
+        let mut windows = 1;
+        let restoring = state.restoring(
+            label,
+            || {
+                windows += 1;
+                format!("window-{windows}")
+            },
+            || listed(files),
+        );
+        let restored = restoring.window.unwrap();
+        let mut keys = Vec::new();
+        for tab in &window_of_item(&restored.window).tabs {
+            keys_of(&tab.layout, &mut keys);
+        }
+        let servers = keys
+            .iter()
+            .filter_map(|key| {
+                let found = restored.connections.iter().find(|item| item.key == *key)?;
+                match &found.listing {
+                    crate::connections::ConnectionListing::Unreachable { host } => host.clone(),
+                    other => panic!("{other:?}"),
+                }
+            })
+            .collect();
+        (servers, restored.moves)
+    }
+
+    #[test]
+    fn a_tab_moved_before_its_window_asks_comes_back_on_its_own_server() {
+        let state = starting(&["a"]);
+        let files = files(&[("a", "ana"), ("c", "carlos")]);
+        assert_eq!(move_server(&state, &files, "a", "b"), 1);
+        assert_eq!(move_server(&state, &files, "c", "a"), 2);
+        assert_eq!(
+            servers_of(&state, &files, "main"),
+            (vec!["ana".to_owned()], 2)
+        );
+    }
+
+    #[test]
+    fn a_window_still_opening_follows_the_moves_too() {
+        let state = starting(&["a", "c"]);
+        let files = files(&[("a", "ana"), ("c", "carlos")]);
+        assert_eq!(
+            servers_of(&state, &files, "main"),
+            (vec!["ana".to_owned()], 0)
+        );
+        move_server(&state, &files, "c", "d");
+        move_server(&state, &files, "a", "c");
+        assert_eq!(
+            servers_of(&state, &files, "window-2"),
+            (vec!["carlos".to_owned()], 2)
+        );
+    }
+
+    /// Between a move's change of the files and its number, the files say one thing and the
+    /// layouts another: a page that asks then waits for both to agree.
+    #[test]
+    fn a_window_that_asks_while_the_files_change_gets_its_own_server() {
+        let state = starting(&["a"]);
+        let files = files(&[("a", "ana"), ("c", "carlos")]);
+        let (changed, on_change) = mpsc::channel();
+        let (answered, on_answer) = mpsc::channel();
+        let (state, files) = (&state, &files);
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                state
+                    .moving(
+                        || {
+                            rename(files, "a", "b");
+                            rename(files, "c", "a");
+                            changed.send(()).unwrap();
+                            // An answer that does not wait comes now; one that waits, never.
+                            let _ = on_answer.recv_timeout(Duration::from_millis(300));
+                            Ok(vec![(key("a"), key("b")), (key("c"), key("a"))])
+                        },
+                        |moved| moved,
+                        |_, _| {},
+                    )
+                    .unwrap();
+            });
+            on_change.recv().unwrap();
+            let answer = servers_of(state, files, "main");
+            let _ = answered.send(());
+            assert_eq!(answer, (vec!["ana".to_owned()], 1));
+        });
+    }
+
+    #[test]
+    fn a_move_refused_has_no_number_and_changes_no_layout() {
+        let state = starting(&["a"]);
+        let files = files(&[("a", "ana")]);
+        let refused = state.moving(
+            || Err::<Vec<(ConnectionKey, ConnectionKey)>, _>(crate::error::CommandError::NotFound),
+            |moved| moved,
+            |_, _| panic!("told of a move that was not made"),
+        );
+        assert!(refused.is_err());
+        assert_eq!(
+            servers_of(&state, &files, "main"),
+            (vec!["ana".to_owned()], 0)
+        );
+    }
+
+    #[test]
+    fn the_panes_of_a_split_tab_and_an_open_windows_layout_follow_too() {
+        let state = starting(&[]);
+        let mut window = saved_window("a");
+        window.tabs[0].layout = SavedLayout::Split {
+            direction: SplitDirection::Row,
+            children: ["a", "x"]
+                .map(|id| SharedLayout {
+                    share: 0.5,
+                    layout: layout_of_item(&pane(id)).unwrap(),
+                })
+                .into(),
+        };
+        state
+            .layouts
+            .lock()
+            .unwrap()
+            .by_label
+            .insert("main".to_owned(), window);
+        move_server(&state, &files(&[("a", "ana")]), "a", "b");
+        let layouts = state.layouts.lock().unwrap();
+        let mut keys = Vec::new();
+        keys_of(&layouts.by_label["main"].tabs[0].layout, &mut keys);
+        assert_eq!(
+            keys.iter().map(|key| key.id.as_str()).collect::<Vec<_>>(),
+            ["b", "x"]
+        );
     }
 
     #[test]

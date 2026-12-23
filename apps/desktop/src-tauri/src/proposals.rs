@@ -1,5 +1,5 @@
 //! Connections agents propose, reviewed and added by the person (ADR-035 §6 and §8, SSH-276):
-//! the waiting proposals the MCP agents view lists, a proposal's review for a destination,
+//! the waiting proposals the MCP agents page lists, a proposal's review for a destination,
 //! adding the ticked connections or refusing the proposal, and the mark of a connection added
 //! from one. Every rule is the core's (`spelaionssh_core::proposals`): what is flagged, what is
 //! ticked by default, which id a connection gets, what is written. These commands only
@@ -25,6 +25,7 @@ use tauri_specta::Event;
 
 use crate::connections::{ConnectionKeyItem, ConnectionsChanged, EnvironmentNameItem, ToneItem};
 use crate::error::{CmdResult, CommandError};
+use crate::left::{ClearedItem, cleared_items};
 use crate::reasons::ReasonItem;
 use crate::refusals::IdProblemItem;
 use crate::sessions::Sessions;
@@ -55,7 +56,7 @@ impl ProposalsState {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct ProposalsChanged;
 
-/// A proposal waiting for the person's review, as the MCP agents view lists it.
+/// A proposal waiting for the person's review, as the MCP agents page lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitingProposalItem {
@@ -391,6 +392,8 @@ pub struct ProposalAcceptedItem {
     pub added: Vec<ConnectionKeyItem>,
     /// The ticked items not written, with why.
     pub not_added: Vec<NotAddedEntryItem>,
+    /// What earlier servers left at the paths of those added, removed before writing them.
+    pub cleared: Vec<ClearedItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -610,6 +613,7 @@ pub async fn accept_proposal(
     let _ = ProposalsChanged.emit(&app);
     let _ = ConnectionsChanged.emit(&app);
     Ok(ProposalAcceptedItem {
+        cleared: cleared_items(&accepted.cleared),
         added: accepted.added.iter().map(ConnectionKeyItem::from).collect(),
         not_added: accepted
             .not_added

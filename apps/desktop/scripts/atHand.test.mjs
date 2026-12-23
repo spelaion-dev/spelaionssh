@@ -98,7 +98,22 @@ test("an empty group is left out, and a menu with nothing says so", () => {
   assert.deepEqual(onlyTree.map((node) => node.kind), ["server"]);
   // A team folder with no server says so inside its submenu.
   const emptyTeam = serversMenu(NOTHING_AT_HAND, buildTree({ connections: [], folders: [], teams: [team(0)] }, "en", typeNameIn("en")), "No servers");
-  assert.deepEqual(emptyTeam, [{ kind: "folder", label: "ops", children: [{ kind: "empty", label: "No servers" }] }]);
+  assert.deepEqual(emptyTeam, [{ kind: "folder", id: `folder:${TEAM}\u0000`, label: "ops", children: [{ kind: "empty", label: "No servers" }] }]);
+});
+
+// The menu's items change while it is open (a file changed on disk): the focus is on an item, and a
+// submenu open beside one, by its id (SSH-376).
+test("an item of the Servers menu keeps its id whatever comes before it, and no two share one", () => {
+  const ids = (pinned, recent, servers) =>
+    menuItemsOf(serversMenu(atHandOf({ pinned, recent }, servers), buildTree({ connections: servers, folders: [], teams: [team(0)] }, "en", typeNameIn("en")), "No servers"), () => undefined);
+  const before = ids([], [web.key], [web, db, teamDb]);
+  const after = ids([teamDb.key], [web.key], [server("aaa"), server("another/one"), web, db, teamDb]);
+  for (const items of [before, after]) assert.equal(new Set(items.map((item) => item.id)).size, items.length);
+  // The recent one, the folder, the same server in the tree and the team folder.
+  assert.deepEqual(before.map((item) => item.label), ["web-1", "prod", "web-1", "ops"]);
+  const labelOf = new Map(after.map((item) => [item.id, item.label]));
+  assert.deepEqual(before.map((item) => labelOf.get(item.id)), ["web-1", "prod", "web-1", "ops"]);
+  assert.equal(after.findIndex((item) => item.id === before[0].id), 1);
 });
 
 test("the page's menu has a folder as a submenu and each line on the item after it", () => {

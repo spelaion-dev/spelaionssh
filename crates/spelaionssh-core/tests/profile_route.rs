@@ -4,11 +4,13 @@
 //! was skipped, and skipped is not tested.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use spelaion_transport::{HostInfo, Interaction, KnownHosts, Secret, SecretRequest, connect};
+use spelaion_transport::{
+    HostInfo, Interaction, KnownHosts, NonInteractive, Secret, SecretRequest, connect_logged,
+};
 use spelaionssh_config::{Config, ConnectionId, ConnectionKey};
 use spelaionssh_core::route::{Plan, RouteSecrets, plan};
 use spelaionssh_testing as env;
@@ -40,8 +42,13 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// Resolves `servers/target.toml` through profile `tunnel` (written as `profile`) and logs in.
 async fn logs_in_through(profile: &str) {
+    logs_in_through_asking(profile, Arc::new(ProxyPassword)).await;
+}
+
+/// The same, with `ui` answering, and what the connection log says of it.
+async fn logs_in_through_asking(profile: &str, ui: Arc<dyn Interaction>) -> Vec<String> {
     let Some(keys) = env::keys() else {
-        return;
+        return Vec::new();
     };
     let dir = tempfile::tempdir().unwrap();
     let key = keys.join("id_ed25519");
@@ -71,15 +78,24 @@ async fn logs_in_through(profile: &str) {
         user_file: Some(keys.join("known_hosts")),
         app_file: dir.path().join("app_known_hosts"),
     };
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let sink = log.clone();
     tokio::time::timeout(
         Duration::from_secs(30),
-        connect(&route, &known, Arc::new(ProxyPassword), |_| {}),
+        connect_logged(
+            &route,
+            &known,
+            ui,
+            |_| {},
+            move |event| sink.lock().unwrap().push(event.to_string()),
+        ),
     )
     .await
     .expect("in time")
     .unwrap_or_else(|error| panic!("{error}"))
     .close()
     .await;
+    log.lock().unwrap().clone()
 }
 
 #[tokio::test]
@@ -119,6 +135,34 @@ async fn a_server_logs_in_through_a_profile_of_a_proxy_and_a_hop() {
         key = key.display(),
     ))
     .await;
+}
+
+/// A SOCKS4 proxy with a user id, alone and before a hop: the server's name is resolved on the
+/// proxy's side (SOCKS4a: `target` and `bastion2` are names only there), nothing is asked, and
+/// the connection log names the protocol.
+#[tokio::test]
+async fn a_server_logs_in_through_a_profile_of_a_socks4_proxy_with_and_without_a_hop() {
+    let Some(socks4) = env::address(env::SOCKS4) else {
+        return;
+    };
+    let Some(keys) = env::keys() else {
+        return;
+    };
+    let (host, port) = socks4.rsplit_once(':').unwrap();
+    let alone = format!(
+        "schema_version = 1\n\n[proxy]\ntype = \"socks4\"\nhost = \"{host}\"\nport = {port}\nuser = \"someone\"\n"
+    );
+    let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
+    let with_a_hop = format!(
+        "{alone}\n[[hops]]\nhost = \"{inner}\"\nport = {inner_port}\nuser = \"{user}\"\nauth = [\"key\"]\nidentity_file = '{key}'\n",
+        user = env::SSH_USER,
+        key = keys.join("id_ed25519").display(),
+    );
+    for profile in [alone, with_a_hop] {
+        let log = logs_in_through_asking(&profile, Arc::new(NonInteractive)).await;
+        let said = format!("through the SOCKS4 proxy {host}:{port}");
+        assert!(log[0].ends_with(&said), "{log:#?}");
+    }
 }
 
 /// testing/docker's keys and SOCKS proxy, or `None` (skipped) without its variables.

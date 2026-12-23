@@ -22,6 +22,7 @@ use spelaion_transport::{
 pub use spelaionssh_config::KEYCHAIN_SERVICE;
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ResolvedRoute, SecretRef};
 
+use crate::entries;
 use crate::route::RouteSecrets;
 use crate::session::{KeychainFailure, SecretFailure};
 pub use crate::session::{ProgramHow, SecretProgram, SecretWhose};
@@ -231,12 +232,15 @@ pub struct ReadSecrets {
 /// servers, then the server itself for SSH. A keychain entry that is empty is left to be asked,
 /// and remembered once accepted; with no keychain at all, a connection that names one is
 /// refused, naming the other ways to log in. `env:` is read from the app's environment.
+/// `personal` is the person's folder ([`entries::read`]).
 pub fn read_secrets(
     connection: &ResolvedConnection,
+    personal: &Path,
     keychain: &dyn Keychain,
 ) -> Result<ReadSecrets, SecretError> {
     read_secrets_with(
         connection,
+        personal,
         keychain,
         &|name| std::env::var(name).ok(),
         &SystemPrograms,
@@ -246,11 +250,13 @@ pub fn read_secrets(
 /// [`read_secrets`], with `env:` read from `environment`.
 pub fn read_secrets_with(
     connection: &ResolvedConnection,
+    personal: &Path,
     keychain: &dyn Keychain,
     environment: &dyn Fn(&str) -> Option<String>,
     programs: &dyn Programs,
 ) -> Result<ReadSecrets, SecretError> {
     let sources = Sources {
+        personal,
         keychain,
         environment,
         programs,
@@ -275,6 +281,7 @@ pub fn read_secrets_with(
 /// hops', with `env:` read from `environment`.
 pub fn read_route_secrets_with(
     route: &ResolvedRoute,
+    personal: &Path,
     keychain: &dyn Keychain,
     environment: &dyn Fn(&str) -> Option<String>,
     programs: &dyn Programs,
@@ -282,6 +289,7 @@ pub fn read_route_secrets_with(
     read_route(
         route,
         &Sources {
+            personal,
             keychain,
             environment,
             programs,
@@ -313,6 +321,8 @@ fn read_route(route: &ResolvedRoute, sources: &Sources<'_>) -> Result<ReadSecret
 
 /// Where secrets are read from.
 struct Sources<'a> {
+    /// The person's folder, whose lists say when an entry's older name may be read.
+    personal: &'a Path,
     keychain: &'a dyn Keychain,
     environment: &'a dyn Fn(&str) -> Option<String>,
     programs: &'a dyn Programs,
@@ -349,7 +359,7 @@ fn read_one(
             if !keychain.available() {
                 return Err(keychain_error(KeychainError::Unavailable));
             }
-            match keychain.get(entry).map_err(keychain_error)? {
+            match entries::read(keychain, sources.personal, entry).map_err(keychain_error)? {
                 Some(secret) => Ok((Some(secret), None)),
                 None => Ok((None, Some(entry.clone()))),
             }
@@ -484,6 +494,10 @@ impl Interaction for KeychainInteraction {
 
     async fn forget_typed_password(&self, hop: &spelaion_transport::PasswordHop) {
         self.inner.forget_typed_password(hop).await;
+    }
+
+    fn gains_host_keys(&self) -> bool {
+        self.inner.gains_host_keys()
     }
 }
 

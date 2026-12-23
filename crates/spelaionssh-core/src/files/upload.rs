@@ -14,8 +14,8 @@ use russh_sftp::client::fs::File as SftpFile;
 use tokio::io::AsyncSeekExt;
 
 use super::{
-    EntryKind, FileAttributes, Files, FilesError, Metadata, OpenFlags, RemotePath, Script,
-    TransferSession, local_error,
+    EXISTS, Effect, EntryKind, FileAttributes, Files, FilesError, Metadata, OpenFlags, RemotePath,
+    Script, TransferSession, local_error, shell_failure,
 };
 
 const PRIVATE_DIRECTORY: u32 = 0o700;
@@ -284,21 +284,38 @@ impl SftpUpload {
         Ok(Some((output, confirmed)))
     }
 
-    /// Renames the whole file over the target, once the staging is checked to be the one
-    /// this upload made and to hold exactly the `size` bytes written.
+    /// Renames the whole file to `target`, in the folder it was staged for, once the staging
+    /// is checked to be the one this upload made and to hold exactly the `size` bytes written.
+    /// Without `replace`, whether nothing was at `target`: what is there stays, and so does the
+    /// staging. With `modified`, the file first gets that time; a server that refuses it leaves
+    /// the upload's own.
     pub(crate) async fn publish(
         &self,
         files: &Files,
+        target: &RemotePath,
         replace: bool,
+        modified: Option<u32>,
         size: u64,
-    ) -> Result<(), FilesError> {
+    ) -> Result<bool, FilesError> {
         match self.in_place(files).await? {
             Some(file) if file.size == Some(size) => {}
             Some(_) | None => return Err(not_protected(&self.target)),
         }
-        files.rename(&self.payload, &self.target, replace).await?;
+        if let Some(modified) = modified {
+            let _ = files.set_times(&self.payload, modified, modified).await;
+        }
+        // SFTP has no code for "it exists", so it is asked before and after.
+        if !replace && files.lstat(target).await.is_ok() {
+            return Ok(false);
+        }
+        if let Err(error) = files.rename(&self.payload, target, replace).await {
+            if !replace && files.lstat(target).await.is_ok() {
+                return Ok(false);
+            }
+            return Err(error);
+        }
         let _ = files.remove_folder(&self.folder).await;
-        Ok(())
+        Ok(true)
     }
 
     /// Removes the staging, if it is still the one this upload made.
@@ -341,15 +358,24 @@ pub(super) const SCP_IN_PRIVATE: &str =
 // and drain unread input if it fails (the kubectl WebSocket waits for the input to end).
 pub(super) const CAT_IN_PRIVATE: &str = "cd -- \"$1\" && [ -O . ] && [ \"$(stat -c %a:%d:%i -- .)\" = \"$2\" ] && set -C && cat > \"$3\"; \
      s=$?; [ $s -eq 0 ] || cat > /dev/null; exit $s";
-pub(super) const PUBLISH_PRIVATE: &str = "cd -- \"$1\" && [ -O . ] && [ \"$(stat -c %a:%d:%i -- .)\" = \"$2\" ] && mv -fT -- \"$3\" \"$4\"";
+/// Renames the payload `$3` over `$4`, first giving it the time `$5` (seconds since 1970, 0 for
+/// none), which a `touch` that cannot leaves as it is.
+pub(super) const PUBLISH_PRIVATE: &str = "cd -- \"$1\" && [ -O . ] && [ \"$(stat -c %a:%d:%i -- .)\" = \"$2\" ] && { \
+     [ \"$5\" = 0 ] || touch -d \"@$5\" -- \"$3\" 2> /dev/null; mv -fT -- \"$3\" \"$4\"; }";
+/// [`PUBLISH_PRIVATE`] only while nothing is at `$4`: exits with [`super::EXISTS`] otherwise.
+pub(super) const PUBLISH_KEEPING: &str = "cd -- \"$1\" && [ -O . ] && [ \"$(stat -c %a:%d:%i -- .)\" = \"$2\" ] && { \
+     if [ -e \"$4\" ] || [ -L \"$4\" ]; then exit 17; fi; \
+     [ \"$5\" = 0 ] || touch -d \"@$5\" -- \"$3\" 2> /dev/null; mv -nT -- \"$3\" \"$4\"; \
+     if [ -e \"$3\" ]; then if [ -e \"$4\" ]; then exit 17; fi; exit 1; fi; }";
 pub(super) const REMOVE_PAYLOAD: &str =
     "cd -- \"$1\" && [ -O . ] && [ \"$(stat -c %a:%d:%i -- .)\" = \"$2\" ] && rm -f -- \"$3\"";
 
-pub(super) struct ShellUpload {
+pub(crate) struct ShellUpload {
     folder: RemotePath,
     pub(super) name: String,
     identity: RemotePath,
-    target: RemotePath,
+    /// The folder the file goes into, as the server resolves it.
+    directory: RemotePath,
 }
 
 impl ShellUpload {
@@ -366,11 +392,14 @@ impl ShellUpload {
             return Err(not_protected(remote));
         }
         let directory = files.real_path(&parent(remote)).await?;
-        let target = directory.join(name);
         let folder = directory.join(temporary_name(remote, ".spelaion-upload-")?.as_bytes());
         let name = temporary_name(remote, "part-")?;
         let metadata = files
-            .run_checked(remote, &Script::new(MAKE_PRIVATE).path(&folder)?)
+            .run_checked(
+                remote,
+                &Script::new(MAKE_PRIVATE).path(&folder)?,
+                Effect::Changes(remote),
+            )
             .await?;
         let identity = metadata.strip_suffix(b"\n").unwrap_or(&metadata);
         let numeric = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
@@ -387,7 +416,7 @@ impl ShellUpload {
             folder,
             name,
             identity: RemotePath::new(identity),
-            target,
+            directory,
         })
     }
 
@@ -395,34 +424,69 @@ impl ShellUpload {
         Script::new(script).path(&self.folder)?.path(&self.identity)
     }
 
-    pub(super) async fn finish(
+    /// Renames the uploaded file to `target`'s name in the folder it was staged for, as
+    /// [`SftpUpload::publish`] does.
+    pub(crate) async fn publish(
+        &self,
+        files: &Files,
+        target: &RemotePath,
+        replace: bool,
+        modified: Option<u32>,
+    ) -> Result<bool, FilesError> {
+        let name = target
+            .as_bytes()
+            .rsplit(|byte| *byte == b'/')
+            .next()
+            .unwrap_or_default();
+        let body = if replace {
+            PUBLISH_PRIVATE
+        } else {
+            PUBLISH_KEEPING
+        };
+        let script = self
+            .command(body)?
+            .path(&RemotePath::from(self.name.as_str()))?
+            .path(&self.directory.join(name))?
+            .seconds(modified.unwrap_or(0));
+        match files.run(&script, Effect::Changes(target)).await? {
+            (0, _, _, _) => {
+                let _ = files.remove_folder(&self.folder).await;
+                Ok(true)
+            }
+            (EXISTS, _, _, _) if !replace => Ok(false),
+            (_, _, err, _) => Err(shell_failure(target, &err)),
+        }
+    }
+
+    /// The staging once its bytes were sent, as `sent` says how that went (the bytes, and
+    /// whether it was stopped): nothing of it is left unless the file is whole.
+    pub(super) async fn sent(
         self,
         files: &Files,
-        result: Result<(u64, bool), FilesError>,
-    ) -> Result<(u64, bool), FilesError> {
-        let payload = RemotePath::from(self.name.as_str());
-        let result = match result {
-            Ok((sent, false)) => {
-                let script = self
-                    .command(PUBLISH_PRIVATE)?
-                    .path(&payload)?
-                    .path(&self.target)?;
-                files
-                    .run_checked(&self.target, &script)
-                    .await
-                    .map(|_| (sent, false))
+        sent: Result<(u64, bool), FilesError>,
+    ) -> Result<Option<(Self, u64)>, FilesError> {
+        match sent {
+            Ok((bytes, false)) => Ok(Some((self, bytes))),
+            Ok((_, true)) => {
+                self.discard(files).await;
+                Ok(None)
             }
-            other => other,
-        };
-        if !matches!(result, Ok((_, false)))
-            && let Ok(script) = self
-                .command(REMOVE_PAYLOAD)
-                .and_then(|script| script.path(&payload))
+            Err(error) => {
+                self.discard(files).await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Removes the staging and what it holds.
+    pub(crate) async fn discard(&self, files: &Files) {
+        if let Ok(script) = self
+            .command(REMOVE_PAYLOAD)
+            .and_then(|script| script.path(&RemotePath::from(self.name.as_str())))
         {
-            let _ = files.run_checked(&self.folder, &script).await;
+            let _ = files.change(&self.folder, &script).await;
         }
         let _ = files.remove_folder(&self.folder).await;
-        result
     }
 }
 
@@ -622,7 +686,7 @@ mod tests {
             .await;
             assert_ne!(status, 0, "{swap}: written");
             let (status, _) = run(
-                &script(PUBLISH_PRIVATE, &[&folder, &identity, "part", &target]),
+                &script(PUBLISH_PRIVATE, &[&folder, &identity, "part", &target, "0"]),
                 b"",
             )
             .await;

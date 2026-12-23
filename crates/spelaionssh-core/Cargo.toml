@@ -87,8 +87,9 @@ sha2 = "0.11"
 # The tests' views keep a screen too, to compare a rebuilt view with one that watched.
 vt100.workspace = true
 # `net`: a test reaches bastion2 through a local port; `io-util` with it, a relay that cuts
-# the network.
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+# the network. `test-util`: what waits to learn whether a connection was lost (src/files.rs)
+# and the figures' timing (src/server_figures/) run on tokio's paused clock.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util", "test-util"] }
 
 [lints]
 workspace = true

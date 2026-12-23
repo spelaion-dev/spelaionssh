@@ -557,6 +557,11 @@ pub enum ProfileProblem {
     ProxyPort,
     #[error("the proxy's password goes with a user: add `user` or remove `password`")]
     ProxyPasswordWithoutUser,
+    #[error(
+        "a SOCKS4 proxy has no password, only a user id: remove the proxy's `password` or use \
+         `type = \"socks5\"`"
+    )]
+    Socks4Password,
     #[error("the first hop's command already is the way to it: it cannot go through the proxy too")]
     CommandAndProxy,
     #[error("keepalive_interval is in seconds, at most {max} (0 turns keep-alives off)")]

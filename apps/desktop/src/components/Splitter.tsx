@@ -1,4 +1,4 @@
-import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { SeparatorValue } from "../filesPanel";
 
 /** The app's one splitter (SSH-40, SSH-266): the gap between two things laid side by side
@@ -10,6 +10,7 @@ export function Splitter({
   direction,
   label,
   className,
+  style,
   value,
   onStart,
   onMove,
@@ -21,6 +22,8 @@ export function Splitter({
   label: string;
   /** More classes, after `splitter`. */
   className?: string;
+  /** Where it is, when a layout places it. */
+  style?: CSSProperties;
   value?: SeparatorValue;
   onStart?: () => void;
   onMove: (moved: number) => void;
@@ -63,6 +66,7 @@ export function Splitter({
   return (
     <div
       className={`splitter splitter-${direction}${className ? ` ${className}` : ""}`}
+      style={style}
       role="separator"
       aria-orientation={direction === "row" ? "vertical" : "horizontal"}
       aria-label={label}

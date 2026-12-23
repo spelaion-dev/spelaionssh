@@ -10,16 +10,18 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use spelaion_transport::{ChannelEvent, Interaction, SessionChannel};
 use spelaionssh_config::ConnectionKey;
 
+use crate::container_shell::{self, END_BODY, SHELL_BODY, ShellMark};
 use crate::core::Core;
 use crate::routes::{Asker, Lease};
 use crate::session::{SavedContainerBy, SavedContainerProblem};
 
 /// The container engines a host may have, tried in this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ContainerEngine {
     Docker,
     Podman,
@@ -77,11 +79,6 @@ impl LocalEngines {
         })
     }
 }
-
-/// The script a shell session runs in the container: the first of `bash` and `sh` it has. On
-/// this machine it is one argument of `sh -c` (SSH-98); on a host, inside [`SHELL_SCRIPT`].
-pub(crate) const SHELL_BODY: &str =
-    "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
 /// What a container is doing, as its engine says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,12 +180,6 @@ pub struct ContainerTarget {
 /// How many lines of a container's logs a logs session starts with.
 pub const LOG_TAIL_LINES: u32 = 500;
 
-/// What a shell session runs in its container or pod: the first of `bash` and `sh` the image
-/// has, a fixed script in single quotes with no backslash and no `!`, which every shell reads
-/// alike (ADR-022).
-pub(crate) const SHELL_SCRIPT: &str =
-    "sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'";
-
 /// What a session on an exec channel of a host's connection runs in (SSH-94, SSH-104): a
 /// container of the host's engine, or a pod's container through the host's `kubectl`. Kept with
 /// the session to open it again, and to ask, when its program ends, whether it still runs.
@@ -217,11 +208,25 @@ impl InContainer {
         }
     }
 
-    /// The command the session runs, or why there is none.
-    pub(crate) fn command(&self) -> Result<String, InContainerError> {
+    /// The command the session runs, its shell marked with `mark`, or why there is none.
+    pub(crate) fn command(&self, mark: ShellMark) -> Result<String, InContainerError> {
         match self {
-            InContainer::Engine(target) => target.command().map_err(InContainerError::Container),
-            InContainer::Pod(target) => target.host_command().map_err(InContainerError::Kube),
+            InContainer::Engine(target) => {
+                target.command(mark).map_err(InContainerError::Container)
+            }
+            InContainer::Pod(target) => target.host_command(mark).map_err(InContainerError::Kube),
+        }
+    }
+
+    /// The command that ends the shell marked with `mark` (SSH-349). None for followed logs,
+    /// whose program ends with the session's channel.
+    pub(crate) fn end_command(&self, mark: ShellMark) -> Option<String> {
+        match self.session() {
+            ContainerSession::Logs => None,
+            ContainerSession::Shell => match self {
+                InContainer::Engine(target) => target.end_command(mark).ok(),
+                InContainer::Pod(target) => target.host_end_command(mark).ok(),
+            },
         }
     }
 
@@ -240,31 +245,43 @@ impl InContainer {
 impl ContainerTarget {
     /// The command its session runs on an exec channel with a PTY, built as ADR-022 says: the
     /// engine and fixed options, the checked name written bare, and for a shell a fixed script
-    /// in single quotes with no backslash and no `!`, which every shell reads alike.
-    pub(crate) fn command(&self) -> Result<String, ContainerError> {
+    /// in single quotes with no backslash and no `!`, which every shell reads alike, and the
+    /// core's number for it.
+    pub(crate) fn command(&self, mark: ShellMark) -> Result<String, ContainerError> {
         let name = container_name(&self.name)?;
         let program = self.engine.program();
         Ok(match self.session {
-            ContainerSession::Shell => format!("{program} exec -it {name} {SHELL_SCRIPT}"),
+            ContainerSession::Shell => format!(
+                "{program} exec -it {name} {}",
+                container_shell::on_host(SHELL_BODY, mark)
+            ),
             ContainerSession::Logs => {
                 format!("{program} logs --follow --tail {LOG_TAIL_LINES} {name}")
             }
         })
     }
 
+    /// The command that ends the shell marked with `mark`, built the same way.
+    fn end_command(&self, mark: ShellMark) -> Result<String, ContainerError> {
+        Ok(format!(
+            "{} exec {} {}",
+            self.engine.program(),
+            container_name(&self.name)?,
+            container_shell::on_host(END_BODY, mark)
+        ))
+    }
+
     /// The arguments of its session for this machine's engine (SSH-98): the same as
-    /// [`ContainerTarget::command`], as a list that no shell reads.
+    /// [`ContainerTarget::command`], as a list that no shell reads. A shell's mark goes after
+    /// them, one for each life of the session.
     pub(crate) fn arguments(&self) -> Result<Vec<String>, ContainerError> {
         let name = container_name(&self.name)?.to_owned();
         Ok(match self.session {
-            ContainerSession::Shell => vec![
-                "exec".into(),
-                "-it".into(),
-                name,
-                "sh".into(),
-                "-c".into(),
-                SHELL_BODY.into(),
-            ],
+            ContainerSession::Shell => {
+                let mut args = vec!["exec".into(), "-it".into(), name];
+                args.extend(container_shell::as_arguments(SHELL_BODY));
+                args
+            }
             ContainerSession::Logs => vec![
                 "logs".into(),
                 "--follow".into(),
@@ -272,6 +289,19 @@ impl ContainerTarget {
                 LOG_TAIL_LINES.to_string(),
                 name,
             ],
+        })
+    }
+
+    /// What its session opens on this machine, with what ends its shell.
+    pub(crate) fn local(&self) -> Result<crate::local::LocalContainer, ContainerError> {
+        let name = container_name(&self.name)?.to_owned();
+        Ok(match self.session {
+            ContainerSession::Shell => {
+                let mut ends = vec!["exec".into(), name];
+                ends.extend(container_shell::as_arguments(END_BODY));
+                crate::local::LocalContainer::Shell { ends }
+            }
+            ContainerSession::Logs => crate::local::LocalContainer::Logs,
         })
     }
 
@@ -316,6 +346,10 @@ pub enum ContainerError {
     /// an engine still starting, or hung, answers nothing at all.
     #[error("{} did not answer within {} s, and was stopped", engine.program(), LOCAL_LIMIT.as_secs())]
     NoAnswer { engine: ContainerEngine },
+    /// The host did not answer in time when `name` was to be started, stopped or restarted. Once
+    /// asked for, it may have been done.
+    #[error("{name}: the server did not answer in time, and what was asked may have been done")]
+    MayHaveRun { name: String },
     /// This machine's engine could not start: the system's words.
     #[error("{} could not start: {detail}", engine.program())]
     EngineDidNotStart {
@@ -405,7 +439,12 @@ impl Core {
     ) -> Result<HostContainers, ContainerError> {
         for engine in ContainerEngine::ALL {
             let ran = self
-                .run_on_host(key, interaction.clone(), engine.list_command())
+                .run_on_host(
+                    key,
+                    interaction.clone(),
+                    engine.list_command(),
+                    HostCommand::Lists,
+                )
                 .await?;
             match ran.status {
                 Some(0) => {
@@ -440,7 +479,9 @@ impl Core {
         let name = container_name(name)?;
         // ADR-022: a fixed program, a fixed verb, and the checked name, bare.
         let command = format!("{} {} {name}", engine.program(), action.verb());
-        let ran = self.run_on_host(key, interaction, &command).await?;
+        let ran = self
+            .run_on_host(key, interaction, &command, HostCommand::Changes(name))
+            .await?;
         match ran.status {
             Some(0) => Ok(()),
             Some(_) | None => Err(ContainerError::Failed {
@@ -502,6 +543,7 @@ impl Core {
                 program: program.display().to_string(),
                 args,
                 env: engines.env.clone(),
+                container: Some(target.local()?),
             },
             size,
         )
@@ -509,18 +551,34 @@ impl Core {
     }
 
     /// Runs `command`, built by this module or `kube` (ADR-022), on `key`'s host to its end: its
-    /// own channel of the host's connection, no PTY, no input.
+    /// own channel of the host's connection, no PTY, no input. Its start has the server's
+    /// `connect_timeout`, and `kind` says what else is limited.
     pub(crate) async fn run_on_host(
         &self,
         key: &ConnectionKey,
         interaction: std::sync::Arc<dyn Interaction>,
         command: &str,
+        kind: HostCommand<'_>,
     ) -> Result<Ran, ContainerError> {
         let (mut channel, lease) = self.host_channel(key, interaction).await?;
         let unavailable = |error: spelaion_transport::TransportError| {
             ContainerError::Unavailable(crate::Unreached::transport(&error))
         };
-        channel.exec(command).await.map_err(unavailable)?;
+        channel
+            .exec_answered(command)
+            .await
+            .map_err(|error| match kind {
+                HostCommand::Changes(name)
+                    if matches!(error, spelaion_transport::TransportError::Timeout { .. }) =>
+                {
+                    ContainerError::MayHaveRun {
+                        name: name.to_owned(),
+                    }
+                }
+                HostCommand::Changes(_) | HostCommand::Lists | HostCommand::Limited => {
+                    unavailable(error)
+                }
+            })?;
         // No input: the engine reads end of file at once.
         let _ = channel.eof().await;
         let mut ran = Ran {
@@ -528,7 +586,14 @@ impl Core {
             stderr: Vec::new(),
             status: None,
         };
-        while let Some(event) = channel.next().await {
+        loop {
+            let event = match kind {
+                HostCommand::Lists => channel.next_answered().await.map_err(unavailable)?,
+                HostCommand::Changes(_) | HostCommand::Limited => channel.next().await,
+            };
+            let Some(event) = event else {
+                break;
+            };
             match event {
                 ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
                 ChannelEvent::Stderr(bytes) => ran.stderr.extend(bytes),
@@ -596,12 +661,25 @@ impl From<spelaionssh_config::ContainerSessionKind> for ContainerSession {
     }
 }
 
+/// What a command of [`Core::run_on_host`] does: how long it is waited for once it started
+/// (SSH-341).
+#[derive(Clone, Copy)]
+pub(crate) enum HostCommand<'a> {
+    /// It lists containers, which is short: its silence has the server's `connect_timeout`.
+    Lists,
+    /// It starts, stops or restarts this container: never cut (a stop waits for the container to
+    /// end), and one the server did not answer may have been done.
+    Changes(&'a str),
+    /// Whoever runs it limits the whole of it.
+    Limited,
+}
+
 /// How long a saved container's lookup may take on its host.
 const LOOKUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Runs `command`, built by this module, to its end on its own channel of `connection`, no
 /// PTY, no input; `None` when the channel could not be had or it did not end in time.
-async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str) -> Option<Ran> {
+async fn exec_to_end(connection: &crate::routes::OwnConnection, command: &str) -> Option<Ran> {
     exec_within(connection, command, LOOKUP_LIMIT).await
 }
 
@@ -609,19 +687,20 @@ async fn exec_to_end(connection: &spelaion_transport::Connection, command: &str)
 /// no input, within `limit`; `None` when the channel could not be had or it did not end in time.
 /// The channel is not leased: it is for a caller whose own channel holds the connection.
 pub(crate) async fn exec_within(
-    connection: &spelaion_transport::Connection,
+    connection: &crate::routes::OwnConnection,
     command: &str,
     limit: std::time::Duration,
 ) -> Option<Ran> {
-    let mut channel = connection.open_session().await.ok()?;
-    channel.exec(command).await.ok()?;
-    let _ = channel.eof().await;
+    let mut channel = connection.session().await.ok()?;
     let mut ran = Ran {
         stdout: Vec::new(),
         stderr: Vec::new(),
         status: None,
     };
+    // The server's answer to the start counts too: it may never come.
     let done = tokio::time::timeout(limit, async {
+        channel.exec(command).await.ok()?;
+        let _ = channel.eof().await;
         while let Some(event) = channel.next().await {
             match event {
                 ChannelEvent::Data(bytes) => ran.stdout.extend(bytes),
@@ -630,17 +709,18 @@ pub(crate) async fn exec_within(
                 ChannelEvent::Eof | ChannelEvent::ExitSignal { .. } => {}
             }
         }
+        Some(())
     })
     .await;
     channel.close().await;
-    done.ok().map(|()| ran)
+    done.ok().flatten().map(|()| ran)
 }
 
 /// The container a saved container names (SSH-96, CONT-6), found among its host's with the
 /// fixed listing (no name or label ever reaches a command line: they are compared here). None,
 /// or more than one, is a problem that says so and names what there is.
 pub(crate) async fn find_saved(
-    connection: &spelaion_transport::Connection,
+    connection: &crate::routes::OwnConnection,
     saved: &spelaionssh_config::SavedContainer,
 ) -> Result<ContainerTarget, SavedContainerProblem> {
     let engines: Vec<ContainerEngine> = match saved.engine {
@@ -805,7 +885,7 @@ async fn run_locally(
 }
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(crate) fn first_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
@@ -955,19 +1035,15 @@ mod tests {
     /// A stand-in `docker`, alone on a `PATH` of its own, that answers nothing for 2 s and then
     /// leaves a `docker.late` file beside itself.
     fn slow_engine(dir: &std::path::Path) -> LocalEngines {
-        #[cfg(windows)]
-        std::fs::write(
-            dir.join("docker.cmd"),
-            "@ping -n 3 127.0.0.1 > nul\r\n@echo late> \"%~dp0docker.late\"\r\n",
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let program = dir.join("docker");
-            std::fs::write(&program, "#!/bin/sh\nsleep 2\necho late > \"$0.late\"\n").unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let (name, text) = if cfg!(windows) {
+            (
+                "docker.cmd",
+                "@ping -n 3 127.0.0.1 > nul\r\n@echo late> \"%~dp0docker.late\"\r\n",
+            )
+        } else {
+            ("docker", "#!/bin/sh\nsleep 2\necho late > \"$0.late\"\n")
+        };
+        crate::stand_in::write_program(&dir.join(name), text);
         LocalEngines {
             path: Some(dir.as_os_str().to_owned()),
             env: Vec::new(),
@@ -1050,10 +1126,13 @@ mod tests {
         };
         assert_eq!(
             shell.arguments().unwrap(),
-            ["exec", "-it", "app", "sh", "-c", SHELL_BODY]
+            ["exec", "-it", "app", "sh", "-c", SHELL_BODY, "sh"]
         );
-        // The same script a host's session runs, as one argument here.
-        assert_eq!(SHELL_SCRIPT, format!("sh -c '{SHELL_BODY}'"));
+        // The shell's mark goes after each list, when a life of the session starts.
+        let crate::local::LocalContainer::Shell { ends } = shell.local().unwrap() else {
+            panic!("a shell has to be ended");
+        };
+        assert_eq!(ends, ["exec", "app", "sh", "-c", END_BODY, "sh"]);
         let logs = ContainerTarget {
             session: ContainerSession::Logs,
             ..shell.clone()
@@ -1081,11 +1160,12 @@ mod tests {
             session,
         };
         assert_eq!(
-            target(ContainerEngine::Docker, "web", ContainerSession::Shell).command(),
-            Ok("docker exec -it web sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'".into())
+            target(ContainerEngine::Docker, "web", ContainerSession::Shell).command(ShellMark::of(7)),
+            Ok("docker exec -it web sh -c 'export SPELAION_SESSION=$1.$$.; if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi' sh 7".into())
         );
         assert_eq!(
-            target(ContainerEngine::Podman, "web", ContainerSession::Logs).command(),
+            target(ContainerEngine::Podman, "web", ContainerSession::Logs)
+                .command(ShellMark::of(7)),
             Ok("podman logs --follow --tail 500 web".into())
         );
         assert_eq!(
@@ -1094,13 +1174,13 @@ mod tests {
         );
         // The script holds no backslash and no `!`: every shell reads it alike (ADR-022).
         let shell = target(ContainerEngine::Docker, "web", ContainerSession::Shell)
-            .command()
+            .command(ShellMark::of(7))
             .unwrap();
         assert!(!shell.contains('\\') && !shell.contains('!'), "{shell}");
         for hostile in ["web; id", "-it", "$(id)"] {
             assert!(
                 target(ContainerEngine::Docker, hostile, ContainerSession::Shell)
-                    .command()
+                    .command(ShellMark::of(7))
                     .is_err()
             );
         }

@@ -70,7 +70,8 @@ into several of them, and move files between their machines and the servers.
 - **CONN-5** Quick connect: `user@host:port`, `ssh://…` or `telnet://…` opens a session
   without saving a connection; it can be saved afterwards.
 - **CONN-6** Duplicate, move, rename and delete connections and folders; deleting one that
-  others use as a hop is refused, naming them.
+  others use as a hop is refused, naming them. A server that is new at a path starts without a
+  saved password, whatever was there before; when one was removed, or may remain, it is said.
 - **CONN-7** Import from OpenSSH `config`, PuTTY sessions and WinSSHTerm's connections file.
   Anything not imported is reported, never dropped silently.
 - **CONN-8** A server can open in another program, instead of a terminal or beside it: the
@@ -98,8 +99,8 @@ into several of them, and move files between their machines and the servers.
 - **ROUTE-6** Telnet targets can be reached through SSH hops and proxies too.
 - **ROUTE-7** Port knocking: before the first address of a route is connected to, a sequence
   of ports can be knocked, for hosts that open their SSH port only after it.
-- **ROUTE-8** SOCKS4 and SOCKS4a proxies, once the network profile's format, shared with
-  SpelaionDB, has them.
+- **ROUTE-8** SOCKS4 and SOCKS4a proxies, in the network profile's format shared with
+  SpelaionDB: a user id and no password, and a host name resolved by the proxy.
 
 ### Authentication (AUTH)
 - **AUTH-1** Password; private key (OpenSSH and PuTTY `.ppk` formats, with passphrase); SSH
@@ -111,7 +112,9 @@ into several of them, and move files between their machines and the servers.
 - **AUTH-4** A host key seen for the first time is shown with its fingerprint and must be
   accepted. A host key that changed is a blocking error with the file and line that hold the
   old one; it cannot be accepted with one click. So is a server that does not present the
-  post-quantum hybrid key pinned for it (ADR-029).
+  post-quantum hybrid key pinned for it. A new host that has such a key is confirmed with it
+  and pinned by it. A known host whose server proves one has it offered in its session: the
+  person adds it beside the old one, or pins its line in the team's file (ADR-029).
 - **AUTH-5** The user's `known_hosts` is read; keys accepted in the app go to the app's own
   file.
 - **AUTH-6** A server that offers only legacy algorithms is reachable when its file says so,
@@ -172,6 +175,22 @@ into several of them, and move files between their machines and the servers.
 - **TERM-12** A connection log, on request: what each hop negotiated, which authentication
   methods were tried and why a connection failed, with no secret in it. It can be saved to a
   file.
+- **TERM-13** When the person turns it on for a server or a folder, off by default, the status
+  line of a Linux server's session shows its CPU, memory and disk in use. They are read over
+  SFTP with no command run, only while the pane is visible, and never stored or given to agents.
+- **TERM-14** Words and patterns the person chooses stand out in a session's output, each in a
+  tone of the palette, by rules of their own. Every rule is off until turned on; a server or a
+  folder of the personal folder can use other ones. Only how the text looks changes: never what
+  is copied, logged, searched or given to an agent. A program's own colors are kept,
+  full-screen programs are left alone, and no pattern can hold up the window.
+- **TERM-15** Asked of a session, the app tells the person once when what runs in it finishes,
+  if they are not looking at it; as a setting, off by default, it tells them too when a session
+  they are not looking at loses its connection. The end of a command is known from the marks a
+  shell gives (OSC 133) or, without them, from output that goes quiet, which is said as quiet and
+  never as finished; nothing is typed into the shell. It is told as a mark on the session's tab
+  and, as another setting off by default, as a system notification. What is told names the
+  session and what happened, never its output, a command line or a secret. A server cannot raise
+  a notice nobody asked for.
 
 ### Workspace (WORK)
 - **WORK-1** Sessions open in tabs; tabs are reordered, renamed, duplicated and closed.
@@ -206,7 +225,8 @@ into several of them, and move files between their machines and the servers.
   session's own connection, so opening it asks for nothing again. It also opens on its own,
   without a terminal.
 - **FILE-2** Browse, sort, create folders, rename, delete, change permissions, and show hidden
-  files.
+  files. Typing a name's first letters in a file list goes to the first entry that starts
+  with them.
 - **FILE-3** Upload and download files and folders, by drag and drop (from the system's file
   manager too), by menu and between a local pane and a remote pane.
 - **FILE-4** Transfers run in a queue with progress, speed, cancel, retry and resume, and a
@@ -225,6 +245,12 @@ into several of them, and move files between their machines and the servers.
   is in, through the queue, with nothing to open first. The terminal shows where they will go
   before they are dropped; where the shell does not report its directory, the drop asks where.
   Nothing is typed into the shell.
+- **FILE-11** Compare the two folders shown side by side, this computer's and the server's,
+  subfolders included, and synchronise them one way, to the server or to this computer. The
+  list of what would be copied, replaced and deleted is shown first, and each entry can be
+  left out; nothing is deleted unless it is asked for, and a guarded server asks again. What
+  runs is what was shown: an entry that changed since is skipped and said. Nothing starts by
+  itself: no watching, and no two-way synchronisation.
 
 ### Containers and Kubernetes (CONT)
 - **CONT-1** For any SSH connection, a panel lists the host's containers (name, image,
@@ -261,24 +287,30 @@ into several of them, and move files between their machines and the servers.
   output, so any MCP client can start it. It uses the connections configured in the app.
 - **MCP-2** A connection is invisible to agents until the user turns agent access on for it.
   Access is granted per capability: run commands, read files, write files, and interactive
-  shells (ADR-028), each turned on alone.
+  shells (ADR-028), each turned on alone. A server or cluster that is new at a path starts
+  without access, whatever was there before. The access given where there is no server is listed,
+  and only the person removes it.
 - **MCP-3** Tools: list the connections it may use; run a command and get its output, error
   output and exit status; list a directory; read a file; write a file; open a shell of the
   agent's own on an SSH server, type into it, read its screen and close it (ADR-028); propose
   new connections (MCP-9).
-- **MCP-4** It never prompts for anything but the approval of a call, on a server where the
-  person turned approval on, in the app (ADR-034). A host key it does not know, or an
+- **MCP-4** It never prompts for anything but the approval of a call in the app, on a server where the
+  person turned approval on, or on every write when they ask for it (ADR-034, ADR-039). A host key it does not know, or an
   authentication that needs the user, is a refusal that says what to do in the app.
 - **MCP-5** Secrets never appear in a tool's result, and every call is recorded in an audit
-  log the app shows: time, connection, tool, command or path, exit status, bytes, or the
-  connections proposed and the person's answer.
+  log the app shows: time, how long it took, connection, tool, command or path, exit status,
+  bytes, or the connections proposed and the person's answer. The app also shows it by run of
+  the MCP server, and exports what its filters keep as CSV or JSON. The person may clear it from
+  the app; a record of the clearing stays.
 - **MCP-6** The server's own permissions are the boundary: the guidance and the editor
   recommend a dedicated, restricted account for agent access. An optional list of allowed
   commands is a convenience and is described as one, not as a security barrier.
 - **MCP-7** Output is bounded (size and time) and returned as data from the server, marked as
   such, never as instructions.
 - **MCP-8** A connection of a guarded environment type (production) needs a second, explicit
-  confirmation to enable agent access, each capability interactive shells included.
+  confirmation to enable agent access, each capability interactive shells included. Two
+  switches hold for every agent (ADR-039): every agent read-only, and asking the person before
+  every write. Turning one off is confirmed again when a guarded connection is affected.
 - **MCP-9** When the person turns it on, off by default, an agent may propose new SSH and
   Telnet servers for the personal folder: name, host, port, user, authentication methods,
   folder, tags, description, environment type, and a network profile and a key by name only.

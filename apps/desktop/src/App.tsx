@@ -1,7 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { FileProblemItem, ImportSourceItem, InputGroupItem, WaitingProposalItem, WorkloadItem } from "./bindings";
+import type { ConnectionsMoved_Serialize, FileProblemItem, ImportSourceItem, InputGroupItem, WaitingProposalItem, WorkloadItem } from "./bindings";
 import { type Agreed, type ExchangeTone, NOTHING_AGREED, exchangeIndicator } from "./keyExchange";
 import type { IconName } from "./components/Icons";
 
@@ -24,7 +24,10 @@ import {
   commands,
   events,
   type MissingValuesItem,
+  type HighlightRuleItem,
   type SchemeItem,
+  type HostKeyOfferItem,
+  type ServerFiguresItem,
   type SessionNoticeItem,
   type SessionStateItem,
   type SettingsState_Serialize,
@@ -43,12 +46,13 @@ import { Panes } from "./components/Panes";
 import { LogPanel } from "./components/LogPanel";
 import { Prompts } from "./components/PromptDialog";
 import { Approvals } from "./components/Approvals";
+import { ServerFigures } from "./components/ServerFigures";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabStrip } from "./components/TabStrip";
 import { ContainersPanel, type OpenIn } from "./components/ContainersPanel";
 import { PodsPanel } from "./components/PodsPanel";
-import { AgentsPanel } from "./components/AgentsPanel";
+import { McpPage, type McpSection } from "./components/McpPage";
 import { groupMark, hostOf, type PodsOf, type PodTab, podFilesTab, podKey, podTab, workloadOpened } from "./pods";
 import { type ContainersOf, type ContainerTab, containerFilesTab, containerTab, localContainerTab } from "./containers";
 import { UpdateDialog, UpdateNotice } from "./components/Updates";
@@ -73,6 +77,7 @@ import {
   hasFiles,
   withFilesPanel,
   openedQuick,
+  panelOf,
   type QuickItem,
   quickForm,
   savedQuick,
@@ -85,10 +90,13 @@ import {
   localShellTab,
 } from "./connections";
 import { badgeClass, environmentName } from "./environment";
+import { followChanges, onceListening } from "./follow";
 import { errorText } from "./errorText";
 import { savePlaces } from "./teams";
+import { rulesInUse } from "./highlight";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
+import { clearedHere } from "./left";
 import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
@@ -100,12 +108,14 @@ import {
   tabLabel,
   windowTitle,
   withRemoteTitle,
+  tabOfSession,
 } from "./tabs";
 import { followSettings, type Settings, type SettingsCategory } from "./settings";
 import { followSessions, withListed } from "./openSessions";
+import { withFigures } from "./serverFigures";
 import { PANE_KEYS, paneKey } from "./shortcuts";
 import { type Direction, focusedOf, neighbour, panesOf, resized, swapped, tiled, withSizes } from "./panes";
-import { AGENTS, CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled } from "./sidePanel";
+import { CONNECTIONS, HIDDEN, KUBERNETES, pressed, type SidePanel, TRANSFERS, toggled, type View } from "./sidePanel";
 import { activeCount } from "./transfers";
 import { bindings, type CommandId, commandFor, isShellKey, keysOf, keysText, needsTab, onMac, setKeysInForce, setSnippetKeysInForce } from "./keymap";
 import { moveRegion, rememberFocus } from "./regions";
@@ -114,6 +124,7 @@ import { SnippetDialog } from "./components/SnippetDialog";
 import { boundSnippets, buttons, type Offered, offeredAll, type Snippet, type TeamSnippet } from "./snippets";
 import { CommandPalette } from "./components/CommandPalette";
 import { CommandBar } from "./components/CommandBar";
+import { HostKeyOffers } from "./components/HostKeyOffers";
 import { useAtHand } from "./components/AtHand";
 import { ReviewChanges } from "./components/ReviewChanges";
 import { openingOf, serversMenu, teamOfServer } from "./atHand";
@@ -121,8 +132,10 @@ import type { SidebarRequest } from "./components/Sidebar";
 import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
 import { asksValues } from "./values";
+import { isWatched, seen, sessionsInView, tabTell, type Tells, toldByState, type Told, withTold, withWatch, without } from "./tell";
 import { movedOf, tabOfMoved } from "./windows";
-import { restoredTabs, savedOf, waitingPanes } from "./workspace";
+import { restoreWindow, savedOf, waitingPanes, WindowMoves } from "./workspace";
+import type { Finish } from "./finish";
 import { filesSizes, restoredSizes } from "./filesPanel";
 
 /** How long the layout stays still before it is saved: a divider being dragged saves once. */
@@ -141,6 +154,8 @@ const THIS_MACHINE_KUBE_PANEL: PodsOf = { kind: "local" };
 export default function App({ initial }: { initial: SettingsState_Serialize | null }) {
   const { t } = useTranslation("shell");
   const [panel, setPanel] = useState<SidePanel>(CONNECTIONS);
+  /** The MCP agents page's section, kept while the app runs. */
+  const [mcpSection, setMcpSection] = useState<McpSection>("configuration");
   const transfers = useTransfers();
   const forwards = useForwards();
   const tools = useTools();
@@ -161,6 +176,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // The palette's "Search the scrollback" (SSH-49): the pane asked, and how many times.
   const [searchAsked, setSearchAsked] = useState<{ readonly pane: number; readonly times: number }>({ pane: -1, times: 0 });
   const [tabSchemes, setTabSchemes] = useState<ReadonlyMap<number, string | null>>(new Map());
+  // The highlighting rules each tab's connection names in its files (TERM-14; `null`: the ones
+  // on in the settings).
+  const [tabHighlights, setTabHighlights] = useState<ReadonlyMap<number, readonly string[] | null>>(new Map());
   const reloadSchemes = () => {
     void commands.colorSchemes().then((result) => {
       if (result.status === "ok") setSchemes(result.data.schemes);
@@ -169,6 +187,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   // The key exchange each hop of each session agreed (AUTH-10), as the core announced it: the
   // indicator beside a session's status says whether it is post-quantum.
   const [exchanges, setExchanges] = useState<ReadonlyMap<number, Agreed>>(new Map());
+  // The post-quantum host keys each session offers (ADR-029), as the core announced them.
+  const [keyOffers, setKeyOffers] = useState<ReadonlyMap<number, readonly HostKeyOfferItem[]>>(new Map());
+  // Each session's server's CPU, memory and disk (ADR-041), where the person turned them on.
+  const [figures, setFigures] = useState<ReadonlyMap<number, ServerFiguresItem>>(new Map());
   // A password the person asked to remember that the keychain did not keep, per session, until
   // the person dismisses it (SSH-155): the session goes on, and the person must know.
   const [notSaved, setNotSaved] = useState<ReadonlyMap<number, string>>(new Map());
@@ -204,8 +226,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [settingsOpen, setSettingsOpen] = useState<SettingsCategory | null>(null);
   /** The category it opens on next: the one last shown. */
   const lastCategory = useRef<SettingsCategory>("appearance");
-  const settingsOpenRef = useRef(settingsOpen);
-  settingsOpenRef.current = settingsOpen;
   /** What the known hosts page searches for when Settings opens on it. */
   const [knownHostsQuery, setKnownHostsQuery] = useState("");
   const openSettings = (category: SettingsCategory = lastCategory.current) => {
@@ -296,12 +316,15 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // While Settings is open, the app's shortcuts do not act behind it.
-      if (event.defaultPrevented || settingsOpenRef.current !== null) return;
+      if (event.defaultPrevented) return;
       // A focused terminal keeps the keys a shell reads (docs/ui-guidelines.md, SSH-47).
       const inTerminal = event.target instanceof Element && event.target.closest(".xterm") !== null;
       const keys = keysOf(event);
       const command = commandFor(keys, keysRef.current);
+      // While a dialog is open, no shortcut acts on what is behind it: a snippet's keys would send
+      // it to a session the person is not looking at (SSH-379). The regions' go only between the
+      // dialog and the agents' calls waiting for approval (SSH-351).
+      if (document.querySelector("dialog[open]") !== null && command !== "next_region" && command !== "previous_region") return;
       const snippet = keys === null ? undefined : snippetKeysRef.current.get(keys);
       if (command !== null && keys !== null && !(inTerminal && isShellKey(keys))) {
         event.preventDefault();
@@ -336,12 +359,19 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   }, []);
   useEffect(reloadSchemes, []);
 
-  // Which scheme each tab's connection names: asked once per tab, and again whenever the files
-  // change (an edit, a pull).
+  // Which scheme and highlighting rules each tab's connection names: asked once per tab, and
+  // again whenever the files change (an edit, a pull).
   const schemeKeys = tabs.tabs.map((tab) => `${tab.id} ${tab.key.folder ?? ""} ${tab.key.id}`).join("\n");
   const [filesChanged, setFilesChanged] = useState(0);
+  // Counted once more when this window listens: what was read before may have changed since.
+  useEffect(() => onceListening((changed) => events.connectionsChanged.listen(changed), () => setFilesChanged((n) => n + 1)), []);
+  // A server was moved, or a folder of the tree renamed or moved, from any window: this one's tabs
+  // of its servers follow, and with them the layout it is restored with. Kept too, for the
+  // saved tabs still on their way (`restoreWindow`).
+  const [moves] = useState(() => new WindowMoves());
   useEffect(() => {
-    const listening = events.connectionsChanged.listen(() => setFilesChanged((n) => n + 1));
+    const listening = events.connectionsMoved.listen(({ payload }) => setTabs(moves.hear(payload as ConnectionsMoved_Serialize)));
+    moves.listening = listening;
     return () => {
       void listening.then((unlisten) => unlisten());
     };
@@ -354,6 +384,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       void commands.connectionScheme(tab.key).then((result) => {
         const scheme = result.status === "ok" ? result.data : null;
         setTabSchemes((current) => (current.get(tab.id) === scheme && current.has(tab.id) ? current : new Map(current).set(tab.id, scheme)));
+      });
+      void commands.connectionHighlight(tab.key).then((result) => {
+        const rules = result.status === "ok" ? result.data : null;
+        setTabHighlights((current) => new Map(current).set(tab.id, rules));
       });
     }
   }, [schemeKeys, filesChanged]);
@@ -394,6 +428,40 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   useEffect(() => readGroups.current(), []);
   const groupsRef = useRef(inputGroups);
   groupsRef.current = inputGroups;
+  /** What the person asked to be told, and what they were told and have not looked at yet
+   *  (SSH-307): the marks of the tabs. The ref is changed first, so two things that happen at
+   *  once are told once. */
+  const [tells, setTells] = useState<Tells>(new Map());
+  const tellsRef = useRef(tells);
+  const changeTells = (change: (now: Tells) => Tells) => {
+    tellsRef.current = change(tellsRef.current);
+    setTells(tellsRef.current);
+  };
+  const [windowInFront, setWindowInFront] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const look = () => setWindowInFront(document.hasFocus());
+    window.addEventListener("focus", look);
+    window.addEventListener("blur", look);
+    // It may have changed since the first drawing.
+    look();
+    return () => {
+      window.removeEventListener("focus", look);
+      window.removeEventListener("blur", look);
+    };
+  }, []);
+  /** The sessions in front of the person: a page that covers the tabs covers them all. */
+  const inView = useMemo(() => sessionsInView(tabs, windowInFront && panel.kind !== "agents"), [tabs, windowInFront, panel.kind]);
+  const inViewRef = useRef(inView);
+  inViewRef.current = inView;
+  useEffect(() => changeTells((now) => seen(now, inView)), [inView]);
+  /** Tells the person that `what` happened in `session`, unless they are looking at it: its tab is
+   *  marked, and the app shows a system notification if the settings ask for them. */
+  const tell = (session: number, what: Told) => {
+    const looking = inViewRef.current.has(session);
+    changeTells((now) => withTold(now, session, what, looking));
+    if (!looking) void commands.notifySession(session, what);
+  };
+
   /** A question or a refusal while sessions join an input group (SSH-43). */
   const [grouping, setGrouping] = useState<Grouping>({ kind: "none" });
 
@@ -430,6 +498,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             );
             return;
           }
+          if (payload.event === "hostKeyOffers") {
+            setKeyOffers((current) => new Map(current).set(payload.session, payload.offers));
+            return;
+          }
+          if (payload.event === "serverFigures") {
+            setFigures((current) => withFigures(current, payload.session, payload.figures));
+            return;
+          }
           if (payload.event === "secretNotSaved") {
             setNotSaved((current) => new Map(current).set(payload.session, payload.message));
             return;
@@ -447,6 +523,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             setSessionConnections((current) => new Map(current).set(opened.session, opened.connection));
           }
           if (payload.event === "removed") {
+            changeTells((now) => without(now, [payload.session]));
             setSessionConnections((current) => {
               if (!current.has(payload.session)) return current;
               const next = new Map(current);
@@ -472,6 +549,13 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
               next.delete(payload.session);
               return next;
             });
+            setKeyOffers((current) => {
+              if (!current.has(payload.session)) return current;
+              const next = new Map(current);
+              next.delete(payload.session);
+              return next;
+            });
+            setFigures((current) => withFigures(current, payload.session, null));
             setExchanges((current) => {
               if (!current.has(payload.session)) return current;
               const next = new Map(current);
@@ -484,7 +568,16 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             // closes its pane as closing it by hand does, without the question, and the tab with
             // its last pane. After a failure, a lost connection or another status the pane stays.
             const session = payload.session;
-            const pane = paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
+            // What the person asked to be told about a session of this window (SSH-307). Its
+            // pane stays when they are not looking: closed, it would have no tab to say it on.
+            const told = tabOfSession(tabsRef.current, session)
+              ? toldByState(payload.state, isWatched(tellsRef.current, session), settingsRef.current?.tellLostConnections ?? false)
+              : null;
+            const unseen = told !== null && !inViewRef.current.has(session);
+            if (told !== null) tell(session, told);
+            // Connecting again, from its tab's menu: what was told of the last time is over.
+            if (payload.state.state === "connecting") changeTells((now) => without(now, [session]));
+            const pane = unseen ? null : paneClosedOnEnd(tabsRef.current, session, payload.state, settingsRef.current?.closeOnCleanExit ?? false);
             if (pane !== null) {
               void commands.closeSession(session);
               setTabs((tabs) => closed(tabs, pane));
@@ -521,6 +614,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           setNotices((current) =>
             withListed(current, sessions, "notices", (session) => (session.notices.length > 0 ? session.notices : undefined), heard),
           );
+          setKeyOffers((current) =>
+            withListed(current, sessions, "offers", (session) => (session.hostKeyOffers.length > 0 ? session.hostKeyOffers : undefined), heard),
+          );
+          setFigures((current) => withListed(current, sessions, "figures", (session) => session.serverFigures ?? undefined, heard));
           setExchanges((current) =>
             withListed(
               current,
@@ -539,6 +636,20 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
    *  given is asked, together, once (TEAM-8). One the core refuses to look at (an untrusted or
    *  changed team folder) opens, and its tab says why. */
   const openConnection = (connection: Connection) => askValuesThen(connection, "session");
+  // Which sessions this window shows now: the core reads a server's CPU, memory and disk only
+  // while somebody can see them (ADR-041). A page the system hides shows none; that a window is
+  // minimised, which not every system tells its page, is the app's to notice.
+  const onScreen = [...sessionsInView(tabs, panel.kind !== "agents")].join(",");
+  useEffect(() => {
+    const report = () => {
+      const sessions = document.hidden || onScreen === "" ? [] : onScreen.split(",").map(Number);
+      void commands.sessionsInView(sessions);
+    };
+    report();
+    document.addEventListener("visibilitychange", report);
+    return () => document.removeEventListener("visibilitychange", report);
+  }, [onScreen]);
+
   // The pinned and recent servers (SSH-137): the side panel, the palette and the Servers menu
   // open them the same way, after the review of a team folder with changes waiting.
   const { tree: serversTree, atHand } = useAtHand();
@@ -668,6 +779,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const [savingQuick, setSavingQuick] = useState<{ readonly tab: number; readonly target: QuickItem } | null>(null);
   /** The connection the tree shows next, after one was saved here: it reloads and selects it. */
   const [treeReload, setTreeReload] = useState<{ readonly key: Connection["key"]; readonly n: number } | null>(null);
+  /** What was removed from the path of the connection just saved here (ADR-040), for the tree to say. */
+  const [treeSaid, setTreeSaid] = useState<string | null>(null);
   const showInTree = (key: Connection["key"]) => setTreeReload((current) => ({ key, n: (current?.n ?? 0) + 1 }));
 
   /** Opens the session of tab `id`, and gives the tab its session or the refusal. */
@@ -729,19 +842,33 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
    *  view only then. Asked again when the settings change, since they name it. */
   const [localKubectl, setLocalKubectl] = useState(false);
   /** The agents' proposals of connections waiting for the person's review (ADR-035, SSH-276):
-   *  read at start and whenever the app hears they changed, which it notices while it runs. */
+   *  read once this window listens and whenever the app hears they changed, which it notices
+   *  while it runs. */
   const [proposals, setProposals] = useState<readonly WaitingProposalItem[]>([]);
+  useEffect(
+    () =>
+      followChanges(
+        (changed) => events.proposalsChanged.listen(changed),
+        async () => {
+          const result = await commands.waitingProposals();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setProposals,
+      ),
+    [],
+  );
+  /** A view's button or shortcut pressed. The MCP agents page opens on its Activity while
+   *  proposals wait, since the button's mark counts them. */
+  const pressView = (view: View) => {
+    if (view === "agents" && panel.kind !== "agents" && proposals.length > 0) setMcpSection("activity");
+    setPanel((current) => pressed(current, view));
+  };
+  // Opening or switching a tab (from the title bar's Servers, the palette, a shortcut…) leaves
+  // the MCP agents page for the workspace, as SpelaionDB's MCP page does.
+  const tabCount = tabs.tabs.length;
   useEffect(() => {
-    const read = () =>
-      void commands.waitingProposals().then((result) => {
-        if (result.status === "ok") setProposals(result.data);
-      });
-    read();
-    const listening = events.proposalsChanged.listen(read);
-    return () => {
-      void listening.then((unlisten) => unlisten());
-    };
-  }, []);
+    setPanel((current) => (current.kind === "agents" ? CONNECTIONS : current));
+  }, [tabs.active, tabCount]);
   const kubectlSettings = settings ? JSON.stringify([settings.kubectl, settings.kubeconfig]) : null;
   useEffect(() => {
     if (kubectlSettings === null) return;
@@ -1144,16 +1271,30 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     if (session !== null) void commands.reconnectSession(session);
   };
 
+  /** Asks to be told when the session of tab `id`'s focused pane finishes, or no longer
+   *  (SSH-307). Only a connected one has something to finish. */
+  const toggleTell = (id: number) => {
+    const focused = focusedOf(tabsRef.current.groups, id);
+    const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
+    const session = tab ? sessionOf(tab) : null;
+    if (session === null) return;
+    const on = !isWatched(tellsRef.current, session);
+    if (on && statesRef.current.get(session)?.state !== "connected") return;
+    changeTells((now) => withWatch(now, session, on));
+  };
+
   /** Moves panes to the window `to`, or a new one (`null`), their sessions kept (SSH-41): that
    *  window attaches its views, and these are dropped here without closing anything. A pane
    *  whose session is not open stays. */
   const moveToWindow = async (ids: readonly number[], to: string | null) => {
     const moving = tabsRef.current.tabs.filter((tab) => ids.includes(tab.id) && movedOf(tab) !== null);
-    const moved = moving.flatMap((tab) => movedOf(tab) ?? []);
+    const moved = moving.flatMap((tab) => movedOf(tab, isWatched(tellsRef.current, sessionOf(tab) ?? -1)) ?? []);
     if (moved.length === 0) return;
     const result = to === null ? await commands.openWindow(moved) : await commands.moveTabs(to, moved);
     if (result.status !== "ok") return;
     setTabs((current) => moving.reduce((acc, tab) => closed(acc, tab.id), current));
+    // Theirs to tell there from now on.
+    changeTells((now) => without(now, moved.map(({ session }) => session)));
   };
 
   /** Asked to close the window: its tabs close first, asking as the settings say. */
@@ -1189,23 +1330,25 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   const closingRef = useRef(false);
   useEffect(() => {
     const restore = async () => {
-      const result = await commands.restoreWorkspace();
-      const saved = result.status === "ok" ? result.data : null;
-      // The files panel's sizes the window had (SSH-266), for every tab it shows them in.
-      if (saved) filesSizes.set(restoredSizes(saved.window));
-      if (saved && saved.window.tabs.length > 0) {
-        const listing = await commands.listConnections();
-        if (listing.status === "ok") {
-          const back = restoredTabs(saved.window, listing.data.connections, newTabId);
+      await restoreWindow(
+        moves,
+        async () => {
+          const result = await commands.restoreWorkspace();
+          const saved = result.status === "ok" ? result.data : null;
+          // The files panel's sizes the window had (SSH-266), for every tab it shows them in.
+          if (saved) filesSizes.set(restoredSizes(saved.window));
+          return saved;
+        },
+        newTabId,
+        (back, saved) => {
           setTabs((current) => (current.tabs.length === 0 ? back : current));
-          if (saved.connect) {
-            for (const pane of waitingPanes(back)) {
-              setTabs((current) => withSession(current, pane.id, { kind: "opening" }));
-              startSession(pane.id, pane.key);
-            }
+          if (!saved.connect) return;
+          for (const pane of waitingPanes(back)) {
+            setTabs((current) => withSession(current, pane.id, { kind: "opening" }));
+            startSession(pane.id, pane.key);
           }
-        }
-      }
+        },
+      );
       setRestored(true);
     };
     void restore();
@@ -1225,27 +1368,30 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   };
 
   // This window's part of several (SSH-41): the tabs moved to it, the other windows a tab can
-  // go to, and closing it once its tabs are closed.
+  // go to, and closing it once its tabs are closed. Each is asked for once its listener has
+  // registered; the tabs that arrive are given once, so no answer of theirs is dropped.
   useEffect(() => {
     const take = async () => {
       const result = await commands.takeArrivingTabs();
       if (result.status !== "ok" || result.data.length === 0) return;
       setTabs((current) => result.data.reduce((acc, moved) => addedTab(acc, tabOfMoved(moved, newTabId())), current));
+      changeTells((now) => result.data.reduce((acc, moved) => (moved.tellWhenDone ? withWatch(acc, moved.session, true) : acc), now));
     };
     const others = async () => {
       const result = await commands.otherWindows();
-      if (result.status === "ok") setWindows(result.data);
+      return result.status === "ok" ? result.data : undefined;
     };
-    void commands.pageClosesWindow();
-    void take();
-    void others();
-    const listening = [
-      events.tabsArriving.listen(() => void take()),
-      events.windowsChanged.listen(() => void others()),
-      events.windowCloseRequested.listen(() => closeWindowRef.current()),
+    const following = [
+      onceListening((changed) => events.tabsArriving.listen(changed), () => void take()),
+      followChanges((changed) => events.windowsChanged.listen(changed), others, setWindows),
     ];
+    // From then on the core leaves closing this window to the page: said before the page hears
+    // it, a click on Close would be lost.
+    const closing = events.windowCloseRequested.listen(() => closeWindowRef.current());
+    void closing.then(() => commands.pageClosesWindow());
     return () => {
-      for (const unlisten of listening) void unlisten.then((stop) => stop());
+      for (const stop of following) stop();
+      void closing.then((stop) => stop());
     };
   }, []);
 
@@ -1277,7 +1423,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         if (localKubectl) setPanel((current) => pressed(current, "kubernetes"));
         return;
       case "agents_panel":
-        setPanel((current) => pressed(current, "agents"));
+        pressView("agents");
         return;
       case "full_screen":
         void commands.toggleFullScreen();
@@ -1331,6 +1477,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "reconnect_tab":
         if (active !== null) reconnectTab(active);
         return;
+      case "tell_when_done":
+        if (active !== null) toggleTell(active);
+        return;
       case "split_right":
         paneAction({ kind: "split", direction: "row" });
         return;
@@ -1382,8 +1531,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         return;
       case "next_region":
       case "previous_region":
-        // Not out of a dialog: what is behind it cannot take the focus.
-        if (document.querySelector("dialog[open]") === null) moveRegion(document, id === "next_region" ? 1 : -1, regionFocus.current);
+        moveRegion(document, id === "next_region" ? 1 : -1, regionFocus.current);
         return;
       case "gather_tabs":
         if (active !== null) setTabs((now) => gathered(now, active));
@@ -1500,7 +1648,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         localEngine={localEngine}
         localKubectl={localKubectl}
         waitingProposals={proposals.length}
-        onPress={(view) => setPanel((current) => pressed(current, view))}
+        onPress={pressView}
         onSettings={() => openSettings()}
       />
       {panel.kind === "connections" && (
@@ -1512,6 +1660,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           followActiveTab={settings?.followActiveTab ?? false}
           onQuick={openQuick}
           reloadTo={treeReload}
+          said={treeSaid}
+          onSaid={() => setTreeSaid(null)}
           request={sidebarRequest}
           onRequestTaken={() => setSidebarRequest(null)}
           connected={connected}
@@ -1539,8 +1689,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onClose={() => setPanel(HIDDEN)}
         />
       )}
-      {panel.kind === "agents" && <AgentsPanel proposals={proposals} onHide={() => setPanel(HIDDEN)} onSettings={() => openSettings("agents")} />}
-      <main className="main" aria-label={t("sessions.label")}>
+      {panel.kind === "agents" && <McpPage proposals={proposals} section={mcpSection} onSection={setMcpSection} />}
+      {/* The MCP agents page stands in place of the workspace, which stays as it is behind it. */}
+      <main className="main" aria-label={t("sessions.label")} hidden={panel.kind === "agents"}>
         {(() => {
           const offer = offered(update);
           return offer !== null && !noticeLater && installing === null ? (
@@ -1558,6 +1709,9 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onRename={setRenaming}
           onDuplicate={duplicateTab}
           onReconnect={reconnectTab}
+          tells={tells}
+          tellOfTab={(id) => tabTell(tells, sessionsOfTab(id))}
+          onToggleTell={toggleTell}
           onLog={(id) => {
             const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
             const session = tab ? sessionOf(tab) : null;
@@ -1591,6 +1745,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                 key={snippet.id}
                 type="button"
                 className="button snippet-button"
+                // One half out of the bar comes into it whole: the browser leaves it as it is.
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}
                 title={snippet.keys ? `${snippet.line} (${keysText(snippet.keys, onMac())})` : snippet.line}
                 onClick={() => quickSend(snippet)}
               >
@@ -1651,12 +1807,14 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                     <div className="pane-session">
                       <TabContent
                         tab={pane}
-                        visible={id === tabs.active && shown}
+                        visible={id === tabs.active && shown && panel.kind !== "agents"}
                         focused={paneId === focused}
                         states={states}
                         legacy={legacy}
                         notices={notices}
                         exchanges={exchanges}
+                        keyOffers={keyOffers}
+                        figures={figures}
                         notSaved={notSaved}
                         onDismissNotSaved={dismissNotSaved}
                         logFailed={logFailed}
@@ -1667,7 +1825,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
                         onLog={setLogOf}
                         settings={settings}
                         scheme={chooseScheme(schemes, tabSchemes.get(paneId) ?? null, settings?.scheme ?? SYSTEM_SCHEME)}
+                        // Nothing is marked until its files are read: a rule they turn off never shows.
+                        highlight={settings && tabHighlights.has(paneId) ? rulesInUse(settings.highlightRules, tabHighlights.get(paneId) ?? null) : []}
                         searchAsked={searchAsked.pane === paneId ? searchAsked.times : 0}
+                        watching={isWatched(tells, sessionOf(pane) ?? -1)}
+                        inView={inView.has(sessionOf(pane) ?? -1)}
+                        onFinished={tell}
                         onTitle={(session, text) => setTabs((current) => withRemoteTitle(current, session, text))}
                         onSaveQuick={(target) => setSavingQuick({ tab: paneId, target })}
                         onKnownHosts={openKnownHosts}
@@ -1701,26 +1864,22 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             };
             return (
               <div
-                key={id}
+                key={panelOf(tabs, id)}
                 id={`tab-panel-${id}`}
                 role="tabpanel"
                 aria-labelledby={`tab-${id}`}
                 className="tab-panel"
                 hidden={id !== tabs.active}
               >
-                {group ? (
-                  <Panes
-                    layout={group.layout}
-                    zoomed={group.zoomed}
-                    focused={focused}
-                    pane={content}
-                    onSizes={(path, sizes) =>
-                      setTabs((now) => withGroup(now, id, (g) => ({ ...g, layout: withSizes(g.layout, path, sizes) })))
-                    }
-                  />
-                ) : (
-                  content(id, true)
-                )}
+                <Panes
+                  layout={group?.layout ?? { kind: "pane", id }}
+                  zoomed={group?.zoomed ?? false}
+                  focused={focused}
+                  pane={content}
+                  onSizes={(path, sizes) =>
+                    setTabs((now) => withGroup(now, id, (g) => ({ ...g, layout: withSizes(g.layout, path, sizes) })))
+                  }
+                />
               </div>
             );
           })}
@@ -1815,6 +1974,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           said={SAVE_QUICK_SECTIONS}
           onCancel={() => setSavingQuick(null)}
           onChanged={showInTree}
+          onCleared={(cleared) => {
+            const said = clearedHere(cleared, "server").map((line) => sayText(t, line));
+            if (said.length > 0) setTreeSaid(said.join(" "));
+          }}
           onSaved={(key) => {
             const saving = savingQuick;
             setSavingQuick(null);
@@ -1845,10 +2008,6 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             }
             onSchemesChanged={reloadSchemes}
             onSnippetsChanged={reloadSnippets}
-            onShowAgentsActivity={() => {
-              setSettingsOpen(null);
-              setPanel(AGENTS);
-            }}
           />
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
@@ -2077,6 +2236,8 @@ function TabContent({
   legacy,
   notices,
   exchanges,
+  keyOffers,
+  figures,
   notSaved,
   onDismissNotSaved,
   logFailed,
@@ -2087,7 +2248,11 @@ function TabContent({
   onLog,
   settings,
   scheme,
+  highlight,
   searchAsked,
+  watching,
+  inView,
+  onFinished,
   onTitle,
   onSaveQuick,
   onKnownHosts,
@@ -2107,6 +2272,9 @@ function TabContent({
   notices: ReadonlyMap<number, readonly SessionNoticeItem[]>;
   /** The key exchange each hop of each session agreed (AUTH-10). */
   exchanges: ReadonlyMap<number, Agreed>;
+  /** The post-quantum host keys each session offers (ADR-029). */
+  keyOffers: ReadonlyMap<number, readonly HostKeyOfferItem[]>;
+  figures: ReadonlyMap<number, ServerFiguresItem>;
   /** Why the keychain did not keep the password a session's person asked to remember. */
   notSaved: ReadonlyMap<number, string>;
   onDismissNotSaved: (session: number) => void;
@@ -2120,8 +2288,15 @@ function TabContent({
   settings: Settings | null;
   /** Its color scheme, and the name its files gave that the person does not have. */
   scheme: SchemeChoice;
+  /** The highlighting rules it uses (TERM-14). */
+  highlight: readonly HighlightRuleItem[];
   /** Its terminal's count of searches the palette asked for (SSH-49). */
   searchAsked: number;
+  /** The person asked to be told when its session finishes (SSH-307). */
+  watching: boolean;
+  /** The person has it in front of them: shown, in the window in front. */
+  inView: boolean;
+  onFinished: (session: number, how: Finish) => void;
   /** The program of session `session` set its terminal's title. */
   onTitle: (session: number, title: string) => void;
   /** Saves the tab's quick connection, in the connection editor. */
@@ -2205,6 +2380,7 @@ function TabContent({
               <span>{t(notice.key, { ...notice.values })}</span>
             </p>
           ))}
+          <HostKeyOffers session={session.session} offers={keyOffers.get(session.session) ?? []} />
           {unsaved !== null && (
             <div className="session-banner session-notice" role="status">
               <Icon name="error" />
@@ -2256,6 +2432,7 @@ function TabContent({
             <TerminalWithFiles
               session={session.session}
               colors={scheme.scheme ? terminalColors(scheme.scheme.colors) : null}
+              highlight={highlight}
               visible={visible}
               focused={focused}
               settings={settings}
@@ -2264,6 +2441,9 @@ function TabContent({
               groupSize={groupSize}
               tint={settings.environmentTint ? (tab.environment?.tone ?? null) : null}
               searchAsked={searchAsked}
+              watching={watching}
+              inView={inView}
+              onFinished={(how) => onFinished(session.session, how)}
               onTitle={(title) => onTitle(session.session, title)}
               files={hasFiles(tab) ? { connection: tab.key, name: tab.name, inside: filesInside(tab), shown: tab.filesPanel, onShow: onShowFiles, onHide: onHideFiles } : null}
               onShowTransfers={onShowTransfers}
@@ -2278,35 +2458,38 @@ function TabContent({
             />
           )}
           {state && text && (
-            <p className={isTrouble(state) ? "session-status session-trouble" : "session-status"} role="status">
-              {/* Which connection this pane is (SSH-264), after its environment type (SSH-268,
-                  CONN-3): on the left, the name cut first when short, then the type. */}
-              <span className="session-who" data-badge={tab.environment ? true : undefined}>
-                {tab.environment && (
-                  <span className={`${badgeClass(tab.environment)} session-badge`} title={environmentName(t, tab.environment.name)}>
-                    {environmentName(t, tab.environment.name)}
+            <div className={isTrouble(state) ? "session-status session-trouble" : "session-status"}>
+              <p className="session-said" role="status">
+                {/* Which connection this pane is (SSH-264), after its environment type (SSH-268,
+                    CONN-3): on the left, the name cut first when short, then the type. */}
+                <span className="session-who" data-badge={tab.environment ? true : undefined}>
+                  {tab.environment && (
+                    <span className={`${badgeClass(tab.environment)} session-badge`} title={environmentName(t, tab.environment.name)}>
+                      {environmentName(t, tab.environment.name)}
+                    </span>
+                  )}
+                  <span className="session-name" title={tab.name}>
+                    {tab.name}
                   </span>
-                )}
-                <span className="session-name" title={tab.name}>
-                  {tab.name}
                 </span>
-              </span>
-              <span className="session-state">
-                {isTrouble(state) && <Icon name="error" />}
-                <span>{sayText(t, text)}</span>
-                {exchange !== null && !isTrouble(state) && (
-                  <span
-                    className="session-exchange"
-                    role="img"
-                    data-tone={exchange.tone}
-                    aria-label={exchange.label}
-                    title={exchange.detail}
-                  >
-                    <Icon name={PADLOCKS[exchange.tone]} />
-                  </span>
-                )}
-              </span>
-            </p>
+                <span className="session-state">
+                  {isTrouble(state) && <Icon name="error" />}
+                  <span>{sayText(t, text)}</span>
+                  {exchange !== null && !isTrouble(state) && (
+                    <span
+                      className="session-exchange"
+                      role="img"
+                      data-tone={exchange.tone}
+                      aria-label={exchange.label}
+                      title={exchange.detail}
+                    >
+                      <Icon name={PADLOCKS[exchange.tone]} />
+                    </span>
+                  )}
+                </span>
+              </p>
+              <ServerFigures shown={figures.get(session.session)} />
+            </div>
           )}
         </>
       );

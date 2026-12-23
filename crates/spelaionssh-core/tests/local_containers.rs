@@ -289,6 +289,7 @@ async fn a_local_container_s_shell_opens_behind_a_pseudo_terminal_and_answers() 
     })
     .await;
     core.close(session);
+    core.end_container_shells(LIMIT).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -343,7 +344,55 @@ async fn a_local_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_
         );
         core.close(session);
     }
+    core.end_container_shells(LIMIT).await;
     keys.finish();
+}
+
+/// SSH-347: this machine's `docker` missed a size that changed while it started, too: on Windows
+/// it looks at its console's size now and then, and took the new one for the one it had sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_container_resized_as_it_opens_takes_the_size() {
+    let Some(engines) = test_daemon() else {
+        return;
+    };
+    let (core, _dir) = core();
+    for after in [40, 80, 100, 120, 160] {
+        let session = core
+            .open_local_container(&engines, target("app", ContainerSession::Shell), SIZE)
+            .expect("the shell opens");
+        let view = View::attach(&core, session);
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        core.resize(
+            view.id,
+            TerminalSize {
+                cols: 100,
+                rows: 30,
+            },
+        );
+        // Typed before the prompt, its first characters are lost (SSH-214). ConPTY draws it again
+        // for the new size, without the space it ends in.
+        view.until("a prompt", |view| view.text().contains("~ #"))
+            .await;
+        let since = Instant::now();
+        for asked in 0.. {
+            let answer = format!("size-{asked}-42 ");
+            let line = format!("echo size-{asked}-$((6*7)) $(busybox stty size).\r");
+            core.write(session, line.into_bytes(), InputOrigin::View(view.id));
+            let said = || {
+                let text = view.text();
+                let (_, said) = text.split_once(&answer)?;
+                Some(said.split_once('.')?.0.to_owned())
+            };
+            view.until(&answer, |_| said().is_some()).await;
+            if said().expect("it answered") == "30 100" {
+                break;
+            }
+            assert!(since.elapsed() < LIMIT, "{after} ms: still {:?}", said());
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        core.close(session);
+    }
+    core.end_container_shells(LIMIT).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
  *  sends a tool call and gives its result when it comes (`timeout` ms at most), so a test can
  *  act in the app while a call waits; `close` ends the client's input and the program. */
 export async function startAgent({ cli, env, client = { name: "smoke-agent", version: "1" } }) {
-  const child = spawn(cli, ["mcp"], { env, stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(cli, ["mcp"], { env, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   const answers = new Map();
   let buffer = "";
   const wakers = new Set();

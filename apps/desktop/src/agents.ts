@@ -1,15 +1,18 @@
 // The agents page's logic (SSH-64, SSH-232, MCP-2, MCP-4, MCP-6, MCP-8, CONT-12): which changes ask
-// twice, what each switch is about, and how an MCP client starts SpelaionSSH's server. Whether
+// twice and what each switch is about. Whether
 // a guarded server or cluster may be turned on is the core's to refuse; this only decides when
 // the page asks.
 import type {
   AgentAccessItem,
   AgentClusterItem,
+  AgentRuleItem,
+  AgentRulesItem,
   AgentServerItem,
+  AgentServersItem,
   AgentTargetItem,
   EnvironmentNameItem,
-  McpSetupItem,
 } from "./bindings";
+import type { StateText } from "./sessionState.ts";
 
 /** One thing agents may be allowed to do on a server, turned on alone. */
 export type Capability = "runCommands" | "readFiles" | "writeFiles" | "interactiveShells";
@@ -97,6 +100,153 @@ export function accessAt(server: AgentServerItem, place: Place): AgentAccessItem
   }
 }
 
+/** What a switch, or a question about one, is about: a server itself, its containers, or a
+ *  cluster entry's pods. */
+export type About =
+  | { readonly kind: "server"; readonly server: AgentServerItem }
+  | { readonly kind: "containers"; readonly server: AgentServerItem }
+  | { readonly kind: "cluster"; readonly cluster: AgentClusterItem };
+
+/** What agents may do at `about`. */
+export function accessOf(about: About): AgentAccessItem {
+  switch (about.kind) {
+    case "server":
+      return about.server.access;
+    case "containers":
+      return about.server.containers;
+    case "cluster":
+      return about.cluster.access;
+    default: {
+      const unknown: never = about;
+      return unknown;
+    }
+  }
+}
+
+/** Whether turning something on at `about` is asked twice (MCP-8). */
+export function isGuarded(about: About): boolean {
+  switch (about.kind) {
+    case "server":
+    case "containers":
+      return about.server.guarded;
+    case "cluster":
+      return about.cluster.guarded;
+    default: {
+      const unknown: never = about;
+      return unknown;
+    }
+  }
+}
+
+/** A change to something guarded, as the person is asked about it twice (MCP-8). */
+export type GuardedChange = {
+  readonly about: About;
+  readonly next: AgentAccessItem;
+  /** It turns off the person's approval of each call in the app (ADR-034), and turns nothing on. */
+  readonly endsApproval: boolean;
+  readonly step: "first" | "second";
+};
+
+/** What a dialog about a guarded change says: its title, its paragraphs and the button that goes
+ *  on. Turning agents on and turning the person's approval off are different questions
+ *  (SSH-353). `named` is the server or cluster and its environment type as the page names them.
+ *  `rules` hold for every agent (ADR-039): with every write asked about, turning one server's
+ *  approval off changes nothing yet, and with every agent read-only nothing runs (SSH-375). */
+export function guardedQuestion(
+  { about, next, endsApproval, step }: GuardedChange,
+  named: { readonly server: string; readonly environment: string },
+  rules: Pick<AgentRulesItem, "readOnly" | "approveEveryWrite">,
+): { readonly title: StateText; readonly body: readonly StateText[]; readonly confirm: StateText } {
+  const text = (key: string): StateText => ({ key: `agents.${key}`, values: {} });
+  const allowed = capabilitiesOf(next);
+  const body = (key: string): StateText => ({
+    key: `agents.${key}`,
+    values: { ...named },
+    lists: { capabilities: allowed.map(text) },
+  });
+  const cluster = about.kind === "cluster";
+  const readOnly = rules.readOnly ? [text("confirmReadOnly")] : [];
+  switch (step) {
+    case "first":
+      return endsApproval
+        ? {
+            title: text(cluster ? "endApprovalTitleCluster" : "endApprovalTitle"),
+            body: [
+              body(allowed.length === 0 ? "endApprovalBodyNothing" : "endApprovalBody"),
+              ...readOnly,
+              text(rules.approveEveryWrite ? "confirmStillAsked" : "confirmEndsApproval"),
+            ],
+            confirm: text("confirmContinue"),
+          }
+        : {
+            title: text(cluster ? "confirmTitleCluster" : "confirmTitle"),
+            body: [body("confirmBody")],
+            confirm: text("confirmContinue"),
+          };
+    case "second":
+      return endsApproval
+        ? {
+            title: text("confirmAgainTitle"),
+            body: [
+              body(
+                rules.approveEveryWrite
+                  ? allowed.length === 0
+                    ? "endApprovalAgainStillAskedNothing"
+                    : "endApprovalAgainStillAsked"
+                  : allowed.length === 0
+                    ? "endApprovalAgainBodyNothing"
+                    : "endApprovalAgainBody",
+              ),
+              ...readOnly,
+            ],
+            confirm: text("endApprovalConfirm"),
+          }
+        : { title: text("confirmAgainTitle"), body: [body("confirmAgainBody")], confirm: text("confirmTurnOn") };
+    default: {
+      const unknown: never = step;
+      return unknown;
+    }
+  }
+}
+
+/** The capabilities `access` turns on that change something, in order: every one but reading. */
+export function changingOf(access: AgentAccessItem): Capability[] {
+  return capabilitiesOf(access).filter((capability) => capability !== "readFiles");
+}
+
+/** Where setting `rule` (ADR-039) lets agents change something they could not, or not without
+ *  the person's yes: with read-only turned off, wherever a box lets them; with asking before
+ *  every write turned off, there too, but where each call is approved anyway. */
+export function loosened(listing: Pick<AgentServersItem, "servers" | "clusters">, rule: AgentRuleItem): About[] {
+  const everywhere: About[] = [
+    ...listing.servers.flatMap((server): About[] => [
+      { kind: "server", server },
+      { kind: "containers", server },
+    ]),
+    ...listing.clusters.map((cluster): About => ({ kind: "cluster", cluster })),
+  ];
+  const changing = everywhere.filter((about) => changingOf(accessOf(about)).length > 0);
+  switch (rule.kind) {
+    case "readOnly":
+      return rule.on ? [] : changing;
+    case "approveEveryWrite":
+      return rule.on ? [] : changing.filter((about) => !accessOf(about).approveInApp);
+    case "approvalWaitSeconds":
+    case "approvalNotice":
+      return [];
+    default: {
+      const unknown: never = rule;
+      return unknown;
+    }
+  }
+}
+
+/** A time left as a clock shows it, `1:58`: whole seconds, rounded up, never under zero. */
+export function clock(milliseconds: number): string {
+  const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 /** What a change at `place` on `server` is about, as the core is told. */
 export function serverTarget(server: AgentServerItem, place: Place): AgentTargetItem {
   const folder = server.folder ?? null;
@@ -164,34 +314,4 @@ export function matching<T extends Findable>(
       text.toLowerCase().includes(wanted),
     ),
   );
-}
-
-/** The MCP clients the page gives a snippet for. */
-export type Client = "claudeCode" | "claudeDesktop" | "codex";
-
-export const CLIENTS: readonly Client[] = ["claudeCode", "claudeDesktop", "codex"];
-
-/** A word of a command line, quoted when it has spaces or quotes. */
-function shellWord(word: string): string {
-  return /[\s"']/.test(word) ? `"${word.replace(/"/g, '\\"')}"` : word;
-}
-
-/** What to add to `client`'s configuration so it starts SpelaionSSH's server. The server is
- *  named `spelaionssh`; the strings are quoted as each format wants (JSON's escaping is also
- *  TOML's for a basic string). */
-export function snippet(client: Client, setup: McpSetupItem): string {
-  const command = JSON.stringify(setup.command);
-  const args = `[${setup.args.map((arg) => JSON.stringify(arg)).join(", ")}]`;
-  switch (client) {
-    case "claudeCode":
-      return ["claude", "mcp", "add", "spelaionssh", "--", setup.command, ...setup.args].map(shellWord).join(" ");
-    case "claudeDesktop":
-      return JSON.stringify({ mcpServers: { spelaionssh: { command: setup.command, args: setup.args } } }, null, 2);
-    case "codex":
-      return `[mcp_servers.spelaionssh]\ncommand = ${command}\nargs = ${args}\n`;
-    default: {
-      const unknown: never = client;
-      return unknown;
-    }
-  }
 }

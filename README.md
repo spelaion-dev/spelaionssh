@@ -29,12 +29,13 @@
   <img src="docs/website/ssh/screenshot-light.png" alt="SpelaionSSH with the connections tree, a session and the server's files beside it">
 </picture>
 
-> **Status:** v0.10, a release candidate for 1.0, for using every day. Installers for Windows,
-> macOS and Linux, not signed by the operating systems yet. Not in v0.10: pinning a new host
-> by its post-quantum hybrid key, which waits for SpelaionDB to read hybrid `known_hosts` lines
-> ([ADR-029](docs/adr/0029-post-quantum-host-and-user-keys.md)), and Windows 11's snap layouts on the title bar's maximise
-> button, which wait for Tauri ([ADR-037](docs/adr/0037-snap-layouts-on-the-maximise-button.md)). Measured on one Windows desktop
-> only; macOS is built and tested on CI, but nobody has used it at a screen.
+> **Status:** v0.11, a release candidate for 1.0, for using every day. Installers for Windows,
+> macOS and Linux, not signed by the operating systems yet. Not in v0.11: Windows 11's snap
+> layouts on the title bar's maximise button, which wait for Tauri
+> ([ADR-037](docs/adr/0037-snap-layouts-on-the-maximise-button.md)), and the few parts of the
+> [spec](docs/product-spec.md) that the guide lists as [not in the app
+> yet](docs/guide/README.md#not-in-the-app-yet). Measured on one Windows
+> desktop only; macOS is built and tested on CI, but nobody has used it at a screen.
 
 ## What it does
 
@@ -43,18 +44,19 @@
   each person. Nothing of a team folder is used until you trust it, and a folder someone else
   changed waits until you have reviewed what changed. A trusted folder's snippets are sent like
   your own.
-- **Any server, any route:** SSH through any number of jump hosts, a SOCKS5 or HTTP CONNECT
+- **Any server, any route:** SSH through any number of jump hosts, a SOCKS or HTTP CONNECT
   proxy, a command that reaches a hop, and port knocking; keys, SSH agents, passwords kept in
   the system's keychain and wiped from memory once used; Telnet for the devices that need it. A
   changed host key is always a blocking error.
 - **Post-quantum:** every post-quantum key exchange OpenSSH offers, a padlock that names each
   hop's key exchange, host key and login as post-quantum or not, a hybrid key in the key
-  generator, and a host whose `known_hosts` pins its post-quantum hybrid host key asked for
-  that key alone.
+  generator, a new host pinned by its post-quantum hybrid host key when it has one, a known
+  host offered the one its server proves, and a host pinned by one asked for that key alone.
 - **Many servers at once:** tabs, panes and several windows; input groups, where what is typed
   in one session is repeated to every member, never a terminal's answers; a folder opened as
   tabs or as a grid; a command bar that sends a line to the sessions you tick; snippets, login
-  commands, and a command run on several servers with each one's result.
+  commands, and a command run on several servers with each one's result; a Linux server's CPU,
+  memory and disk under its terminal, when you turn it on.
 - **Files:** a built-in explorer beside the terminal, a transfers queue, this computer's files
   beside a server's with drag and drop between them, files dropped on a terminal uploaded to
   its shell's directory, the explorer following the terminal's directory, and a server's file
@@ -66,7 +68,8 @@
 - **An MCP server for AI agents:** agents get nothing by default, and every call is audited
   before its result is returned. You turn on, server by server, what they may do; they can
   propose new connections that only you add, get shells of their own (off by default), and
-  have their commands approved in the app on the servers you choose.
+  have their commands approved in the app, on the servers you choose or on all. One switch makes
+  every agent read-only.
 - **A window for long days:** its own title bar with the Servers menu and the search, pinned
   and recent servers, port forwards, a shell of this computer in a tab or a pane, Remote
   Desktop, VNC or a browser opened from a server, the keyboard alone to move between regions,
@@ -99,14 +102,18 @@ you will see while the installers are not signed, and how a release is made, are
 ## For AI agents (MCP)
 
 `spelaionssh mcp` gives an agent the servers you turned on for agents, and only what you
-allowed on each. **Settings → MCP agents → Add to an MCP client** shows how to add it to Claude
-Code, Claude Desktop or Codex; from a terminal, for Claude Code:
+allowed on each. **MCP agents → Configuration**, in the activity bar, sets it up in Claude Code,
+Claude Desktop or Codex: it shows the change to the client's file and writes it when you say so.
+The installed app is the server clients start (its own program, with `mcp`), so there is nothing
+else to install.
+
+From a terminal, `spelaionssh mcp` is the same server. The `spelaionssh` program is built from
+`apps/cli` ([Build from source](#build-from-source)); for Claude Code:
 
 ```bash
-claude mcp add spelaionssh -- spelaionssh mcp
+claude mcp add --scope user spelaionssh -- spelaionssh mcp
 ```
 
-The `spelaionssh` program is built from `apps/cli` ([Build from source](#build-from-source)).
 What agents may and may not do is in the [guide](docs/guide/agents.md), and its threat model,
 each claim with the test that proves it, in [`docs/mcp-security.md`](docs/mcp-security.md).
 

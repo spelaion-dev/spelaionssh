@@ -60,6 +60,14 @@
         "select_to_copy": false
       }
     },
+    "notices": {
+      "description": "What the person is told about sessions they are not looking at (SSH-307, TERM-15).",
+      "$ref": "#/$defs/NoticeSettings",
+      "default": {
+        "connection_lost": false,
+        "system": false
+      }
+    },
     "opening": {
       "description": "Opening several servers at once (SSH-138, WORK-10).",
       "$ref": "#/$defs/Opening",
@@ -117,6 +125,50 @@
         "environment_border": true,
         "environment_tint": false,
         "font_size": 13,
+        "highlight_rules": [
+          {
+            "id": "error",
+            "kind": "word",
+            "on": false,
+            "text": "ERROR",
+            "tone": "red"
+          },
+          {
+            "id": "fatal",
+            "kind": "word",
+            "on": false,
+            "text": "FATAL",
+            "tone": "red"
+          },
+          {
+            "id": "failed",
+            "kind": "word",
+            "on": false,
+            "text": "FAILED",
+            "tone": "red"
+          },
+          {
+            "id": "warn",
+            "kind": "word",
+            "on": false,
+            "text": "WARN",
+            "tone": "amber"
+          },
+          {
+            "id": "warning",
+            "kind": "word",
+            "on": false,
+            "text": "WARNING",
+            "tone": "amber"
+          },
+          {
+            "id": "info",
+            "kind": "word",
+            "on": false,
+            "text": "INFO",
+            "tone": "blue"
+          }
+        ],
         "renderer": "webgl",
         "scheme": "system",
         "scrollback": 2000,
@@ -277,6 +329,55 @@
       },
       "additionalProperties": false
     },
+    "HighlightKind": {
+      "description": "How a rule's text is read.",
+      "oneOf": [
+        {
+          "description": "The text itself, as a whole word, in upper or lower case.",
+          "type": "string",
+          "const": "word"
+        },
+        {
+          "description": "A regular expression, matching upper and lower case as written.",
+          "type": "string",
+          "const": "pattern"
+        }
+      ]
+    },
+    "HighlightRule": {
+      "description": "`[[terminal.highlight_rules]]`: what stands out in a session's output, and in which tone.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Names the rule in a server's or a folder's `[terminal] highlight`: letters, digits, `-`\nand `_`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/HighlightKind"
+        },
+        "on": {
+          "description": "Whether every session uses it, but for a server or a folder that says its own rules.",
+          "type": "boolean",
+          "default": false
+        },
+        "text": {
+          "description": "The word, or the pattern.",
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "tone"
+      ]
+    },
     "KubernetesSettings": {
       "description": "`[kubernetes]`: the person's `kubectl` and the kubeconfig it reads (SSH-99, ADR-015). Only\nthe personal layer names them, never a team folder.",
       "type": "object",
@@ -365,6 +466,23 @@
         },
         "select_to_copy": {
           "description": "Selecting text copies it.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "NoticeSettings": {
+      "description": "`[notices]`: what the person is told about sessions they are not looking at (SSH-307,\nTERM-15). All of it is off until they turn it on.",
+      "type": "object",
+      "properties": {
+        "connection_lost": {
+          "description": "A session that is not in view and loses its connection is told: its tab is marked until\nthe person looks at it.",
+          "type": "boolean",
+          "default": false
+        },
+        "system": {
+          "description": "What is told about a session is said in a system notification too: its name and what\nhappened, never its output.",
           "type": "boolean",
           "default": false
         }
@@ -543,6 +661,57 @@
           "maximum": 72,
           "minimum": 6
         },
+        "highlight_rules": {
+          "description": "The words and patterns that stand out in a session's output (TERM-14). Absent, a few\nready to turn on, every one off.",
+          "type": "array",
+          "default": [
+            {
+              "id": "error",
+              "kind": "word",
+              "on": false,
+              "text": "ERROR",
+              "tone": "red"
+            },
+            {
+              "id": "fatal",
+              "kind": "word",
+              "on": false,
+              "text": "FATAL",
+              "tone": "red"
+            },
+            {
+              "id": "failed",
+              "kind": "word",
+              "on": false,
+              "text": "FAILED",
+              "tone": "red"
+            },
+            {
+              "id": "warn",
+              "kind": "word",
+              "on": false,
+              "text": "WARN",
+              "tone": "amber"
+            },
+            {
+              "id": "warning",
+              "kind": "word",
+              "on": false,
+              "text": "WARNING",
+              "tone": "amber"
+            },
+            {
+              "id": "info",
+              "kind": "word",
+              "on": false,
+              "text": "INFO",
+              "tone": "blue"
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/HighlightRule"
+          }
+        },
         "renderer": {
           "description": "What draws the terminals. WebGL being available does not mean it is fast: drawn in\nsoftware (as in WSL) the DOM renderer was three times faster (ADR-005's evidence).",
           "$ref": "#/$defs/Renderer",
@@ -580,6 +749,17 @@
         "system",
         "light",
         "dark"
+      ]
+    },
+    "Tone": {
+      "description": "The fixed palette of an environment type's badge. Only a color: what asks first is\n[`Environment::guarded`].",
+      "type": "string",
+      "enum": [
+        "neutral",
+        "green",
+        "blue",
+        "amber",
+        "red"
       ]
     },
     "TreeSettings": {

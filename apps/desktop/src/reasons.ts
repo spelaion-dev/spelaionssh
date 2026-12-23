@@ -49,6 +49,7 @@ export function idProblemSaid(problem: IdProblemItem): StateText {
     case "spaceOrDot":
     case "reserved":
     case "underscore":
+    case "hidden":
       return bare(`errors.idProblem.${problem}`);
     default: {
       const unknown: never = problem;
@@ -220,6 +221,12 @@ export function settingProblemSaid(problem: SettingProblemItem): StateText {
       return { key, values: { display: problem.display } };
     case "notFullPath":
       return { key, values: { path: problem.path } };
+    case "highlightRules":
+      return { key, values: { max: String(problem.max) } };
+    case "highlightId":
+      return { key, values: { id: problem.id } };
+    case "highlightText":
+      return { key, values: { id: problem.id, max: String(problem.max) } };
     case "logFileNameLength":
       return { key, values: { max: String(problem.max) } };
     case "unknownLogPlaceholder":
@@ -273,6 +280,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "secretsStopped":
     case "keychainUnavailable":
     case "keyPathEmpty":
+    case "hostKeyNotOffered":
     case "stateStopped":
     case "routeNoHops":
     case "kubernetesForward":
@@ -286,7 +294,18 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "quickTelnetUser":
     case "quickNoHost":
     case "quickHost":
+    case "homeFolderNotFound":
+    case "programWillNotLast":
       return bare(key);
+    case "clientFileNotText":
+    case "clientFileNotSettings":
+    case "clientServersNotATable":
+    case "clientEntryNotOurs":
+    case "clientFileOtherWay":
+    case "clientFileChanged":
+      return { key, values: { file: reason.file } };
+    case "clientFileMistake":
+      return { key, values: { file: reason.file, line: String(reason.line), column: String(reason.column) } };
     case "io":
     case "wouldNotReadBack":
       return { key, values: { file: reason.file, detail: reason.detail } };
@@ -395,6 +414,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "notARegularFile":
     case "uploadNotProtected":
     case "fileTimedOut":
+    case "mayHaveRun":
     case "notAFolder":
     case "nameNotLocal":
     case "nameNotRemote":
@@ -477,6 +497,8 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "shellsOnAServerOnly":
     case "approvalOnAServerOnly":
       return { key, values: { target: reason.target } };
+    case "waitOutOfRange":
+      return { key, values: { seconds: String(reason.seconds), shortest: String(reason.shortest), longest: String(reason.longest) } };
     case "notAsked":
       return { key, values: { what: reason.what } };
     case "invalidContainerName":
@@ -505,6 +527,9 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "connectionLost":
     case "channelClosed":
       return { key, values: { path: reason.path, server: reason.server } };
+    case "sftpStartLost":
+    case "sftpStartClosed":
+      return { key, values: { server: reason.server } };
     case "unknownNameEncoding":
       return { key, values: { encoding: reason.encoding } };
     case "notInNameEncoding":

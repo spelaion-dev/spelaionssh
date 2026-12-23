@@ -13,6 +13,8 @@ import type {
 import { commands, events } from "../bindings";
 import type { ConnectionKey, FilesInside } from "../connections";
 import { errorText } from "../errorText";
+import { downloadExists, uploadExists } from "../existsText";
+import { type OwnKind, OwnTransfers } from "../transfers";
 import { shownKeys } from "../keymap";
 import {
   type Entry,
@@ -34,12 +36,15 @@ import { resolvedPath, SNIPPET_SHELLS, textAsPath } from "../terminalPath";
 import { cssPoint, type DragSource, type DropTarget, dragAction, dropTargetOf, startsDrag } from "../fileDrag";
 import { draggedShare, filesSizes, localShare, pixels, shareSeparator, steppedShare } from "../filesPanel";
 import { Dialog } from "./Dialog";
+import { type BarControl, FilesBar } from "./filesBar";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
+import { CompareDialog } from "./CompareDialog";
 import { LocalPane } from "./LocalPane";
 import { Menu, type MenuItem } from "./Menu";
 import { Splitter } from "./Splitter";
 import type { PathAction } from "./TerminalView";
+import { useTypeAhead } from "./typeAhead";
 
 /** The height of a row, as `--row-h` draws it: the rows drawn are worked out from it. */
 const ROW_HEIGHT = 26;
@@ -65,7 +70,7 @@ type Ask =
   | { readonly kind: "permissions"; readonly entry: Entry }
   /** Something is already where a transfer goes: replace it, continue it, or skip. Asked once
    *  for what one drop or one choice queues. */
-  | { readonly kind: "exists"; readonly text: string; readonly go: (exists: WhenExistsItem) => void };
+  | { readonly kind: "exists"; readonly title: string; readonly text: string; readonly go: (exists: WhenExistsItem) => void };
 
 /** What the terminal beside an explorer tells it (SSH-58, FILE-7). */
 export type BesideTerminal = {
@@ -210,6 +215,10 @@ export function FileExplorer({
   const id = useId();
   /** This machine's files beside the server's (SSH-54), and the folder they show. */
   const [localShown, setLocalShown] = useState(false);
+  /** The folder this computer's pane shows, once it has one. */
+  const [localFolder, setLocalFolder] = useState<string | null>(null);
+  /** The two folders being compared, as they were when it was asked. */
+  const [comparing, setComparing] = useState<{ readonly local: string; readonly remote: string } | null>(null);
   // This machine's list and the server's share the panel (SSH-266): half each until the person
   // drags the splitter between them; the share is the window's, kept with its layout.
   const sides = useRef<HTMLDivElement>(null);
@@ -224,9 +233,9 @@ export function FileExplorer({
   const [dragging, setDragging] = useState<Dragging | null>(null);
   /** Where a drag (the pointer's, or files from the system) would drop now. */
   const [over, setOver] = useState<DropTarget | null>(null);
-  /** The transfers this explorer queued, by kind: when an upload ends the server's folder is
-   *  listed again, when a download ends the local pane's. */
-  const ours = useRef(new Map<number, "upload" | "download">());
+  /** The transfers this explorer queued: when an upload ends the server's folder is listed
+   *  again, when a download ends the local pane's, and both when a synchronisation stops. */
+  const [ours] = useState(() => new OwnTransfers());
 
   // Its own channel, for as long as it is open.
   useEffect(() => {
@@ -302,26 +311,33 @@ export function FileExplorer({
   const shownFolder = opened.kind === "open" ? path : null;
   useEffect(() => onFolder?.(shownFolder), [onFolder, shownFolder]);
   useEffect(() => () => onFolder?.(null), [onFolder]);
-  useEffect(() => {
-    const listening = events.transferChanged.listen(({ payload }) => {
-      const kind = ours.current.get(payload.id);
-      if (payload.state.kind !== "done" || kind === undefined) return;
-      ours.current.delete(payload.id);
-      switch (kind) {
-        case "upload":
-          void reload(pathNow.current, true);
-          return;
-        case "download":
-          setLocalReload((n) => n + 1);
-          return;
-        default: {
-          const unknown: never = kind;
-          return unknown;
-        }
+  /** Lists again what a transfer of this explorer changed; `null`: nothing yet. */
+  const listAgain = (kind: OwnKind | null) => {
+    switch (kind) {
+      case null:
+        return;
+      case "sync":
+        void reload(pathNow.current, true);
+        setLocalReload((n) => n + 1);
+        return;
+      case "upload":
+        void reload(pathNow.current, true);
+        return;
+      case "download":
+        setLocalReload((n) => n + 1);
+        return;
+      default: {
+        const unknown: never = kind;
+        return unknown;
       }
-    });
+    }
+  };
+  const listAgainNow = useRef(listAgain);
+  listAgainNow.current = listAgain;
+  useEffect(() => {
+    const listening = events.transferChanged.listen(({ payload }) => listAgainNow.current(ours.changed(payload.id, payload.state)));
     return () => void listening.then((unlisten) => unlisten());
-  }, [reload]);
+  }, [ours]);
 
   useEffect(() => {
     const element = list.current;
@@ -392,7 +408,7 @@ export function FileExplorer({
     }
     const local = place.data.local;
     const go = (exists: WhenExistsItem) => void queueDownload(remote, name, exists, local, folder);
-    if (place.data.exists) setAsk({ kind: "exists", text: t("files.existsBody", { name, local }), go });
+    if (place.data.exists) setAsk({ kind: "exists", ...downloadExists(t, name, local), go });
     else go("replace");
   };
   const queueDownload = async (remote: string, name: string, exists: WhenExistsItem, local: string, folder: string | null) => {
@@ -401,7 +417,7 @@ export function FileExplorer({
     const result = await commands.transferDownload(handle, remote, exists, folder);
     if (result.status === "error") setProblem(errorText(t, "download", result.error));
     else {
-      ours.current.set(result.data, "download");
+      listAgainNow.current(ours.queued(result.data, "download"));
       setProblem(null);
       setQueued(t("files.queued", { name, local }));
     }
@@ -459,12 +475,10 @@ export function FileExplorer({
       }
       places.push({ local, ...place.data });
     }
-    const there = places.filter((place) => place.exists);
+    const there = uploadExists(t, places, folder);
     const go = (exists: WhenExistsItem) => void queueUploads(places, folder, exists);
-    if (there.length === 0) go("replace");
-    else if (places.length === 1)
-      setAsk({ kind: "exists", text: t("files.existsBodyUpload", { remote: there[0]?.remote ?? "", name: there[0]?.remote.split("/").pop() ?? "" }), go });
-    else setAsk({ kind: "exists", text: t("files.existsBodyUploadMany", { count: String(there.length), folder }), go });
+    if (there === null) go("replace");
+    else setAsk({ kind: "exists", ...there, go });
   };
   const queueUploads = async (places: readonly { readonly local: string; readonly remote: string }[], folder: string, exists: WhenExistsItem) => {
     if (handle === null) return;
@@ -475,7 +489,7 @@ export function FileExplorer({
         setProblem(errorText(t, "upload", result.error));
         return;
       }
-      ours.current.set(result.data, "upload");
+      listAgainNow.current(ours.queued(result.data, "upload"));
     }
     setProblem(null);
     setQueued(
@@ -484,6 +498,14 @@ export function FileExplorer({
         : t("files.uploadQueuedMany", { count: String(places.length), folder }),
     );
     list.current?.focus();
+  };
+  /** Uploads what the person chooses in the system's dialog, some files or one folder, into the
+   *  server's `folder` (SSH-357). */
+  const uploadChosen = async (what: "files" | "folder", folder: string) => {
+    if (handle === null || lacking("upload") !== null) return;
+    const chosen = await commands.browseToUpload(what === "folder");
+    if (chosen.status === "error") setProblem(errorText(t, "upload", chosen.error));
+    else await upload(chosen.data, folder);
   };
   /** What a drop of `source` on `target` does: an upload or a download, into a folder row's
    *  folder when it lands on one. */
@@ -625,7 +647,9 @@ export function FileExplorer({
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
   };
+  const typeAhead = useTypeAhead(rows, (entry) => entry.name, selected, select);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (typeAhead(event)) return;
     const page = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
     const moved = movedSelection(event.key, selected, rows.length, page);
     if (moved !== null) {
@@ -658,12 +682,18 @@ export function FileExplorer({
     } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey) && event.shiftKey && lacking("makeFolder") === null) {
       event.preventDefault();
       setAsk({ kind: "newFolder" });
+    } else if (event.key.toLowerCase() === "u" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      void uploadChosen("files", path);
     } else if (event.key === "." && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       setShowHidden((now) => !now);
     }
   };
 
+  const cannotUpload = handle === null || lacking("upload") !== null;
+  /** Where the menu of `entry` uploads: into it when it is a folder, else into the one shown. */
+  const uploadsInto = (entry: Entry | null) => (entry?.kind === "folder" && entry.readable ? joined(path, entry.name) : path);
   const menuItems = (entry: Entry | null): MenuItem[] => [
     ...(entry
       ? [
@@ -684,6 +714,8 @@ export function FileExplorer({
           },
         ]
       : []),
+    { id: "uploadFiles", label: t("files.uploadFiles"), disabled: cannotUpload, onSelect: () => void uploadChosen("files", uploadsInto(entry)) },
+    { id: "uploadFolder", label: t("files.uploadFolder"), disabled: cannotUpload, onSelect: () => void uploadChosen("folder", uploadsInto(entry)) },
     { id: "newFolder", label: t("files.newFolder"), disabled: lacking("makeFolder") !== null, onSelect: () => setAsk({ kind: "newFolder" }) },
     { id: "refresh", label: t("files.refresh"), onSelect: () => void reload(path) },
     ...(entry
@@ -715,6 +747,50 @@ export function FileExplorer({
   const remoteShare = 1 - share;
   const keepShare = (next: number | null) => filesSizes.set({ ...filesSizes.get(), localShare: next });
 
+  const noNewFolder = lacking("makeFolder");
+  const hideKeys = shownKeys("toggle_files");
+  const barControls: readonly BarControl[] = [
+    { id: "up", kind: "action", icon: "moveUp", label: t("files.up"), onSelect: () => go(parent(path)) },
+    { id: "hidden", kind: "tickBox", icon: "show", label: t("files.hidden"), on: showHidden, onChange: setShowHidden },
+    ...(terminal ? [{ id: "follow", kind: "tickBox", icon: "follow", label: t("files.follow"), on: terminal.follow, onChange: terminal.onFollow } as const] : []),
+    {
+      id: "new-folder",
+      kind: "action",
+      icon: "add",
+      label: t("files.newFolder"),
+      disabled: noNewFolder !== null,
+      lacks: noNewFolder === null ? null : t("files.lacks", { program: noNewFolder }),
+      onSelect: () => setAsk({ kind: "newFolder" }),
+    },
+    { id: "local-toggle", kind: "switch", icon: "connections", label: t("files.localToggle"), on: localShown, onChange: setLocalShown },
+    ...(localShown
+      ? [
+          {
+            id: "compare",
+            kind: "action",
+            icon: "compare",
+            label: t("files.compare"),
+            disabled: handle === null || localFolder === null,
+            onSelect: () => {
+              if (localFolder !== null) setComparing({ local: localFolder, remote: path });
+            },
+          } as const,
+        ]
+      : []),
+    ...(terminal
+      ? [
+          {
+            id: "hide",
+            kind: "action",
+            icon: "close",
+            label: t("tabs.hideFiles"),
+            tooltip: hideKeys === "" ? t("tabs.hideFiles") : t("withShortcut", { label: t("tabs.hideFiles"), shortcut: hideKeys }),
+            onSelect: terminal.onHide,
+          } as const,
+        ]
+      : []),
+  ];
+
   const header = (column: SortColumn, label: string) => (
     <button
       type="button"
@@ -729,16 +805,7 @@ export function FileExplorer({
 
   return (
     <section ref={section} className="files" aria-label={t("files.label", { name })} style={width === null ? undefined : { width }}>
-      <form
-        className="files-bar"
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault();
-          void reach(typed.trim() === "" ? "/" : typed, "open");
-        }}
-      >
-        <button type="button" className="icon-button" aria-label={t("files.up")} title={t("files.up")} onClick={() => go(parent(path))}>
-          <Icon name="moveUp" />
-        </button>
+      <FilesBar controls={barControls} onSubmit={() => void reach(typed.trim() === "" ? "/" : typed, "open")}>
         <input
           className="input input-code files-path"
           aria-label={t("files.path")}
@@ -757,48 +824,7 @@ export function FileExplorer({
             void reach(pasted, "open");
           }}
         />
-        <label className="check-field files-hidden">
-          <input type="checkbox" className="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
-          <span>{t("files.hidden")}</span>
-        </label>
-        {terminal && (
-          <label className="check-field files-follow">
-            <input type="checkbox" className="checkbox" checked={terminal.follow} onChange={(event) => terminal.onFollow(event.target.checked)} />
-            <span>{t("files.follow")}</span>
-          </label>
-        )}
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={t("files.newFolder")}
-          title={lacking("makeFolder") === null ? t("files.newFolder") : t("files.lacks", { program: lacking("makeFolder") ?? "" })}
-          disabled={lacking("makeFolder") !== null}
-          onClick={() => setAsk({ kind: "newFolder" })}
-        >
-          <Icon name="add" />
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={t("files.localToggle")}
-          aria-pressed={localShown}
-          title={t("files.localToggle")}
-          onClick={() => setLocalShown((now) => !now)}
-        >
-          <Icon name="connections" />
-        </button>
-        {terminal && (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t("tabs.hideFiles")}
-            title={shownKeys("toggle_files") === "" ? t("tabs.hideFiles") : t("withShortcut", { label: t("tabs.hideFiles"), shortcut: shownKeys("toggle_files") })}
-            onClick={terminal.onHide}
-          >
-            <Icon name="close" />
-          </button>
-        )}
-      </form>
+      </FilesBar>
       {lackingPrograms.length > 0 && (
         <p className="files-note" role="note">
           <Icon name="info" />
@@ -848,6 +874,10 @@ export function FileExplorer({
           share={share}
           dropFolder={over?.side === "local" ? (over.name ?? "") : null}
           onDragStart={(source, entry, event) => beginDrag(source, entry, event)}
+          onFolder={setLocalFolder}
+          uploadsTo={path}
+          cannotUpload={cannotUpload}
+          onUpload={(source) => void dropped(source, { side: "remote", folder: path, name: null })}
         />
       )}
       {localShown && sidesRoom && (
@@ -1021,7 +1051,22 @@ export function FileExplorer({
           </div>
         </Dialog>
       )}
-      {ask && handle !== null && ask.kind === "exists" && <ExistsDialog text={ask.text} onCancel={() => setAsk(null)} onChoose={ask.go} />}
+      {comparing !== null && handle !== null && (
+        <CompareDialog
+          handle={handle}
+          local={comparing.local}
+          remote={comparing.remote}
+          server={name}
+          onClose={() => setComparing(null)}
+          onQueued={(transfer) => {
+            listAgainNow.current(ours.queued(transfer, "sync"));
+            setComparing(null);
+            setProblem(null);
+            setQueued(t("compare.queued"));
+          }}
+        />
+      )}
+      {ask && handle !== null && ask.kind === "exists" && <ExistsDialog title={ask.title} text={ask.text} onCancel={() => setAsk(null)} onChoose={ask.go} />}
       {ask && handle !== null && ask.kind !== "exists" && <AskDialog ask={ask} path={path} handle={handle} onCancel={() => setAsk(null)} onDone={act} />}
     </section>
   );
@@ -1270,20 +1315,23 @@ function canDownload(entry: Entry): boolean {
   return entry.readable && (entry.kind === "file" || entry.kind === "folder");
 }
 
-/** Something is already where a download goes: replace it, continue it from what is there, or
- *  skip what exists. Cancel, which has the focus, queues nothing. */
+/** Something is already where a transfer goes: replace it, always or only when the new one is
+ *  newer, save the new one under another name, continue it from what is there, or skip what
+ *  exists. Cancel, which has the focus, queues nothing. */
 export function ExistsDialog({
+  title,
   text,
   onCancel,
   onChoose,
 }: {
+  title: string;
   text: string;
   onCancel: () => void;
   onChoose: (exists: WhenExistsItem) => void;
 }) {
   const { t } = useTranslation("shell");
   return (
-    <Dialog title={t("files.existsTitle")} size="md" onCancel={onCancel}>
+    <Dialog title={title} size="lg" onCancel={onCancel}>
       <p className="dialog-text">{text}</p>
       <div className="dialog-actions">
         <button type="button" className="button" data-autofocus onClick={onCancel}>
@@ -1294,6 +1342,12 @@ export function ExistsDialog({
         </button>
         <button type="button" className="button" onClick={() => onChoose("resume")}>
           {t("files.existsResume")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("rename")}>
+          {t("files.existsRename")}
+        </button>
+        <button type="button" className="button" onClick={() => onChoose("newerOnly")}>
+          {t("files.existsNewerOnly")}
         </button>
         <button type="button" className="button button-primary" onClick={() => onChoose("replace")}>
           {t("files.existsReplace")}

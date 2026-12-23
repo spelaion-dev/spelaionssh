@@ -626,6 +626,7 @@ async fn a_workloads_pods_open_together_in_one_input_group() {
     for session in sessions {
         core.close(session);
     }
+    core.end_container_shells(LIMIT).await;
 }
 
 /// Waits until transfer `id` is done, failed or cancelled.
@@ -769,6 +770,7 @@ async fn a_pods_files_are_listed_and_transferred_through_the_hosts_kubectl() {
     );
     view.until_text(&format!("sum-{}-end", sha256(&blob))).await;
     core.close(shell);
+    core.end_container_shells(LIMIT).await;
 
     // Back down, compared byte for byte.
     let back = here.path().join("back");

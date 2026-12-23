@@ -146,6 +146,40 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (folder, id)
     ) STRICT, WITHOUT ROWID;
     ALTER TABLE audit_entry ADD COLUMN proposal INTEGER;",
+    // 8: which run of the MCP server a call came to, and how long it took (SSH-301). Both are
+    // known when the entry is appended, so no entry is changed for them; entries appended
+    // before have neither, nor has what the person does in the app.
+    "ALTER TABLE audit_entry ADD COLUMN session TEXT CHECK (session <> '');
+    ALTER TABLE audit_entry ADD COLUMN duration_ms INTEGER CHECK (duration_ms >= 0);",
+    // 9: the person may clear the audit (SSH-317, ADR-038). The rule that refused every delete
+    // becomes one that asks for the record of a clearing: an entry goes only when a later one
+    // exists, and such a record never goes. That record, and no other entry, says how many went
+    // and when the oldest and the newest were. The delete rule reads the latest clearing from
+    // the end, so clearing a long audit does not read it once per entry. `REPLACE` deletes the
+    // entry in its way without asking the delete rule: an insert over an entry is refused too.
+    "DROP TRIGGER audit_entry_never_deleted;
+    ALTER TABLE audit_entry ADD COLUMN cleared_count INTEGER
+        CHECK (CASE WHEN action = 'clear_audit' THEN coalesce(cleared_count, 0) > 0
+                    ELSE cleared_count IS NULL END);
+    ALTER TABLE audit_entry ADD COLUMN cleared_oldest_ms INTEGER
+        CHECK ((action = 'clear_audit') = (cleared_oldest_ms IS NOT NULL));
+    ALTER TABLE audit_entry ADD COLUMN cleared_newest_ms INTEGER
+        CHECK ((action = 'clear_audit') = (cleared_newest_ms IS NOT NULL));
+    CREATE TRIGGER audit_entry_deleted_only_by_a_clearing BEFORE DELETE ON audit_entry
+    WHEN OLD.action = 'clear_audit' OR OLD.sequence > coalesce(
+        (SELECT max(sequence) FROM audit_entry WHERE action = 'clear_audit'), 0)
+    BEGIN SELECT RAISE(ABORT, 'audit entries are never deleted without the record of a clearing, which is never deleted'); END;
+    CREATE TRIGGER audit_entry_never_replaced BEFORE INSERT ON audit_entry
+    WHEN EXISTS (SELECT 1 FROM audit_entry WHERE sequence = NEW.sequence)
+    BEGIN SELECT RAISE(ABORT, 'audit entries are never replaced'); END;",
+    // 10: `REPLACE` deletes the row in its way without asking the delete rule, for a proposal and
+    // its items as for an audit entry: an insert over one is refused too (SSH-331, ADR-035).
+    "CREATE TRIGGER proposal_never_replaced BEFORE INSERT ON proposal
+    WHEN EXISTS (SELECT 1 FROM proposal WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'proposals are never replaced'); END;
+    CREATE TRIGGER proposal_item_never_replaced BEFORE INSERT ON proposal_item
+    WHEN EXISTS (SELECT 1 FROM proposal_item WHERE proposal = NEW.proposal AND item = NEW.item)
+    BEGIN SELECT RAISE(ABORT, 'a proposal''s items are never replaced'); END;",
 ];
 
 /// The schema version this build writes, and the newest it reads.
@@ -248,6 +282,24 @@ mod tests {
             )
             .unwrap();
         }
+        if version >= 8 {
+            conn.execute(
+                "INSERT INTO audit_entry (at_ms, client, folder, id, action, request, outcome,
+                     message, session, duration_ms)
+                 VALUES (5000, 'codex', '', 'web-1', 'run_command', 'id', 'done', 'exit 0', 's-1', 40)",
+                [],
+            )
+            .unwrap();
+        }
+        if version >= 9 {
+            conn.execute(
+                "INSERT INTO audit_entry (at_ms, client, action, request, outcome, message,
+                     cleared_count, cleared_oldest_ms, cleared_newest_ms)
+                 VALUES (6000, 'the person', 'clear_audit', '', 'done', '2 went', 2, 100, 200)",
+                [],
+            )
+            .unwrap();
+        }
         if version >= 4 {
             conn.execute(
                 "INSERT INTO pinned_connection (folder, id, pinned_ms)
@@ -272,7 +324,36 @@ mod tests {
     /// What `seed` wrote must still be readable at the latest version.
     fn check_seed(db: &mut Database, version: u32) {
         let audit = db.audit(&crate::AuditQuery::latest(10)).unwrap();
-        assert_eq!(audit.len(), usize::from(version >= 2), "{audit:?}");
+        assert_eq!(
+            audit.len(),
+            [2, 8, 9].iter().filter(|added| version >= **added).count(),
+            "{audit:?}"
+        );
+        let (clearings, calls): (Vec<_>, Vec<_>) = audit
+            .iter()
+            .partition(|record| record.entry.action == crate::AuditAction::ClearAudit);
+        assert!(calls.iter().all(|record| record.cleared.is_none()));
+        if version >= 8 {
+            assert_eq!(calls[0].entry.session.as_deref(), Some("s-1"));
+            assert_eq!(calls[0].entry.duration, Some(Duration::from_millis(40)));
+        }
+        if version >= 9 {
+            let time = |ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms);
+            assert_eq!(
+                clearings[0].cleared,
+                Some(crate::AuditCleared {
+                    count: 2,
+                    oldest: time(100),
+                    newest: time(200),
+                })
+            );
+        }
+        if let Some(oldest) = audit.last() {
+            assert_eq!(
+                (&oldest.entry.session, oldest.entry.duration),
+                (&None, None)
+            );
+        }
         let workspace = db.workspace().unwrap();
         if version >= 3 {
             let tab = &workspace.windows[0].tabs[0];

@@ -9,6 +9,7 @@
 //! input that cannot reach the program when it arrives is dropped.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,8 +23,12 @@ use tokio::sync::mpsc;
 
 use crate::charset::Charset;
 use crate::connection_log::{self, Lines, Recorder};
+use crate::container_shell::{self, ShellMark};
+use crate::containers::{ContainerSession, InContainer};
 use crate::core::CoreRef;
 use crate::event::{CoreEvent, SessionNotice};
+use crate::first_size::FirstSize;
+use crate::local::LocalContainer;
 use crate::login_commands::LoginCommands;
 use crate::output::RecentOutput;
 use crate::pacing::{self, Typing};
@@ -31,6 +36,7 @@ use crate::route::{self, Plan};
 use crate::routes::{Asker, BeforeRun, Opened, Routes, Unavailable};
 use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
+use crate::server_figures::panes::Seat;
 use crate::session::{
     ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LoginTried,
     ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize, ViewId,
@@ -105,6 +111,8 @@ pub(crate) struct Start {
     pub(crate) session: SessionId,
     pub(crate) connection: ResolvedConnection,
     pub(crate) routes: Routes,
+    /// The person's own folder.
+    pub(crate) personal: PathBuf,
     pub(crate) keychain: Arc<dyn Keychain>,
     pub(crate) programs: Arc<dyn Programs>,
     pub(crate) interaction: Arc<dyn Interaction>,
@@ -169,6 +177,7 @@ pub(crate) async fn run(start: Start) {
         session,
         connection,
         routes,
+        personal,
         keychain,
         programs,
         interaction,
@@ -198,16 +207,24 @@ pub(crate) async fn run(start: Start) {
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
         after_conpty: crate::settle::AfterConPtyOutput::default(),
+        first_size: FirstSize::Settled,
         container,
         group_typed: None,
         login: LoginCommands::after_login(&[], Instant::now()),
+        figures: None,
     };
     let mut connection = connection;
     let mut interaction = interaction;
     // Each turn is one life of the session: it connects, runs and stops. Only the person
     // starts another (`Core::reconnect`); nothing typed in the last one is sent again.
     while let Some(stopped) = actor
-        .live(&connection, keychain.clone(), programs.clone(), interaction)
+        .live(
+            &connection,
+            &personal,
+            keychain.clone(),
+            programs.clone(),
+            interaction,
+        )
         .await
     {
         // The life's log ends with it: what was written is flushed, and the next life, if the
@@ -232,8 +249,10 @@ pub(crate) struct StartLocal {
     pub(crate) program: std::path::PathBuf,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    /// What it opens in a container or a pod, when it is an engine's client.
+    pub(crate) container: Option<LocalContainer>,
     /// Where it starts; `None` for this process's own directory.
-    pub(crate) directory: Option<std::path::PathBuf>,
+    pub(crate) directory: Option<PathBuf>,
     pub(crate) routes: Routes,
     pub(crate) size: TerminalSize,
     pub(crate) recent_output_bytes: usize,
@@ -252,6 +271,7 @@ pub(crate) async fn run_local(start: StartLocal) {
         program,
         args,
         env,
+        container,
         directory,
         routes,
         size,
@@ -281,12 +301,20 @@ pub(crate) async fn run_local(start: StartLocal) {
         last_sent: None,
         after_answer: crate::settle::AfterAnswer::default(),
         after_conpty: crate::settle::AfterConPtyOutput::default(),
+        first_size: FirstSize::Settled,
         container: None,
         group_typed: None,
         login: LoginCommands::after_login(&[], Instant::now()),
+        figures: None,
     };
     while let Some(stopped) = actor
-        .live_local(&program, &args, &env, directory.as_deref())
+        .live_local(
+            &program,
+            &args,
+            &env,
+            container.as_ref(),
+            directory.as_deref(),
+        )
         .await
     {
         actor.recorder.stopped(&stopped);
@@ -332,15 +360,46 @@ struct Actor {
     /// Behind ConPTY, the program's last output: the first input after the start or an Enter
     /// waits a moment after it, as after an answer ConPTY gave itself (SSH-214).
     after_conpty: crate::settle::AfterConPtyOutput,
+    /// This life's size, sent once more when a container's shell was resized as it opened: its
+    /// engine's client may have missed it (SSH-347).
+    first_size: FirstSize,
     /// A container or pod session's container (SSH-94, SSH-104): asked about when its program
     /// ends.
     container: Option<crate::containers::InContainer>,
     /// When its input group last gave it what the person typed: for a moment after, it is
     /// typed into as much as the member typed in, and keeps its full pace (SSH-112).
     group_typed: Option<Instant>,
+    /// Its place at the reader of its server's CPU, memory and disk (ADR-041), while its
+    /// terminal is connected.
+    figures: Option<Seat>,
     /// This life's login commands (TERM-11, SSH-73), until they are sent: set by each SSH
     /// login, and by nothing else.
     login: LoginCommands,
+}
+
+/// A session's host key offers, followed from its connection. Dropped with the session's life:
+/// what it offers goes with the connection.
+struct OfferingHostKeys {
+    session: SessionId,
+    core: CoreRef,
+    task: tokio::task::JoinHandle<()>,
+    /// Whether it ended; held while offering, so the task offers nothing after the end took
+    /// the offers away.
+    ended: Arc<std::sync::Mutex<bool>>,
+}
+
+impl Drop for OfferingHostKeys {
+    fn drop(&mut self) {
+        self.task.abort();
+        let mut ended = self
+            .ended
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *ended = true;
+        if let Some(core) = self.core.upgrade() {
+            core.offer_host_keys(self.session, Vec::new());
+        }
+    }
 }
 
 impl Actor {
@@ -350,6 +409,7 @@ impl Actor {
     async fn live(
         &mut self,
         connection: &ResolvedConnection,
+        personal: &Path,
         keychain: Arc<dyn Keychain>,
         programs: Arc<dyn Programs>,
         interaction: Arc<dyn Interaction>,
@@ -383,7 +443,8 @@ impl Actor {
                 return stopped.map(|failure| SessionState::Failed { failure: *failure });
             }
         };
-        let (plan, remember_in) = match self.plan(connection, &keychain, &programs).await {
+        let (plan, remember_in) = match self.plan(connection, personal, &keychain, &programs).await
+        {
             Ok(planned) => planned,
             Err(failure) => return Some(SessionState::Failed { failure: *failure }),
         };
@@ -533,37 +594,46 @@ impl Actor {
             number,
             lease,
         } = opened;
+        let own = lease.own(&shared);
         self.on_connection(number);
         self.recorder.line(format!(
             "the session's channel is on connection {number} of its server"
         ));
         self.announce_legacy_algorithms(&shared);
         self.announce_key_exchanges(&shared);
+        // Offered while this life of the session lasts.
+        let _offering = self.offer_host_keys(&shared);
 
         self.set_state(SessionState::Connecting {
             stage: ConnectStage::Opening,
         });
         // A container saved as a connection (SSH-96): found now, on the host's connection, and
         // opened instead of the host's shell. Found again on every reconnect.
-        let found;
-        let connection = match &connection.container {
-            Some(saved) => {
-                let lookup = crate::containers::find_saved(&shared, saved);
-                let target = match self.while_connecting(lookup, None, total).await {
-                    Some(Ok(target)) => crate::containers::InContainer::Engine(target),
-                    Some(Err(problem)) => {
-                        return Some(SessionState::Failed {
-                            failure: Failure {
-                                stage: ConnectStage::Opening,
-                                message: problem.to_string(),
-                                kind: FailureKind::SavedContainer { problem },
-                            },
-                        });
-                    }
-                    None => return None,
-                };
-                found = match crate::core::in_container(connection.clone(), &target) {
-                    Ok(found) => found,
+        if let Some(saved) = &connection.container {
+            let lookup = crate::containers::find_saved(&own, saved);
+            let target = match self.while_connecting(lookup, None, total).await {
+                Some(Ok(target)) => crate::containers::InContainer::Engine(target),
+                Some(Err(problem)) => {
+                    return Some(SessionState::Failed {
+                        failure: Failure {
+                            stage: ConnectStage::Opening,
+                            message: problem.to_string(),
+                            kind: FailureKind::SavedContainer { problem },
+                        },
+                    });
+                }
+                None => return None,
+            };
+            self.container = Some(target);
+        }
+        // A container's shell is marked for this life, so that closing the session ends it
+        // (SSH-349).
+        let mark = ShellMark::new();
+        let inside;
+        let connection = match &self.container {
+            Some(target) => {
+                inside = match crate::core::in_container(connection.clone(), target, mark) {
+                    Ok(inside) => inside,
                     Err(error) => {
                         return Some(SessionState::Failed {
                             failure: Failure {
@@ -576,14 +646,18 @@ impl Actor {
                         });
                     }
                 };
-                self.container = Some(target);
-                &found
+                &inside
             }
             None => connection,
         };
+        let shell = self.container.as_ref().and_then(|target| {
+            let ends = target.end_command(mark)?;
+            let core = self.core.upgrade()?;
+            Some((ends, core.container_shells().starts(self.session)))
+        });
         let requested = self.size;
         let x_server = self.core.upgrade().map(|core| core.x_server());
-        let starting = start_shell(channel, &shared, connection, requested, x_server);
+        let starting = start_shell(channel, &own, connection, requested, x_server);
         // A channel that does not start is dropped here, and then its lease: the connection
         // closes if it was its last.
         let channel = match self.while_connecting(starting, None, total).await {
@@ -592,31 +666,54 @@ impl Actor {
                 channel
             }
             Some(Err(error)) => return Some(self.failed(&error)),
-            None => return None,
+            // Closed as it opened: its command may have been sent.
+            None => {
+                if let Some((ends, open)) = shell {
+                    container_shell::end_on_host(own, lease, ends, open, self.recorder.clone());
+                }
+                return None;
+            }
         };
         if self.size != requested {
             let _ = channel
                 .resize(self.size.cols.into(), self.size.rows.into())
                 .await;
         }
+        self.first_size = first_size(
+            self.container.as_ref().map(InContainer::session),
+            self.size != requested,
+        );
         self.set_state(SessionState::Connected);
         // This login's commands, and only this one's: a view that attaches, a window that
         // moves or a reconnect nobody asked for (there is none) sends nothing.
         self.login = LoginCommands::after_login(&connection.session.login_commands, Instant::now());
+        // Of the host itself: in a container or a pod its figures would mislead.
+        if self.container.is_none()
+            && let Some(core) = self.core.upgrade()
+        {
+            self.figures = Seat::take(&core, self.session, connection, &lease);
+        }
         let stopped = self.connected(&shared, channel).await;
+        self.figures = None;
+        let Some(stopped) = stopped else {
+            if let Some((ends, open)) = shell {
+                container_shell::end_on_host(own, lease, ends, open, self.recorder.clone());
+            }
+            return None;
+        };
         let stopped = match (stopped, &self.container) {
             (
-                Some(SessionState::Disconnected {
+                SessionState::Disconnected {
                     reason: DisconnectReason::Ended { exit_status },
-                }),
+                },
                 Some(target),
-            ) => Some(SessionState::Disconnected {
-                reason: container_reason(&shared, target, exit_status).await,
-            }),
+            ) => SessionState::Disconnected {
+                reason: container_reason(&own, target, exit_status).await,
+            },
             (stopped, _) => stopped,
         };
         drop(lease);
-        stopped
+        Some(stopped)
     }
 
     /// What the session's options did, said once (SSH-71): nothing for a session with nothing
@@ -680,6 +777,38 @@ impl Actor {
                 session: self.session,
                 exchanges,
             });
+        }
+    }
+
+    /// Offers the person each post-quantum host key the connection's servers prove (ADR-029), as
+    /// they do, until what this returns is dropped. One a file pins already is not offered: the
+    /// person may have added it from another session of this connection.
+    fn offer_host_keys(&self, connection: &Connection) -> OfferingHostKeys {
+        let mut proven = connection.proven_host_keys();
+        let (session, core) = (self.session, self.core.clone());
+        let ended = Arc::new(std::sync::Mutex::new(false));
+        let over = ended.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let mut keys = proven.borrow_and_update().clone();
+                keys.retain(spelaion_transport::ProvenHostKey::still_offered);
+                {
+                    let over = over.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    match core.upgrade() {
+                        Some(core) if !*over => core.offer_host_keys(session, keys),
+                        Some(_) | None => return,
+                    }
+                }
+                if proven.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+        OfferingHostKeys {
+            session: self.session,
+            core: self.core.clone(),
+            task,
+            ended,
         }
     }
 
@@ -753,6 +882,7 @@ impl Actor {
     async fn plan(
         &self,
         connection: &ResolvedConnection,
+        personal: &Path,
         keychain: &Arc<dyn Keychain>,
         programs: &Arc<dyn Programs>,
     ) -> Result<(Plan, Vec<Option<String>>), Box<Failure>> {
@@ -764,10 +894,16 @@ impl Actor {
                 message,
             })
         };
-        let (owned, keychain, programs) = (connection.clone(), keychain.clone(), programs.clone());
+        let (owned, personal, keychain, programs) = (
+            connection.clone(),
+            personal.to_path_buf(),
+            keychain.clone(),
+            programs.clone(),
+        );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -836,6 +972,7 @@ impl Actor {
             let held_back = self.views.held_back(self.output.end());
             let (elsewhere, wait) = self.pace();
             let login_due = self.login.due(self.screen.queries().waiting());
+            let size_due = self.first_size.due();
             tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
@@ -848,18 +985,24 @@ impl Actor {
                 () = tokio::time::sleep_until(login_due.unwrap_or_else(Instant::now).into()), if login_due.is_some() => {
                     self.send_login_commands(&channel).await;
                 }
+                () = tokio::time::sleep_until(size_due.unwrap_or_else(Instant::now).into()), if size_due.is_some() => {
+                    let size = self.first_size.next(self.size, Instant::now());
+                    let _ = channel.resize(size.cols.into(), size.rows.into()).await;
+                }
                 () = tokio::time::sleep_until(wait.unwrap_or_else(Instant::now).into()), if !held_back && wait.is_some() => {}
                 event = channel.next(), if !held_back && wait.is_none() => {
                     let mut next = event;
                     if let Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) = next {
                         let (bytes, after) =
                             gather(&mut channel, bytes, pacing::batch_max(elsewhere)).await;
+                        self.first_size.wrote(&bytes, Instant::now());
                         self.emit(&bytes);
                         let Some(after) = after else { continue };
                         next = after;
                     }
                     match next {
                         Some(ChannelEvent::Data(bytes) | ChannelEvent::Stderr(bytes)) => {
+                            self.first_size.wrote(&bytes, Instant::now());
                             self.emit(&bytes);
                         }
                         Some(ChannelEvent::ExitStatus(status)) => exit_status = Some(status),
@@ -884,6 +1027,7 @@ impl Actor {
         self.recorder
             .line(format!("the server's {count} login commands were sent"));
         // A failed write is the connection ending, which the channel reports next.
+        self.first_size.typed(&bytes);
         let encoded = self.charset.encode(&bytes);
         let _ = channel.write(&encoded).await;
     }
@@ -1000,8 +1144,19 @@ impl Actor {
         program: &std::path::Path,
         args: &[String],
         env: &[(String, String)],
+        container: Option<&LocalContainer>,
         directory: Option<&std::path::Path>,
     ) -> Option<SessionState> {
+        // A container's shell, marked for this life so that closing the session ends it (SSH-349).
+        let shell = match container {
+            Some(LocalContainer::Shell { ends }) => {
+                let mark = ShellMark::new().to_string();
+                let with_mark = |args: &[String]| [args, std::slice::from_ref(&mark)].concat();
+                Some((with_mark(args), with_mark(ends)))
+            }
+            Some(LocalContainer::Logs) | None => None,
+        };
+        let args = shell.as_ref().map_or(args, |(args, _)| args);
         self.recorder
             .line(format!("starting {} on this machine", program.display()));
         let mut pty = match crate::local::LocalPty::spawn(program, args, env, directory, self.size)
@@ -1029,18 +1184,42 @@ impl Actor {
         };
         self.set_state(SessionState::Connected);
         self.after_conpty = crate::settle::AfterConPtyOutput::local();
+        self.first_size = first_size(
+            container.map(|container| match container {
+                LocalContainer::Shell { .. } => ContainerSession::Shell,
+                LocalContainer::Logs => ContainerSession::Logs,
+            }),
+            false,
+        );
+        let mut shell = shell.and_then(|(_, ends)| {
+            let core = self.core.upgrade()?;
+            Some((ends, core.container_shells().starts(self.session)))
+        });
         let exit_status = loop {
             // The slowest view holds the session back, and with it the program.
             let held_back = self.views.held_back(self.output.end());
+            let size_due = self.first_size.due();
             tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
                     None | Some(Command::Close) => {
                         pty.close();
+                        if let Some((ends, open)) = shell.take() {
+                            container_shell::end_locally(
+                                program,
+                                ends,
+                                env,
+                                open,
+                                self.recorder.clone(),
+                            );
+                        }
                         return None;
                     }
                     Some(command) => self.with_local(command, &mut pty).await,
                 },
+                () = tokio::time::sleep_until(size_due.unwrap_or_else(Instant::now).into()), if size_due.is_some() => {
+                    pty.resize(self.first_size.next(self.size, Instant::now()));
+                }
                 read = pty.output.recv(), if !held_back => match read {
                     Some(bytes) => self.local_output(&bytes, &mut pty),
                     // Its output closed: the program and all it started are gone.
@@ -1068,6 +1247,7 @@ impl Actor {
     /// is attached to answer it (ADR-015): with none, ConPTY would send nothing more.
     fn local_output(&mut self, bytes: &[u8], pty: &mut crate::local::LocalPty) {
         self.after_conpty.output(Instant::now());
+        self.first_size.wrote(bytes, Instant::now());
         self.emit(bytes);
         if self.views.is_empty() && crate::local::asks_for_the_cursor(bytes) {
             let (row, col) = self.screen.cursor();
@@ -1092,21 +1272,25 @@ impl Actor {
                 {
                     self.set_size(size);
                     pty.resize(size);
+                    self.first_size.resized(Instant::now());
                 }
                 let Some(bytes) = self.past_the_group(bytes, origin) else {
                     return;
                 };
                 self.settle(&bytes, origin.is_view()).await;
+                self.first_size.typed(&bytes);
                 pty.write(&bytes);
             }
             Command::FromGroup { bytes } => {
                 self.group_typed_in(&bytes).await;
+                self.first_size.typed(&bytes);
                 pty.write(&bytes);
             }
             Command::Resize { view, size } => {
                 if self.views.set_size(view, size) && size != self.size {
                     self.set_size(size);
                     pty.resize(size);
+                    self.first_size.resized(Instant::now());
                 }
             }
             Command::Reconnect(_) | Command::Restart => {}
@@ -1200,6 +1384,7 @@ impl Actor {
                     return;
                 }
                 self.typed(origin);
+                self.active();
                 // The view typed in is the one the person last used: the session takes its
                 // size.
                 if let InputOrigin::View(view) = origin
@@ -1213,12 +1398,15 @@ impl Actor {
                 self.settle(&bytes, origin.is_view()).await;
                 self.login.activity(Instant::now());
                 // A failed write is the connection ending, which the channel reports next.
+                self.first_size.typed(&bytes);
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
             }
             Command::FromGroup { bytes } => {
+                self.active();
                 self.group_typed_in(&bytes).await;
                 self.login.activity(Instant::now());
+                self.first_size.typed(&bytes);
                 let encoded = self.charset.encode(&bytes);
                 let _ = channel.write(&encoded).await;
             }
@@ -1277,6 +1465,7 @@ impl Actor {
         if size != self.size {
             self.set_size(size);
             let _ = channel.resize(size.cols.into(), size.rows.into()).await;
+            self.first_size.resized(Instant::now());
         }
     }
 
@@ -1354,9 +1543,17 @@ impl Actor {
         }
     }
 
+    /// Something was typed or printed: a server's figures pause when nothing is for a while.
+    fn active(&mut self) {
+        if let Some(figures) = &mut self.figures {
+            figures.active();
+        }
+    }
+
     /// Output from the program, in the server's encoding: decoded to UTF-8, kept, drawn on the
     /// copy of the screen, and sent to every view.
     fn emit(&mut self, bytes: &[u8]) {
+        self.active();
         let decoded = self.charset.decode(bytes);
         if let Some(log) = &mut self.log {
             log.output(bytes, &decoded);
@@ -1499,6 +1696,15 @@ async fn next_stage(
     }
 }
 
+/// Whether the size of the program that starts now is to be sent once more: a container's or a
+/// pod's shell only. A server's own shell loses none, and nothing in followed logs has a size.
+fn first_size(container: Option<ContainerSession>, changed: bool) -> FirstSize {
+    match container {
+        Some(ContainerSession::Shell) => FirstSize::opening(changed, Instant::now()),
+        Some(ContainerSession::Logs) | None => FirstSize::Settled,
+    }
+}
+
 /// On `channel`, a PTY of `size`, and the shell or `command`.
 /// Opens the session's terminal with its options (TERM-7, SSH-71): its environment variables
 /// and agent forwarding are asked first, each refusal said in the notices and none of them
@@ -1508,7 +1714,7 @@ async fn next_stage(
 /// starts as usual, saying why.
 async fn start_shell(
     mut channel: SessionChannel,
-    shared: &Connection,
+    shared: &crate::routes::OwnConnection,
     connection: &ResolvedConnection,
     size: TerminalSize,
     x_server: Option<crate::x_server::XServer>,
@@ -1835,7 +2041,7 @@ enum ContainerAnswer {
 /// [`CONTAINER_ANSWER_GRACE`] longer. Asked on a channel of the same connection, with the
 /// checked name; the session's lease keeps that connection, though its own channel is closed.
 async fn container_reason(
-    connection: &Connection,
+    connection: &crate::routes::OwnConnection,
     target: &crate::containers::InContainer,
     exit_status: Option<u32>,
 ) -> DisconnectReason {
@@ -1865,20 +2071,19 @@ async fn container_reason(
 /// container runs, which it does when the command prints `runs`, waiting at most `limit` (at
 /// least a second) for the answer.
 async fn ask_container(
-    connection: &Connection,
+    connection: &crate::routes::OwnConnection,
     command: &str,
     runs: &str,
     limit: Duration,
 ) -> ContainerAnswer {
-    let Ok(mut channel) = connection.open_session().await else {
+    let Ok(mut channel) = connection.session().await else {
         return ContainerAnswer::Unknown;
     };
-    if channel.exec(command).await.is_err() {
-        return ContainerAnswer::Unknown;
-    }
-    let _ = channel.eof().await;
     let (mut out, mut status) = (Vec::new(), None);
+    // The server's answer to the start counts too: it may never come.
     let asked = tokio::time::timeout(limit.max(Duration::from_secs(1)), async {
+        channel.exec(command).await?;
+        let _ = channel.eof().await;
         while let Some(event) = channel.next().await {
             match event {
                 spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
@@ -1888,15 +2093,16 @@ async fn ask_container(
                 | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
             }
         }
+        Ok::<(), TransportError>(())
     })
     .await;
     channel.close().await;
     let running = String::from_utf8_lossy(&out).trim() == runs;
     match (asked, status) {
-        (Ok(()), Some(0)) if running => ContainerAnswer::Running,
-        (Ok(()), Some(0)) => ContainerAnswer::Stopped,
+        (Ok(Ok(())), Some(0)) if running => ContainerAnswer::Running,
+        (Ok(Ok(())), Some(0)) => ContainerAnswer::Stopped,
         // The engine has no such container any more.
-        (Ok(()), Some(code)) if code != 127 => ContainerAnswer::Stopped,
+        (Ok(Ok(())), Some(code)) if code != 127 => ContainerAnswer::Stopped,
         _ => ContainerAnswer::Unknown,
     }
 }

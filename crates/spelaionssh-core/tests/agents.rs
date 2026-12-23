@@ -298,6 +298,8 @@ async fn an_unrecorded_argument_refusal_returns_the_audit_failure() {
         )
         .await;
     assert!(matches!(result, Err(AgentError::NotAudited { .. })));
+    let unknown = fx.core.agent_unknown_tool(&BrokenLog, "client").await;
+    assert!(matches!(unknown, Err(AgentError::NotAudited { .. })));
 }
 
 #[tokio::test]

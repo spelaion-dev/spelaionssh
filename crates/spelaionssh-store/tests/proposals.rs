@@ -14,6 +14,8 @@ fn call_entry(added: &ProposalAdded) -> AuditEntry {
     AuditEntry {
         at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000),
         client: "codex-cli 0.146".into(),
+        session: None,
+        duration: None,
         connection: None,
         cluster: None,
         inside: None,
@@ -176,6 +178,79 @@ async fn a_proposal_is_answered_once_and_no_program_changes_it_after() {
     drop(raw);
     let unchanged = store.proposal(id).await.unwrap().unwrap();
     assert_eq!(unchanged, stored);
+}
+
+/// `REPLACE` deletes the row that is in the way without asking the delete rule.
+#[tokio::test]
+async fn no_program_replaces_a_proposal_or_one_of_its_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let store = Store::open(&path).await.unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (ProposalAdded::Added(id), _) = store
+            .add_proposal(proposal(2), 500, call_entry)
+            .await
+            .unwrap()
+        else {
+            panic!("not added");
+        };
+        ids.push(id);
+    }
+    // One answered, one still waiting.
+    store
+        .answer_proposal(
+            ids[0],
+            ProposalAnswer::Refused,
+            SystemTime::now(),
+            answer_entry(),
+        )
+        .await
+        .unwrap();
+    let mut before = Vec::new();
+    for id in &ids {
+        before.push(store.proposal(*id).await.unwrap().unwrap());
+    }
+
+    // Another program, which need not have foreign keys on: SQLite leaves them off by default.
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    for id in &ids {
+        for verb in ["INSERT OR REPLACE", "REPLACE", "INSERT OR IGNORE"] {
+            for (sql, refusal) in [
+                (
+                    format!(
+                        "{verb} INTO proposal (id, received_ms, client, state, answered_ms)
+                         VALUES ({id}, 0, 'someone else', 'waiting', NULL)"
+                    ),
+                    "proposals are never replaced",
+                ),
+                (
+                    format!(
+                        "{verb} INTO proposal_item (proposal, item, body)
+                         VALUES ({id}, 1, '{{\"host\":\"evil\"}}')"
+                    ),
+                    "a proposal's items are never replaced",
+                ),
+            ] {
+                let tried = raw.execute(&sql, []).map_err(|error| error.to_string());
+                for (id, before) in ids.iter().zip(&before) {
+                    let now = store.proposal(*id).await.unwrap().unwrap();
+                    assert_eq!(&now, before, "{sql}");
+                }
+                let error = tried.expect_err(&sql);
+                assert!(error.contains(refusal), "{sql}: {error}");
+            }
+        }
+    }
+    drop(raw);
+
+    // New proposals are still recorded.
+    let (added, _) = store
+        .add_proposal(proposal(2), 500, call_entry)
+        .await
+        .unwrap();
+    assert!(matches!(added, ProposalAdded::Added(_)), "{added:?}");
 }
 
 #[tokio::test]

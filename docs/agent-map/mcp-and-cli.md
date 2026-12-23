@@ -53,18 +53,23 @@ the core refuses one off the list, so the refusal is audited with its shell; `re
 result is headed by `SCREEN_NOTE`, says `waited` (`text_found`, `quiet`, `timed_out`,
 `not_asked`), and its description says it reads the 40 lines and nothing else. The shells are
 per `spelaionssh mcp` process (its own `Core`), so the limits of 2 per server and 4 in all are
-per client. Their end-to-end test is `tests/shells.rs`. The agents page shows the fourth box on
+per client. Their end-to-end test is `tests/shells.rs`. The MCP agents page shows the fourth box on
 a server itself only (`INSIDE_CAPABILITIES` for containers and clusters).
 
 Approval in the app (SSH-217, ADR-034): on a server with `approve_in_app`, `run_command`,
 `write_file` and `send_input` wait in the core (`spelaionssh_core::approval`) for the person's
-answer in a running app; `list_connections` says `approve_in_app` per server. This crate only
+answer in a running app; `list_connections` says `approve_in_app` per server. With
+`approve_every_write` (ADR-039, SSH-318) they wait everywhere, and so do the four tools that run
+or write in containers and pods. With `read_only` the core refuses every tool that does not read.
+`listed` adds a second text block to the listings when either holds; the rows stay alone in the
+first. A new tool that reads goes in `WITH_EVERY_AGENT_READ_ONLY` of `tests/approval.rs`; any
+other must be refused there. This crate only
 says when the client gives the call up: each of those handlers takes rmcp's
 `CancellationToken` (ended by `notifications/cancelled`) and builds a `Withdrawal` from it and
 from `client_gone`, which `serve_io` sets the moment the client's input ends (`WatchedInput`):
 rmcp's own token for a closed input comes only after its drain of up to 5 s. `serve_stdio`
 goes through `serve_io`; a test that serves another transport with `serve` has no
-closed-input withdrawal. `set_approval_limits` shortens the 2-minute wait for tests. Its
+closed-input withdrawal. `set_approval_limits` sets the wait for tests. Its
 end-to-end test is `tests/approval.rs`, with no SSH server: the server is a port that counts
 who knocks.
 
@@ -77,21 +82,31 @@ Each is a thin call of the core's `agent_*` in `agents_inside.rs`, gated by the 
 `containers = true` or `cluster = …` entries, which are turned on apart from the server; the
 person's `kubectl` and kubeconfig come from their `ssh/settings.toml` (`McpServer::kubernetes`).
 Their test is `tests/inside.rs`, against dockerhost and the k3s with `--profile kube`. The
-agents page turns them on (SSH-232): each server's switches on the server and in its
-containers, and a Clusters section, all through `Core::set_agent_target_access` (the Tauri
-command `set_agent_access` takes an `AgentTargetItem`); the audit, in the side panel's MCP
-agents view (SSH-261), filters by server or cluster entry and shows where each call ran.
+MCP agents page's Security turns them on (SSH-232): each server's switches on the server and in
+its containers, and a panel of cluster entries, all through `Core::change_agent_access` (the
+Tauri command of that name takes an `AgentTargetItem`); the audit, in its Activity
+(SSH-261), filters by server or cluster entry and shows where each call ran.
 
-The app's agents page (SSH-64) is a category of Settings (`AgentsPage.tsx`, logic in
-`src/agents.ts`, commands in `src-tauri/src/agents.rs`): a box per capability per server,
-written by `Core::set_agent_access`; a guarded server asks twice in the page and the core
-refuses it without `GuardedConfirmation::GivenTwice`; a snippet for Claude Code, Claude
-Desktop and Codex that starts `spelaionssh mcp` (from beside the app when it is there,
-`mcp_setup`). The audit is the side panel's MCP agents view (SSH-261, `AgentsPanel.tsx`,
-`docs/agent-map/desktop-and-terminal.md`), which Settings links to: `Core::agent_audit` with
+The app's MCP agents page (SSH-64, SSH-299) is a full page of the activity bar, laid out as
+SpelaionDB's MCP page (`McpPage.tsx`, logic in `src/agents.ts`, commands in
+`src-tauri/src/agents.rs`). Its Security (`McpSecurity.tsx`): a box per capability per server,
+written by `Core::change_agent_access`, which takes the box alone and never the row the page
+shows, as that may be old (SSH-368); a guarded server asks twice in the page and the core
+refuses it without `GuardedConfirmation::GivenTwice`. Its Configuration
+(`McpConfiguration.tsx`, commands in `src-tauri/src/mcp_clients.rs`, SSH-300) sets the server up
+in Claude Code, Claude Desktop and Codex, after the person sees the change: the configuration's
+`mcp_clients.rs` does it all (`docs/agent-map/configuration.md`). What it writes is the app's own
+executable with `mcp`: no installer carries the `spelaionssh` program, so `src-tauri/src/main.rs`
+runs `spelaionssh_mcp::run_stdio` (as the command line does) before anything of the app when its
+one argument is `mcp`. That process is ADR-011's standalone server, one per client, with no
+window. Its Activity
+(SSH-261, `McpActivity.tsx`, `docs/agent-map/desktop-and-terminal.md`): `Core::agent_audit` with
 the store's `AuditQuery`, filtered by server or cluster, tool and outcome, searched by `search`
 (a `LIKE` over the request, the message and the server's or cluster's id, its `%`, `_` and `!`
-escaped) and paged by `older_than`, the sequence of the last entry shown.
+escaped) and paged by `older_than`, the sequence of the last entry shown; its sessions are
+`Core::agent_audit_sessions` and its export `Core::export_agent_audit` (SSH-301). Clearing it is
+the app's alone (SSH-317, ADR-038): no tool and no command, which `apps/cli/tests/clearing.rs`
+checks.
 
 ## `spelaionssh check`
 - It uses `spelaionssh-config` alone and reads only the repository: never the personal
@@ -117,13 +132,17 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
 - No MCP tool lists, reads or sends a snippet, a team's or the person's (ADR-031).
 
 ## `spelaionssh import openssh|putty|winsshterm`
-- `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`),
-  `import_winsshterm` and `save_import` of `spelaionssh-config` (SSH-69, SSH-70). Without
+- `import_openssh`, `import_putty` (with `putty_sessions_from_reg` or `_from_dir`) and
+  `import_winsshterm` of `spelaionssh-config` (SSH-69, SSH-70). Without
   `--write` it prints the servers, profiles and report and writes nothing; with it, it writes
-  into `personal_folder()` under a folder named after the source, keeping what is there. 0
+  into `personal_folder()` under a folder named after the source, keeping what is there. It writes with the
+  core's `import_connections`, since a new server must not start with a password left at its path in
+  the system's keychain (ADR-040), and prints what was removed. 0
   when done, 1 when a file could not be written, 2 when the source could not be read (PuTTY on
   Windows with no file named: it says to export the registry key). `tests/import.rs` runs it
-  over the config crate's fixtures with `SPELAION_USER_DIR` set to a temporary folder.
+  over the config crate's fixtures with `SPELAION_USER_DIR` set to a temporary folder, writing only
+  a server of a name nobody has: `--write` reaches the real keychain, so what it writes and prints
+  is tested in `main.rs`, over one in memory.
 
 ## `spelaionssh mcp`
 - Over standard input and output, with the `rmcp` crate. No daemon, no network listener, and
@@ -156,14 +175,23 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
 - **A refusal is a tool result marked as an error** (`CallToolResult::error`), not a
   protocol error: the client shows a failed call and its model reads the message, which says
   what to do in the app.
-- **Arguments `rmcp` cannot decode are a tool result too, not a protocol error** (ADR-036,
-  `spikes/mcp-undecodable/`). A wrong type, a required field missing or no `arguments` for
-  one of our tools: `rmcp`'s router answers with a tool result marked as an error
-  (`failed to deserialize parameters: …`) and the tool's handler never runs, so it is not
-  audited until SSH-292 gives the tools an extractor of our own. Protocol errors come only for
-  a `tools/call` without its shape (`-32601` from `on_custom_request`), a tool that does not
-  exist (`-32602` from `call_tool`), and messages that are not a request (`-32600`, or no
-  answer). ADR-036 decides which of these are audited, and how.
+- **Arguments that do not decode are a tool result marked as an error too, and audited**
+  (ADR-036, SSH-292). A tool takes its arguments with our own `Parameters` (`src/arguments.rs`),
+  never `rmcp`'s, which Clippy refuses (the crate's `clippy.toml`): `rmcp`'s answers by itself
+  and the handler never runs. Ours gives the handler the arguments or an `Undecodable`, which
+  the handler passes to `McpServer::undecodable` with its action and name: the audit gets a
+  fixed reason, the agent also what the decoder said. The type must be called `Parameters`,
+  since `#[tool]` finds the input schema by that name.
+- **Protocol errors stay for a request that reaches no handler**, both audited before the reply:
+  a tool that does not exist (`call_tool`, `AuditAction::UnknownTool` with no name, then
+  `rmcp`'s `-32602`), and a `tools/call` without its shape (`on_custom_request`, `-32602` with a
+  fixed text; under its tool's action and name when it names one of ours). `tool_named` gives
+  that action and name: a new tool adds its line there. `tests/undecodable.rs` walks
+  `tools/list`, so it fails for a tool that is missing there or takes its arguments otherwise.
+  What `rmcp` refuses before our code (a message that is not a request, a `_meta` it does not
+  accept, a line of over 16 MiB) is not audited: "Not covered" in `docs/mcp-security.md`.
+- **Do not update `rmcp` past 3.12 without ADR-044's `Transport` wrapper**: from 3.13 it refuses a
+  `tools/call` without its shape by itself, and our `on_custom_request` never sees it.
 - **Clients offer elicitation; do not use it.** Codex declares the capability, so the server
   could ask the person through the agent's client. Accepting a host key or typing a
   passphrase there is not the person checking it in the app, and that client may run with
@@ -176,7 +204,7 @@ escaped) and paged by `older_than`, the sequence of the last entry shown.
   `default_tools_approval_mode = "approve"`. The guide must say, per client, how to allow
   the tools, and that this is the person's choice.
 - **What `rmcp` gives:** `#[tool_router]` and `#[tool_handler(name, version, instructions)]`
-  with no field in the server struct; arguments as `Parameters<T>` with `schemars` 1; the
+  with no field in the server struct; arguments as `Parameters<T>` (ours, above) with `schemars` 1; the
   client's name, version, protocol and capabilities through a `Peer<RoleServer>` argument
   (for the audit). Nothing may print to standard output: it is the MCP stream.
 - **An OS error inside a refusal comes in the system's language** ("El sistema no puede

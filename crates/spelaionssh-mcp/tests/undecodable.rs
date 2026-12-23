@@ -1,0 +1,419 @@
+//! Calls that do not decode (ADR-036, SSH-292): every `tools/call` that reaches our code is in
+//! the audit once, and none of them leaves there what the agent sent. The client writes raw
+//! JSON-RPC lines, because a real one cannot send most of these. No server is needed: nothing
+//! here gets as far as a connection.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use spelaionssh_core::agents::CommandLimits;
+use spelaionssh_mcp::McpServer;
+use spelaionssh_store::{AuditAction, AuditEntry, AuditOutcome, FILE_NAME, Store};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf};
+
+/// What an agent sends where it should not be: no entry may hold it.
+const MARKER: &str = "private-marker-573";
+
+/// What the audit says of arguments that do not decode.
+const DO_NOT_MATCH: &str = "the arguments do not match the tool's schema";
+
+/// What the audit says of a tool that does not exist.
+const NO_SUCH_TOOL: &str = "a tool that does not exist";
+
+/// A client that writes the lines itself, and the audit as another process reads it.
+struct Wire {
+    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    write: tokio::io::WriteHalf<DuplexStream>,
+    id: u64,
+    store: Store,
+    /// The last entry read.
+    seen: u64,
+}
+
+impl Wire {
+    /// A client that said `initialize`, as every one does.
+    async fn open(personal: &Path) -> Self {
+        let mut wire = Self::connect(personal).await;
+        wire.request(
+            "initialize",
+            Some(json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "wire", "version": "1" },
+            })),
+        )
+        .await;
+        wire.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+            .await;
+        wire
+    }
+
+    /// A client that has said nothing yet.
+    async fn connect(personal: &Path) -> Self {
+        let server = McpServer::open(personal, CommandLimits::default())
+            .await
+            .unwrap();
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        tokio::spawn(server.serve(tokio::io::split(server_io)));
+        let (read, write) = tokio::io::split(client_io);
+        Self {
+            lines: BufReader::new(read).lines(),
+            write,
+            id: 0,
+            store: Store::open(personal.join("ssh").join(FILE_NAME))
+                .await
+                .unwrap(),
+            seen: 0,
+        }
+    }
+
+    async fn send(&mut self, message: &Value) {
+        self.write
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+
+    /// The reply to a request of `method`, whole.
+    async fn request(&mut self, method: &str, params: Option<Value>) -> Value {
+        self.id += 1;
+        let mut message = json!({ "jsonrpc": "2.0", "id": self.id, "method": method });
+        if let Some(params) = params {
+            message["params"] = params;
+        }
+        self.send(&message).await;
+        let line = tokio::time::timeout(Duration::from_secs(30), self.lines.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("no reply in time to {message}"))
+            .unwrap()
+            .expect("the server is still there");
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], self.id, "{message}: {reply}");
+        reply
+    }
+
+    async fn tools(&mut self) -> Vec<Value> {
+        let reply = self.request("tools/list", None).await;
+        reply["result"]["tools"].as_array().unwrap().clone()
+    }
+
+    /// The entries appended since the last time, oldest first.
+    async fn new_entries(&mut self) -> Vec<AuditEntry> {
+        let mut records = self.store.audit(1000).await.unwrap();
+        records.retain(|record| record.sequence > self.seen);
+        records.sort_by_key(|record| record.sequence);
+        if let Some(last) = records.last() {
+            self.seen = last.sequence;
+        }
+        records.into_iter().map(|record| record.entry).collect()
+    }
+
+    /// Sends a `tools/call` that must not run: its reply, and the action of its one entry, which
+    /// is refused, says `tool` and `reason`, and holds nothing of what was sent.
+    async fn refused(
+        &mut self,
+        params: Option<Value>,
+        tool: &str,
+        reason: &str,
+    ) -> (Value, AuditAction) {
+        let sent = format!("{params:?}");
+        let reply = self.request("tools/call", params).await;
+        let entries = self.new_entries().await;
+        assert_eq!(entries.len(), 1, "{sent}: {reply}: {entries:?}");
+        let entry = &entries[0];
+        assert!(
+            !format!("{entry:?}").contains(MARKER),
+            "{sent}: the audit holds what was sent: {entry:?}"
+        );
+        assert_eq!(entry.outcome, AuditOutcome::Refused, "{sent}");
+        assert_eq!(entry.client, "wire 1", "{sent}");
+        assert_eq!(entry.request, tool, "{sent}");
+        assert_eq!(entry.message, reason, "{sent}");
+        assert_eq!(
+            (&entry.connection, &entry.cluster, &entry.inside),
+            (&None, &None, &None),
+            "{sent}"
+        );
+        assert_eq!(entry.proposal, None, "{sent}");
+        (reply, entry.action)
+    }
+}
+
+/// Whether a property of a tool's schema takes a value of `kind`.
+fn takes(property: &Value, kind: &str) -> bool {
+    match &property["type"] {
+        Value::String(one) => one == kind,
+        Value::Array(several) => several.iter().any(|each| each == kind),
+        _ => panic!("a property with no type: teach this test its shape: {property}"),
+    }
+}
+
+/// A value the property takes.
+fn good(property: &Value) -> Value {
+    if takes(property, "string") {
+        json!("x")
+    } else if takes(property, "array") {
+        json!([])
+    } else if takes(property, "integer") {
+        json!(1)
+    } else if takes(property, "boolean") {
+        json!(true)
+    } else {
+        panic!("a property of another type: teach this test a value of it: {property}")
+    }
+}
+
+/// Arguments that do not match `tool`'s schema: each property with a value of another type that
+/// carries the marker, each required one missing, and none at all.
+fn mismatched(tool: &Value) -> Vec<Option<Value>> {
+    let schema = &tool["inputSchema"];
+    let Some(properties) = schema["properties"].as_object() else {
+        return Vec::new();
+    };
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let whole: serde_json::Map<String, Value> = required
+        .iter()
+        .map(|name| ((*name).to_owned(), good(&properties[*name])))
+        .collect();
+    let mut cases = Vec::new();
+    for (name, property) in properties {
+        assert!(!takes(property, "object"), "teach this test {property}");
+        let mut wrong = vec![json!({ MARKER: MARKER })];
+        if !takes(property, "string") {
+            wrong.push(json!(MARKER));
+        }
+        for value in wrong {
+            let mut arguments = whole.clone();
+            arguments.insert(name.clone(), value);
+            cases.push(Some(Value::Object(arguments)));
+        }
+    }
+    for missing in &required {
+        let mut arguments = whole.clone();
+        arguments.remove(*missing);
+        cases.push(Some(Value::Object(arguments)));
+    }
+    if !required.is_empty() {
+        cases.push(None);
+    }
+    cases
+}
+
+#[tokio::test]
+async fn every_tool_call_that_does_not_decode_is_audited_once_without_the_payload() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+    let tools = wire.tools().await;
+    assert!(tools.len() >= 19, "too few tools listed: {tools:?}");
+    let mut with_arguments = 0;
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+
+        // Arguments that are not an object: a request without its shape, of a tool of ours.
+        let (reply, action) = wire
+            .refused(
+                Some(json!({ "name": name, "arguments": MARKER })),
+                name,
+                DO_NOT_MATCH,
+            )
+            .await;
+        assert_eq!(reply["error"]["code"], -32602, "{name}: {reply}");
+        assert_eq!(
+            reply["error"]["message"],
+            "Refused: a tools/call needs a tool's name and its arguments as an object"
+        );
+        assert_ne!(action, AuditAction::UnknownTool, "{name}");
+
+        // Arguments that are, and do not match: the agent reads which field is wrong.
+        let cases = mismatched(tool);
+        with_arguments += usize::from(!cases.is_empty());
+        for arguments in cases {
+            let mut params = json!({ "name": name });
+            if let Some(arguments) = &arguments {
+                params["arguments"] = arguments.clone();
+            }
+            let (reply, by_handler) = wire.refused(Some(params), name, DO_NOT_MATCH).await;
+            assert_eq!(by_handler, action, "{name}: one action whatever is wrong");
+            assert_eq!(reply["result"]["isError"], true, "{name}: {reply}");
+            let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                said.starts_with(&format!(
+                    "Refused: the arguments do not match {name}'s schema ("
+                )),
+                "{name}: {said}"
+            );
+        }
+    }
+    assert!(
+        with_arguments >= 17,
+        "only {with_arguments} tools take arguments"
+    );
+
+    // A tool that does not exist: the name it was called by is the agent's, so it is not kept.
+    let (reply, action) = wire
+        .refused(
+            Some(json!({ "name": MARKER, "arguments": { "command": MARKER } })),
+            "",
+            NO_SUCH_TOOL,
+        )
+        .await;
+    assert_eq!(action, AuditAction::UnknownTool);
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    assert_eq!(reply["error"]["message"], "tool not found");
+
+    // No tool of ours named, in a request without its shape.
+    for params in [
+        Some(json!({ "name": 7, "arguments": { "command": MARKER } })),
+        Some(json!({ "name": { "name": MARKER } })),
+        Some(json!({ "name": MARKER, "arguments": MARKER })),
+        Some(json!({ "arguments": { "command": MARKER } })),
+        None,
+    ] {
+        let (reply, action) = wire.refused(params, "", NO_SUCH_TOOL).await;
+        assert_eq!(action, AuditAction::UnknownTool);
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert!(!reply.to_string().contains(MARKER), "{reply}");
+    }
+}
+
+#[tokio::test]
+async fn a_well_formed_call_is_audited_once_and_another_method_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+
+    let reply = wire
+        .request("tools/call", Some(json!({ "name": "list_connections" })))
+        .await;
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    let entries = wire.new_entries().await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].action, AuditAction::ListConnections);
+    assert_eq!(entries[0].outcome, AuditOutcome::Done);
+
+    // It decodes, so the core judges it: its entry says the command, as it always did.
+    let reply = wire
+        .request(
+            "tools/call",
+            Some(json!({
+                "name": "run_command",
+                "arguments": { "connection": "nowhere", "command": "uptime" },
+            })),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let entries = wire.new_entries().await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].action, AuditAction::RunCommand);
+    assert_eq!(entries[0].request, "uptime");
+
+    // Not a call of a tool: rmcp's answer, and nothing in the audit.
+    let reply = wire.request("tools/elsewhere", Some(json!({}))).await;
+    assert_eq!(reply["error"]["code"], -32601, "{reply}");
+    assert!(wire.new_entries().await.is_empty());
+}
+
+/// Not what we want, but what `rmcp` does: it judges a request's `_meta` before any code of
+/// ours, so these calls are answered and not audited ("Not covered" in `docs/mcp-security.md`).
+/// The tool named is one that would leave its entry had it run. When this fails, `rmcp` changed:
+/// say so there.
+#[tokio::test]
+async fn a_call_whose_meta_rmcp_refuses_runs_no_tool_and_is_not_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+    for (version, code) in [("1999-01-01", -32022), ("2026-07-28", -32602)] {
+        let reply = wire
+            .request(
+                "tools/call",
+                Some(json!({
+                    "name": "list_connections",
+                    "arguments": {},
+                    "_meta": { "io.modelcontextprotocol/protocolVersion": version },
+                })),
+            )
+            .await;
+        assert_eq!(reply["error"]["code"], code, "{version}: {reply}");
+        assert!(reply["result"].is_null(), "{version}: {reply}");
+        assert!(wire.new_entries().await.is_empty(), "{version}: {reply}");
+    }
+
+    // Before `initialize`, a request has to say all of it there.
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::connect(dir.path()).await;
+    let call = json!({ "name": "list_connections", "arguments": {} });
+    let reply = wire.request("tools/call", Some(call)).await;
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    assert!(reply["result"].is_null(), "{reply}");
+    assert!(wire.new_entries().await.is_empty(), "{reply}");
+}
+
+/// What `rmcp` does with a line longer than it reads (ADR-044): it drops it before any code of
+/// ours, and answers only when the id came early in it. The client's next call is served.
+#[tokio::test]
+async fn a_call_of_over_16_mib_runs_no_tool_and_is_not_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+    let too_long = "x".repeat(16 << 20);
+    let reply = wire
+        .request(
+            "tools/call",
+            Some(json!({ "name": "list_connections", "arguments": { "x": too_long } })),
+        )
+        .await;
+    assert_eq!(reply["error"]["code"], -32600, "{reply}");
+    assert!(reply["result"].is_null(), "{reply}");
+    assert!(wire.new_entries().await.is_empty(), "{reply}");
+
+    // The id after the arguments: no reply, so the next one read is the next call's.
+    let line = format!(
+        r#"{{"params":{{"name":"list_connections","arguments":{{"x":"{too_long}"}}}},"jsonrpc":"2.0","method":"tools/call","id":573}}"#
+    );
+    wire.write
+        .write_all(format!("{line}\n").as_bytes())
+        .await
+        .unwrap();
+    let reply = wire
+        .request("tools/call", Some(json!({ "name": "list_connections" })))
+        .await;
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    let entries = wire.new_entries().await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].action, AuditAction::ListConnections);
+}
+
+#[tokio::test]
+async fn a_call_that_does_not_decode_and_cannot_be_recorded_says_only_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::open(dir.path()).await;
+    // The audit takes no more entries, as a full disk would not.
+    rusqlite::Connection::open(dir.path().join("ssh").join(FILE_NAME))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_more BEFORE INSERT ON audit_entry
+             BEGIN SELECT RAISE(ABORT, 'no more entries'); END;",
+        )
+        .unwrap();
+    for params in [
+        json!({ "name": "run_command", "arguments": { "command": MARKER } }),
+        json!({ "name": "run_command", "arguments": MARKER }),
+        json!({ "name": MARKER }),
+        json!({ "name": 7 }),
+    ] {
+        let reply = wire.request("tools/call", Some(params.clone())).await;
+        let said = reply["result"]["content"][0]["text"]
+            .as_str()
+            .or(reply["error"]["message"].as_str())
+            .unwrap();
+        assert!(
+            said.starts_with("the call was not recorded in the audit"),
+            "{params}: {reply}"
+        );
+        for other in ["schema", "tool not found", "tools/call", MARKER] {
+            assert!(!reply.to_string().contains(other), "{params}: {reply}");
+        }
+        assert!(wire.new_entries().await.is_empty());
+    }
+}

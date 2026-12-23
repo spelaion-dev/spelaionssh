@@ -6,26 +6,26 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use spelaionssh_config::{ConnectionId, ConnectionKey, FolderRoot};
 use tokio::io::{BufReader, split};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::endpoint::{EndpointAddress, EndpointError, Listener, Stream, key_file};
 use super::wire::{self, Key, Side, ToApp, ToMcp, WireError};
-use super::{ApprovalAnswer, ApprovalId, ApprovalRequest};
+use super::{ApprovalAnswer, ApprovalId, ApprovalRequest, MOST_WAITING};
 
 /// How long a client has to prove the key and send its request.
 const OPENING: Duration = Duration::from_secs(10);
-/// A request still open after this is dropped: `spelaionssh mcp` gives up well before.
-const LONGEST_OPEN: Duration = Duration::from_secs(5 * 60);
+/// A request still open after this is dropped: `spelaionssh mcp` gives up before, after the ten
+/// minutes `approval_wait_seconds` may say at most.
+pub(super) const LONGEST_OPEN: Duration = Duration::from_secs(11 * 60);
 
 /// What the app is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalNotice {
     /// A call waits for the person.
-    Asked(ApprovalRequest),
+    Asked(Box<ApprovalRequest>),
     /// A question is over: the app closes it.
     Ended { id: ApprovalId, why: ApprovalEnded },
 }
@@ -35,8 +35,8 @@ pub enum ApprovalNotice {
 pub enum ApprovalEnded {
     /// The person answered.
     Answered(ApprovalAnswer),
-    /// The agent's client withdrew the call, or `spelaionssh mcp` stopped waiting (its two
-    /// minutes passed): whatever is answered now runs nothing.
+    /// The agent's client withdrew the call, or `spelaionssh mcp` stopped waiting (its time
+    /// passed): whatever is answered now runs nothing.
     Withdrawn,
     /// `spelaionssh mcp` went away.
     Gone,
@@ -213,26 +213,28 @@ async fn converse(stream: Stream, key: Key, shared: &Shared) {
         return;
     }
     let id = ApprovalId(request.id.clone());
-    let connection = ConnectionKey {
-        folder: request.folder.as_deref().map(FolderRoot::new),
-        id: ConnectionId::new(request.connection.clone()),
-    };
     let (reply, answered) = oneshot::channel();
     let asked = ApprovalRequest {
         id: id.clone(),
-        connection,
-        server_name: request.server_name,
+        target: request.target,
         client: request.client,
         call: request.call,
+        until: Instant::now() + Duration::from_millis(request.wait_ms).min(LONGEST_OPEN),
     };
-    // One question at a time per server, across every `spelaionssh mcp`.
-    let busy = {
+    // One question at a time per server and per cluster entry, and so many in all, across every
+    // `spelaionssh mcp`: counted and opened under one lock.
+    let refused = {
         let mut open = shared.lock();
-        let busy = open.contains_key(&id)
+        let place = asked.target.one_at_a_time();
+        if open.contains_key(&id)
             || open
                 .values()
-                .any(|other| other.request.connection == asked.connection);
-        if !busy {
+                .any(|other| other.request.target.one_at_a_time() == place)
+        {
+            Some(ToMcp::Busy { id: id.0.clone() })
+        } else if open.len() >= MOST_WAITING {
+            Some(ToMcp::TooMany { id: id.0.clone() })
+        } else {
             open.insert(
                 id.clone(),
                 Open {
@@ -240,16 +242,16 @@ async fn converse(stream: Stream, key: Key, shared: &Shared) {
                     reply,
                 },
             );
+            None
         }
-        busy
     };
-    if busy {
-        if let Ok(line) = session.seal(Side::App, &ToMcp::Busy { id: id.0.clone() }) {
+    if let Some(refused) = refused {
+        if let Ok(line) = session.seal(Side::App, &refused) {
             let _ = wire::write_line(&mut writer, &line).await;
         }
         return;
     }
-    let _ = shared.notices.send(ApprovalNotice::Asked(asked));
+    let _ = shared.notices.send(ApprovalNotice::Asked(Box::new(asked)));
     let ended = tokio::select! {
         answer = answered => match answer {
             Ok(answer) => {

@@ -11,7 +11,8 @@ out and what changed): `Route::connect` opens a chain of hops (or a proxy alone)
 authentication method and the host-key checks, and `Route::stream` gives a byte stream to a
 target behind it. On it (SSH-14, `src/connection.rs`), the contract's `connect` and
 `Connection`: `open_session` gives a `SessionChannel` (a PTY, a shell, a command or a
-subsystem, its output as `ChannelEvent`s, or the channel as a `ByteStream` for SFTP), and
+subsystem, its output as `ChannelEvent`s, or the channel as a `ByteStream` for SFTP, with a
+`ProgramEnd` that tells its exit status, `src/program_end.rs`), and
 `open_direct_tcpip` a `ByteStream`; and `open_stream` (SSH-25, `src/stream.rs`), Telnet's:
 from the last hop, through the proxy alone, or a plain TCP connection, knocked first when the
 route says so, the opened `Route` kept by the stream (`ByteStream::keeping`). `known_hosts`
@@ -67,7 +68,8 @@ what was changed.
   showed, keeping every other byte, written beside it and renamed over it; `trust_authority`
   appends one `@cert-authority` line. Both refuse when the app's file is the person's own, and
   take no path: nothing can name another file. Every write of the app's file, `learn`
-  included, holds one lock, so a key learned during a removal is not lost.
+  included, holds one lock (`writing`, not re-entrant: `append_pin` is for a caller that has
+  it), so a key learned during a removal is not lost.
 - A key marked `@revoked` for the host in **any** of those files is
   `TransportError::HostKeyRevoked` (file and line), whatever the others trust: every file is
   read before any decides. A host certificate is trusted when an authority a file trusts for
@@ -114,6 +116,21 @@ what was changed.
   transport never opens a second connection: the core asks first through
   `Interaction::confirm_another_connection`, whose default (and `NonInteractive`) is no, and
   every wrapper of an `Interaction` forwards it (ADR-021).
+- **Open a session channel only through `Connection::open_session`** (SSH-335). russh sends the
+  opening and waits with no limit, and when that wait is dropped it leaves the channel the server
+  confirms later open there. `Route::answer`, a task of its own, always takes the answer and
+  makes it a `SessionChannel`, which closes when nobody receives it; the caller waits
+  `connect_timeout` and gets `Timeout`. The task holds the last hop's session but not the
+  `Route`: it ends when the route does, so an unanswered opening does not keep a dropped
+  connection up.
+- **Whatever else asks the server for something goes through `Route::answer` too** (SSH-337),
+  giving a value that hands it back when dropped: `direct-tcpip` channels (a `ByteStream`) and
+  remote forwards (a `RemoteForward`: russh drops a late success, and the server would go on
+  listening). A forward's channel has no limit, as OpenSSH's has none (its `ConnectTimeout` is
+  for the connection alone); a Telnet stream and `probe` do (`Route::stream_within`). What a
+  `SessionChannel` asks is answered in order and carries no name, so at the limit the channel is
+  closed: a late answer would be taken for the next request's. `exec` has no limit there: its
+  callers put one around it, or use `exec_answered`, which has it (SSH-341). `tests/unanswered.rs` has a server that answers when the test says.
 - The `legacy_algorithms` switch (ADR-019) offers the route's **last hop alone** the legacy
   key exchanges and ciphers (`route.rs`, `LEGACY_KEX`, `LEGACY_CIPHERS`), after every modern
   one; a jump server never gets them. All seven work on `ring` (SSH-130, ADR-019's evidence;
@@ -155,14 +172,40 @@ what was changed.
     authority signed its certificate: the negotiation is not the only barrier. The pin may
     be OpenSSH's, in the user's file;
   - **a known classical host**: the classical types, pinned first, exactly as before;
-  - **a new host**: the classical types. Not the hybrid one first until
-    `hostkeys::HYBRID_LINES_WRITTEN` (ADR-029 point 2: SpelaionDB reads the app's file and is
-    cut off a host by a hybrid line until a release of it verifies one); a hybrid key an
-    unknown host presents anyway is refused before the person is asked, never stored. When
-    SpelaionDB's item ships, turn the constant on and `a_new_host_*` in
-    `tests/hybrid_host_keys.rs` change with it.
+  - **a new host** (nothing pinned): the hybrid type first, the classical ones after
+    (SSH-283), so it is confirmed with its hybrid key and pinned by it. `learn` writes the same
+    three fields as for any key, `host key-type key`: SpelaionDB reads the app's file, hybrid
+    lines since its 0.21.0 (ADR-029 point 2), so add nothing to that line. russh asks for
+    certificates ahead of every plain key, so a host known only by its `@cert-authority` still
+    shows a classical certificate before a plain hybrid key it gained. A connection with nobody
+    to ask (an agent's) stores nothing. A known classical host does not gain a hybrid key here
+    (`a_known_classical_hosts_hybrid_key_is_never_stored`): only as the next point says.
   `HostInfo::post_quantum` tells the first-use question to say "post-quantum hybrid".
   `tests/hybrid_host_keys.rs` runs against testing/docker's `hybrid` server (OpenSSH 10.6).
+- **A known host gains a hybrid key only by proving it** (ADR-029, SSH-219,
+  `src/gained_host_key.rs`). `HopHandler::openssh_ext_host_keys_announced` passes the first
+  hybrid key announced to a task of the hop's (`gained_host_key::ask`), started once the hop
+  has logged in and ended with the route; awaiting the proof in the handler would wait for
+  itself. The task asks for that key alone, once: russh answers `Ok` to an empty list without
+  asking the server, and one bad signature fails a whole list. Only it makes a
+  `ProvenHostKey` (no public constructor), which `Connection::proven_host_keys()` gives and
+  whose `add()`, the person's click, is the only way to the app's file.
+  - `hostkeys::place_to_gain` says whether a host may gain the key and where, from the files
+    read at that moment: before the proof is asked, after it, and again in `add()` under the
+    lock every write of the file holds. The deciding file must pin the very key the connection
+    was accepted with (an authority's certificate alone is not enough), no file may pin a
+    hybrid key already or revoke either key. The person's own file deciding offers nothing.
+  - Nobody to offer it to (`Interaction::gains_host_keys`, no by default: an agent's, the
+    MCP server's, the command line's), and the server is not even asked. **Forward that method in
+    every wrapper of an `Interaction`** (`Timed`, the core's `KeychainInteraction` and
+    `ServingTyped`), or the person is never offered one.
+  - russh calls `check_server_key` in the first key exchange only, so the connection that
+    gained the key goes on through its later ones, which still show the classical key.
+  - An announcement before the login ends the connection: russh takes no global request then.
+  - A byte stream's route (Telnet, `open_stream`) proves keys too, and nothing shows them.
+  - `tests/gained_host_keys.rs` has an SSH server of its own (`Liar`: curve25519, AES-GCM, any
+    login), since russh's server cannot answer `hostkeys-prove`: each forged, replayed or
+    missing proof leaves the files as they were. The honest way runs against OpenSSH 10.6.
 - **A `known_hosts` line of a key type this build does not read** (SSH-240): `ssh-mldsa87-p384`
   today, or a future type. `Entry::of_unread_type` tells such a line, written well, from a
   broken one: the type it names is none this build reads, and its key decodes to that name
@@ -248,7 +291,7 @@ SSH-220), a comment (`default_comment` proposes `user@host`), the
 `PpkKdf` Argon2id memory/passes/parallelism, PuTTY's defaults, passes `None` timed to 100 ms as
 `puttygen` does). It checks first that none of the files exists, writes each new
 (`create_new`), reads each back (the key, its comment, its passphrase) and, if one fails,
-removes the files this call wrote. `load_key` reads OpenSSH, PuTTY, PEM or PKCS#8 into a
+removes it and the files this call wrote before. `load_key` reads OpenSSH, PuTTY, PEM or PKCS#8 into a
 `LoadedKey` (`KeyDescription`: `KeyType` "Ed25519"/"ECDSA P-384"/"RSA 3072", SHA-256 and
 `MD5:` fingerprints, randomart titled as `ssh-keygen` titles it, cut as it cuts it to 16
 characters (`[MLDSA44-ED25519`), public line, comment).
@@ -260,13 +303,16 @@ a passphrase asked, and on the key once loaded; an OpenSSH agent answers for its
 `KeyFile::Read::hybrid` tells the keys page. `auth::DEFAULT_KEYS` ends with
 `id_mldsa44_ed25519`, as OpenSSH 10.6 tries it. `tests/fixtures/mldsa44_ed25519` is a public
 key OpenSSH 10.6 made with what its `ssh-keygen -lv` prints, which the description must match;
-`ssh-keygen -y` checks a hybrid file only where it is 10.6 or later (SKIPPED otherwise: CI's is
-older), and the core's `tests/hybrid_user_key.rs` logs in with one.
+here `ssh-keygen -y` checks a hybrid file only where it is 10.6 or later (SKIPPED otherwise: CI's
+is older), and the core's `tests/hybrid_user_key.rs` has testing/docker's OpenSSH 10.6 read the
+private files, reads its own, and logs in with both.
 `change_passphrase` and `change_comment` keep the file's format and settings (a `.pub` beside
 it holding the same key gets the new comment); `save_as_openssh` and `save_as_ppk` convert into
 a new file, encrypted only if the source was; `save_public_key` writes a public line as
 OpenSSH or RFC 4716. A file changed in place is written beside (`.spelaion-new`), read back,
-then renamed over it; nothing is deleted; a private file is `0600` on Unix. Keys come from
+then renamed over it; nothing is deleted but that new file when a step fails (the key is
+read-only or open in another program), since it is a private key too; a private file is `0600` on
+Unix. Keys come from
 `russh::keys::key::safe_rng()`. A passphrase is a `Secret` everywhere: errors carry paths,
 never it (a test checks every error's `Display` and `Debug`).
 `src/ppk.rs` writes PuTTY's v3 format by its spec: Argon2id over the passphrase gives the
@@ -281,9 +327,11 @@ where `puttygen` is PuTTY's window). The dev profile builds rsa, crypto-bigint, 
 argon2, blake2, bcrypt-pbkdf and blowfish optimized, or RSA 4096 and Argon2 take minutes.
 
 Remote forwards (SSH-67): `Connection::forward_remote` sends `tcpip-forward` to the last hop
-and registers a receiver by port in the route's `Forwarded` table; `HopHandler` accepts a
-`forwarded-tcpip` channel only for a port in it (others are refused) and hands its stream over.
-Dropping the `RemoteForward` cancels it on the server.
+and registers a receiver by address and port in the route's `Forwarded` table; `HopHandler`
+accepts a `forwarded-tcpip` channel only for a forward in it (others are refused) and hands its
+stream over. An address the server says in another way than it was asked is taken only when the
+port has one forward. Dropping the `RemoteForward` cancels it on the server.
+`tests/remote_forwards.rs` tries it against a server of its own.
 
 A session's options (SSH-71): `SessionChannel::set_env` and `forward_agent` answer `false` when
 the server refuses, never an error. `forward_agent` first sets the route's `AgentForwarding`

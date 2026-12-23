@@ -7,6 +7,7 @@ import type {
   ClusterKeyItem_Serialize,
   ConnectionTree_Serialize,
   EnvironmentNameItem,
+  FiguresShownItem,
   FileProblemItem,
   FolderItem,
   TeamFolderItem,
@@ -38,6 +39,8 @@ export type Tree = {
   readonly teams: readonly Team[];
   /** The list of open team folders does not load: why. */
   readonly teamsProblem: FileProblemItem | null;
+  /** Where the servers' CPU, memory and disk are on (ADR-041). */
+  readonly figures: FiguresShownItem;
   /** The personal cluster entries (SSH-199), after the personal servers. */
   readonly clusters: readonly Cluster[];
 };
@@ -133,6 +136,7 @@ export function buildTree(
     folders: personal.folders,
     teams,
     teamsProblem: listing.teamsProblem ?? null,
+    figures: listing.figures,
     clusters: clustersOf(listing, null, collator),
   };
 }
@@ -465,4 +469,23 @@ export function moveTargetsAcross(tree: Tree, writable: (team: TeamFolderItem) =
       [...team.folders.keys()].sort().map((path) => ({ team: team.item.root, teamName: team.item.name, path })),
     );
   return [...personal, ...teams];
+}
+
+/** Where a folder can be moved to: those of `targets` that are not itself or below it. */
+export function folderMoveTargets(targets: readonly MoveTarget[], folder: Folder): MoveTarget[] {
+  return targets.filter(
+    (target) => target.team !== folder.team || (target.path !== folder.path && !target.path.startsWith(`${folder.path}/`)),
+  );
+}
+
+/** What is expanded once the folder `from` is `to`: it and the folders below it stay as they
+ *  were. */
+export function expandedAfterMove(
+  expanded: ReadonlySet<string>,
+  from: { readonly team: string | null; readonly path: string },
+  to: { readonly team: string | null; readonly path: string },
+): Set<string> {
+  const old = folderKey(from.team, from.path);
+  const now = folderKey(to.team, to.path);
+  return new Set([...expanded].map((key) => (key === old || key.startsWith(`${old}/`) ? now + key.slice(old.length) : key)));
 }

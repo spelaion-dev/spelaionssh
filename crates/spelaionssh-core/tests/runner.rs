@@ -4,6 +4,9 @@
 //! and the variables). Without them those tests say they were skipped, and skipped is not
 //! tested.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +23,8 @@ use spelaionssh_core::{
     Secret, SecretRequest,
 };
 use spelaionssh_testing as env;
+
+use passwords::Saved;
 
 /// How long anything a server does may take here.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -228,7 +233,7 @@ fn team_folder() -> (Config, FolderRoot, tempfile::TempDir, tempfile::TempDir) {
     }
     let root = FolderRoot::new(team.path());
     Config::load(personal.path(), std::slice::from_ref(&root))
-        .trust_folder(&root)
+        .trust_folder(&root, &mut Saved::default())
         .unwrap();
     // Renamed behind the person's back: nothing asks for a review.
     write(

@@ -9,23 +9,27 @@
 //! space). The values' names and meanings are PuTTY's own (its `settings.c` and `conf.h`).
 //!
 //! What is never imported, and why the report says so:
-//! - a session reached through a proxy the app cannot take (SOCKS 4, Telnet, a local command,
-//!   an SSH proxy that runs a command or a subsystem): reaching it directly would go around
-//!   the way its session says to reach it, so it is not imported at all;
+//! - a session reached through a proxy the app cannot take (Telnet, a local command, an SSH
+//!   proxy that runs a command or a subsystem): reaching it directly would go around
+//!   the way its session says to reach it, so it is not imported at all; the same when it is
+//!   the proxy of a saved session it jumps through, when that session is not an SSH one, or
+//!   when the jumps go round in a circle;
 //! - a command the session runs on the server instead of a shell, and the local command of a
 //!   proxy: an imported file never chooses something to run;
 //! - a stored proxy password: the server's profile asks for it the first time, and the
-//!   keychain can keep it then;
+//!   keychain can keep it then (a SOCKS4 proxy has none to ask);
 //! - PuTTY's window, terminal and keyboard settings: the app's own apply.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use crate::folder::invalid_id;
 use crate::import::{
     ConnectionImport, DEFAULT_USER, ForwardProblem, ImportNote, ImportedProfile, ImportedServer,
-    NoteReason, ProxyProblem, PuttySetting, file_name, note, profile_name,
+    NoteReason, ProxyProblem, PuttySetting, file_name, literal, literal_name, note, profile_name,
 };
+use crate::import_openssh::MAX_JUMPS;
 use crate::model::{
     ForwardEntry, ForwardKind, PasswordRef, Protocol, SCHEMA_VERSION, ServerFile, SessionSection,
     TerminalSection,
@@ -389,7 +393,7 @@ pub fn putty_sessions_from_dir(dir: &Path) -> Result<Vec<PuttySession>, PuttySes
 
 /// The values of a session that this import reads. Any other value is PuTTY's own (its window,
 /// terminal and keyboard), or one of `REPORTED`.
-const IMPORTED: [&str; 26] = [
+const IMPORTED: [&str; 27] = [
     "HostName",
     "PortNumber",
     "Protocol",
@@ -413,6 +417,7 @@ const IMPORTED: [&str; 26] = [
     "ProxyPort",
     "ProxyUsername",
     "ProxyPassword",
+    "ProxyDNS",
     "ProxyTelnetCommand",
     "Environment",
     "LineCodePage",
@@ -481,9 +486,27 @@ impl ProxyMethod {
     }
 }
 
-/// A text for a field where the app replaces variables: a `$` of PuTTY's stays a `$`.
-fn literal(text: &str) -> String {
-    text.replace('$', "$$")
+/// Whether PuTTY looked up `host` on this computer and gave the session's proxy its address
+/// (`ProxyDNS`, "Do DNS name lookup at proxy end"): 0 is No, 2 is Yes, and 1 is Auto, the
+/// default, which is No for SOCKS4 alone (PuTTY's manual, "Name resolution when using a
+/// proxy"; the numbers, its `conf.h` and `conf-enums.h`). An address needs no looking up.
+fn proxied_name_looked_up_here(session: &PuttySession, host: &str) -> bool {
+    let method = ProxyMethod::of(session);
+    let here = match session.number("ProxyDNS") {
+        Some(0) => true,
+        Some(2) => false,
+        _ => method == ProxyMethod::Socks4,
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    here && method != ProxyMethod::None && bare.parse::<IpAddr>().is_err()
+}
+
+/// How PuTTY writes SSH as a session's protocol.
+const SSH: &str = "ssh";
+
+/// The protocol of a session as PuTTY writes it: SSH when it says none.
+fn protocol_of(session: &PuttySession) -> &str {
+    session.text("Protocol").unwrap_or(SSH)
 }
 
 /// A port of a session: `None` for 0 or one out of range.
@@ -613,145 +636,209 @@ fn map_entries(text: &str) -> Vec<(String, String)> {
     entries
 }
 
-/// The way to a server that its session's proxy gives: a profile, nothing (no proxy), or why
-/// it cannot be imported.
-enum Route {
-    Direct,
-    Profile(Box<ProfileFile>, String),
-    Refused(ProxyProblem),
+/// The whole way to a session: what its proxy says, and what the proxy of each saved session it
+/// jumps through says in turn.
+struct Way {
+    profile: ProfileFile,
+    /// What the profile is named after.
+    label: String,
+    /// What of the way the profile leaves out, for the report of the session.
+    left_out: Vec<NoteReason>,
 }
 
-fn route_of(
-    session: &PuttySession,
-    sessions: &[PuttySession],
-    notes: &mut Vec<ImportNote>,
-) -> Route {
-    let method = ProxyMethod::of(session);
-    let line = session.line;
-    let name = session.name.as_str();
-    let host = session.said("ProxyHost").map(str::trim);
-    let port = session.number("ProxyPort").and_then(port_of);
-    let user = session.said("ProxyUsername");
-    let stored_password = session.said("ProxyPassword").is_some();
-    match method {
-        ProxyMethod::None => Route::Direct,
-        ProxyMethod::Socks4 => Route::Refused(ProxyProblem::Socks4),
-        ProxyMethod::Telnet => Route::Refused(ProxyProblem::Telnet),
-        ProxyMethod::Local => Route::Refused(ProxyProblem::LocalCommand {
-            command: session
-                .said("ProxyTelnetCommand")
-                .unwrap_or_default()
-                .to_owned(),
-        }),
-        ProxyMethod::SshExec | ProxyMethod::SshSubsystem => {
-            Route::Refused(ProxyProblem::SshCommand)
-        }
-        ProxyMethod::Unknown(number) => Route::Refused(ProxyProblem::UnknownMethod { number }),
-        ProxyMethod::Socks5 | ProxyMethod::Http => {
-            let Some(host) = host else {
-                return Route::Refused(ProxyProblem::NoHost);
-            };
-            let kind = match method {
-                ProxyMethod::Http => ProfileProxyKind::Http,
-                _ => ProfileProxyKind::Socks5,
-            };
-            let default_port = match kind {
-                ProfileProxyKind::Http => 80,
-                ProfileProxyKind::Socks5 => 1080,
-            };
-            let password = (stored_password && user.is_some()).then(|| {
-                notes.push(note(line, Some(name), NoteReason::ProxyPassword));
-                PasswordRef::new("keychain")
-            });
-            let profile = ProfileFile {
-                schema_version: SCHEMA_VERSION,
-                keepalive_interval: None,
-                keepalive_count: None,
-                connect_timeout: None,
-                proxy: Some(ProfileProxy {
-                    kind,
-                    host: host.to_owned(),
-                    port: port.unwrap_or(default_port),
-                    user: user.map(str::to_owned),
-                    password,
-                }),
-                ssm: None,
-                kubernetes: None,
-                hops: Vec::new(),
-            };
-            let kind_name = match kind {
-                ProfileProxyKind::Http => "http",
-                ProfileProxyKind::Socks5 => "socks",
-            };
-            Route::Profile(
-                Box::new(profile),
-                format!("{kind_name}-{}", file_name(host)),
-            )
-        }
-        ProxyMethod::SshJump => {
-            let Some(host) = host else {
-                return Route::Refused(ProxyProblem::SshProxyNoHost);
-            };
-            if stored_password {
-                notes.push(note(line, Some(name), NoteReason::SshProxyPassword));
+/// The session that says how to reach the SSH proxy `host`, and whether it is that proxy. PuTTY
+/// takes a saved session of that name, whole, with its own proxy; for any other host, its
+/// default settings, whose proxy it keeps too (`sshproxy.c`). The registry finds a key whatever
+/// its case; a file of `~/.putty/sessions` is found by its exact name.
+fn session_of_proxy<'a>(
+    sessions: &'a [PuttySession],
+    host: &str,
+) -> Option<(&'a PuttySession, bool)> {
+    let named = |name: &str| {
+        let exact = sessions.iter().find(|other| other.name == name);
+        exact.or_else(|| {
+            sessions
+                .iter()
+                .find(|other| other.line.is_some() && other.name.eq_ignore_ascii_case(name))
+        })
+    };
+    named(host)
+        .map(|saved| (saved, true))
+        .or_else(|| named(DEFAULT_SETTINGS).map(|defaults| (defaults, false)))
+}
+
+/// The way to `session`: `None` when it has no proxy, and `Err` with why when the whole of it
+/// cannot be one network profile. Each jump is followed through its own session, so the way is
+/// never shorter than PuTTY's.
+fn way_of(session: &PuttySession, sessions: &[PuttySession]) -> Result<Option<Way>, NoteReason> {
+    // From the one that reaches the server outwards: a profile has them the other way round.
+    let mut hops: Vec<ProfileHop> = Vec::new();
+    let mut label: Option<String> = None;
+    let mut left_out: Vec<NoteReason> = Vec::new();
+    let mut seen: Vec<&str> = vec![session.name.as_str()];
+    let mut current = session;
+    let proxy = loop {
+        let refused = |problem: ProxyProblem| {
+            if current.name == session.name {
+                NoteReason::Proxy { problem }
+            } else {
+                NoteReason::JumpSession {
+                    session: current.name.clone(),
+                    problem,
+                }
             }
-            // PuTTY's SSH proxy may be another saved session, by its name.
-            let hop = match sessions.iter().find(|other| other.name == host) {
-                Some(saved) => {
-                    let Some(saved_host) = saved.said("HostName").map(str::trim) else {
-                        return Route::Refused(ProxyProblem::SessionNoHost {
-                            session: host.to_owned(),
-                        });
-                    };
-                    let (in_host, saved_host) = split_user(saved_host);
-                    let key = saved.said("PublicKeyFile").map(str::trim);
-                    ProfileHop {
-                        host: literal(saved_host),
-                        port: saved
-                            .number("PortNumber")
-                            .and_then(port_of)
-                            .filter(|port| *port != 22),
-                        user: user
-                            .or(saved.said("UserName"))
-                            .or(in_host)
-                            .map(literal)
-                            .unwrap_or_else(|| DEFAULT_USER.to_owned()),
-                        auth: auth_of(saved, key.is_some()),
-                        identity_file: key.map(literal),
-                        password: None,
-                        command: None,
-                    }
+        };
+        let mut leave_out = |reason: NoteReason| {
+            if !left_out.contains(&reason) {
+                left_out.push(reason);
+            }
+        };
+        let method = ProxyMethod::of(current);
+        let host = current.said("ProxyHost").map(str::trim);
+        let port = current.number("ProxyPort").and_then(port_of);
+        let user = current.said("ProxyUsername");
+        let stored_password = current.said("ProxyPassword").is_some();
+        let kind = match method {
+            ProxyMethod::None => break None,
+            ProxyMethod::Telnet => return Err(refused(ProxyProblem::Telnet)),
+            ProxyMethod::Local => {
+                return Err(refused(ProxyProblem::LocalCommand {
+                    command: current
+                        .said("ProxyTelnetCommand")
+                        .unwrap_or_default()
+                        .to_owned(),
+                }));
+            }
+            ProxyMethod::SshExec | ProxyMethod::SshSubsystem => {
+                return Err(refused(ProxyProblem::SshCommand));
+            }
+            ProxyMethod::Unknown(number) => {
+                return Err(refused(ProxyProblem::UnknownMethod { number }));
+            }
+            ProxyMethod::Socks4 => ProfileProxyKind::Socks4,
+            ProxyMethod::Socks5 => ProfileProxyKind::Socks5,
+            ProxyMethod::Http => ProfileProxyKind::Http,
+            ProxyMethod::SshJump => {
+                let host = host.ok_or_else(|| refused(ProxyProblem::SshProxyNoHost))?;
+                if hops.len() >= MAX_JUMPS {
+                    return Err(NoteReason::Proxy {
+                        problem: ProxyProblem::TooManyJumps { most: MAX_JUMPS },
+                    });
                 }
-                None => {
-                    let (in_host, host) = split_user(host);
-                    ProfileHop {
-                        host: literal(host),
-                        port: port.filter(|port| *port != 22),
-                        user: user
-                            .or(in_host)
-                            .map(literal)
-                            .unwrap_or_else(|| DEFAULT_USER.to_owned()),
-                        auth: auth_of(session, false),
-                        identity_file: None,
-                        password: None,
-                        command: None,
-                    }
+                if stored_password {
+                    leave_out(NoteReason::SshProxyPassword);
                 }
-            };
-            let label = file_name(host);
-            let profile = ProfileFile {
-                schema_version: SCHEMA_VERSION,
-                keepalive_interval: None,
-                keepalive_count: None,
-                connect_timeout: None,
-                proxy: None,
-                ssm: None,
-                kubernetes: None,
-                hops: vec![hop],
-            };
-            Route::Profile(Box::new(profile), label)
-        }
-    }
+                label.get_or_insert_with(|| file_name(host));
+                let next = session_of_proxy(sessions, host);
+                hops.push(match next {
+                    Some((saved, true)) => {
+                        let protocol = protocol_of(saved);
+                        if protocol != SSH {
+                            return Err(refused(ProxyProblem::SessionNotSsh {
+                                session: saved.name.clone(),
+                                protocol: protocol.to_owned(),
+                            }));
+                        }
+                        let saved_host =
+                            saved.said("HostName").map(str::trim).ok_or_else(|| {
+                                refused(ProxyProblem::SessionNoHost {
+                                    session: host.to_owned(),
+                                })
+                            })?;
+                        let (in_host, saved_host) = split_user(saved_host);
+                        let key = saved.said("PublicKeyFile").map(str::trim);
+                        ProfileHop {
+                            host: literal(saved_host),
+                            port: saved
+                                .number("PortNumber")
+                                .and_then(port_of)
+                                .filter(|port| *port != 22),
+                            user: user
+                                .or(saved.said("UserName"))
+                                .or(in_host)
+                                .map(literal)
+                                .unwrap_or_else(|| DEFAULT_USER.to_owned()),
+                            auth: auth_of(saved, key.is_some()),
+                            identity_file: key.map(literal),
+                            password: None,
+                            command: None,
+                        }
+                    }
+                    Some((_, false)) | None => {
+                        let (in_host, host) = split_user(host);
+                        ProfileHop {
+                            host: literal(host),
+                            port: port.filter(|port| *port != 22),
+                            user: user
+                                .or(in_host)
+                                .map(literal)
+                                .unwrap_or_else(|| DEFAULT_USER.to_owned()),
+                            auth: auth_of(current, false),
+                            identity_file: None,
+                            password: None,
+                            command: None,
+                        }
+                    }
+                });
+                let Some((next, _)) = next else {
+                    break None;
+                };
+                if seen.contains(&next.name.as_str()) {
+                    return Err(NoteReason::Proxy {
+                        problem: ProxyProblem::Circle {
+                            session: next.name.clone(),
+                        },
+                    });
+                }
+                seen.push(next.name.as_str());
+                current = next;
+                continue;
+            }
+        };
+        let host = host.ok_or_else(|| refused(ProxyProblem::NoHost))?;
+        let (default_port, kind_name) = match kind {
+            ProfileProxyKind::Http => (80, "http"),
+            ProfileProxyKind::Socks4 => (1080, "socks4"),
+            ProfileProxyKind::Socks5 => (1080, "socks"),
+        };
+        let password = match kind {
+            ProfileProxyKind::Socks4 => {
+                if stored_password {
+                    leave_out(NoteReason::Socks4ProxyPassword);
+                }
+                None
+            }
+            ProfileProxyKind::Socks5 | ProfileProxyKind::Http => {
+                (stored_password && user.is_some()).then(|| {
+                    leave_out(NoteReason::ProxyPassword);
+                    PasswordRef::new("keychain")
+                })
+            }
+        };
+        label.get_or_insert_with(|| format!("{kind_name}-{}", file_name(host)));
+        break Some(ProfileProxy {
+            kind,
+            host: literal(host),
+            port: port.unwrap_or(default_port),
+            user: user.map(literal),
+            password,
+        });
+    };
+    hops.reverse();
+    Ok(label.map(|label| Way {
+        profile: ProfileFile {
+            schema_version: SCHEMA_VERSION,
+            keepalive_interval: None,
+            keepalive_count: None,
+            connect_timeout: None,
+            proxy,
+            ssm: None,
+            kubernetes: None,
+            hops,
+        },
+        label,
+        left_out,
+    }))
 }
 
 /// Reads PuTTY's saved sessions and says what they give: a server under `folder` (an id folder
@@ -772,8 +859,8 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             say(&mut notes, NoteReason::DefaultSettings);
             continue;
         }
-        let protocol = match session.text("Protocol").unwrap_or("ssh") {
-            "ssh" => Protocol::Ssh,
+        let protocol = match protocol_of(session) {
+            SSH => Protocol::Ssh,
             "telnet" => Protocol::Telnet,
             other => {
                 say(
@@ -799,18 +886,22 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             say(&mut notes, NoteReason::SessionIdTaken { id });
             continue;
         }
-        let route = route_of(session, sessions, &mut notes);
-        let route = match route {
-            Route::Refused(problem) => {
-                say(&mut notes, NoteReason::Proxy { problem });
+        let route = match way_of(session, sessions) {
+            Err(reason) => {
+                say(&mut notes, reason);
                 continue;
             }
-            Route::Direct => None,
-            Route::Profile(profile, label) => Some(profile_name(
-                &mut profiles,
-                &format!("{folder}/via-{label}"),
-                *profile,
-            )),
+            Ok(None) => None,
+            Ok(Some(way)) => {
+                for reason in way.left_out {
+                    say(&mut notes, reason);
+                }
+                Some(profile_name(
+                    &mut profiles,
+                    &format!("{folder}/via-{}", way.label),
+                    way.profile,
+                ))
+            }
         };
         ids.push(id.to_ascii_lowercase());
         if id_name != name {
@@ -819,7 +910,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
 
         let (in_host, host) = split_user(written_host);
         let mut server = ServerFile::new(literal(host));
-        server.name = Some(name.to_owned());
+        server.name = Some(literal_name(name));
         server.tunnel = route;
         let default_port = match protocol {
             Protocol::Telnet => 23,
@@ -846,6 +937,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             server.auth = Some(auth_of(session, key.is_some()));
             // A `.ppk` key is read as it is.
             server.identity_file = key.map(literal);
+            // The certificate's field takes no variables: written as it is.
             server.certificate = session
                 .said("DetachedCertificate")
                 .map(|path| path.trim().to_owned());
@@ -865,7 +957,7 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             term_type: session
                 .said("TerminalType")
                 .filter(|term| *term != "xterm")
-                .map(str::to_owned),
+                .map(literal),
             ..TerminalSection::default()
         };
         if let Some(page) = session.said("LineCodePage")
@@ -894,7 +986,8 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
                 if key.is_empty() {
                     continue;
                 }
-                env.insert(literal(&key), literal(&value));
+                // Variables are replaced in a value, never in its name.
+                env.insert(key, literal(&value));
             }
             session_section.env = (!env.is_empty()).then_some(env);
         }
@@ -943,6 +1036,14 @@ pub fn import_putty(sessions: &[PuttySession], folder: &str) -> ConnectionImport
             if differs {
                 say(&mut notes, NoteReason::Setting { setting });
             }
+        }
+        if proxied_name_looked_up_here(session, host) {
+            say(
+                &mut notes,
+                NoteReason::Setting {
+                    setting: PuttySetting::ProxyDns,
+                },
+            );
         }
         let others = session
             .values

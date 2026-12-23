@@ -133,6 +133,12 @@ outside the team.
   exist yet are named as missing, not skipped in silence.
 
 ## What can be tested, and where
+- **Tests never take the focus or show a window on the computer they run on**: its owner uses it
+  meanwhile. Whatever starts the app for a test takes its environment from
+  `apps/desktop/smoke/offscreen.mjs`, no step depends on the window being on the screen or in
+  front, and a program a test starts opens no window or console. `SMOKE_SHOW_WINDOW=1` shows the
+  windows, to watch a run. Never run `scripts/measure.mjs --take-focus` or `scripts/budgets.mjs
+  launch --show-window` on the owner's computer unless they ask.
 - Windows 11 is the main machine, with Docker and WSL (Ubuntu).
 - Linux: a first look in WSL; definitive measurements and passes by hand are the owner's, on
   a real Linux machine. Leave the script and its steps ready for them.

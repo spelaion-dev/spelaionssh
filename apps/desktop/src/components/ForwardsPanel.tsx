@@ -5,63 +5,51 @@ import { errorText } from "../errorText";
 import { type ForwardRun, forwardStateText, isRunning, ownerName, runningForwardText } from "../forwards";
 import { isToolRunning, type ToolRun, toolName, toolOfForward, toolStateText } from "../tools";
 import { shownKeys } from "../keymap";
-import { QueueKeeper } from "../transfers";
+import { followQueue } from "../transfers";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icons";
 
-/** The core's forwards, as this window shows them: listed once, then kept as the core
- *  announces every change to every window (SSH-68), with the same care as the transfers. */
+/** The core's forwards, as this window shows them: listed once it listens, then kept as
+ *  the core announces every change to every window (SSH-68), as the transfers (`followQueue`). */
 export function useForwards(): readonly ForwardRun[] {
   const [list, setList] = useState<readonly ForwardRun[]>([]);
-  useEffect(() => {
-    let gone = false;
-    const keeper = new QueueKeeper<ForwardRun>();
-    const reload = () => {
-      const listing = keeper.asking();
-      void commands.forwardsList().then((result) => {
-        if (!gone && result.status === "ok" && keeper.answered(listing, result.data)) setList(keeper.list);
-      });
-    };
-    reload();
-    const listening = events.forwardChanged.listen(({ payload }) => {
-      if (keeper.changed(payload.id, payload.state) === "list") reload();
-      else setList(keeper.list);
-    });
-    const clearing = events.forwardsCleared.listen(() => reload());
-    return () => {
-      gone = true;
-      void listening.then((unlisten) => unlisten());
-      void clearing.then((unlisten) => unlisten());
-    };
-  }, []);
+  useEffect(
+    () =>
+      followQueue<ForwardRun>(
+        (changed, cleared) => [
+          events.forwardChanged.listen(({ payload }) => changed(payload.id, payload.state)),
+          events.forwardsCleared.listen(cleared),
+        ],
+        async () => {
+          const result = await commands.forwardsList();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setList,
+      ),
+    [],
+  );
   return list;
 }
 
-/** The core's started tools (SSH-128), as this window shows them: listed once, then kept as the
- *  core announces every change to every window. */
+/** The core's started tools (SSH-128), as this window shows them: listed once it listens, then
+ *  kept as the core announces every change to every window (`followQueue`). */
 export function useTools(): readonly ToolRun[] {
   const [list, setList] = useState<readonly ToolRun[]>([]);
-  useEffect(() => {
-    let gone = false;
-    const keeper = new QueueKeeper<ToolRun>();
-    const reload = () => {
-      const listing = keeper.asking();
-      void commands.toolsList().then((result) => {
-        if (!gone && result.status === "ok" && keeper.answered(listing, result.data)) setList(keeper.list);
-      });
-    };
-    reload();
-    const listening = events.toolChanged.listen(({ payload }) => {
-      if (keeper.changed(payload.id, payload.state) === "list") reload();
-      else setList(keeper.list);
-    });
-    const clearing = events.toolsCleared.listen(() => reload());
-    return () => {
-      gone = true;
-      void listening.then((unlisten) => unlisten());
-      void clearing.then((unlisten) => unlisten());
-    };
-  }, []);
+  useEffect(
+    () =>
+      followQueue<ToolRun>(
+        (changed, cleared) => [
+          events.toolChanged.listen(({ payload }) => changed(payload.id, payload.state)),
+          events.toolsCleared.listen(cleared),
+        ],
+        async () => {
+          const result = await commands.toolsList();
+          return result.status === "ok" ? result.data : undefined;
+        },
+        setList,
+      ),
+    [],
+  );
   return list;
 }
 

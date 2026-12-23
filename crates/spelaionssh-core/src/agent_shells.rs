@@ -15,6 +15,8 @@
 //!   connection's own idle time starts once its last shell has closed.
 //! - **Nothing is sent again.** A shell whose channel or connection ends is gone: the agent is
 //!   told at its next call, and nothing it typed is kept to be sent anywhere.
+//! - **It stays on the server it was opened on.** Once that server's files lead to another place
+//!   the shell is closed at its next call, before anyone is asked.
 //! - **No secret of ours is typed into it**: what reaches its channel is what the agent sent,
 //!   checked ([`Key`], no control character in text but a newline or a tab), and the core's own
 //!   answers to the terminal's queries (where the cursor is), made from the screen.
@@ -33,7 +35,8 @@ use tokio::time::Instant;
 
 use crate::Core;
 use crate::agents::{
-    AgentCall, AgentError, AuditLog, Audited, Capability, Failure, Record, connection_ref,
+    Admitted, AgentCall, AgentError, AuditLog, Audited, Capability, Failure, Record,
+    connection_ref, every_agent, gate, same_place, same_server,
 };
 
 /// The terminal type an agent's shell asks for, whatever the server's `[terminal]` says.
@@ -461,9 +464,16 @@ enum Command {
 /// An open shell, as the core finds it.
 #[derive(Clone)]
 struct Handle {
-    connection: ConnectionKey,
+    /// The server as it resolved when the shell opened: the one it stays on.
+    opened_on: Arc<ResolvedConnection>,
     state: Arc<ShellState>,
     commands: mpsc::UnboundedSender<Command>,
+}
+
+impl Handle {
+    fn close(&self, why: &str) {
+        let _ = self.commands.send(Command::Close(why.to_owned()));
+    }
 }
 
 enum Slot {
@@ -476,7 +486,7 @@ impl Slot {
     fn connection(&self) -> &ConnectionKey {
         match self {
             Slot::Opening(connection) => connection,
-            Slot::Open(handle) => &handle.connection,
+            Slot::Open(handle) => &handle.opened_on.key,
         }
     }
 }
@@ -591,10 +601,11 @@ struct Reservation {
 }
 
 impl Reservation {
-    /// The shell is open on `channel`: its driver starts, holding `lease` until it ends.
+    /// The shell is open on `channel`, of the server `opened_on`: its driver starts, holding
+    /// `lease` until it ends.
     fn open(
         mut self,
-        connection: ConnectionKey,
+        opened_on: ResolvedConnection,
         channel: SessionChannel,
         lease: crate::routes::Lease,
     ) -> ShellId {
@@ -604,7 +615,7 @@ impl Reservation {
         self.shells.lock().slots.insert(
             self.id,
             Slot::Open(Handle {
-                connection,
+                opened_on: Arc::new(opened_on),
                 state: state.clone(),
                 commands,
             }),
@@ -896,6 +907,19 @@ fn came_back(before: &Before, now: &vt100::Screen, text: &str, width: u16) -> bo
         && now.contents_between(row, column, row, end).trim_end() == wanted
 }
 
+/// Why a shell whose server is another one now is closed.
+const ANOTHER_SERVER: &str = "its server's address, the way to it or how it logs in changed since \
+                              the shell was opened, so it was closed";
+
+/// Why a shell whose next call is refused is closed.
+fn closed_because(refused: &AgentError) -> &'static str {
+    if matches!(refused, AgentError::ReadOnly) {
+        "the person made every agent read-only, so it was closed"
+    } else {
+        "agents may no longer use shells on its server, so it was closed"
+    }
+}
+
 impl Core {
     /// Sets how many shells agents may have, and for how long (tests set small ones). A shell
     /// open already keeps the idle time it opened with.
@@ -919,11 +943,13 @@ impl Core {
             action: AuditAction::OpenShell,
             request: format!("a shell of {COLUMNS} by {ROWS}"),
         };
+        let started = std::time::Instant::now();
         let shells = self.agent_shells().clone();
         let checked = self
             .agent_check(&call)
-            .and_then(|resolved| Ok((resolved, shells.reserve(&connection)?)));
+            .and_then(|admitted| Ok((admitted.on, shells.reserve(&connection)?)));
         let record = Record {
+            started,
             client: call.client,
             connection: Some(connection_ref(&connection)),
             cluster: None,
@@ -939,7 +965,7 @@ impl Core {
                 let (channel, lease) = self.agent_channel(&resolved).await?;
                 match open(channel).await {
                     Ok(channel) => Ok(ShellOpened {
-                        shell: reservation.open(connection, channel, lease),
+                        shell: reservation.open(resolved, channel, lease),
                     }),
                     Err(failure) => {
                         drop(lease);
@@ -952,30 +978,51 @@ impl Core {
     }
 
     /// The open shell `shell` whose server agents may still use for shells: an ended one, or
-    /// one whose access was turned off (it is closed then), is refused.
+    /// one whose access was turned off (it is closed then, and so when every agent was made
+    /// read-only), is refused. So is one whose server now leads to another place
+    /// ([`same_place`]), before anyone is asked: the card would name the new server for a shell on
+    /// the old one.
     fn agent_shell(
         &self,
         shell: &str,
         call: &AgentCall,
-    ) -> Result<(ShellId, Handle, ResolvedConnection), AgentError> {
-        let (id, handle) = self.agent_shells().find(shell)?;
+    ) -> Result<(ShellId, Handle, Admitted<ResolvedConnection>), AgentError> {
+        let found = self.agent_shells().find(shell);
+        // With every agent read-only that is the answer, whether or not there is such a shell.
+        if let Err(refused) =
+            self.with_config(|config| every_agent(config, call.action, Some(call.capability)))
+        {
+            if let Ok((_, handle)) = found {
+                handle.close(closed_because(&refused));
+            }
+            return Err(refused);
+        }
+        let (id, handle) = found?;
         let call = AgentCall {
-            connection: handle.connection.clone(),
+            connection: handle.opened_on.key.clone(),
             ..call.clone()
         };
         match self.agent_check(&call) {
-            Ok(resolved) => Ok((id, handle, resolved)),
+            Ok(admitted) if same_place(&handle.opened_on, &admitted.on) => {
+                Ok((id, handle, admitted))
+            }
+            Ok(_) => {
+                handle.close(ANOTHER_SERVER);
+                Err(AgentError::ShellEnded {
+                    shell: id.to_string(),
+                    why: ANOTHER_SERVER.to_owned(),
+                })
+            }
             Err(refused) => {
-                let _ = handle.commands.send(Command::Close(
-                    "agents may no longer use shells on its server, so it was closed".to_owned(),
-                ));
+                handle.close(closed_because(&refused));
                 Err(refused)
             }
         }
     }
 
-    /// The record of a call on `shell`, with its server when the shell is open.
+    /// The record of a call on `shell` that came now, with its server when the shell is open.
     fn shell_record(&self, call: &AgentCall, shell: &str, what: String) -> Record {
+        let started = std::time::Instant::now();
         let connection = ShellId::parse(shell).and_then(|id| {
             self.agent_shells()
                 .lock()
@@ -984,6 +1031,7 @@ impl Core {
                 .map(|slot| connection_ref(slot.connection()))
         });
         Record {
+            started,
             client: call.client.clone(),
             connection,
             cluster: None,
@@ -999,9 +1047,11 @@ impl Core {
     /// program asked for one. The audit keeps the input's size and keys, and each line of its
     /// text only when the line came back on the screen where it was typed.
     ///
-    /// On a server with `approve_in_app` (ADR-034) the person is asked first, with the shell's
+    /// Where the person approves each input (ADR-034, ADR-039) they are asked first, with the shell's
     /// screen as it is; the approval holds for that screen only, so input whose screen changed
-    /// before the person answered is not sent.
+    /// before the person answered is not sent. Once approved the call passes the gate again
+    /// ([`Core::agent_check_again`]); refused there, the shell is closed, since it is one on the
+    /// server as it was.
     pub async fn agent_send_input(
         &self,
         audit: &dyn AuditLog,
@@ -1025,12 +1075,25 @@ impl Core {
             Ok((found, input))
         });
         let checked = match checked {
-            Ok(((id, handle, resolved), input)) if resolved.agent_access.approve_in_app => {
+            Ok((
+                (
+                    id,
+                    handle,
+                    Admitted {
+                        on: resolved,
+                        approval: Some(wait),
+                    },
+                ),
+                input,
+            )) => {
                 let seen = Seen::of(&handle.state);
+                let target = crate::approval::ApprovalTarget::Server {
+                    connection: handle.opened_on.key.clone(),
+                    name: resolved.name.clone(),
+                };
                 let asking = crate::approval::Asking {
                     client: client.to_owned(),
-                    connection: handle.connection.clone(),
-                    server_name: resolved.name.clone(),
+                    target: target.clone(),
                     action: AuditAction::SendInput,
                     request: record.request.clone(),
                     call: crate::approval::ApprovalCall::SendInput {
@@ -1040,18 +1103,35 @@ impl Core {
                         screen: seen.lines.clone(),
                     },
                 };
-                match self.agent_approval(audit, asking, &mut withdrawal).await {
-                    Ok(()) if Seen::of(&handle.state) == seen => {
+                let approved = self
+                    .agent_approval(audit, asking, wait, &mut withdrawal)
+                    .await
+                    .and_then(|()| {
+                        let call = AgentCall {
+                            connection: handle.opened_on.key.clone(),
+                            ..call
+                        };
+                        self.agent_check_again(&resolved, |now| gate(now, &call), same_server)
+                            .inspect_err(|refused| {
+                                handle.close(if matches!(refused, AgentError::ReadOnly) {
+                                    closed_because(refused)
+                                } else {
+                                    "its server, or what agents may do on it, changed while the \
+                                     person was being asked, so it was closed"
+                                });
+                            })
+                    });
+                match approved {
+                    Ok(_) if Seen::of(&handle.state) == seen => {
                         Ok(((id, handle), input, Some(seen)))
                     }
-                    Ok(()) => Err(self.not_approved(
-                        &handle.connection,
-                        crate::approval::NotApproved::ScreenChanged,
-                    )),
+                    Ok(_) => Err(crate::approval::NotApproved::ScreenChanged.refusal(&target)),
                     Err(refused) => Err(refused),
                 }
             }
-            Ok(((id, handle, _), input)) => Ok(((id, handle), input, None)),
+            Ok(((id, handle, Admitted { approval: None, .. }), input)) => {
+                Ok(((id, handle), input, None))
+            }
             Err(refused) => Err(refused),
         };
         self.agent_audited(

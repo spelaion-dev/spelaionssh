@@ -23,13 +23,14 @@ import { Segmented } from "./Segmented";
 import { MoveConnections } from "./MoveConnections";
 import { KeysPage } from "./KeysPage";
 import type { Offer, UpdateState } from "../updates";
+import { showWholeField } from "../wholeField";
 import { UpdateStatus } from "./Updates";
 import { SchemeEditor } from "./SchemeEditor";
 import { UserValues } from "./UserValues";
 import { KnownHostsPage } from "./KnownHostsPage";
-import { AgentsPage } from "./AgentsPage";
 import { ToolsPage } from "./ToolsPage";
 import { SnippetsPage } from "./SnippetsPage";
+import { HighlightPage } from "./HighlightPage";
 
 /** Settings, a floating dialog as in SpelaionDB (SSH-154): the categories on the left, the
  *  chosen one on the right. Every change is saved at once by the configuration in
@@ -50,7 +51,6 @@ export function SettingsDialog({
   onSchemeDraft,
   onSchemesChanged,
   onSnippetsChanged,
-  onShowAgentsActivity,
 }: {
   settings: Settings;
   problem: string | null;
@@ -69,8 +69,6 @@ export function SettingsDialog({
   onSchemesChanged: () => void;
   /** The snippets were saved, deleted or imported (SSH-73): the window loads them again. */
   onSnippetsChanged: () => void;
-  /** MCP agents' "Show the activity": the side panel's MCP agents view, Settings closed. */
-  onShowAgentsActivity: () => void;
 }) {
   const { t } = useTranslation("shell");
   const [limits, setLimits] = useState<SettingsLimits | null>(null);
@@ -91,16 +89,15 @@ export function SettingsDialog({
     });
   }, []);
 
-  const save = async (next: Settings) => {
+  /** Saves the settings; why it could not, or `null`. */
+  const save = async (next: Settings): Promise<string | null> => {
     setFailure(null);
     const result = await commands.saveSettings(next);
-    if (result.status === "error") {
-      const error = result.error;
-      setFailure({
-        field: error.kind === "invalidSetting" ? fieldOf(error.field) : null,
-        text: errorText(t, "saveSettings", error),
-      });
-    }
+    if (result.status === "ok") return null;
+    const error = result.error;
+    const text = errorText(t, "saveSettings", error);
+    setFailure({ field: error.kind === "invalidSetting" ? fieldOf(error.field) : null, text });
+    return text;
   };
   const change = <K extends keyof Settings>(field: K, value: Settings[K]) => void save(withField(settings, field, value));
   const errorFor = (field: keyof Settings) => (failure?.field === field ? failure.text : null);
@@ -131,14 +128,14 @@ export function SettingsDialog({
         return t("settings.shortcuts");
       case "updates":
         return t("settings.updates");
-      case "agents":
-        return t("settings.agents");
       case "tools":
         return t("settings.tools");
       case "snippets":
         return t("settings.snippets");
       case "schemes":
         return t("settings.schemes");
+      case "highlight":
+        return t("settings.highlight");
       default: {
         const unknown: never = which;
         return unknown;
@@ -414,6 +411,20 @@ export function SettingsDialog({
               checked={settings.remoteTitle}
               onChange={(value) => change("remoteTitle", value)}
             />
+            <Check
+              id={`${id}-tell-lost`}
+              label={t("settings.tellLostConnections")}
+              help={t("settings.tellLostConnectionsHelp")}
+              checked={settings.tellLostConnections}
+              onChange={(value) => change("tellLostConnections", value)}
+            />
+            <Check
+              id={`${id}-notifications`}
+              label={t("settings.systemNotifications")}
+              help={t("settings.systemNotificationsHelp")}
+              checked={settings.systemNotifications}
+              onChange={(value) => change("systemNotifications", value)}
+            />
             <TypedText
               id={`${id}-title`}
               label={t("settings.windowTitle")}
@@ -562,7 +573,6 @@ export function SettingsDialog({
       case "values":
         return <UserValues />;
       case "knownHosts":
-      case "agents":
       case "tools":
       case "snippets":
         // Not settings of `ssh/settings.toml`: these pages are drawn on their own below.
@@ -591,6 +601,8 @@ export function SettingsDialog({
         );
       case "schemes":
         return <SchemeEditor schemes={schemes} onDraft={onSchemeDraft} onSaved={onSchemesChanged} />;
+      case "highlight":
+        return <HighlightPage rules={settings.highlightRules} save={(rules) => save(withField(settings, "highlightRules", rules))} />;
       default: {
         const unknown: never = category;
         return unknown;
@@ -648,14 +660,12 @@ export function SettingsDialog({
             </button>
           ))}
         </div>
-        <section id={`${id}-panel`} className="settings-content" role="tabpanel" aria-labelledby={`${id}-tab-${category}`}>
+        <section id={`${id}-panel`} className="settings-content" onFocus={showWholeField} role="tabpanel" aria-labelledby={`${id}-tab-${category}`}>
           <h3 id={`${id}-category`} className="settings-heading">
             {categoryName(category)}
           </h3>
           {category === "knownHosts" ? (
             <KnownHostsPage query={knownHostsQuery} />
-          ) : category === "agents" ? (
-            <AgentsPage onShowActivity={onShowAgentsActivity} />
           ) : category === "tools" ? (
             <ToolsPage />
           ) : category === "snippets" ? (
@@ -670,7 +680,7 @@ export function SettingsDialog({
                   <span>{t("settings.fileProblem", { detail: problem })}</span>
                 </p>
               )}
-              {failure !== null && failure.field === null && (
+              {failure !== null && failure.field === null && category !== "highlight" && (
                 <p className="settings-banner" role="alert">
                   <Icon name="error" />
                   <span>{failure.text}</span>
@@ -900,7 +910,7 @@ function TypedText({
 }
 
 /** A typed whole number, checked against its range before it is saved. */
-function TypedNumber({
+export function TypedNumber({
   id,
   label,
   help,

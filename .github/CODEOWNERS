@@ -42,7 +42,13 @@
 /crates/spelaionssh-mcp/                    @petilolz
 /crates/**/*agent_access*                   @petilolz
 /crates/spelaionssh-config/src/agents.rs    @petilolz
+# Setting up an AI client: writing another program's file, which may hold its tokens (SSH-300).
+/crates/**/*mcp_clients*                    @petilolz
+/apps/desktop/src-tauri/src/mcp_clients.rs  @petilolz
 /crates/spelaionssh-core/src/agents.rs      @petilolz
+# The tree's folders (CONN-6): whether agent access follows a server that moves, and what is
+# recorded as trusted of a team folder's.
+/crates/spelaionssh-config/src/folders.rs   @petilolz
 /apps/desktop/src-tauri/src/agents.rs       @petilolz
 /docs/mcp-security.md                       @petilolz
 /crates/**/*audit*                          @petilolz

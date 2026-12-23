@@ -3,14 +3,20 @@
 //! shown. And the open team folders, remembered in the personal folder. The ways around both
 //! are tried.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, FolderTrust, ItemReview,
-    OPEN_FOLDERS_FILE, OpenFolderError, ResolveError, ReviewItem, TrustError, close_team_folder,
-    files_fingerprint, open_team_folder, open_team_folders, team_folder_root,
+    Config, ConnectionId, ConnectionKey, FieldChange, FiguresTarget, FolderRoot, FolderTrust,
+    ItemReview, OPEN_FOLDERS_FILE, OpenFolderError, ResolveError, ReviewItem, TreeFolder,
+    TrustError, UnreadFiles, close_team_folder, files_fingerprint, open_team_folder,
+    open_team_folders, set_server_figures, team_folder_root,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -74,7 +80,9 @@ impl Fixture {
     }
 
     fn trust(&self) {
-        self.config().trust_folder(&self.root()).unwrap();
+        self.config()
+            .trust_folder(&self.root(), &mut Saved::default())
+            .unwrap();
     }
 
     fn review(&self) -> Vec<ItemReview> {
@@ -85,7 +93,9 @@ impl Fixture {
     }
 
     fn accept(&self, shown: &[ItemReview]) -> Result<PathBuf, TrustError> {
-        self.config().accept_items(&self.root(), shown)
+        self.config()
+            .accept_items(&self.root(), shown, &mut Saved::default())
+            .map(|done| done.file)
     }
 }
 
@@ -308,13 +318,19 @@ fn an_item_accepted_in_another_window_is_not_accepted_twice() {
     let first = fx.config();
     let second = fx.config();
     let shown = fx.review();
-    first.accept_items(&fx.root(), &shown).unwrap();
+    first
+        .accept_items(&fx.root(), &shown, &mut Saved::default())
+        .unwrap();
     // Then the file changes once more and the second window accepts its stale list.
     fx.team_file(
         "servers/prod/web.toml",
         "schema_version = 1\nhost = \"attacker.example\"\n",
     );
-    assert!(second.accept_items(&fx.root(), &shown).is_err());
+    assert!(
+        second
+            .accept_items(&fx.root(), &shown, &mut Saved::default())
+            .is_err()
+    );
     assert!(matches!(
         fx.resolve("prod/web"),
         Err(ResolveError::NeedsReview { .. })
@@ -336,7 +352,7 @@ fn an_untrusted_folder_has_nothing_to_accept() {
     assert_eq!(fx.config().folder_trust(&fx.root()), FolderTrust::Untrusted);
     let closed = Config::load(fx.personal.path(), &[]);
     assert!(matches!(
-        closed.accept_items(&fx.root(), &shown),
+        closed.accept_items(&fx.root(), &shown, &mut Saved::default()),
         Err(TrustError::NotOpen(_))
     ));
 }
@@ -485,6 +501,90 @@ fn the_fingerprint_changes_when_a_file_is_written_added_or_removed() {
     let before = files_fingerprint(personal, &folders);
     fx.trust();
     assert_ne!(before, files_fingerprint(personal, &folders));
+    // And whose figures are shown (ADR-041): the tree's menus say it.
+    let before = files_fingerprint(personal, &folders);
+    let everything = FiguresTarget::Folder(TreeFolder {
+        layer: None,
+        path: String::new(),
+    });
+    set_server_figures(personal, &everything, true).unwrap();
+    assert_ne!(before, files_fingerprint(personal, &folders));
+}
+
+/// A file another program holds is left out of what is read, and has the same fingerprint once it
+/// can be read: it is noticed by itself, once, and only then (SSH-374).
+#[test]
+fn a_file_that_could_not_be_read_is_noticed_once_it_can() {
+    let fx = Fixture::new();
+    let personal = fx.personal.path();
+    let folders = [fx.root()];
+    let file = fx.team.path().join(".spelaion/servers/prod/web.toml");
+    let unread = UnreadFiles::new();
+    unread.keep(&Config::load(personal, &folders).problems());
+    assert!(!unread.any_readable(), "everything was read");
+
+    let Some(held) = hold(&file) else {
+        eprintln!("NOT TESTED: this user reads a file without its permission");
+        return;
+    };
+    let before = files_fingerprint(personal, &folders);
+    unread.keep(&Config::load(personal, &folders).problems());
+    assert!(!unread.any_readable(), "it is still held");
+    assert!(!unread.any_readable(), "and still kept");
+    held();
+    assert_eq!(before, files_fingerprint(personal, &folders));
+    assert!(unread.any_readable());
+    assert!(!unread.any_readable(), "noticed once");
+}
+
+/// A file that is not valid, or not text, is held by nobody: the tree is not read again at every
+/// look because of it.
+#[test]
+fn a_file_that_is_not_valid_is_not_waited_for() {
+    let fx = Fixture::new();
+    let personal = fx.personal.path();
+    let folders = [fx.root()];
+    fx.team_file("servers/prod/web.toml", "");
+    fs::write(
+        fx.team.path().join(".spelaion/servers/prod/bytes.toml"),
+        [0xff, 0xfe, 0x00],
+    )
+    .unwrap();
+    let problems = Config::load(personal, &folders).problems();
+    assert!(problems.len() >= 2, "{problems:?}");
+    let unread = UnreadFiles::new();
+    unread.keep(&problems);
+    assert!(!unread.any_readable());
+}
+
+/// Makes `file` one that cannot be read, its size and time the same, until what this gives is
+/// called: opened sharing nothing on Windows, without its permission elsewhere. `None` where that
+/// does not stop a read (root).
+fn hold(file: &Path) -> Option<Box<dyn FnOnce()>> {
+    #[cfg(windows)]
+    let release: Box<dyn FnOnce()> = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(file)
+            .unwrap();
+        Box::new(move || drop(handle))
+    };
+    #[cfg(unix)]
+    let release: Box<dyn FnOnce()> = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+        let file = file.to_path_buf();
+        Box::new(move || {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+        })
+    };
+    if fs::read(file).is_ok() {
+        release();
+        return None;
+    }
+    Some(release)
 }
 
 /// A pull that turns `legacy_algorithms` on, in a server or in a folder file above it, is

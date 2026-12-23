@@ -2,13 +2,18 @@
 //! folder is used until it is trusted and as it was, every change is shown field by field, and
 //! the ways around it are tried.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
     Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Listing, ResolveError,
-    ResolvedConnection, ResolvedEndpoint, TRUST_FILE, TeamKnownHosts,
+    ResolvedConnection, ResolvedEndpoint, TRUST_FILE, TeamKnownHosts, team_folder_root,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -50,12 +55,19 @@ impl Fixture {
         fixture
     }
 
+    /// As opening it gives it: the temporary folder's own path may not be canonical (on CI's
+    /// Windows it has a short 8.3 name).
     fn root(&self) -> FolderRoot {
-        FolderRoot::new(self.team.path())
+        team_folder_root(self.team.path()).unwrap()
     }
 
     fn team_file(&self, relative: &str, text: &str) -> PathBuf {
-        write(self.team.path(), &format!(".spelaion/{relative}"), text)
+        fs::create_dir_all(self.team.path().join(".spelaion")).unwrap();
+        write(
+            self.root().as_path(),
+            &format!(".spelaion/{relative}"),
+            text,
+        )
     }
 
     fn config(&self) -> Config {
@@ -71,11 +83,15 @@ impl Fixture {
     }
 
     fn trust(&self) {
-        self.config().trust_folder(&self.root()).unwrap();
+        self.config()
+            .trust_folder(&self.root(), &mut Saved::default())
+            .unwrap();
     }
 
     fn accept(&self, id: &str) {
-        self.config().accept_review(&self.key(id)).unwrap();
+        self.config()
+            .accept_review(&self.key(id), &mut Saved::default())
+            .unwrap();
     }
 }
 
@@ -178,7 +194,12 @@ fn a_changed_secret_reference_is_reviewed_and_never_read_before() {
     assert_eq!(
         server.password,
         Some(spelaionssh_config::SecretRef::Keychain {
-            entry: format!("repo:{}/payroll", fx.root())
+            entry: format!(
+                "repo:{}//payroll",
+                std::fs::canonicalize(fx.root().as_path())
+                    .unwrap()
+                    .display()
+            )
         })
     );
 }
@@ -299,6 +320,44 @@ fn a_changed_network_profile_is_reviewed_for_its_servers() {
     assert_eq!(mine(&fx).unwrap().route.hops[0].host, "evil.example");
 }
 
+/// A team folder's SOCKS4 proxy waits for trust as any profile does, and changing a trusted
+/// proxy's protocol, to SOCKS4 or from it, is a change to review.
+#[test]
+fn a_changed_proxy_protocol_is_reviewed_before_its_servers_are_used() {
+    let fx = Fixture::new();
+    let proxy = |kind: &str| {
+        format!(
+            "schema_version = 1\n[proxy]\ntype = \"{kind}\"\nhost = \"proxy.corp\"\nport = 1080\nuser = \"ops\"\n"
+        )
+    };
+    fx.team_file("tunnels/corp.toml", &proxy("socks4"));
+    fx.team_file(
+        "servers/prod/_folder.toml",
+        "schema_version = 1\nuser = \"ops\"\ntunnel = \"corp\"\n",
+    );
+    assert!(matches!(
+        fx.resolve("prod/web"),
+        Err(ResolveError::Untrusted { .. })
+    ));
+    fx.trust();
+    let trusted = fx.resolve("prod/web").unwrap().route.proxy.unwrap();
+    assert_eq!(trusted.host, "proxy.corp");
+
+    for (before, after) in [("socks4", "socks5"), ("socks5", "socks4")] {
+        fx.team_file("tunnels/corp.toml", &proxy(after));
+        assert_eq!(
+            review(fx.resolve("prod/web")),
+            [change(
+                "tunnels/corp.toml: proxy.type",
+                Some(&format!("\"{before}\"")),
+                Some(&format!("\"{after}\""))
+            )]
+        );
+        fx.accept("prod/web");
+        fx.resolve("prod/web").unwrap();
+    }
+}
+
 #[test]
 fn environment_types_are_pinned_by_their_safeguards_not_their_looks() {
     let fx = Fixture::new();
@@ -342,6 +401,53 @@ fn environment_types_are_pinned_by_their_safeguards_not_their_looks() {
     );
 }
 
+/// `confirm_agent_writes` (SpelaionDB's ADR-071) is a safeguard, so taking it away or adding it
+/// is reviewed. It is recorded only when it is on: a folder trusted by a version that did not
+/// know the field has nothing to review because of it.
+#[test]
+fn a_types_approval_of_agents_writes_is_pinned_only_when_it_is_on() {
+    let with = "schema_version = 1\n[types.critical]\nconfirm_execution = true\nconfirm_agent_writes = true\n";
+    let without = "schema_version = 1\n[types.critical]\nconfirm_execution = true\n";
+    let field = "connection-types.toml: types.critical.confirm_agent_writes";
+    let fx = Fixture::new();
+    fx.team_file("connection-types.toml", without);
+    fx.team_file(
+        "servers/prod/web.toml",
+        "schema_version = 1\nhost = \"web.internal\"\nenv = \"critical\"\n",
+    );
+    fx.trust();
+    let recorded = fs::read_to_string(fx.personal.path().join(TRUST_FILE)).unwrap();
+    assert!(
+        recorded.contains("types.critical.smart_commit"),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("confirm_agent_writes"), "{recorded}");
+
+    // Off, written out, is what was trusted.
+    fx.team_file(
+        "connection-types.toml",
+        &with.replace(
+            "confirm_agent_writes = true",
+            "confirm_agent_writes = false",
+        ),
+    );
+    fx.resolve("prod/web").unwrap();
+
+    fx.team_file("connection-types.toml", with);
+    assert_eq!(
+        review(fx.resolve("prod/web")),
+        [change(field, None, Some("true"))]
+    );
+    fx.accept("prod/web");
+    fx.resolve("prod/web").unwrap();
+
+    fx.team_file("connection-types.toml", without);
+    assert_eq!(
+        review(fx.resolve("prod/web")),
+        [change(field, Some("true"), None)]
+    );
+}
+
 #[test]
 fn a_team_folder_never_chooses_a_program_to_run_even_trusted() {
     let fx = Fixture::new();
@@ -376,10 +482,7 @@ fn a_team_folder_never_chooses_a_program_to_run_even_trusted() {
 fn trust_lives_in_the_personal_folder_and_a_repository_cannot_write_it() {
     let fx = Fixture::new();
     // A repository that ships a trust file of its own (ours, or SpelaionDB's) trusts nothing.
-    let mut forged = format!(
-        "schema_version = 1\n[[folder]]\nroot = '{}'\n",
-        fx.team.path().display()
-    );
+    let mut forged = format!("schema_version = 1\n[[folder]]\nroot = '{}'\n", fx.root());
     forged.push_str("[folder.servers.\"prod/web\"]\nhost = '\"web.internal\"'\n");
     fx.team_file("ssh/trusted-folders.toml", &forged);
     fx.team_file("trusted-folders.toml", &forged);
@@ -387,7 +490,7 @@ fn trust_lives_in_the_personal_folder_and_a_repository_cannot_write_it() {
     write(
         fx.personal.path(),
         "trusted-workspaces.toml",
-        &format!("[[workspaces]]\nroot = '{}'\n", fx.team.path().display()),
+        &format!("[[workspaces]]\nroot = '{}'\n", fx.root()),
     );
     assert_eq!(
         fx.resolve("prod/web").unwrap_err(),
@@ -407,7 +510,11 @@ fn trust_lives_in_the_personal_folder_and_a_repository_cannot_write_it() {
         fx.resolve("prod/web"),
         Err(ResolveError::Untrusted { .. })
     ));
-    assert!(config.trust_folder(&fx.root()).is_err());
+    assert!(
+        config
+            .trust_folder(&fx.root(), &mut Saved::default())
+            .is_err()
+    );
     assert_eq!(
         fs::read_to_string(&broken).unwrap(),
         "schema_version = 1\n[[folder\n"
@@ -514,14 +621,15 @@ fn a_changed_known_hosts_entry_waits_for_review() {
 fn a_personal_server_gets_every_trusted_folders_known_hosts() {
     let fx = Fixture::new();
     let other = tempfile::tempdir().unwrap();
-    let other_root = FolderRoot::new(other.path());
+    fs::create_dir_all(other.path().join(".spelaion")).unwrap();
+    let other_root = team_folder_root(other.path()).unwrap();
     write(
-        other.path(),
+        other_root.as_path(),
         ".spelaion/servers/x.toml",
         "schema_version = 1\nhost = \"x\"\n",
     );
     let other_known = write(
-        other.path(),
+        other_root.as_path(),
         ".spelaion/known_hosts",
         "x ssh-ed25519 AAAAx\n",
     );
@@ -538,12 +646,16 @@ fn a_personal_server_gets_every_trusted_folders_known_hosts() {
     // Nothing trusted yet: nothing of either folder.
     assert!(resolve(&mine).team_known_hosts.is_empty());
 
-    config().trust_folder(&fx.root()).unwrap();
+    config()
+        .trust_folder(&fx.root(), &mut Saved::default())
+        .unwrap();
     assert_eq!(
         resolve(&mine).team_known_hosts,
         [team_hosts(&known, "web.internal ssh-ed25519 AAAAone\n")]
     );
-    config().trust_folder(&other_root).unwrap();
+    config()
+        .trust_folder(&other_root, &mut Saved::default())
+        .unwrap();
     assert_eq!(
         resolve(&mine).team_known_hosts,
         [

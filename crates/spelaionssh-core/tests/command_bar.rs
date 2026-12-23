@@ -10,6 +10,9 @@
 //! values; a value someone else wrote (a team folder's server's, a container's name) goes in only
 //! as the allowlist lets it (SSH-238), and these try to get around it.
 
+#[path = "../../spelaionssh-config/tests/support/passwords.rs"]
+mod passwords;
+
 use std::io::BufRead;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,6 +26,8 @@ use spelaionssh_core::{
     OutputBatch, Sending, SessionId, SessionState, TerminalSize, ViewGone, ViewId, ViewSink,
 };
 use tokio::sync::mpsc;
+
+use passwords::Saved;
 
 const LIMIT: Duration = Duration::from_secs(30);
 const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
@@ -60,6 +65,7 @@ fn echo_program(name: &str) -> LocalProgram {
         .map(String::from)
         .to_vec(),
         env: Vec::new(),
+        container: None,
     }
 }
 
@@ -184,7 +190,7 @@ fn team_folder() -> (Config, FolderRoot, tempfile::TempDir, tempfile::TempDir) {
     }
     let root = FolderRoot::new(team.path());
     Config::load(personal.path(), std::slice::from_ref(&root))
-        .trust_folder(&root)
+        .trust_folder(&root, &mut Saved::default())
         .unwrap();
     // Renamed behind the person's back: nothing asks for a review.
     write(

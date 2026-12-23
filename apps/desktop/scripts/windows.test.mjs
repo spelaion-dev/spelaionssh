@@ -40,9 +40,14 @@ test("an open session moves with its names, title and files panel, and becomes t
     container: null,
     pod: null,
     filesPanel: true,
+    tellWhenDone: false,
   });
   // Under the other window's own id, its session already open: nothing reconnects.
   assert.deepEqual(tabOfMoved(moved, 3), { ...tab({ kind: "open", session: 42 }), id: 3 });
+});
+
+test("a session the person asked to be told about is still watched in the other window", () => {
+  assert.equal(movedOf(tab({ kind: "open", session: 42 }), true).tellWhenDone, true);
 });
 
 test("a container's session moves with its container, so a split there opens it again", () => {

@@ -30,6 +30,7 @@ pub fn auth_method(method: spelaionssh_config::AuthMethod) -> AuthMethod {
 pub fn proxy_kind(kind: spelaionssh_config::ProxyKind) -> ProxyKind {
     match kind {
         spelaionssh_config::ProxyKind::Socks5 => ProxyKind::Socks5,
+        spelaionssh_config::ProxyKind::Socks4 => ProxyKind::Socks4,
         spelaionssh_config::ProxyKind::Http => ProxyKind::Http,
     }
 }

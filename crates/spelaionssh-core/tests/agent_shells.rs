@@ -925,7 +925,7 @@ async fn asked(
             .expect("a question within 20 s")
             .expect("the endpoint is open")
         {
-            ApprovalNotice::Asked(request) => return request,
+            ApprovalNotice::Asked(request) => return *request,
             ApprovalNotice::Ended { .. } => {}
         }
     }

@@ -20,6 +20,7 @@ import type {
   PuttySettingItem,
   RegistryLineItem,
 } from "./bindings";
+import { clearedAtPaths } from "./left.ts";
 import type { StateText } from "./sessionState.ts";
 
 /** A text with its translation key and values. */
@@ -76,6 +77,7 @@ export function writtenTexts(done: ImportWrittenItem, error: ErrorSaid): StateTe
     text("written", { count: String(done.written.length), folder: done.folder }),
     ...done.kept.map((path) => text("kept", { path })),
     ...done.failed.map((failed) => ({ ...text("failed", { path: failed.path }), lists: { why: [error(failed.error)] } })),
+    ...clearedAtPaths(done.cleared),
   ];
 }
 
@@ -89,6 +91,7 @@ export function noteReasonText(reason: NoteReasonItem, id: IdSaid): StateText {
     case "noHost":
     case "defaultSettings":
     case "proxyPassword":
+    case "socks4ProxyPassword":
     case "sshProxyPassword":
     case "telnetUser":
     case "packetLog":
@@ -127,6 +130,8 @@ export function noteReasonText(reason: NoteReasonItem, id: IdSaid): StateText {
       return text(key, { id: reason.id });
     case "proxy":
       return { ...text(key), lists: { problem: [proxyText(reason.problem)] } };
+    case "jumpSession":
+      return { ...text(key, { session: reason.session }), lists: { problem: [proxyText(reason.problem)] } };
     case "deletesKey":
     case "insideSession":
     case "notASession":
@@ -205,7 +210,6 @@ function jumpText(problem: JumpProblemItem): StateText {
 function proxyText(problem: ImportProxyProblemItem): StateText {
   const key = `reason.proxyProblem.${problem.kind}`;
   switch (problem.kind) {
-    case "socks4":
     case "telnet":
     case "sshCommand":
     case "noHost":
@@ -219,7 +223,12 @@ function proxyText(problem: ImportProxyProblemItem): StateText {
     case "unknownType":
       return text(key, { written: problem.written });
     case "sessionNoHost":
+    case "circle":
       return text(key, { session: problem.session });
+    case "sessionNotSsh":
+      return text(key, { session: problem.session, protocol: problem.protocol });
+    case "tooManyJumps":
+      return text(key, { most: String(problem.most) });
     default: {
       const unknown: never = problem;
       return unknown;
@@ -256,6 +265,7 @@ function settingText(setting: PuttySettingItem): StateText {
     case "manualHostKeys":
     case "proxyExcludeList":
     case "proxyLocalhost":
+    case "proxyDns":
     case "noShell":
     case "noPty":
     case "gssapi":

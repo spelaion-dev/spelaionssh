@@ -8,6 +8,7 @@
 //! (ADR-009), and who subscribed.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 
@@ -26,6 +27,7 @@ use tokio::sync::mpsc;
 use crate::actor::{self, Again, Command, Start};
 use crate::command_bar::{self, History, LineError, LineSent, Sending};
 use crate::connection_log::{Lines, LogLine};
+use crate::container_shell::ShellMark;
 use crate::containers::InContainer;
 use crate::event::CoreEvent;
 use crate::groups::{GroupError, Groups, InputGroup, Joining};
@@ -221,6 +223,13 @@ pub(crate) struct Shared {
     /// The servers with a call waiting for the person's approval, and how long it waits
     /// (ADR-034).
     approvals: crate::approval::Approvals,
+    /// What the audit calls this run of the MCP server (SSH-301).
+    agent_session: String,
+    /// Whose CPU, memory and disk are read for the status line (ADR-041). Its lock is taken before
+    /// `directory`'s.
+    panes: crate::server_figures::panes::Panes,
+    /// The shells open in containers and pods, which quitting the app ends (SSH-349).
+    container_shells: crate::container_shell::ContainerShells,
     directory: Mutex<Directory>,
 }
 
@@ -253,6 +262,9 @@ struct Entry {
     /// What a snippet's `${server.…}` takes for it (SSH-73), from the connection it last opened
     /// with.
     values: spelaionssh_config::ServerValues,
+    /// The host keys behind `summary.host_key_offers`, as the transport proved them: what
+    /// [`Core::add_host_key`] adds, so the page never names a key.
+    proven: Vec<spelaion_transport::ProvenHostKey>,
 }
 
 /// A server's session connected, or its last one closed: what its with-session forwards do
@@ -326,6 +338,9 @@ impl Core {
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
                 agent_shells: crate::agent_shells::AgentShells::default(),
                 approvals: crate::approval::Approvals::default(),
+                agent_session: crate::agents::new_agent_session(),
+                panes: crate::server_figures::panes::Panes::default(),
+                container_shells: crate::container_shell::ContainerShells::default(),
                 directory: Mutex::new(Directory::default()),
             }),
         }
@@ -334,6 +349,11 @@ impl Core {
     /// Agents' shells of their own (ADR-028), apart from the person's sessions.
     pub(crate) fn agent_shells(&self) -> &crate::agent_shells::AgentShells {
         &self.shared.agent_shells
+    }
+
+    /// What the audit calls this run of the MCP server.
+    pub(crate) fn agent_session(&self) -> &str {
+        &self.shared.agent_session
     }
 
     /// The calls waiting for the person's approval (ADR-034).
@@ -345,6 +365,16 @@ impl Core {
     pub(crate) fn with_config<R>(&self, read: impl FnOnce(&Config) -> R) -> R {
         let config = self.shared.config();
         read(&config)
+    }
+
+    /// The person's own folder.
+    pub(crate) fn personal(&self) -> PathBuf {
+        self.with_config(|config| config.personal_folder().to_path_buf())
+    }
+
+    /// Where a server's own saved password is.
+    pub(crate) fn keychain(&self) -> &dyn Keychain {
+        &*self.shared.keychain
     }
 
     /// The connections agents may see, with what each allows (`ssh/agents.toml`).
@@ -549,15 +579,16 @@ impl Core {
             .resolve(key)
             .map_err(ContainerError::Unresolved)?;
         // The name, checked before anything else.
-        target.command()?;
+        target.command(ShellMark::new())?;
         let target = InContainer::Engine(target);
-        let connection = in_container(connection, &target).map_err(|error| match error {
-            crate::containers::InContainerError::NotSsh => ContainerError::NotSsh,
-            crate::containers::InContainerError::Container(error) => error,
-            crate::containers::InContainerError::Kube(error) => {
-                ContainerError::Kube(Box::new(error))
-            }
-        })?;
+        let connection =
+            in_container(connection, &target, ShellMark::new()).map_err(|error| match error {
+                crate::containers::InContainerError::NotSsh => ContainerError::NotSsh,
+                crate::containers::InContainerError::Container(error) => error,
+                crate::containers::InContainerError::Kube(error) => {
+                    ContainerError::Kube(Box::new(error))
+                }
+            })?;
         Ok(self.start(
             connection,
             Some(key.clone()),
@@ -596,7 +627,7 @@ impl Core {
         interaction: Arc<dyn Interaction>,
     ) -> Result<SessionId, crate::kube::KubeError> {
         use crate::kube::KubeError;
-        target.host_command()?;
+        target.host_command(ShellMark::new())?;
         let connection = self
             .shared
             .config
@@ -605,13 +636,14 @@ impl Core {
             .resolve(key)
             .map_err(KubeError::Unresolved)?;
         let target = InContainer::Pod(target);
-        let connection = in_container(connection, &target).map_err(|error| match error {
-            crate::containers::InContainerError::NotSsh => KubeError::NotSsh,
-            crate::containers::InContainerError::Kube(error) => error,
-            crate::containers::InContainerError::Container(error) => {
-                KubeError::Container(Box::new(error))
-            }
-        })?;
+        let connection =
+            in_container(connection, &target, ShellMark::new()).map_err(|error| match error {
+                crate::containers::InContainerError::NotSsh => KubeError::NotSsh,
+                crate::containers::InContainerError::Kube(error) => error,
+                crate::containers::InContainerError::Container(error) => {
+                    KubeError::Container(Box::new(error))
+                }
+            })?;
         Ok(self.start(
             connection,
             Some(key.clone()),
@@ -642,7 +674,7 @@ impl Core {
         }
         // Every name is checked, and a production host asked about, before any session opens.
         for target in &targets {
-            target.host_command()?;
+            target.host_command(ShellMark::new())?;
         }
         let connection = self
             .shared
@@ -758,6 +790,7 @@ impl Core {
             program: path,
             args: program.args,
             env: program.env,
+            container: program.container,
             directory: None,
             size,
         }))
@@ -817,6 +850,7 @@ impl Core {
             program: path,
             args,
             env: crate::local::shell_environment(&shell.terminal.term_type),
+            container: None,
             directory: crate::local::home(),
             size,
         }))
@@ -832,6 +866,7 @@ impl Core {
             program,
             args,
             env,
+            container,
             directory: start_in,
             size,
         } = start;
@@ -853,6 +888,8 @@ impl Core {
             legacy_algorithms: Vec::new(),
             notices: Vec::new(),
             key_exchanges: Vec::new(),
+            host_key_offers: Vec::new(),
+            server_figures: None,
         };
         {
             let mut directory = self.shared.directory();
@@ -873,6 +910,7 @@ impl Core {
                     container: None,
                     guarded,
                     values,
+                    proven: Vec::new(),
                 },
             );
         }
@@ -881,6 +919,7 @@ impl Core {
             program,
             args,
             env,
+            container,
             directory: start_in,
             routes: self.shared.routes.clone(),
             size,
@@ -954,6 +993,8 @@ impl Core {
             legacy_algorithms: Vec::new(),
             notices: Vec::new(),
             key_exchanges: Vec::new(),
+            host_key_offers: Vec::new(),
+            server_figures: None,
         };
         {
             let mut directory = self.shared.directory();
@@ -974,6 +1015,7 @@ impl Core {
                     container: container.clone(),
                     guarded,
                     values,
+                    proven: Vec::new(),
                 },
             );
         }
@@ -981,6 +1023,7 @@ impl Core {
             session,
             connection,
             routes: self.shared.routes.clone(),
+            personal: self.personal(),
             keychain: self.shared.keychain.clone(),
             programs: self.shared.programs.clone(),
             interaction,
@@ -1011,14 +1054,16 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(CheckError::Resolve)?;
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1045,14 +1090,16 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve_personal_profile(name)
             .map_err(CheckError::Profile)?;
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             route.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_route_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1083,6 +1130,40 @@ impl Core {
         self.shared.routes.known_hosts().trust_authority(hosts, key)
     }
 
+    /// Adds the post-quantum host key that hop `hop` (counted from 1) of session `session`'s
+    /// route proved and the session offers (ADR-029), beside the host's old line in the app's own
+    /// `known_hosts`: from the next connection on, the host is asked for it alone. Only the
+    /// person calls this: never an agent, whose connections offer none and are no session here.
+    /// The offer goes from every session that has it.
+    pub fn add_host_key(&self, session: SessionId, hop: u32) -> Result<(), KnownHostsError> {
+        let key = self
+            .shared
+            .directory()
+            .sessions
+            .get(&session)
+            .and_then(|entry| {
+                entry
+                    .proven
+                    .iter()
+                    .find(|key| crate::session::hop_number(key) == hop)
+            })
+            .cloned()
+            .ok_or(KnownHostsError::NotOffered)?;
+        key.add()?;
+        let mut directory = self.shared.directory();
+        let sessions: Vec<SessionId> = directory.sessions.keys().copied().collect();
+        for session in sessions {
+            let left = directory.sessions[&session]
+                .proven
+                .iter()
+                .filter(|other| !other.same_key(&key))
+                .cloned()
+                .collect();
+            directory.offer_host_keys(session, left);
+        }
+        Ok(())
+    }
+
     /// The files as they are now, loaded again by the adapter (a connection was added or
     /// changed): later calls of [`Core::open`] resolve with them. Sessions already open keep
     /// the connection they resolved; nothing reconnects.
@@ -1092,6 +1173,17 @@ impl Core {
             .config
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = config;
+        self.shared
+            .panes
+            .settings_changed(|server| crate::server_figures::panes::shows(&self.shared, server));
+    }
+
+    /// `window` shows the panes of `sessions` now, and no others: none when it is minimised or
+    /// gone. A server's figures are read only for a pane somebody can see (ADR-041).
+    pub fn window_shows(&self, window: &str, sessions: impl IntoIterator<Item = SessionId>) {
+        self.shared
+            .panes
+            .window_shows(window, sessions.into_iter().collect());
     }
 
     /// Connects a disconnected or failed session again, as the person asked: the same session
@@ -1144,7 +1236,7 @@ impl Core {
         };
         // A container session opens the same container again, on its host's connection.
         let connection = match &container {
-            Some(target) => match in_container(connection, target) {
+            Some(target) => match in_container(connection, target, ShellMark::new()) {
                 Ok(connection) => connection,
                 Err(_) => return Ok(()),
             },
@@ -1367,14 +1459,16 @@ impl Core {
         {
             server.port = port;
         }
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1404,7 +1498,7 @@ impl Core {
         public_line: &str,
         interaction: Arc<dyn Interaction>,
     ) -> Result<bool, crate::files::FilesError> {
-        use crate::files::FilesError;
+        use crate::files::{Effect, FilesError, RemotePath, output_of};
         let line = spelaion_transport::canonical_public_line(public_line).map_err(|error| {
             FilesError::Failed {
                 path: "authorized_keys".into(),
@@ -1422,10 +1516,10 @@ impl Core {
             .await?;
         let mut channel = probe.channel;
         channel
-            .exec(crate::files::SHELL_PROBE)
+            .exec_answered(crate::files::SHELL_PROBE)
             .await
             .map_err(unavailable)?;
-        let (status, out, _) = answer_of(&mut channel).await;
+        let (status, out, _) = output_of(&mut channel, Effect::ReadsShort).await?;
         drop(channel);
         drop(probe.lease);
         if !crate::files::reads_quotes_as_posix(status, &out) {
@@ -1437,10 +1531,12 @@ impl Core {
         }
         let opened = self.person_channel(&connection, route, interaction).await?;
         let mut channel = opened.channel;
+        let keys = RemotePath::from("~/.ssh/authorized_keys");
+        let installs = Effect::Changes(&keys);
         channel
-            .exec(INSTALL_PUBLIC_KEY)
+            .exec_answered(INSTALL_PUBLIC_KEY)
             .await
-            .map_err(unavailable)?;
+            .map_err(|error| installs.failed(&error))?;
         channel
             .write(
                 format!(
@@ -1452,7 +1548,7 @@ impl Core {
             .await
             .map_err(unavailable)?;
         channel.eof().await.map_err(unavailable)?;
-        let (status, out, err) = answer_of(&mut channel).await;
+        let (status, out, err) = output_of(&mut channel, installs).await?;
         drop(channel);
         drop(opened.lease);
         let said = String::from_utf8_lossy(&out);
@@ -1508,14 +1604,16 @@ impl Core {
         &self,
         connection: &spelaionssh_config::ResolvedConnection,
     ) -> Result<(spelaion_transport::SessionChannel, crate::routes::Lease), String> {
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1605,14 +1703,16 @@ impl Core {
             let port = tool.port.ok_or_else(|| StartToolError::NoPort {
                 name: name.to_owned(),
             })?;
-            let (owned, keychain, programs) = (
+            let (owned, personal, keychain, programs) = (
                 connection.clone(),
+                self.personal(),
                 self.shared.keychain.clone(),
                 self.shared.programs.clone(),
             );
             let read = tokio::task::spawn_blocking(move || {
                 read_secrets_with(
                     &owned,
+                    &personal,
                     keychain.as_ref(),
                     &|name| std::env::var(name).ok(),
                     programs.as_ref(),
@@ -1685,14 +1785,16 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(OpenForwardError::Resolve)?;
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1798,14 +1900,16 @@ impl Core {
         &self,
         connection: &spelaionssh_config::ResolvedConnection,
     ) -> Result<crate::files::Files, String> {
-        let (owned, keychain, programs) = (
+        let (owned, personal, keychain, programs) = (
             connection.clone(),
+            self.personal(),
             self.shared.keychain.clone(),
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
             read_secrets_with(
                 &owned,
+                &personal,
                 keychain.as_ref(),
                 &|name| std::env::var(name).ok(),
                 programs.as_ref(),
@@ -1903,6 +2007,13 @@ impl Core {
     /// The configuration as last loaded, read under its lock: never held across an `.await`.
     pub(crate) fn config_now(&self) -> RwLockReadGuard<'_, Config> {
         self.shared.config()
+    }
+
+    /// Closes every session with a shell in a container or a pod and waits for those shells to
+    /// end there, for at most `limit` in all (SSH-349): the app is quitting, and a shell not
+    /// ended by then goes on in its container. With none open it returns at once.
+    pub async fn end_container_shells(&self, limit: std::time::Duration) {
+        self.shared.container_shells.end_all(self, limit).await;
     }
 
     /// Ends the session, whatever its state, and removes it. Its views are detached.
@@ -2246,7 +2357,7 @@ impl Shared {
     }
 
     /// The files as last loaded. Held only while reading them, never across an `.await`.
-    fn config(&self) -> RwLockReadGuard<'_, Config> {
+    pub(crate) fn config(&self) -> RwLockReadGuard<'_, Config> {
         self.config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2280,6 +2391,15 @@ impl Shared {
             }
         }
         None
+    }
+
+    /// The shells open in containers and pods.
+    pub(crate) fn container_shells(&self) -> &crate::container_shell::ContainerShells {
+        &self.container_shells
+    }
+
+    pub(crate) fn panes(&self) -> &crate::server_figures::panes::Panes {
+        &self.panes
     }
 
     fn send(&self, session: SessionId, command: Command) {
@@ -2344,6 +2464,11 @@ impl Shared {
                     entry.summary.key_exchanges.clone_from(exchanges);
                 }
             }
+            CoreEvent::ServerFigures { session, figures } => {
+                if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.summary.server_figures = *figures;
+                }
+            }
             CoreEvent::SessionRemoved { session } => {
                 let server = directory
                     .sessions
@@ -2364,6 +2489,7 @@ impl Shared {
             | CoreEvent::GroupChanged { .. }
             | CoreEvent::SecretNotSaved { .. }
             | CoreEvent::SessionLogFailed { .. }
+            | CoreEvent::HostKeyOffers { .. }
             | CoreEvent::SessionLog { .. } => {}
         }
         directory.announce(event);
@@ -2389,6 +2515,15 @@ impl Shared {
         }
     }
 
+    /// The proven host keys session `session` offers now (ADR-029), announced when they change.
+    pub(crate) fn offer_host_keys(
+        &self,
+        session: SessionId,
+        proven: Vec<spelaion_transport::ProvenHostKey>,
+    ) {
+        self.directory().offer_host_keys(session, proven);
+    }
+
     /// Views the session found gone, and detached.
     pub(crate) fn forget_views(&self, views: &[ViewId]) {
         if views.is_empty() {
@@ -2402,6 +2537,22 @@ impl Shared {
 }
 
 impl Directory {
+    fn offer_host_keys(
+        &mut self,
+        session: SessionId,
+        proven: Vec<spelaion_transport::ProvenHostKey>,
+    ) {
+        let Some(entry) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let offers: Vec<crate::HostKeyOffer> = proven.iter().map(Into::into).collect();
+        entry.proven = proven;
+        if entry.summary.host_key_offers != offers {
+            entry.summary.host_key_offers.clone_from(&offers);
+            self.announce(CoreEvent::HostKeyOffers { session, offers });
+        }
+    }
+
     fn announce(&mut self, event: CoreEvent) {
         self.subscribers
             .retain(|subscriber| subscriber.send(event.clone()).is_ok());
@@ -2447,35 +2598,21 @@ pub(crate) type CoreRef = Weak<Shared>;
 /// `connection`, its host's, made a container or pod session's (SSH-94, SSH-104): its program
 /// is the command for `target`, with nothing of the host's own session options (no environment
 /// variables, no agent or X11 forwarding: they are for the host's shell). Or why it cannot be.
+/// The session makes it again as it starts, with the mark of that life of its shell.
 pub(crate) fn in_container(
     mut connection: ResolvedConnection,
     target: &InContainer,
+    mark: ShellMark,
 ) -> Result<ResolvedConnection, crate::containers::InContainerError> {
     if !matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. }) {
         return Err(crate::containers::InContainerError::NotSsh);
     }
     connection.session = spelaionssh_config::SessionOptions {
-        command: Some(target.command()?),
+        command: Some(target.command(mark)?),
         ..spelaionssh_config::SessionOptions::default()
     };
     connection.name = target.name();
     Ok(connection)
-}
-
-/// What a command on `channel` answered until it ended: its exit status (255 when it gave
-/// none), its output and its error output.
-async fn answer_of(channel: &mut spelaion_transport::SessionChannel) -> (u32, Vec<u8>, Vec<u8>) {
-    let (mut out, mut err, mut status) = (Vec::new(), Vec::new(), 255);
-    while let Some(event) = channel.next().await {
-        match event {
-            spelaion_transport::ChannelEvent::Data(bytes) => out.extend(bytes),
-            spelaion_transport::ChannelEvent::Stderr(bytes) => err.extend(bytes),
-            spelaion_transport::ChannelEvent::ExitStatus(code) => status = code,
-            spelaion_transport::ChannelEvent::Eof
-            | spelaion_transport::ChannelEvent::ExitSignal { .. } => {}
-        }
-    }
-    (status, out, err)
 }
 
 /// What a local session starts with ([`Core::spawn_local`]).
@@ -2491,6 +2628,8 @@ struct LocalStart {
     program: std::path::PathBuf,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    /// What it opens in a container or a pod, when it is an engine's client.
+    container: Option<crate::local::LocalContainer>,
     directory: Option<std::path::PathBuf>,
     size: TerminalSize,
 }

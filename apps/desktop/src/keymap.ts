@@ -31,6 +31,7 @@ export type CommandId =
   | "rename_tab"
   | "duplicate_tab"
   | "reconnect_tab"
+  | "tell_when_done"
   | "split_right"
   | "split_down"
   | "close_pane"
@@ -87,6 +88,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "rename_tab", keys: "" },
   { id: "duplicate_tab", keys: "" },
   { id: "reconnect_tab", keys: "" },
+  { id: "tell_when_done", keys: "" },
   { id: "split_right", keys: "" },
   { id: "split_down", keys: "" },
   { id: "close_pane", keys: "" },
@@ -301,6 +303,7 @@ export function needsTab(id: CommandId): boolean {
     case "rename_tab":
     case "duplicate_tab":
     case "reconnect_tab":
+    case "tell_when_done":
     case "split_right":
     case "split_down":
     case "close_pane":

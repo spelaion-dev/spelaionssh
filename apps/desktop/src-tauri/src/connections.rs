@@ -13,17 +13,22 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    AuthMethod, BuiltInType, Config, ConnectionId, ConnectionKey, EnvironmentBadge,
+    AuthMethod, BuiltInType, ClusterKey, Config, ConnectionId, ConnectionKey, EnvironmentBadge,
     EnvironmentName, Field, FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot,
-    FolderTrust, ItemReview, KnockProtocol, KnockStep, Listing, OpenFolderError, PasswordRef,
-    Protocol, ReviewItem, ServerFile, SessionSection, TerminalSection, Tone, TrustError,
-    open_team_folder_entries, open_team_folders, personal_folder,
+    FolderTrust, InheritedServer, ItemPath, ItemReview, KnockProtocol, KnockStep, Listing,
+    OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile, SessionSection,
+    TerminalSection, Tone, TrustError, UnreadFiles, open_team_folder_entries, open_team_folders,
+    personal_folder,
 };
 use spelaionssh_desktop_macros::command;
+use tauri::State;
 
 use crate::error::{CmdResult, CommandError};
+use crate::folders::sessions;
+use crate::left::{ClearedItem, cleared_for, cleared_items};
 use crate::problems::FileProblemItem;
-use crate::refusals::layer_error;
+use crate::refusals::{ids, layer_error, server_change_error};
+use crate::sessions::Sessions;
 
 /// What identifies a connection: its team folder (`null` for a personal one) and its id, the
 /// path of its file under `servers/` without the extension.
@@ -163,6 +168,8 @@ pub struct ConnectionTree {
     /// The list of open team folders does not load: none is open until it does. Why, with
     /// its file and line.
     pub teams_problem: Option<crate::problems::FileProblemItem>,
+    /// Where the person turned on the servers' CPU, memory and disk (ADR-041).
+    pub figures: crate::server_figures::FiguresShownItem,
 }
 
 /// An open team folder: a group of the tree.
@@ -215,6 +222,18 @@ pub enum ToneItem {
     Blue,
     Amber,
     Red,
+}
+
+impl From<ToneItem> for Tone {
+    fn from(tone: ToneItem) -> Self {
+        match tone {
+            ToneItem::Neutral => Self::Neutral,
+            ToneItem::Green => Self::Green,
+            ToneItem::Blue => Self::Blue,
+            ToneItem::Amber => Self::Amber,
+            ToneItem::Red => Self::Red,
+        }
+    }
 }
 
 impl From<Tone> for ToneItem {
@@ -510,6 +529,10 @@ pub struct ConnectionFields {
     pub terminal_encoding: Option<String>,
     /// The color scheme's id (SSH-49); `null` for a folder's, else the person's default.
     pub terminal_scheme: Option<String>,
+    /// The highlighting rules it uses, by id (TERM-14); `[]` for none, `null` for a folder's,
+    /// else the ones on in the settings.
+    #[serde(default)]
+    pub terminal_highlight: Option<Vec<String>>,
     pub session_command: Option<String>,
     /// `[session] start_directory` (SSH-120): where the shell starts and the explorer opens.
     pub session_start_directory: Option<String>,
@@ -539,7 +562,7 @@ pub struct ConnectionFields {
 }
 
 impl ConnectionFields {
-    fn of(server: &ServerFile) -> Self {
+    pub(crate) fn of(server: &ServerFile) -> Self {
         let terminal = server.terminal.clone().unwrap_or_default();
         let session = server.session.clone().unwrap_or_default();
         let files = server.files.clone().unwrap_or_default();
@@ -587,6 +610,7 @@ impl ConnectionFields {
             terminal_type: terminal.term_type,
             terminal_encoding: terminal.encoding,
             terminal_scheme: terminal.scheme,
+            terminal_highlight: terminal.highlight,
             session_command: session.command,
             session_start_directory: session.start_directory,
             session_env: session.env.map(|env| {
@@ -610,7 +634,7 @@ impl ConnectionFields {
     /// Writes these values into `server`, keeping everything else it says. A protocol left at
     /// SSH that the file did not write stays unwritten. A Telnet server keeps none of the
     /// fields only SSH has: written in its file, they would be an error.
-    fn apply_to(self, server: &mut ServerFile) {
+    pub(crate) fn apply_to(self, server: &mut ServerFile) {
         server.name = said(Some(self.name));
         server.description = said(self.description);
         server.tags = self
@@ -669,6 +693,7 @@ impl ConnectionFields {
             term_type: said(self.terminal_type),
             encoding: said(self.terminal_encoding),
             scheme: said(self.terminal_scheme),
+            highlight: self.terminal_highlight,
         };
         server.terminal = (terminal != TerminalSection::default()).then_some(terminal);
         let session = SessionSection {
@@ -803,6 +828,7 @@ fn shown(server: &ServerFile, field: &Field) -> Option<String> {
         Field::TerminalType => terminal.term_type,
         Field::TerminalEncoding => terminal.encoding,
         Field::TerminalScheme => terminal.scheme,
+        Field::TerminalHighlight => terminal.highlight.map(|rules| rules.join(", ")),
         Field::SessionCommand => session.command,
         Field::SessionStartDirectory => session.start_directory,
         Field::SessionEnv(name) => session.env.and_then(|env| env.get(name).cloned()),
@@ -903,31 +929,56 @@ fn own_server(config: &Config, key: &ConnectionKey) -> CmdResult<ServerFile> {
     }
 }
 
+/// A connection that was added, and what was removed from its path first (ADR-040).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AddedConnectionItem {
+    pub key: ConnectionKeyItem,
+    pub cleared: Vec<ClearedItem>,
+}
+
 /// Saves `server` as a new connection in `folder` (`None`: personal) named after `name` (its
-/// host when it has no name), with a free id there; returns its key.
+/// host when it has no name), with a free id there.
 fn save_new(
+    sessions: &Sessions,
     config: &Config,
     folder: Option<FolderRoot>,
     name: &str,
     server: &ServerFile,
-) -> CmdResult<ConnectionKeyItem> {
+) -> CmdResult<AddedConnectionItem> {
     let id = config.new_id_in(folder.as_ref(), name);
     let key = ConnectionKey { folder, id };
-    config.save_server(&key, server).map_err(layer_error)?;
-    Ok(ConnectionKeyItem::from(&key))
+    let created = sessions.reloaded_core()?.create_server(&key, server);
+    sessions.reloaded_core()?;
+    Ok(AddedConnectionItem {
+        key: ConnectionKeyItem::from(&key),
+        cleared: cleared_for(key.id.as_str(), created.map_err(layer_error)?.cleared),
+    })
 }
 
 /// Every connection and named folder, personal and of every open team folder, sorted by key;
 /// and the open team folders with where each one's trust stands.
 #[command]
 pub async fn list_connections() -> CmdResult<ConnectionTree> {
+    connection_tree()
+}
+
+/// What a read of the tree left out because its file could not be read: `watch` has it read again
+/// once it can be.
+static UNREAD: UnreadFiles = UnreadFiles::new();
+
+/// The tree, from the files as they are now.
+pub(crate) fn connection_tree() -> CmdResult<ConnectionTree> {
     let personal = personal_folder().ok_or(CommandError::NoPersonalFolder)?;
     let (entries, teams_problem) = match open_team_folder_entries(&personal) {
         Ok(entries) => (entries, None),
-        Err(problem) => (Vec::new(), Some((&problem).into())),
+        Err(problem) => {
+            UNREAD.keep(std::slice::from_ref(&problem));
+            (Vec::new(), Some((&problem).into()))
+        }
     };
     let roots: Vec<FolderRoot> = entries.iter().map(|entry| entry.root.clone()).collect();
     let config = Config::load(&personal, &roots);
+    UNREAD.keep(&config.problems());
     let teams = entries
         .iter()
         .map(|entry| (&entry.root, entry.read_only))
@@ -1017,20 +1068,35 @@ pub async fn list_connections() -> CmdResult<ConnectionTree> {
         folders,
         teams,
         teams_problem,
+        figures: crate::server_figures::FiguresShownItem::of(&config, &roots),
     })
 }
 
+/// Where a connection that moved is, and what the person must know did not follow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionMovedItem {
+    pub key: ConnectionKeyItem,
+    /// It, by its new id, when agents had access to it and have no more.
+    pub agents_off: Vec<String>,
+    /// It, by its new id, when the keychain did not move its saved password.
+    pub passwords_lost: Vec<String>,
+    /// The ids where the keychain may still hold a password that is not of the server there.
+    pub passwords_left: Vec<String>,
+}
+
 /// Moves a connection's file into `folder` (a directory of `servers/`, `""` for the top) of
-/// the layer `team` (`null`: personal), keeping its file's name; its new key. A server already
-/// there is never overwritten; into a team folder it is one new file there.
+/// the layer `team` (`null`: personal), keeping its file's name. A server already there is never
+/// overwritten; into a team folder it is one new file there. What names it by its place follows
+/// it, or the move is refused (SSH-314).
 #[command]
 pub async fn move_connection(
     key: ConnectionKeyItem,
     folder: String,
     team: Option<String>,
     app: tauri::AppHandle,
-) -> CmdResult<ConnectionKeyItem> {
-    let config = load()?;
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<ConnectionMovedItem> {
     let key = ConnectionKey::from(key);
     let file_name = key.id.as_str().rsplit('/').next().unwrap_or_default();
     let folder = folder.trim_matches('/');
@@ -1043,10 +1109,19 @@ pub async fn move_connection(
         folder: team.map(|root| FolderRoot::new(PathBuf::from(root))),
         id: to,
     };
-    config.move_server(&key, &to).map_err(layer_error)?;
-    let moved = ConnectionKeyItem::from(&to);
-    crate::at_hand::record(&app, crate::at_hand::Change::Moved(key, to)).await;
-    Ok(moved)
+    let sessions = sessions(&state)?;
+    let change = || {
+        let changed = sessions.reloaded_core()?.move_server(&key, &to);
+        sessions.reloaded_core()?;
+        changed.map_err(server_change_error)
+    };
+    let changed = crate::folders::moving(&app, change, |changed| &changed.moved.servers).await?;
+    Ok(ConnectionMovedItem {
+        key: (&to).into(),
+        agents_off: ids(&changed.moved.agents_off),
+        passwords_lost: ids(&changed.passwords_lost),
+        passwords_left: ids(&changed.passwords_left),
+    })
 }
 
 /// The values the dialog edits, from the connection's own file.
@@ -1067,11 +1142,21 @@ pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<Inher
     let inherited = config
         .inherited(&key)
         .map_err(|error| crate::reasons::resolve(error).into_error(crate::reasons::unreadable))?;
-    let base = key.folder.as_ref().map_or_else(
+    Ok(inherited_items(&config, key.folder.as_ref(), &inherited))
+}
+
+/// What `inherited` takes from the folders above it, each value with its file, by the path under
+/// its layer.
+pub(crate) fn inherited_items(
+    config: &Config,
+    layer: Option<&FolderRoot>,
+    inherited: &InheritedServer,
+) -> Vec<InheritedItem> {
+    let base = layer.map_or_else(
         || config.personal_folder().to_path_buf(),
         |root| root.as_path().join(spelaionssh_config::TEAM_DIR),
     );
-    Ok(inherited
+    inherited
         .origins()
         .filter(|(_, file)| *file != inherited.file())
         .filter_map(|(field, file)| {
@@ -1087,20 +1172,22 @@ pub async fn connection_inherited(key: ConnectionKeyItem) -> CmdResult<Vec<Inher
                     .join("/"),
             })
         })
-        .collect())
+        .collect()
 }
 
-/// Saves a new connection in `team` (`null`: personal); its key.
+/// Saves a new connection in `team` (`null`: personal).
 #[command]
 pub async fn add_connection(
     fields: ConnectionFields,
     team: Option<String>,
-) -> CmdResult<ConnectionKeyItem> {
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<AddedConnectionItem> {
     let config = load()?;
     let name = said(Some(fields.name.clone())).unwrap_or_else(|| fields.host.trim().to_owned());
     let mut server = ServerFile::new(String::new());
     fields.apply_to(&mut server);
     save_new(
+        sessions(&state)?,
         &config,
         team.map(|root| FolderRoot::new(PathBuf::from(root))),
         &name,
@@ -1120,28 +1207,35 @@ pub async fn edit_connection(key: ConnectionKeyItem, fields: ConnectionFields) -
     Ok(())
 }
 
-/// Saves a copy of a connection under `name`, in the same layer, with everything else it says;
-/// the copy's key.
+/// Saves a copy of a connection under `name`, in the same layer, with everything else it says.
 #[command]
 pub async fn duplicate_connection(
     key: ConnectionKeyItem,
     name: String,
-) -> CmdResult<ConnectionKeyItem> {
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<AddedConnectionItem> {
     let config = load()?;
     let key = ConnectionKey::from(key);
     let mut server = own_server(&config, &key)?;
     server.name = said(Some(name.clone()));
-    save_new(&config, key.folder, &name, &server)
+    save_new(sessions(&state)?, &config, key.folder, &name, &server)
 }
 
-/// Deletes a connection's file, in its layer, whether it loads or not.
+/// Deletes a connection's file, in its layer, whether it loads or not, with its saved password
+/// and what agents could do on it; its id when the keychain may still hold that password.
 #[command]
-pub async fn delete_connection(key: ConnectionKeyItem, app: tauri::AppHandle) -> CmdResult<()> {
-    let config = load()?;
+pub async fn delete_connection(
+    key: ConnectionKeyItem,
+    app: tauri::AppHandle,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<String>> {
+    let sessions = sessions(&state)?;
     let key = ConnectionKey::from(key);
-    config.delete_server(&key).map_err(layer_error)?;
-    crate::at_hand::record(&app, crate::at_hand::Change::Deleted(key)).await;
-    Ok(())
+    let left = sessions.reloaded_core()?.delete_server(&key);
+    sessions.reloaded_core()?;
+    let left = left.map_err(server_change_error)?;
+    crate::at_hand::record(&app, crate::at_hand::Change::Deleted(vec![key])).await;
+    Ok(ids(&left))
 }
 
 /// Opens an open team folder read-only, or not: the person's choice for that folder. Read-only,
@@ -1205,16 +1299,37 @@ pub enum ReviewItemKind {
 /// sends back the items the person accepted as it was shown them; the configuration accepts
 /// them only if they are still exactly so.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewItemView {
     pub item: ReviewItemKind,
     /// Its file under `.spelaion/`.
     pub file: String,
     pub changes: Vec<FieldChangeItem>,
+    /// Accepting it removes the agent access an earlier server left at its path
+    /// (`Config::accepting_removes_access`). Never read back, as `weakens_connection`.
+    #[serde(default, skip_deserializing)]
+    pub removes_agent_access: bool,
 }
 
-impl From<ItemReview> for ReviewItemView {
-    fn from(review: ItemReview) -> Self {
+impl ReviewItemView {
+    fn of(review: ItemReview, config: &Config, root: &FolderRoot) -> Self {
+        let path = match &review.item {
+            ReviewItem::Server(id) => Some(ItemPath::Server(ConnectionKey::in_folder(
+                root.clone(),
+                id.clone(),
+            ))),
+            ReviewItem::Cluster(id) => Some(ItemPath::Cluster(ClusterKey::in_folder(
+                root.clone(),
+                id.clone(),
+            ))),
+            ReviewItem::FolderFile(_)
+            | ReviewItem::Profile(_)
+            | ReviewItem::Snippet(_)
+            | ReviewItem::ConnectionTypes
+            | ReviewItem::KnownHosts => None,
+        };
         Self {
+            removes_agent_access: path.is_some_and(|path| config.accepting_removes_access(&path)),
             file: review.item.label(),
             item: match review.item {
                 ReviewItem::Server(id) => ReviewItemKind::Server { id: id.to_string() },
@@ -1239,6 +1354,7 @@ impl From<ItemReview> for ReviewItemView {
     }
 }
 
+/// What was shown, as the configuration compares it.
 impl From<ReviewItemView> for ItemReview {
     fn from(view: ReviewItemView) -> Self {
         Self {
@@ -1295,22 +1411,33 @@ pub async fn close_team_folder(root: String, app: tauri::AppHandle) -> CmdResult
 }
 
 /// Trusts an open team folder as it is now (ADR-014): its items' snapshots are recorded in the
-/// personal folder.
+/// personal folder. What was removed from the paths of its servers and clusters first (ADR-040).
 #[command]
-pub async fn trust_team_folder(root: String, app: tauri::AppHandle) -> CmdResult<()> {
-    load()?
-        .trust_folder(&FolderRoot::new(root))
-        .map_err(trust_error)?;
+pub async fn trust_team_folder(
+    root: String,
+    app: tauri::AppHandle,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<ClearedItem>> {
+    let sessions = sessions(&state)?;
+    let accepted = sessions
+        .reloaded_core()?
+        .trust_folder(&FolderRoot::new(root));
+    sessions.reloaded_core()?;
+    let accepted = accepted.map_err(trust_error)?;
     changed_here(&app);
-    Ok(())
+    Ok(cleared_items(&accepted.cleared))
 }
 
 /// Every item of a trusted team folder that is not as it was then, field by field.
 #[command]
 pub async fn team_folder_review(root: String) -> CmdResult<Vec<ReviewItemView>> {
     let root = FolderRoot::new(root);
-    match load()?.folder_trust(&root) {
-        FolderTrust::Trusted { review } => Ok(review.into_iter().map(Into::into).collect()),
+    let config = load()?;
+    match config.folder_trust(&root) {
+        FolderTrust::Trusted { review } => Ok(review
+            .into_iter()
+            .map(|review| ReviewItemView::of(review, &config, &root))
+            .collect()),
         FolderTrust::Unreachable => Err(CommandError::TeamFolderUnreachable {
             folder: root_text(&root),
         }),
@@ -1321,24 +1448,30 @@ pub async fn team_folder_review(root: String) -> CmdResult<Vec<ReviewItemView>> 
 }
 
 /// Accepts the items the person was shown, each exactly as shown: if one is no longer so,
-/// nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again.
+/// nothing is accepted ([`CommandError::ChangedSinceShown`]) and the review is shown again. What
+/// was removed from the paths of the new servers and clusters first (ADR-040).
 #[command]
 pub async fn accept_team_changes(
     root: String,
     items: Vec<ReviewItemView>,
     app: tauri::AppHandle,
-) -> CmdResult<()> {
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<ClearedItem>> {
     let shown: Vec<ItemReview> = items.into_iter().map(Into::into).collect();
-    load()?
-        .accept_items(&FolderRoot::new(root), &shown)
-        .map_err(trust_error)?;
+    let sessions = sessions(&state)?;
+    let accepted = sessions
+        .reloaded_core()?
+        .accept_items(&FolderRoot::new(root), &shown);
+    sessions.reloaded_core()?;
+    let accepted = accepted.map_err(trust_error)?;
     changed_here(&app);
-    Ok(())
+    Ok(cleared_items(&accepted.cleared))
 }
 
 /// Every few seconds, tells every window when a file of the connections changed on disk (a
 /// pull, a share, another program), so the tree and its team folders' state are read again
-/// without a restart. Only names, sizes and times are compared.
+/// without a restart. Only names, sizes and times are compared; a file that could not be read is
+/// tried again too, as those are the same once it can be (SSH-374).
 pub fn watch(app: tauri::AppHandle) {
     use tauri_specta::Event as _;
     let Some(personal) = personal_folder() else {
@@ -1353,7 +1486,7 @@ pub fn watch(app: tauri::AppHandle) {
             loop {
                 std::thread::sleep(WATCH_INTERVAL);
                 let now = fingerprint();
-                if now != last {
+                if UNREAD.any_readable() || now != last {
                     last = now;
                     let _ = ConnectionsChanged.emit(&app);
                 }
@@ -1368,7 +1501,7 @@ pub fn watch(app: tauri::AppHandle) {
 /// each reads the tree again now, not at the watcher's next look. A window that keeps its own
 /// copy of the tree (the main window's, for the title bar's Servers menu and for naming a folder
 /// to review) would otherwise miss a folder opened a moment ago.
-fn changed_here(app: &tauri::AppHandle) {
+pub(crate) fn changed_here(app: &tauri::AppHandle) {
     use tauri_specta::Event as _;
     let _ = ConnectionsChanged.emit(app);
 }

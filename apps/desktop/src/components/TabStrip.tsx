@@ -1,17 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionStateItem, WindowItem } from "../bindings";
 import { type Agreed, exchangesLine } from "../keyExchange";
 import { hasFiles, sessionOf, type Tab, type Tabs } from "../connections";
 import { badgeClass, environmentName } from "../environment";
+import { QUIET_MS } from "../finish";
 import { canReconnect, isTrouble, sayText, sessionDot, shortState, stateText } from "../sessionState";
 import { tabLabel } from "../tabs";
+import { isWatched, type Tell, type Tells } from "../tell";
 import { outsideWindow } from "../windows";
 import { Icon } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
 
 /** How far the pointer moves before a press on a tab becomes a drag, in CSS pixels. */
 const DRAG_DISTANCE = 4;
+
+/** Scrolls the strip as little as shows the whole tab, its close button too. */
+const bringIntoSight = (tab: Element | null) => tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
 
 type Drag = { readonly id: number; readonly x: number; readonly moving: boolean; readonly to: number | null };
 
@@ -34,6 +39,9 @@ export function TabStrip({
   onRename,
   onDuplicate,
   onReconnect,
+  tells,
+  tellOfTab,
+  onToggleTell,
   onToggleFiles,
   onMove,
   onSplit,
@@ -63,6 +71,12 @@ export function TabStrip({
   onDuplicate: (id: number) => void;
   /** Connects the tab's session again: offered only when it is disconnected or failed. */
   onReconnect: (id: number) => void;
+  /** What the person asked to be told about each session, or was told (SSH-307). */
+  tells: Tells;
+  /** The one mark of a tab, from all its panes. */
+  tellOfTab: (id: number) => Tell | null;
+  /** Asks to be told when the session of the tab's focused pane finishes, or no longer. */
+  onToggleTell: (id: number) => void;
   /** Shows or hides the files panel beside the tab's terminal. */
   onToggleFiles: (id: number) => void;
   onMove: (id: number, to: number) => void;
@@ -95,6 +109,36 @@ export function TabStrip({
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
+
+  // The tab that comes to the front is brought into sight when the tabs do not fit (SSH-378).
+  // In sight, it stays there as it grows, as when its state is written beside its name, and as the
+  // strip narrows with the window (SSH-384). A strip the person scrolled away from it stays where
+  // they left it.
+  useLayoutEffect(() => {
+    const box = strip.current;
+    const front = box?.querySelector<HTMLElement>('[data-active="true"]');
+    if (!box || !front) return;
+    let shownAt = 0;
+    const show = () => {
+      bringIntoSight(front);
+      shownAt = box.scrollLeft;
+    };
+    show();
+    let width = front.offsetWidth;
+    let room = box.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      const start = front.getBoundingClientRect().left - box.getBoundingClientRect().left;
+      // Not moved since it was shown: a tab wider than the strip counts too.
+      const inSight = box.scrollLeft === shownAt || (start >= 0 && start + width <= room);
+      width = front.offsetWidth;
+      room = box.offsetWidth;
+      if (inSight) show();
+    });
+    observer.observe(front);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [tabs.active]);
 
   // Dragging a tab moves it to where the pointer is over the strip.
   useEffect(() => {
@@ -148,6 +192,10 @@ export function TabStrip({
       disabled: !canReconnect(sessionStateOf(tab)),
       onSelect: () => onReconnect(tab.id),
     },
+    // Only of a session that is connected: there is nothing else to wait for (SSH-307).
+    isWatched(tells, sessionOf(tab) ?? -1)
+      ? { id: "tell", label: t("tell.stop"), onSelect: () => onToggleTell(tab.id) }
+      : { id: "tell", label: t("tell.ask"), disabled: sessionStateOf(tab)?.state !== "connected", onSelect: () => onToggleTell(tab.id) },
     { id: "moveToNewWindow", label: t("tabs.moveToNewWindow"), disabled: !movable(tab), onSelect: () => onMoveToWindow(tab.id, null) },
     ...windows.map((other) => ({
       id: `moveTo:${other.label}`,
@@ -171,7 +219,16 @@ export function TabStrip({
     const session = sessionOf(tab);
     return session === null ? undefined : states.get(session);
   };
-  const focusTab = (id: number) => document.getElementById(`tab-${id}`)?.focus();
+  // In the next frame, once the terminal shown has taken the focus. By then another key can have
+  // brought another tab to the front: the focus, and the strip with it, never go back to this one.
+  // A tab moved with its keys has the focus already, so the focus alone would not bring it back.
+  const focusTab = (id: number) =>
+    requestAnimationFrame(() => {
+      const label = document.getElementById(`tab-${id}`);
+      if (label?.getAttribute("aria-selected") !== "true") return;
+      label.focus();
+      bringIntoSight(label.closest(".tab"));
+    });
 
   const onKey = (event: React.KeyboardEvent, tab: Tab, index: number) => {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -179,12 +236,12 @@ export function TabStrip({
       event.preventDefault();
       if (event.shiftKey) {
         onMove(tab.id, index + step);
-        requestAnimationFrame(() => focusTab(tab.id));
+        focusTab(tab.id);
       } else {
         const next = tabs.tabs[(index + step + tabs.tabs.length) % tabs.tabs.length];
         if (next) {
           onActivate(next.id);
-          requestAnimationFrame(() => focusTab(next.id));
+          focusTab(next.id);
         }
       }
     } else if (event.key === "Home" || event.key === "End") {
@@ -192,7 +249,7 @@ export function TabStrip({
       const next = event.key === "Home" ? tabs.tabs[0] : tabs.tabs[tabs.tabs.length - 1];
       if (next) {
         onActivate(next.id);
-        requestAnimationFrame(() => focusTab(next.id));
+        focusTab(next.id);
       }
     } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
@@ -202,7 +259,7 @@ export function TabStrip({
   };
 
   return (
-    <div className="tab-strip" role="tablist" aria-label={t("tabs.label")} data-dragging={drag?.moving || undefined}>
+    <div ref={strip} className="tab-strip" role="tablist" aria-label={t("tabs.label")} data-dragging={drag?.moving || undefined}>
       {tabs.tabs.map((tab, index) => {
         const active = tab.id === tabs.active;
         const name = tabLabel(tab, remoteTitles);
@@ -216,7 +273,11 @@ export function TabStrip({
         const stated = stateLine ? t("tabs.withState", { name, state: sayText(t, stateLine) }) : name;
         // The key exchange of each hop, and whether it is post-quantum (AUTH-10).
         const agreed = session === null ? null : exchangesLine(t, exchanges.get(session)?.hops ?? []);
-        const title = agreed === null ? stated : t("tabs.withKeyExchange", { title: stated, exchanges: agreed });
+        const line = agreed === null ? stated : t("tabs.withKeyExchange", { title: stated, exchanges: agreed });
+        const tell = tellOfTab(tab.id);
+        const title = tell === null ? line : t("tell.withTitle", { title: line, tell: t(tellText(tell).long, { seconds: String(QUIET_MS / 1000) }) });
+        // Said once: the mark of a lost connection says what the state beside the name would.
+        const saidByMark = tell?.kind === "told" && tell.what === "lost" && state?.state === "disconnected" && state.reason.kind === "lost";
         const dropBefore = drag?.moving && drag.to === index;
         const dropAfter = drag?.moving && drag.to === index + 1 && index === tabs.tabs.length - 1;
         return (
@@ -265,7 +326,9 @@ export function TabStrip({
                   <span>{t("groups.short", { group: String(inGroup) })}</span>
                 </span>
               )}
-              {short && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
+              {/* What the person asked to be told, or was told and has not looked at (SSH-307). */}
+              {tell !== null && <TellMark tell={tell} />}
+              {short && !saidByMark && <span className={state && isTrouble(state) ? "tab-state tab-state-trouble" : "tab-state"}>{t(short.key)}</span>}
             </button>
             <button
               type="button"
@@ -289,5 +352,48 @@ export function TabStrip({
         />
       )}
     </div>
+  );
+}
+
+/** The words of a tab's mark: the ones it shows, and the whole sentence its tooltip says. Quiet is
+ *  never called finished: the output stopped, and that is all that is known. */
+function tellText(tell: Tell): { readonly short: string | null; readonly long: string; readonly tone: string } {
+  switch (tell.kind) {
+    case "watching":
+      return { short: null, long: "tell.watching", tone: "" };
+    case "told":
+      switch (tell.what) {
+        case "finished":
+          return { short: "tell.finished", long: "tell.finishedLong", tone: "tone-green" };
+        case "quiet":
+          return { short: "tell.quiet", long: "tell.quietLong", tone: "tone-amber" };
+        case "lost":
+          return { short: "tell.lost", long: "tell.lostLong", tone: "tone-red" };
+        default: {
+          const unknown: never = tell.what;
+          return unknown;
+        }
+      }
+    default: {
+      const unknown: never = tell;
+      return unknown;
+    }
+  }
+}
+
+/** A tab's mark: a bell alone while the person waits to be told, and with its words once there is
+ *  something to tell. */
+function TellMark({ tell }: { tell: Tell }) {
+  const { t } = useTranslation("shell");
+  const text = tellText(tell);
+  return text.short === null ? (
+    <span className="tab-watched" role="img" aria-label={t(text.long)} data-tell={tell.kind}>
+      <Icon name="tell" />
+    </span>
+  ) : (
+    <span className={`badge ${text.tone} tab-told`} data-tell={tell.kind === "told" ? tell.what : undefined}>
+      <Icon name="tell" />
+      <span>{t(text.short)}</span>
+    </span>
   );
 }

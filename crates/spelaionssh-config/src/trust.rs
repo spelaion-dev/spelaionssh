@@ -125,6 +125,12 @@ pub enum TrustError {
     /// An item accepted is no longer as the person was shown it: nothing was recorded.
     #[error("{item} is not as it was shown any more: review it again")]
     ChangedSinceShown { item: String },
+    /// What is new would start with agent access left at its path, which was not removed.
+    #[error(
+        "agent access left by an earlier server at the same path could not be removed, so nothing \
+         was accepted: {0}"
+    )]
+    Agents(#[source] crate::AgentsWriteError),
     #[error("{}: {source}", file.display())]
     Io { file: PathBuf, source: io::Error },
 }

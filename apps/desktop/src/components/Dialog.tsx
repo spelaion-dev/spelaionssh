@@ -1,5 +1,6 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { dialogCloses, dialogOpens, focusToGiveBack } from "../approvalsPlace";
 import { Icon } from "./Icons";
 
 /** A modal dialog (docs/ui-guidelines.md, "Dialogs and confirmations"; SpelaionDB's ADR-100,
@@ -12,8 +13,9 @@ import { Icon } from "./Icons";
  *  right, so it is never the first. With `closeLabel` it is a panel, as Settings is: a header
  *  with the title and its own close button, and its content edge to edge. With `tabbed` its
  *  body is a tab strip over a panel that scrolls (the connection editor, SSH-269): the dialog
- *  keeps its height whatever the tab, and the footer stays at the bottom. The texts arrive
- *  translated. */
+ *  keeps its height whatever the tab, and the footer stays at the bottom. While it is in front,
+ *  the agents' calls waiting for approval are drawn in it (approvalsPlace.ts, SSH-351). The
+ *  texts arrive translated. */
 export function Dialog({
   title,
   description,
@@ -45,12 +47,21 @@ export function Dialog({
     // What had the focus before: a terminal, the button that opened it. React removes the
     // dialog before this effect's cleanup runs, so the browser cannot give the focus back
     // itself, and it would be left on the page's body (SSH-79).
-    const before = document.activeElement;
+    const before = focusToGiveBack(document.activeElement);
+    dialogOpens(dialog);
     if (!dialog.open) dialog.showModal();
     dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     return () => {
       dialog.close();
       restoreFocus(before);
+    };
+  }, []);
+  // A layout effect's cleanup runs before React removes the dialog, which would take the cards
+  // with it.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog) dialogCloses(dialog);
     };
   }, []);
   const sizeClass = size === "sm" ? "dialog-sm" : size === "md" ? "dialog-md" : "dialog-lg";
@@ -63,10 +74,17 @@ export function Dialog({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
+        // The browser cancels only the dialog in front, but React tells the ones it is drawn in
+        // too: Settings, when a dialog of its pages is cancelled (SSH-367).
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onCancel();
       }}
-      onKeyDown={onKeyDown}
+      onKeyDown={(event) => {
+        // React hands on the keys of a dialog drawn in this one too: they are not this one's.
+        if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
+        onKeyDown?.(event);
+      }}
     >
       {closeLabel ? (
         <>

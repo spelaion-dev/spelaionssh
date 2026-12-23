@@ -172,8 +172,16 @@ A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
   server looks in your personal one, else in the one open team folder that has it; if several
   have it, the server is refused rather than one picked. A team folder's profile is used only
   once you trust the folder.
+- The proxy's `type` is `socks5`, `socks4` or `http` (`CONNECT`), each with an optional `user`.
+  The proxy resolves the name of the host it is asked for. `socks4` (SOCKS4a for a name) sends
+  `user` as its user id and has no password: a profile that gives it a `password` does not
+  load, here or in SpelaionDB. It cannot reach an IPv6 address.
 - The profile's `keepalive_interval`, `keepalive_count` and `connect_timeout` apply to the
-  whole route; a server's own apply only when it has no profile.
+  whole route; a server's own apply only when it has no profile. `connect_timeout` is how many
+  seconds each hop may take to connect and, once connected, the server to open one more session,
+  a terminal, a shell, SFTP or a remote forward, to start a command of the app's own (not a
+  session's), or to reach a Telnet device. A local forward
+  waits for as long as the server tries to reach its target, as OpenSSH's does.
 - A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
   SpelaionDB only: a server that names one is refused, saying which.
 - Variables are replaced in the profile's hosts, users and key paths, never in a `command`:
@@ -207,6 +215,12 @@ A server's `env` is read as SpelaionDB reads it: case does not matter, and `prod
 safeguard only adds up, so `confirm_data_changes = false` never makes `prod` unguarded. A type
 no file defines is an error that names it, and while a `connection-types.toml` does not load,
 no server with an `env` is used. A team folder's types count once you trust the folder.
+
+What only SpelaionDB uses is accepted and changes nothing here: `close_idle_after`,
+`close_idle_transaction_after`, `manual_commit`, `smart_commit`, `confirm_agent_writes`,
+`mask_columns`, and the waivers of your own file (`waive_confirm_data_changes`,
+`waive_confirm_execution`, `waive_smart_commit`). A waiver in a team's file is an error, as in
+SpelaionDB, and in yours it never makes a type unguarded here. Any other field is an error.
 
 ### `clusters/payments.toml`
 
@@ -250,6 +264,7 @@ spelaion/
     ├── team-folders.toml       the team folders you have open
     ├── trusted-folders.toml    the team folders you trust, and what they looked like
     ├── agents.toml             which servers agents may use
+    ├── server-figures.toml     the servers whose CPU, memory and disk you see
     ├── keys.toml               key files you added to the keys page
     ├── settings.toml           your preferences
     ├── schemes/                your own color schemes, one file each
@@ -309,6 +324,13 @@ environment_tint = false        # a tint of that tone on their terminals' backgr
 scheme = "system"               # the color scheme of a server whose files name none: system
                                 # (the app's own of its theme), light, dark or one of ssh/schemes/
 
+[[terminal.highlight_rules]]    # what stands out in a session's output, below; absent: a few
+id = "error"                    # ready to turn on, all off
+text = "ERROR"
+kind = "word"                   # word, or pattern (a regular expression)
+tone = "red"                    # neutral, green, blue, amber or red
+on = true                       # false when absent
+
 [scrolling]
 on_output = "stay"              # stay or end, when output arrives while scrolled up
 
@@ -339,6 +361,10 @@ x11_display = ""                # where servers with `session.x11` show windows,
 
 [tree]
 follow_active_tab = false       # the tree selects the server of the tab in front
+
+[notices]                       # what you are told about sessions you are not looking at
+connection_lost = false         # one lost its connection (TERM-15)
+system = false                  # what marks a tab is a system notification too
 
 [updates]                       # the app's signed updates, from its GitHub releases
 check_on_start = true           # ask for a newer version when the app starts
@@ -402,6 +428,21 @@ them (`command_palette`, `toggle_side_panel`, `full_screen`, `close_tab`…). Ke
 Cmd on macOS. A shortcut needs Ctrl or Alt unless it is a function key, and anything else is
 refused when the file is read.
 
+`[[terminal.highlight_rules]]` (TERM-14, SSH-306) are the words and patterns that stand out in a
+session's output, written in Settings' Highlighting:
+
+- `id` names the rule in other files: letters, digits, `-` and `_`, no two the same. `text` has
+  1 to 200 characters, and there are at most 50 rules. Where two rules meet, the first wins.
+- A `word` is found whole, in upper or lower case. A `pattern` is a regular expression that
+  matches upper and lower case as written: characters, classes (`[a-f]`, `\d`, `\w`, `\s`, `.`),
+  groups, `|`, the repeats, `^`, `$`, `\b` and `\B`. Lookarounds, back references, `\p{…}` and
+  flags are not taken: Settings says so beside the rule, which then marks nothing.
+- The rules that are `on` are every session's. A server or a `_folder.toml` of your personal
+  folder may name the ones it uses instead, on or off here: `[terminal] highlight = ["error"]`,
+  `[]` for none. It replaces a folder's list whole, and an id you do not have marks nothing.
+- The rules are each person's own: a team folder's `highlight` is ignored, trusted or not, and no
+  server's or folder's file can hold a rule.
+
 ### `ssh/schemes/<name>.toml`
 
 A color scheme of your own (TERM-4, SSH-49), made in Settings by duplicating one and changing
@@ -448,24 +489,44 @@ beside `containers = true` or a `cluster`, it makes the whole file not load.
 
 `approve_in_app` (default `false`, ADR-034) makes every command, file written and input typed
 by an agent on that server wait for your approval in a running SpelaionSSH: "Approve each in
-the app" in Settings → MCP agents. The app shows the server, the agent's client, and exactly
+the app" in the MCP agents page's Security. The app shows the server, the agent's client, and exactly
 what would run or be sent (for input, the shell's screen too); nothing runs until you approve
-it, and it is refused when no SpelaionSSH is running, when you do not answer within two
-minutes, or when the agent gives the call up. Reading is not asked. It is not a capability: it
+it, and it is refused when no SpelaionSSH is running, when SpelaionSSH is too busy to respond,
+when you do not answer in time (two minutes, or your `approval_wait_seconds`), or when the agent
+gives the call up. Reading is not asked. It is not a capability: it
 gives agents nothing alone. It goes beside a server itself only, like `interactive_shells`, and
 turning it off on a guarded server asks twice. While the app runs it keeps a key for this in
 `ssh/approval.key` (and, outside Windows, `ssh/approval.sock`), gone when it quits.
 
 At its top, `propose_connections` (default `false`) lets agents propose new connections for
-your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in Settings → MCP
-agents. A proposal writes nothing: it waits in the local store until you review it in the app,
+your personal folder (ADR-035, MCP-9): "Agents may propose new connections" in the MCP agents
+page's Security. A proposal writes nothing: it waits in the local store until you review it in the app,
 where each connection is shown with what it would inherit that sends or runs something, and
 only the ones you tick are written, with agent access off. A team folder's `agents.toml` is
 never read, so it cannot turn this on either.
 
+Four more fields at its top hold for every agent (ADR-039), "Every agent" in the same page:
+
+- `read_only` (default `false`): agents can only read, on every server, container and pod. Every
+  command, file written and use of a shell is refused, whatever the entries below say; they
+  count again when it is off.
+- `approve_every_write` (default `false`): every command, file written and input typed waits for
+  your approval, on every server and in every container and pod, as `approve_in_app` does for
+  one server.
+- `approval_wait_seconds` (default `120`): how long such a call waits for your answer, from `10`
+  to `600`. A value out of that range makes the file not load, and agents get nothing.
+- `approval_notice` (default `true`): the system shows a notification when a call waits and no
+  SpelaionSSH window is in front. It names the agent's client and the server, never the call.
+
+Turning `read_only` or `approve_every_write` off in the app asks twice when a guarded server or
+cluster is affected. A SpelaionSSH from before these fields does not load a file that has them,
+and gives agents nothing until it is updated.
+
 ```toml
 schema_version = 1
 propose_connections = true
+approve_every_write = true
+approval_wait_seconds = 300
 
 [[access]]
 folder = "/home/ana/work/infra"
@@ -491,6 +552,42 @@ cluster = "shop"                # the pods clusters/shop.toml means
 read_files = true
 ```
 
+### `ssh/server-figures.toml`
+
+Written by the app when you choose **Show CPU, memory and disk** in the menu of a server or a
+folder of the tree (ADR-041, TERM-13). Off by default. Each entry names one thing, and says `on`
+or not:
+
+```toml
+schema_version = 1
+
+[[show]]
+tree_folder = "prod"            # every server under servers/prod/, one added later too
+on = true
+
+[[show]]
+server = "prod/legacy"          # but not this one
+on = false
+
+[[show]]
+folder = '/home/ana/work/infra' # a team folder, by its root
+tree_folder = ""                # everything in it
+on = true
+```
+
+`folder` is the team folder an entry is about, left out for your own servers. An entry has
+either `server`, a server's id, or `tree_folder`, a folder's path under `servers/`, `""` being
+the whole of it. The entry nearest to a server decides: its own, then its folder's, then each
+folder's above. Two entries about the same thing are an error. If the file does not load, no
+server's figures are shown and the app says why; it is never written over.
+
+A server or folder you move or rename in the app takes its entry along, to another layer too, and
+one you delete takes it away. A new server never starts with an entry left at its path; what its
+folder's entry says applies to it.
+
+It is yours alone: a server's file and `_folder.toml` have no field for it, so a team folder
+cannot turn it on for you.
+
 ### `ssh/team-folders.toml`
 
 Written by the app: the team folders you have open, each by its root (the directory that holds
@@ -501,6 +598,8 @@ nothing to change. A team folder does not have to be a git repository: any folde
 its changes. A folder that cannot be reached (a share that is down) stays in the tree, its
 servers listed as you last trusted them, and none opens until it is back. Opening a folder lists its connections and
 trusts nothing; closing it keeps its trust, so opening it again asks nothing you accepted. A
+folder that moved and left a link at its old path, or whose name only changed case, stays open by
+the path it has now, and is trusted again as a new one. A
 file of this name inside a repository is never read. If it does not load, no team folder is
 open and the app says why; it is never written over.
 
@@ -519,7 +618,9 @@ Saving asks where (TEAM-10): a new connection goes to your personal folder or to
 you trust and may save in, and "Move to…" moves one between them. What the app saves in a team
 folder is yours: its snapshot is recorded, so it needs no review on your machine. A server that
 changed in the folder since you trusted it is never saved over, deleted or moved out until you
-review the change. Moved into a team folder, a connection is one new file there, as it was.
+review the change. Moved into a team folder, a connection is one new file there, as it was. The
+same holds for the tree's folders (SSH-304): one is changed only when everything the app reads in
+it is as you trusted it, and what it then holds needs no review on your machine.
 
 ### `ssh/keys.toml`
 
@@ -765,13 +866,22 @@ when no file is named. Servers go to `servers/putty/`, their routes to `tunnels/
   `-L`, `-R` and `-D` forwards. A session log is turned on; its file name is reported.
 - **A proxy becomes a network profile**, shared by the sessions that use the same one: an SSH
   jump (`ProxyMethod` 6) is a hop, taken from the saved session of that name when there is
-  one; SOCKS 5 and HTTP are a proxy. A stored proxy password is never imported: the profile
-  asks for it and the keychain keeps it. SOCKS 4, Telnet, a local command and SSH's exec and
-  subsystem proxies are not imported: the session is refused, so it is never reached around
-  the way its file says.
+  one, with that session's own proxy or jump before it, and so on (a host that is no saved
+  session goes through the proxy of `Default Settings`, if it has one, as in PuTTY); SOCKS 4,
+  SOCKS 5 and HTTP are a proxy. The proxy is always given the server's name to
+  resolve: a network profile has no field for PuTTY's `ProxyDNS`, so the report says when
+  PuTTY resolved the name on your computer (`ProxyDNS` at No, or at its default, Auto, with
+  SOCKS 4). A SOCKS 4 proxy without SOCKS 4a does not reach that server until its `host` is an
+  IP address. A stored proxy password is never
+  imported: the profile asks for it and the keychain keeps it, except for SOCKS 4, which has
+  none. Telnet, a local command and SSH's exec and subsystem proxies are not imported: the
+  session is refused, so it is never reached around the way its file says. So is one whose jump
+  is a saved session reached that way or of another protocol than SSH (Telnet, raw, serial),
+  whose jumps go round in a circle, or that goes through more than 16.
 - **A report** names each session it skipped and why, each setting the app has no field for
   that is not PuTTY's default (a remote command, compression, host keys typed by hand, GSSAPI,
   a code page that is not UTF-8), and how many of PuTTY's other settings it did not read.
+- A `$` of a session stays a `$`: it never becomes one of the app's variables.
 
 ## Importing from WinSSHTerm
 
@@ -786,14 +896,14 @@ profiles under `tunnels/winsshterm/`.
 - **Imported:** the name, host, port, user and description, the private key (a `.ppk` as it
   is), the certificate, X11 forwarding, the files' protocol (SFTP or SCP), and the launch tool
   (an RDP or VNC client, a browser) as one of the server's tools, with its port.
-- **A proxy becomes a network profile**, one per distinct one: a jump server is a hop, SOCKS 5
-  and HTTP are a proxy. SOCKS 4 and a local command are not imported, and the connection is
-  refused.
+- **A proxy becomes a network profile**, one per distinct one: a jump server is a hop, SOCKS 4,
+  SOCKS 5 and HTTP are a proxy. A local command is not imported, and the connection is refused.
 - **No stored password is imported.** WinSSHTerm encrypts them with a key file of its own;
   each is reported, and the server asks the first time.
 - **A report** names each connection refused and why (no host, a name used twice, a proxy
   that cannot be imported), a custom launch tool, and every attribute it does not read, by
   name and never with its value.
+- A `$` of the file stays a `$`: it never becomes one of the app's variables.
 - The file is read as XML with no document type: a file that declares one is refused.
 
 ## Files
@@ -809,8 +919,8 @@ name_encoding = "iso-8859-1"  # absent: utf-8
 ```
 
 - `protocol` forces one. Without it the app uses SFTP, and on a server that has no SFTP
-  subsystem it lists by commands and copies by SCP (FILE-6). `scp` goes by commands and SCP
-  even when the server has SFTP; `sftp` never falls back to SCP, and a server without it says
+  subsystem, or accepts it and has no program for it, it lists by commands and copies by SCP
+  (FILE-6). `scp` goes by commands and SCP even when the server has SFTP; `sftp` never falls back to SCP, and a server without it says
   so. Browsing as another account through `sudo` (FILE-8) needs SFTP.
 - `port` is for a server whose SFTP listens on a port that is not the shell's. The files then
   go on a connection of their own, through the same route and with the same credentials: the
@@ -1312,19 +1422,30 @@ Which keychain entry a reference reads, all in the keychain service `Spelaion`, 
 SpelaionDB:
 
 - `keychain` is the entry of that one server: `ssh~/<id>/password` for a personal server,
-  `ssh-repo:<folder>/<id>/password` for a team folder's, with the folder's path. A network
-  profile's hop or proxy uses SpelaionDB's own names (`~/tunnel/<profile>/<n>/password`,
-  `~/tunnel/<profile>/proxy/password`, or `repo:<folder>/tunnel/…` in a team folder), so a
-  bastion's password is typed once for both products.
+  `ssh-repo:<folder>//<id>/password` for a team folder's. A network profile's hop or proxy uses
+  SpelaionDB's own names (`~/tunnel/<profile>/<n>/password`, `~/tunnel/<profile>/proxy/password`,
+  or `repo:<folder>//tunnel/…` in a team folder), so a bastion's password is typed once for both
+  products.
 - `keychain:<name>` in **your personal files** is the entry `<name>`, exactly the one
   SpelaionDB reads: one name is one secret in both products.
-- `keychain:<name>` in **a team folder's files** is the entry `repo:<folder>/<name>`, with the
-  folder's path. A repository's files cannot choose that path, so two repositories never share
-  an entry, and one cannot read another's password by naming it (ADR-008). SpelaionDB reads
-  the bare `<name>` in every layer, so a team's named secret is not shared with it.
+- `keychain:<name>` in **a team folder's files** is the entry `repo:<folder>//<name>`, the one
+  SpelaionDB reads for that folder. A repository's files cannot choose the folder's path, so two
+  repositories never share an entry, and one cannot read another's password by naming it
+  (ADR-008).
+- `<folder>` is the folder's full path, on Windows in its long form (`\\?\C:\work\payments`), as
+  SpelaionDB writes it. The `//` after it is where the folder ends, so a folder inside another
+  never reaches the other's entries (ADR-042).
 - A name that starts the way another kind of entry does (`~/`, `repo:`, `key:`, `ssh~/`,
   `ssh-repo:`) is refused in every file: no file can name an entry that is not its own, such as
   another repository's, a personal server's or a key's remembered passphrase.
+
+A team folder's entries had one `/` after the folder before, and on Windows the short path. One
+saved under such a name is moved to its new name the first time it is used, and only when no
+other folder can have written it. On Linux and macOS, team folders inside one another may leave
+that in doubt: the old entry is then left alone, and the password is asked once more. For this
+check SpelaionSSH reads the folders' paths in SpelaionDB's `trusted-workspaces.toml`; it never
+writes that file, and trusts nothing because of it. Neither SpelaionDB before 0.22 nor an earlier
+SpelaionSSH finds an entry that moved: they ask for it.
 
 ## What a server inherits
 

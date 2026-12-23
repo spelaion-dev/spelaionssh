@@ -404,6 +404,11 @@ pub struct TerminalSection {
     /// have falls back to it, saying so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<String>,
+    /// Which of the person's highlighting rules (`[[terminal.highlight_rules]]` of
+    /// `ssh/settings.toml`) this server's sessions use, by id (TERM-14); `[]` for none. The ones
+    /// on in the settings when absent. Only in the personal folder: a team folder's is never used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<Vec<String>>,
 }
 
 /// `[session]`.
@@ -811,6 +816,30 @@ x11 = false
         ] {
             let problem = parse(text).unwrap_err();
             assert_eq!(problem.line, Some(text.lines().count()), "{text}");
+            let shown = format!("{problem} {problem:?}");
+            assert!(
+                !shown.contains("hunter2") && !shown.contains("4815162342"),
+                "{shown}"
+            );
+        }
+    }
+
+    /// A password in the wrong place: whatever the error says, in words or typed, it is not there.
+    #[test]
+    fn a_value_in_the_wrong_place_is_never_repeated() {
+        for rest in [
+            "port = \"hunter2\"\n",
+            "port = 4815162342\n",
+            "auth = \"hunter2\"\n",
+            "auth = [\"hunter2\"]\n",
+            "auth = [\"a`, expected hunter2\"]\n",
+            "session = \"hunter2\"\n",
+            "user = 4815162342\n",
+            "user = 4815162342.5\n",
+        ] {
+            let text = format!("schema_version = 1\nhost = \"h\"\n{rest}");
+            let problem = parse(&text).unwrap_err();
+            assert_eq!(problem.line, Some(3), "{text}");
             let shown = format!("{problem} {problem:?}");
             assert!(
                 !shown.contains("hunter2") && !shown.contains("4815162342"),

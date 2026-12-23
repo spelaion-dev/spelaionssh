@@ -3,12 +3,12 @@
 import type { SessionEvent_Serialize, SessionIdItem, SessionItem_Serialize } from "./bindings";
 
 /** A part of a session that the core's list gives and that an event can change. */
-export type SessionPart = "state" | "connection" | "legacy" | "notices" | "exchanges";
+export type SessionPart = "state" | "connection" | "legacy" | "notices" | "exchanges" | "offers" | "figures";
 
 /** Whether an event about `part` of session `session` was heard while the list was on its way. */
 export type Heard = (session: SessionIdItem, part: SessionPart) => boolean;
 
-const EVERY_PART: readonly SessionPart[] = ["state", "connection", "legacy", "notices", "exchanges"];
+const EVERY_PART: readonly SessionPart[] = ["state", "connection", "legacy", "notices", "exchanges", "offers", "figures"];
 
 /** The session `event` is about and which parts of it the event tells; `null` when it tells
  *  none of what the list gives. */
@@ -24,6 +24,10 @@ export function partsTold(event: SessionEvent_Serialize): { readonly session: Se
       return { session: event.session, parts: ["notices"] };
     case "keyExchanges":
       return { session: event.session, parts: ["exchanges"] };
+    case "hostKeyOffers":
+      return { session: event.session, parts: ["offers"] };
+    case "serverFigures":
+      return { session: event.session, parts: ["figures"] };
     case "removed":
       return { session: event.session, parts: EVERY_PART };
     case "onConnection":

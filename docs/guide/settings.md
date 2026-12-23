@@ -43,10 +43,14 @@ paste by default on Linux), and **Copy what you select**.
 
 ## Tabs and windows
 
-**Close a session's pane when it ends cleanly** (on by default), **Connect the tabs restored at start**, **Use the
-title a server sets as the tab's name**, **Window title** (with `{name}`, `{user}` and `{host}`),
-and **Ask before closing** (**Whenever a live session would close**, or **Only when two or more
-live sessions would close**). See [Terminal and workspace](workspace.md).
+**Close a session's pane when it ends cleanly** (on by default), **Connect the tabs restored at
+start**, **Use the title a server sets as the tab's name**, **Tell me when a
+session I am not looking at loses its connection** and **Show system notifications about my
+sessions** (both off by default), **Window title** (with `{name}`,
+`{user}` and `{host}`), **Ask before closing** (**Whenever a live session would close**, or **Only
+when two or more live sessions would close**), and **Ask before opening more servers than** (10 by
+default; see [Connections](connections.md#opening-several-servers-at-once)). See [Terminal and
+workspace](workspace.md).
 
 ## Connections
 
@@ -64,6 +68,11 @@ live sessions would close**). See [Terminal and workspace](workspace.md).
 ## Tools
 
 Your own tools, and every tool there is ([Tools](tools.md)).
+
+## Snippets
+
+Your saved lines, with their keys and buttons, and the team folders' ([Terminal and
+workspace](workspace.md#snippets)).
 
 ## Keys and agents
 
@@ -84,6 +93,11 @@ authentication](routes.md#the-known-hosts-page)).
 ## Color schemes
 
 Your own color schemes ([Terminal and workspace](workspace.md#color-schemes)).
+
+## Highlighting
+
+The words and patterns that stand out in a session's output ([Terminal and
+workspace](workspace.md#highlighting)).
 
 ## Shortcuts
 
@@ -106,5 +120,6 @@ source does not update itself.
 
 ## MCP agents
 
-What agents may do on each server, how to add the MCP server to a client, and the way to their
-activity in the side panel ([Agents (MCP)](agents.md)).
+Settings has no MCP agents of its own: what agents may do on each server, how to add the MCP
+server to a client and what agents did are all on the **MCP agents** page of the activity bar
+([Agents (MCP)](agents.md)).

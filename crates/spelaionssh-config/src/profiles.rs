@@ -79,6 +79,8 @@ pub struct ProfileProxy {
 #[serde(rename_all = "lowercase")]
 pub enum ProfileProxyKind {
     Socks5,
+    /// A user id (`user`) and no password.
+    Socks4,
     Http,
 }
 
@@ -205,6 +207,9 @@ fn validate(profile: &ProfileFile) -> Result<(), ProfileProblem> {
         }
         if proxy.password.is_some() && proxy.user.is_none() {
             return Err(ProfileProblem::ProxyPasswordWithoutUser);
+        }
+        if proxy.kind == ProfileProxyKind::Socks4 && proxy.password.is_some() {
+            return Err(ProfileProblem::Socks4Password);
         }
         if profile
             .hops
@@ -349,6 +354,7 @@ pub(crate) fn route_of(
         ResolvedProxy {
             kind: match proxy.kind {
                 ProfileProxyKind::Socks5 => ProxyKind::Socks5,
+                ProfileProxyKind::Socks4 => ProxyKind::Socks4,
                 ProfileProxyKind::Http => ProxyKind::Http,
             },
             host: proxy.host.trim().to_owned(),

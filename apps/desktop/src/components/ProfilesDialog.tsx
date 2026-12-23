@@ -15,6 +15,7 @@ import {
   type ProfileProblem,
   profileFieldsOf,
   profileFormOf,
+  proxyHasPassword,
 } from "../profiles";
 import { CheckResults, useCheck } from "./CheckResults";
 import { Dialog } from "./Dialog";
@@ -235,6 +236,7 @@ function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: P
 
   const proxyKinds: { value: ProxyKindItem; label: string }[] = [
     { value: "socks5", label: "SOCKS5" },
+    { value: "socks4", label: "SOCKS4" },
     { value: "http", label: "HTTP CONNECT" },
   ];
 
@@ -323,21 +325,23 @@ function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: P
                 <TextField
                   className="field field-grow"
                   id={field("proxyUser")}
-                  label={t("profiles.proxyUser")}
+                  label={proxyHasPassword(form.proxy.kind) ? t("profiles.proxyUser") : t("profiles.proxyUserId")}
                   value={form.proxy.user}
                   onChange={(user) => form.proxy && change({ proxy: { ...form.proxy, user } })}
                   help={t("profiles.optional")}
                   code
                 />
-                <TextField
-                  className="field field-grow"
-                  id={field("proxyPassword")}
-                  label={t("editor.password")}
-                  value={form.proxy.password}
-                  onChange={(password) => form.proxy && change({ proxy: { ...form.proxy, password } })}
-                  help={t("editor.passwordHelp")}
-                  code
-                />
+                {proxyHasPassword(form.proxy.kind) && (
+                  <TextField
+                    className="field field-grow"
+                    id={field("proxyPassword")}
+                    label={t("editor.password")}
+                    value={form.proxy.password}
+                    onChange={(password) => form.proxy && change({ proxy: { ...form.proxy, password } })}
+                    help={t("editor.passwordHelp")}
+                    code
+                  />
+                )}
               </div>
             </>
           )}

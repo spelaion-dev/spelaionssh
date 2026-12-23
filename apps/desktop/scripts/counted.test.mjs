@@ -1,0 +1,85 @@
+// Every text that counts something reads well with 0, 1 and 2, in both languages (SSH-363).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { COUNTED, countedKey } from "../src/counted.ts";
+import { translator } from "./texts.mjs";
+
+/** The texts whose number goes after a colon, and the values that count something in each. */
+const AFTER_A_COLON = {
+  "views.agentsProposals": ["count"],
+  "settings.keysLocked": ["keys", "passwords"],
+  "import.found": ["servers", "profiles"],
+  "import.written": ["count"],
+  "import.reason.otherSettings": ["count"],
+  "files.count": ["count"],
+  "files.countWithoutSftp": ["count"],
+  "files.countInContainer": ["count"],
+  "files.existsBodyUploadMany": ["count"],
+  "files.editState.uploaded": ["count"],
+  "compare.bySize": ["files"],
+  "transfers.state.syncDone": ["files", "deleted"],
+  "transfers.state.syncDoneInPart": ["files", "deleted", "skipped", "times"],
+  "snippets.exported": ["count"],
+  "clusters.state.missingValues": ["count"],
+  "proposals.flag.loginCommands": ["count"],
+  "proposals.flag.loginCommandsFrom": ["count"],
+  "groups.mark": ["count"],
+  "groups.markNotConnected": ["count", "notConnected"],
+  "groups.join": ["count"],
+};
+/** What else those texts name. */
+const NAMES = { name: "web", file: "sessions.txt", folder: "putty", connection: "7", container: "app", from: "eu", group: "3", bytes: "4 KB", host: "web", type: "Production" };
+const LANGUAGES = ["en", "es"];
+
+test("a number after a colon has no word agreeing with it, with 0, 1 and 2", () => {
+  for (const lang of LANGUAGES) {
+    for (const [key, counts] of Object.entries(AFTER_A_COLON)) {
+      for (const count of ["0", "1", "2"]) {
+        const marked = Object.fromEntries(counts.map((name) => [name, `<${count}>`]));
+        const says = translator(lang)(key, { ...NAMES, ...marked });
+        // After its colon, and then the end, a mark or a line of its own: never a noun.
+        const alone = says.match(/: <\d>(?=$|[.,)]| ·)/g) ?? [];
+        assert.equal(alone.length, counts.length, `${lang} ${key}: ${says}`);
+        assert.equal(says.match(/<\d>/g).length, counts.length, `${lang} ${key}: ${says}`);
+      }
+    }
+  }
+});
+
+test("a pair of keys has its own words for one, and the number in every other", () => {
+  const says = (lang, text, count) => translator(lang)(countedKey(text, count), { ...NAMES, count: String(count) });
+  const expected = {
+    "errors.liveSessions": {
+      en: ["0 sessions are live now. Confirm again to close them.", "1 session is live now. Confirm again to close it.", "2 sessions are live now. Confirm again to close them."],
+      es: ["ahora hay 0 sesiones activas. Confirma otra vez para cerrarlas.", "ahora hay 1 sesión activa. Confirma otra vez para cerrarla.", "ahora hay 2 sesiones activas. Confirma otra vez para cerrarlas."],
+    },
+    "pasteQuestion.more": { en: ["And 0 more lines.", "And 1 more line.", "And 2 more lines."], es: ["Y 0 líneas más.", "Y 1 línea más.", "Y 2 líneas más."] },
+    "import.confirm": { en: ["Import 0 servers", "Import 1 server", "Import 2 servers"], es: ["Importar 0 servidores", "Importar 1 servidor", "Importar 2 servidores"] },
+    "forwards.started": {
+      en: ["0 forwards of web are starting: Forwards shows them.", "1 forward of web is starting: Forwards shows it.", "2 forwards of web are starting: Forwards shows them."],
+      es: ["Se están iniciando 0 reenvíos de web: los verás en Reenvíos.", "Se está iniciando 1 reenvío de web: lo verás en Reenvíos.", "Se están iniciando 2 reenvíos de web: los verás en Reenvíos."],
+    },
+    "pods.ask.title": {
+      en: ["Open 0 pods of web in one input group?", "Open 1 pod of web?", "Open 2 pods of web in one input group?"],
+      es: ["¿Abrir 0 pods de web en un grupo de entrada?", "¿Abrir 1 pod de web?", "¿Abrir 2 pods de web en un grupo de entrada?"],
+    },
+    "pods.ask.body": {
+      en: ["Each opens in a pane of one tab, and what is typed in one goes to all 0.", "It opens in a tab of its own.", "Each opens in a pane of one tab, and what is typed in one goes to all 2."],
+      es: ["Cada uno se abre en un panel de una pestaña, y lo que se escribe en uno llega a los 0.", "Se abre en una pestaña propia.", "Cada uno se abre en un panel de una pestaña, y lo que se escribe en uno llega a los 2."],
+    },
+    "pods.ask.guarded": {
+      en: ["web is a Production server: every line reaches all of them at once.", "web is a Production server: every line reaches the pod at once.", "web is a Production server: every line reaches all of them at once."],
+      es: ["web es un servidor de Production: cada línea llega a todos a la vez.", "web es un servidor de Production: cada línea llega al pod al momento.", "web es un servidor de Production: cada línea llega a todos a la vez."],
+    },
+    "pods.ask.confirm": { en: ["Open 0 pods", "Open 1 pod", "Open 2 pods"], es: ["Abrir 0 pods", "Abrir 1 pod", "Abrir 2 pods"] },
+  };
+  assert.deepEqual(Object.keys(expected).sort(), [...COUNTED].sort());
+  for (const lang of LANGUAGES) {
+    for (const text of COUNTED) assert.deepEqual([0, 1, 2].map((count) => says(lang, text, count)), expected[text][lang], `${lang} ${text}`);
+  }
+});
+
+test("the forwards' button reads the same with any number", () => {
+  assert.equal(translator("en")("views.forwardsRunning", { count: "1" }), "Forwards (1 running)");
+  assert.equal(translator("es")("views.forwardsRunning", { count: "1" }), "Reenvíos (1 en marcha)");
+});

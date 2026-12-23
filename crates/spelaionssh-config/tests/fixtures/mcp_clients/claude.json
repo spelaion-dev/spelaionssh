@@ -1,0 +1,25 @@
+{
+  "numStartups": 41,
+  "oauthAccount": {
+    "emailAddress": "hidden-1@example.com"
+  },
+  "projects": {
+    "C:\\work\\infra": {
+      "mcpServers": {
+        "spelaionssh": { "command": "hidden-2-local-scope" }
+      }
+    }
+  },
+  "mcpServers": {
+    "other": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "other-server", "--key=hidden-3"],
+      "env": {
+        "OTHER_TOKEN": "hidden-4"
+      }
+    }
+  },
+  "ratio": 1.50,
+  "userID": "hidden-5"
+}

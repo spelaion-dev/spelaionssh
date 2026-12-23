@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use spelaionssh_config::{APPROVAL_WAIT_SECONDS, ClusterKey, ConnectionId, ConnectionKey};
 use tokio::io::{BufReader, split};
 use tokio::sync::oneshot;
 
@@ -12,7 +13,9 @@ use super::app::{ApprovalEnded, ApprovalEndpoint, ApprovalNotice, ApprovalNotice
 use super::ask::{Withdrawal, ask};
 use super::endpoint::{EndpointAddress, EndpointError, Listener, connect, key_file};
 use super::wire::{self, Key, Side, ToApp, ToMcp, WireRequest};
-use super::{ApprovalAnswer, ApprovalCall, ApprovalLimits, NotApproved};
+use super::{
+    ApprovalAnswer, ApprovalCall, ApprovalLimits, ApprovalTarget, MOST_WAITING, NotApproved,
+};
 
 fn limits() -> ApprovalLimits {
     ApprovalLimits {
@@ -24,13 +27,40 @@ fn limits() -> ApprovalLimits {
 fn request(server: &str) -> WireRequest {
     WireRequest {
         id: wire::new_id().unwrap(),
-        connection: server.to_owned(),
-        folder: None,
-        server_name: format!("{server} (its name)"),
+        target: ApprovalTarget::Server {
+            connection: ConnectionKey::personal(ConnectionId::new(server)),
+            name: format!("{server} (its name)"),
+        },
         client: "a test client 1".to_owned(),
         call: ApprovalCall::RunCommand {
             command: "touch /tmp/approved".to_owned(),
         },
+        wait_ms: 10_000,
+    }
+}
+
+/// The same call in a container of `server`, or in a pod of the cluster entry `cluster`.
+fn in_container(server: &str) -> WireRequest {
+    WireRequest {
+        target: ApprovalTarget::Container {
+            connection: ConnectionKey::personal(ConnectionId::new(server)),
+            name: server.to_owned(),
+            engine: None,
+            container: "app".to_owned(),
+        },
+        ..request(server)
+    }
+}
+
+fn in_pod(cluster: &str) -> WireRequest {
+    WireRequest {
+        target: ApprovalTarget::Pod {
+            cluster: ClusterKey::personal(cluster),
+            name: cluster.to_owned(),
+            pod: "app-1".to_owned(),
+            container: None,
+        },
+        ..request(cluster)
     }
 }
 
@@ -49,7 +79,7 @@ async fn no_notice(notices: &mut ApprovalNotices) {
 
 async fn asked(notices: &mut ApprovalNotices) -> super::ApprovalRequest {
     match next_notice(notices).await {
-        ApprovalNotice::Asked(request) => request,
+        ApprovalNotice::Asked(request) => *request,
         other @ ApprovalNotice::Ended { .. } => panic!("expected a question, got {other:?}"),
     }
 }
@@ -96,6 +126,70 @@ async fn with_no_app_nothing_is_approved() {
     );
 }
 
+/// An app too busy to answer is not one that is not there: it holds the endpoint. Nothing of the
+/// call is sent to it before it proves the key.
+#[tokio::test]
+async fn an_app_that_does_not_answer_in_time_is_slow_and_gets_nothing_of_the_call() {
+    let personal = tempfile::tempdir().unwrap();
+    Key::random()
+        .unwrap()
+        .write(&key_file(personal.path()))
+        .unwrap();
+    let mut listener = Listener::bind(&EndpointAddress::of(personal.path())).unwrap();
+    let short = ApprovalLimits {
+        connect_within: Duration::from_millis(300),
+        ..limits()
+    };
+    // It lets the call in, and never answers.
+    let silent = async {
+        let mut stream = listener.accept().await.unwrap();
+        let mut heard = Vec::new();
+        // Until the call gives up.
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut heard).await;
+        String::from_utf8_lossy(&heard).into_owned()
+    };
+    let mut never = Withdrawal::never();
+    let (asked, heard) = tokio::join!(
+        ask(personal.path(), request("web"), short, &mut never),
+        silent
+    );
+    assert_eq!(asked, Err(NotApproved::AppTooSlow));
+    assert!(!heard.is_empty(), "the call reached the endpoint");
+    for part in ["web", "touch", "approved", "a test client"] {
+        assert!(!heard.contains(part), "{part} was sent: {heard}");
+    }
+    // It does not even let the call in.
+    assert_eq!(
+        ask(personal.path(), request("web"), short, &mut never).await,
+        Err(NotApproved::AppTooSlow)
+    );
+}
+
+/// Windows lets a client into a pipe only while it has a free instance: an app too busy to make
+/// the next one still holds the endpoint.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_app_with_no_room_for_one_more_call_is_slow_too() {
+    let personal = tempfile::tempdir().unwrap();
+    Key::random()
+        .unwrap()
+        .write(&key_file(personal.path()))
+        .unwrap();
+    let address = EndpointAddress::of(personal.path());
+    let _listener = Listener::bind(&address).unwrap();
+    let _other = connect(&address).await.unwrap();
+    assert_eq!(
+        ask(
+            personal.path(),
+            request("web"),
+            limits(),
+            &mut Withdrawal::never()
+        )
+        .await,
+        Err(NotApproved::AppTooSlow)
+    );
+}
+
 #[tokio::test]
 async fn the_persons_answer_goes_to_the_request_it_was_for() {
     let personal = tempfile::tempdir().unwrap();
@@ -113,7 +207,13 @@ async fn the_persons_answer_goes_to_the_request_it_was_for() {
         let question = asked(&mut notices).await;
         assert_eq!(question.id.as_str(), sent.id);
         assert_eq!(question.call, sent.call);
-        assert_eq!(question.server_name, "web (its name)");
+        assert_eq!(question.target, sent.target);
+        assert_eq!(question.target.name(), "web (its name)");
+        let left = question.time_left();
+        assert!(
+            left <= Duration::from_secs(10) && left > Duration::from_secs(5),
+            "{left:?}"
+        );
         assert_eq!(question.client, "a test client 1");
         assert_eq!(endpoint.waiting(), vec![question.clone()]);
         endpoint.answer(&question.id, answer).unwrap();
@@ -263,7 +363,7 @@ async fn a_second_request_on_a_server_while_one_is_open_is_refused_at_once() {
         async move { ask(&folder, request("db"), limits(), &mut Withdrawal::never()).await }
     });
     let other_question = asked(&mut notices).await;
-    assert_eq!(other_question.connection.id.to_string(), "db");
+    assert_eq!(other_question.target.name(), "db (its name)");
     endpoint
         .answer(&other_question.id, ApprovalAnswer::Refuse)
         .unwrap();
@@ -272,6 +372,104 @@ async fn a_second_request_on_a_server_while_one_is_open_is_refused_at_once() {
         .answer(&question.id, ApprovalAnswer::Approve)
         .unwrap();
     assert_eq!(first.await.unwrap(), Ok(()));
+}
+
+#[tokio::test]
+async fn a_servers_containers_wait_with_it_and_a_cluster_entrys_pods_with_each_other() {
+    let personal = tempfile::tempdir().unwrap();
+    let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
+    let folder = personal.path().to_path_buf();
+    for (waiting, beside, busy) in [
+        (request("web"), in_container("web"), true),
+        (in_container("web"), request("web"), true),
+        (in_container("web"), in_container("web"), true),
+        (in_pod("shop"), in_pod("shop"), true),
+        // A cluster entry named as a server is another place, and so is another entry.
+        (request("web"), in_pod("web"), false),
+        (in_pod("shop"), in_pod("lab"), false),
+    ] {
+        let what = format!("{:?} beside {:?}", beside.target, waiting.target);
+        let first = tokio::spawn({
+            let folder = folder.clone();
+            async move { ask(&folder, waiting, limits(), &mut Withdrawal::never()).await }
+        });
+        let question = asked(&mut notices).await;
+        if busy {
+            assert_eq!(
+                ask(&folder, beside, limits(), &mut Withdrawal::never()).await,
+                Err(NotApproved::Waiting),
+                "{what}"
+            );
+            no_notice(&mut notices).await;
+        } else {
+            let second = tokio::spawn({
+                let folder = folder.clone();
+                async move { ask(&folder, beside, limits(), &mut Withdrawal::never()).await }
+            });
+            let other = asked(&mut notices).await;
+            endpoint.answer(&other.id, ApprovalAnswer::Refuse).unwrap();
+            assert_eq!(second.await.unwrap(), Err(NotApproved::Refused), "{what}");
+        }
+        endpoint
+            .answer(&question.id, ApprovalAnswer::Approve)
+            .unwrap();
+        assert_eq!(first.await.unwrap(), Ok(()), "{what}");
+        while let Ok(Some(ApprovalNotice::Ended { .. })) =
+            tokio::time::timeout(Duration::from_millis(50), notices.recv()).await
+        {}
+    }
+}
+
+#[tokio::test]
+async fn a_sixth_call_is_refused_whichever_mcp_asks_until_one_is_answered() {
+    let personal = tempfile::tempdir().unwrap();
+    let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
+    let folder = personal.path().to_path_buf();
+    let ask_about = |sent: WireRequest| {
+        let folder = folder.clone();
+        tokio::spawn(async move { ask(&folder, sent, limits(), &mut Withdrawal::never()).await })
+    };
+    let mut open = Vec::new();
+    for number in 0..MOST_WAITING {
+        let call = ask_about(match number {
+            0 => in_pod("shop"),
+            1 => in_container("host"),
+            number => request(&format!("web-{number}")),
+        });
+        open.push((asked(&mut notices).await, call));
+    }
+    assert_eq!(endpoint.waiting().len(), 5);
+    assert_eq!(
+        ask_about(request("sixth")).await.unwrap(),
+        Err(NotApproved::TooManyWaiting)
+    );
+    no_notice(&mut notices).await;
+    assert_eq!(endpoint.waiting().len(), 5);
+    // Its own reason, not the one of a server already waiting.
+    let said = NotApproved::TooManyWaiting.said(limits());
+    assert!(said.starts_with("5 other calls are waiting"), "{said}");
+
+    let (question, call) = open.remove(0);
+    endpoint
+        .answer(&question.id, ApprovalAnswer::Refuse)
+        .unwrap();
+    assert_eq!(call.await.unwrap(), Err(NotApproved::Refused));
+    while let Ok(Some(ApprovalNotice::Ended { .. })) =
+        tokio::time::timeout(Duration::from_millis(50), notices.recv()).await
+    {}
+    let sixth = ask_about(request("sixth"));
+    let question = asked(&mut notices).await;
+    endpoint
+        .answer(&question.id, ApprovalAnswer::Approve)
+        .unwrap();
+    assert_eq!(sixth.await.unwrap(), Ok(()));
+}
+
+#[test]
+fn the_app_keeps_the_longest_wait_open() {
+    let longest = Duration::from_secs((*APPROVAL_WAIT_SECONDS.end()).into());
+    assert_eq!(longest, Duration::from_secs(600));
+    assert!(super::app::LONGEST_OPEN >= longest + Duration::from_secs(30));
 }
 
 #[tokio::test]
@@ -310,7 +508,7 @@ async fn own_endpoint(
         }
         // Held open until the client goes.
         let _ = wire::read_line(&mut reader).await;
-        Some(request)
+        Some(*request)
     })
 }
 
@@ -490,7 +688,7 @@ async fn a_client_that_does_not_prove_the_key_or_does_not_seal_its_request_asks_
     assert!(proved.is_err());
     let _ = wire::write_line(
         &mut writer,
-        &serde_json::to_string(&ToApp::Request(request("web"))).unwrap(),
+        &serde_json::to_string(&ToApp::Request(Box::new(request("web")))).unwrap(),
     )
     .await;
     no_notice(&mut notices).await;
@@ -505,7 +703,7 @@ async fn a_client_that_does_not_prove_the_key_or_does_not_seal_its_request_asks_
             .await
             .unwrap();
         let line = match sealing {
-            None => serde_json::to_string(&ToApp::Request(request("web"))).unwrap(),
+            None => serde_json::to_string(&ToApp::Request(Box::new(request("web")))).unwrap(),
             Some(other) => {
                 // Another key's connection: a seal the app cannot open.
                 let (a, b) = tokio::io::duplex(64 * 1024);
@@ -519,7 +717,7 @@ async fn a_client_that_does_not_prove_the_key_or_does_not_seal_its_request_asks_
                 drop(session);
                 theirs
                     .unwrap()
-                    .seal(Side::Mcp, &ToApp::Request(request("web")))
+                    .seal(Side::Mcp, &ToApp::Request(Box::new(request("web"))))
                     .unwrap()
             }
         };

@@ -35,6 +35,19 @@ pub struct LocalProgram {
     /// Variables set for the program over this process's own (Docker's `DOCKER_HOST` for a
     /// test's daemon, SSH-98); empty for most.
     pub env: Vec<(String, String)>,
+    /// What it opens in a container or a pod, when it is an engine's client.
+    pub container: Option<LocalContainer>,
+}
+
+/// What this machine's engine, or its `kubectl`, opens in a container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalContainer {
+    /// Its followed logs, which end with the engine's client.
+    Logs,
+    /// A shell, which the engine leaves running when its client goes (SSH-349). `ends` are the
+    /// program's arguments that end it. The core adds a number after them, and the same one
+    /// after the session's own arguments: a new one each time it starts.
+    Shell { ends: Vec<String> },
 }
 
 /// How many reads may wait for the session before the program is held back: the slowest view

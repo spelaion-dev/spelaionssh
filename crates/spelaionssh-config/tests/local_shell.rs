@@ -4,6 +4,9 @@
 //! so nothing that needs one (a session over SSH, files, forwards, an agent) is given it; the
 //! ways around that are tried.
 
+#[path = "support/passwords.rs"]
+mod passwords;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +14,8 @@ use spelaionssh_config::{
     AGENTS_FILE, Config, ConnectionId, ConnectionKey, FolderRoot, Listing, LocalShellSettings,
     Protocol, ResolveError, ResolvedLocal,
 };
+
+use passwords::Saved;
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
     let path = relative
@@ -202,7 +207,9 @@ fn a_team_folder_cannot_hold_a_local_shell_even_trusted() {
     // Untrusted: refused, and never a program.
     let message = invalid_message(fx.config().resolve_local(&key));
     assert!(message.contains("team folder"), "{message}");
-    fx.config().trust_folder(&fx.root()).unwrap();
+    fx.config()
+        .trust_folder(&fx.root(), &mut Saved::default())
+        .unwrap();
     let config = fx.config();
     for key in [&key, &inner] {
         let message = invalid_message(config.resolve_local(key));

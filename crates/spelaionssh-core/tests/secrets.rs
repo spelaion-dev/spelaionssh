@@ -149,7 +149,7 @@ fn a_stored_password_is_read_into_the_route_and_never_shown() {
     let dir = tempfile::tempdir().unwrap();
     let connection = personal_server(dir.path(), "web", "h", 22);
     let keychain = MemoryKeychain::holding("ssh~/web/password", PASSWORD);
-    let read = read_secrets(&connection, keychain.as_ref()).unwrap();
+    let read = read_secrets(&connection, dir.path(), keychain.as_ref()).unwrap();
     assert_eq!(
         read.secrets.server.as_ref().map(Secret::expose),
         Some(PASSWORD)
@@ -173,7 +173,12 @@ fn a_stored_password_is_read_into_the_route_and_never_shown() {
 fn an_empty_entry_is_asked_and_remembered_there() {
     let dir = tempfile::tempdir().unwrap();
     let connection = personal_server(dir.path(), "web", "h", 22);
-    let read = read_secrets(&connection, MemoryKeychain::new(Behaviour::Works).as_ref()).unwrap();
+    let read = read_secrets(
+        &connection,
+        dir.path(),
+        MemoryKeychain::new(Behaviour::Works).as_ref(),
+    )
+    .unwrap();
     assert!(read.secrets.server.is_none());
     assert_eq!(read.remember_in, [Some("ssh~/web/password".to_owned())]);
 }
@@ -184,6 +189,7 @@ fn no_keychain_is_a_clear_error_that_names_the_other_ways() {
     let connection = personal_server(dir.path(), "web", "h", 22);
     let error = read_secrets(
         &connection,
+        dir.path(),
         MemoryKeychain::new(Behaviour::Missing).as_ref(),
     )
     .unwrap_err();
@@ -211,8 +217,12 @@ fn no_keychain_is_a_clear_error_that_names_the_other_ways() {
 fn a_failing_keychain_names_the_entry_and_never_a_value() {
     let dir = tempfile::tempdir().unwrap();
     let connection = personal_server(dir.path(), "web", "h", 22);
-    let error =
-        read_secrets(&connection, MemoryKeychain::new(Behaviour::Fails).as_ref()).unwrap_err();
+    let error = read_secrets(
+        &connection,
+        dir.path(),
+        MemoryKeychain::new(Behaviour::Fails).as_ref(),
+    )
+    .unwrap_err();
     let message = error.to_string();
     assert!(message.contains("ssh~/web/password"), "{message}");
     assert!(message.contains("locked"), "{message}");
@@ -429,7 +439,7 @@ async fn end_to_end_a_password_is_asked_once_remembered_and_never_logged() {
         answer: PASSWORD,
         asked: Mutex::default(),
     });
-    let read = read_secrets(&connection, keychain.as_ref()).unwrap();
+    let read = read_secrets(&connection, dir.path(), keychain.as_ref()).unwrap();
     let interaction = Arc::new(KeychainInteraction::new(
         wrong.clone(),
         keychain.clone(),
@@ -458,7 +468,7 @@ async fn end_to_end_a_password_is_asked_once_remembered_and_never_logged() {
         answer: env::SSH_PASSWORD,
         asked: Mutex::default(),
     });
-    let read = read_secrets(&connection, keychain.as_ref()).unwrap();
+    let read = read_secrets(&connection, dir.path(), keychain.as_ref()).unwrap();
     let interaction = Arc::new(KeychainInteraction::new(
         right.clone(),
         keychain.clone(),
@@ -486,7 +496,7 @@ async fn end_to_end_a_password_is_asked_once_remembered_and_never_logged() {
         answer: "never",
         asked: Mutex::default(),
     });
-    let read = read_secrets(&connection, keychain.as_ref()).unwrap();
+    let read = read_secrets(&connection, dir.path(), keychain.as_ref()).unwrap();
     assert_eq!(read.remember_in, [None]);
     let interaction = Arc::new(KeychainInteraction::new(
         nobody.clone(),

@@ -142,6 +142,33 @@ impl View {
             .await;
     }
 
+    /// Asks inside the container until its terminal has `size`: Docker passes a new one on by
+    /// itself, a moment after what is typed (SSH-347).
+    async fn until_size(&self, core: &Core, session: SessionId, size: &str) {
+        let since = Instant::now();
+        for asked in 0.. {
+            let answer = format!("size-{asked}-42 ");
+            type_line(
+                core,
+                session,
+                self,
+                &format!("echo size-{asked}-$((6*7)) $(busybox stty size)."),
+            );
+            let said = || {
+                let text = self.text();
+                let (_, said) = text.split_once(&answer)?;
+                Some(said.split_once('.')?.0.to_owned())
+            };
+            self.until(&answer, |_| said().is_some()).await;
+            let said = said().expect("it answered");
+            if said == size {
+                return;
+            }
+            assert!(since.elapsed() < LIMIT, "still {said}, not {size}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
     async fn until_connected(&self) {
         self.until("connected", |view| {
             view.last_state() == Some(SessionState::Connected)
@@ -175,15 +202,20 @@ fn fixture() -> Option<(Core, tempfile::TempDir)> {
             key = key.display(),
         ),
     );
-    write(
-        "servers/dockerhost.toml",
-        format!(
-            "schema_version = 1\nhost = \"dockerhost\"\nuser = \"{}\"\nauth = [\"key\"]\n\
-             identity_file = '{}'\ntunnel = \"route\"\n",
-            env::SSH_USER,
-            key.display()
-        ),
-    );
+    // The second is the account of its rootless Podman.
+    for (id, user) in [
+        ("dockerhost", env::SSH_USER),
+        ("rootless", "spelaion-rootless"),
+    ] {
+        write(
+            &format!("servers/{id}.toml"),
+            format!(
+                "schema_version = 1\nhost = \"dockerhost\"\nuser = \"{user}\"\n\
+                 auth = [\"key\"]\nidentity_file = '{}'\ntunnel = \"route\"\n",
+                key.display()
+            ),
+        );
+    }
     // Each server's key under the name the test reaches it by, from ./keys/hostkeys.
     let hostkey = |server: &str| {
         let text = std::fs::read_to_string(
@@ -279,13 +311,7 @@ async fn a_shell_in_a_container_through_two_hops_takes_a_resize_and_ends_as_its_
             rows: 30,
         },
     );
-    type_line(
-        &core,
-        shell,
-        &view,
-        "echo resized-$((6*8)) $(busybox stty size)",
-    );
-    view.until_text("resized-48 30 100").await;
+    view.until_size(&core, shell, "30 100").await;
 
     // The shell exits on its own; the container still runs: the session ended, no more.
     type_line(&core, shell, &view, "exit 3");
@@ -302,6 +328,55 @@ async fn a_shell_in_a_container_through_two_hops_takes_a_resize_and_ends_as_its_
         })
     );
     core.close(shell);
+    core.end_container_shells(LIMIT).await;
+}
+
+/// SSH-347: a pane fits its terminal a moment after it opens it, while `docker exec` starts on
+/// the host, whose client missed that size for good. The host's connection is up, as when a
+/// container is opened from its host's list: only then is the container's shell that quick.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_resized_as_it_opens_takes_the_size() {
+    resized_as_it_opens(host(), target("app", ContainerSession::Shell)).await;
+}
+
+/// The same with the real Podman, rootless.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_podman_container_resized_as_it_opens_takes_the_size() {
+    let web = ContainerTarget {
+        engine: ContainerEngine::Podman,
+        ..target("web", ContainerSession::Shell)
+    };
+    let rootless = ConnectionKey::personal(ConnectionId::new("rootless"));
+    resized_as_it_opens(rootless, web).await;
+}
+
+async fn resized_as_it_opens(host: ConnectionKey, container: ContainerTarget) {
+    let Some((core, _dir)) = fixture() else {
+        return;
+    };
+    let on_the_host = core
+        .open(&host, SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("opens");
+    View::attach(&core, on_the_host).until_connected().await;
+    for after in [5, 20, 40, 60, 80, 100, 200] {
+        let shell = core
+            .open_container(&host, container.clone(), SIZE, Arc::new(NonInteractive))
+            .expect("opens");
+        let view = View::attach(&core, shell);
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        core.resize(
+            view.id,
+            TerminalSize {
+                cols: 100,
+                rows: 30,
+            },
+        );
+        view.until_connected().await;
+        view.until_size(&core, shell, "30 100").await;
+        core.close(shell);
+    }
+    core.end_container_shells(LIMIT).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -382,6 +457,7 @@ async fn a_container_s_logs_follow_it_and_both_sessions_say_when_it_stops() {
     }
     core.close(logs);
     core.close(shell);
+    core.end_container_shells(LIMIT).await;
     core.container_action(
         &host(),
         ContainerEngine::Docker,
@@ -466,5 +542,6 @@ async fn a_shell_held_to_its_cpu_limit_gets_each_line_typed_at_its_prompt_whole(
         );
         core.close(shell);
     }
+    core.end_container_shells(LIMIT).await;
     keys.finish();
 }

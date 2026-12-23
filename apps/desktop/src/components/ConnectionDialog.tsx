@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ConnectionKeyItem_Serialize, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
+import type { ClearedItem, ConnectionKeyItem_Serialize, HighlightRuleItem, InheritedItem, SchemeItem, ToolDefinitionItem } from "../bindings";
 import { commands } from "../bindings";
 import {
   type AuthChoice,
@@ -12,6 +12,7 @@ import {
   type ForwardRow,
   type KnockRow,
   type Section,
+  SECTIONS,
   sectionOf,
   sectionsFor,
   type Switch,
@@ -22,9 +23,11 @@ import {
 import { setupText, takesWebPage, toolName } from "../tools";
 import { errorText } from "../errorText";
 import type { Place } from "../teams";
+import type { Folder } from "../tree";
 import { CheckResults, useCheck } from "./CheckResults";
 import { Dialog } from "./Dialog";
 import { MethodList, SelectField, TextField } from "./Fields";
+import { HighlightField } from "./HighlightField";
 import { Icon } from "./Icons";
 import { ProfilesDialog } from "./ProfilesDialog";
 import { rovingTarget } from "../roving";
@@ -34,7 +37,11 @@ export type ConnectionDialogMode =
   | { readonly kind: "add"; readonly places: readonly Place[] }
   | { readonly kind: "edit"; readonly key: ConnectionKeyItem_Serialize }
   /** A read-only team folder's server: its values shown, nothing to change (SSH-88). */
-  | { readonly kind: "view"; readonly key: ConnectionKeyItem_Serialize };
+  | { readonly kind: "view"; readonly key: ConnectionKeyItem_Serialize }
+  /** A folder's own defaults (CONN-2, CONN-6): what its servers take when they say nothing
+   *  themselves. The same fields, but those only a server has: its name, host and certificate,
+   *  and the connection test. */
+  | { readonly kind: "folder"; readonly folder: Folder; readonly onSaved: () => void };
 
 /** The server editor (SSH-36, CONN-1, ROUTE-5): its fields in sections, as WinSSHTerm's
  *  connection panel has them, each section a tab under the header (SSH-269): General,
@@ -47,7 +54,8 @@ export type ConnectionDialogMode =
  *  wrong with it; the form only asks for a host, and numbers that are numbers.
  *
  *  `onChanged` is told when the file was saved and the editor stays open (to test it);
- *  `onSaved` when it was saved and the editor closes. */
+ *  `onSaved` when it was saved and the editor closes; `onCleared` before either, when a new
+ *  connection was saved, what was removed from its path first (ADR-040). */
 export function ConnectionDialog({
   mode,
   initial,
@@ -55,6 +63,7 @@ export function ConnectionDialog({
   onCancel,
   onSaved,
   onChanged,
+  onCleared,
 }: {
   mode: ConnectionDialogMode;
   initial: Form;
@@ -64,11 +73,13 @@ export function ConnectionDialog({
   onCancel: () => void;
   onSaved: (key: ConnectionKeyItem_Serialize) => void;
   onChanged: (key: ConnectionKeyItem_Serialize) => void;
+  onCleared: (cleared: readonly ClearedItem[]) => void;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [form, setForm] = useState<Form>(initial);
   const [saved, setSaved] = useState<Form>(initial);
-  const [key, setKey] = useState<ConnectionKeyItem_Serialize | null>(mode.kind === "add" ? null : mode.key);
+  const [key, setKey] = useState<ConnectionKeyItem_Serialize | null>(mode.kind === "add" || mode.kind === "folder" ? null : mode.key);
+  const folder = mode.kind === "folder" ? mode.folder : null;
   const viewing = mode.kind === "view";
   const places = mode.kind === "add" ? mode.places : [];
   // Where a new connection is saved: the first place, the personal folder.
@@ -85,7 +96,7 @@ export function ConnectionDialog({
   // When it was added from an agent's proposal (ADR-035 §8), until the person clears the mark.
   const [addedFromProposal, setAddedFromProposal] = useState<number | null>(null);
   const [markFailure, setMarkFailure] = useState<string | null>(null);
-  const markedKey = mode.kind === "add" ? null : keyText(mode.key);
+  const markedKey = mode.kind === "add" || mode.kind === "folder" ? null : keyText(mode.key);
   useEffect(() => {
     if (markedKey === null) return;
     void commands.proposalMarks().then((result) => {
@@ -95,7 +106,7 @@ export function ConnectionDialog({
     });
   }, [markedKey]);
   const clearMark = async () => {
-    if (mode.kind === "add") return;
+    if (mode.kind === "add" || mode.kind === "folder") return;
     const result = await commands.clearProposalMark(mode.key);
     if (result.status === "ok") {
       setAddedFromProposal(null);
@@ -105,6 +116,13 @@ export function ConnectionDialog({
   useEffect(() => {
     void commands.colorSchemes().then((result) => {
       if (result.status === "ok") setSchemes(result.data.schemes);
+    });
+  }, []);
+  // The person's highlighting rules (TERM-14), for the Terminal section.
+  const [highlightRules, setHighlightRules] = useState<readonly HighlightRuleItem[]>([]);
+  useEffect(() => {
+    void commands.getSettings().then((result) => {
+      if (result.status === "ok") setHighlightRules(result.data.settings.highlightRules);
     });
   }, []);
   // The tools there are (the person's and the app's), for the Tools section (SSH-128).
@@ -124,11 +142,16 @@ export function ConnectionDialog({
     setForm((current) => ({ ...current, [name]: value }));
     if (problem?.field === name) setProblem(null);
   };
-  const ssh = form.protocol === "ssh";
+  // A folder keeps the defaults of its SSH servers whatever its own protocol is.
+  const ssh = form.protocol === "ssh" || folder !== null;
   /** A shell of this computer (SSH-108): no server, so no host, route or session. */
-  const local = form.protocol === "local";
+  const local = form.protocol === "local" && folder === null;
   /** Only the personal folder can hold a local shell: a team folder cannot name a program. */
-  const personal = mode.kind === "add" ? team === null : mode.key.folder === null;
+  const personal = mode.kind === "add" ? team === null : mode.kind !== "folder" && mode.key.folder === null;
+
+  /** The highlighting rules are the person's own: a team folder's choice of them is never used,
+   *  so its connections offer none. */
+  const ownHighlight = folder === null ? personal : folder.team === null;
 
   const loadProfiles = useCallback(async () => {
     const result = await commands.listProfiles();
@@ -143,6 +166,12 @@ export function ConnectionDialog({
       if (result.status === "ok") setInherited(result.data);
     });
   }, [key]);
+  useEffect(() => {
+    if (folder === null) return;
+    void commands.folderInherited({ team: folder.team, path: folder.path }).then((result) => {
+      if (result.status === "ok") setInherited(result.data);
+    });
+  }, [folder]);
 
   const from = (name: string) => inherited.find((item) => item.field === name) ?? null;
   const placeholder = (name: string, fallback?: string) => from(name)?.value ?? fallback;
@@ -151,7 +180,7 @@ export function ConnectionDialog({
     return item ? t("editor.inheritedFrom", { file: item.from }) : help;
   };
   // A section the protocol has no fields in has no tab; the protocol is chosen in General.
-  const tabs = sectionsFor(form.protocol);
+  const tabs = folder === null ? sectionsFor(form.protocol) : SECTIONS;
   const shown: Section = tabs.includes(tab) ? tab : "general";
   const tabTitle = (section: Section): string => {
     switch (section) {
@@ -180,7 +209,8 @@ export function ConnectionDialog({
 
   /** Saves the form; the connection's key, or `null` when there was something to fix. */
   const save = async (): Promise<ConnectionKeyItem_Serialize | null> => {
-    const checked = fieldsOf(form);
+    // A new connection of a team folder says nothing of the person's own rules.
+    const checked = fieldsOf(key === null && !ownHighlight ? { ...form, terminalHighlight: { kind: "default" } } : form);
     if ("problem" in checked) {
       setProblem(checked.problem);
       // The field's tab shows, and the focus goes to the field (the effect below).
@@ -189,21 +219,53 @@ export function ConnectionDialog({
     }
     setSaving(true);
     setFailure(null);
-    const result = key === null ? await commands.addConnection(checked.ok, team) : await commands.editConnection(key, checked.ok);
-    setSaving(false);
-    if (result.status === "error") {
-      setFailure(errorText(t, "save", result.error));
-      return null;
+    let savedKey: ConnectionKeyItem_Serialize;
+    if (key === null) {
+      const added = await commands.addConnection(checked.ok, team);
+      setSaving(false);
+      if (added.status === "error") {
+        setFailure(errorText(t, "save", added.error));
+        return null;
+      }
+      savedKey = added.data.key;
+      onCleared(added.data.cleared);
+    } else {
+      const edited = await commands.editConnection(key, checked.ok);
+      setSaving(false);
+      if (edited.status === "error") {
+        setFailure(errorText(t, "save", edited.error));
+        return null;
+      }
+      savedKey = key;
     }
-    const savedKey = key ?? (result.data as ConnectionKeyItem_Serialize);
     setKey(savedKey);
     setSaved(form);
     return savedKey;
   };
 
+  /** Saves a folder's defaults; whether it did. */
+  const saveFolder = async (of: Folder): Promise<boolean> => {
+    const checked = fieldsOf(form, "folder");
+    if ("problem" in checked) {
+      setProblem(checked.problem);
+      setTab(sectionOf(checked.problem));
+      return false;
+    }
+    setSaving(true);
+    setFailure(null);
+    const result = await commands.editFolder({ team: of.team, path: of.path }, checked.ok);
+    setSaving(false);
+    if (result.status === "error") setFailure(errorText(t, "saveFolder", result.error));
+    return result.status === "ok";
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (saving) return;
+    if (mode.kind === "folder") {
+      if (await saveFolder(mode.folder)) mode.onSaved();
+      return;
+    }
     const savedKey = await save();
     if (savedKey) onSaved(savedKey);
   };
@@ -327,7 +389,7 @@ export function ConnectionDialog({
 
   return (
     <Dialog
-      title={viewing ? t("connectionDialog.viewTitle") : key === null ? t("connectionDialog.addTitle") : t("connectionDialog.editTitle")}
+      title={folder !== null ? t("folders.defaultsTitle", { name: folder.name }) : viewing ? t("connectionDialog.viewTitle") : key === null ? t("connectionDialog.addTitle") : t("connectionDialog.editTitle")}
       size="lg"
       tabbed
       onCancel={onCancel}
@@ -390,6 +452,7 @@ export function ConnectionDialog({
             {t("connectionDialog.readOnlyNote")}
           </p>
         )}
+        {folder !== null && <p className="dialog-note">{t("folders.defaultsNote")}</p>}
         <section id={`${id}-panel`} className="editor-panel" role="tabpanel" aria-labelledby={`${id}-tab-${shown}`}>
         {!said.has(shown) && <p className="editor-panel-note">{t("editor.sectionInherited")}</p>}
         <fieldset className="editor-fieldset" disabled={viewing}>
@@ -408,19 +471,22 @@ export function ConnectionDialog({
               help={t("places.saveInHelp")}
             />
           )}
-          <TextField
-            id={field("name")}
-            label={t("connectionDialog.name")}
-            value={form.name}
-            onChange={(value) => set("name", value)}
-            help={t("connectionDialog.nameHelp")}
-            autoFocus
-          />
+          {folder === null && (
+            <TextField
+              id={field("name")}
+              label={t("connectionDialog.name")}
+              value={form.name}
+              onChange={(value) => set("name", value)}
+              help={t("connectionDialog.nameHelp")}
+              autoFocus
+            />
+          )}
           <TextField
             id={field("description")}
             label={t("editor.description")}
             value={form.description}
             onChange={(value) => set("description", value)}
+            autoFocus={folder !== null}
           />
           <div className="field-row">
             <TextField
@@ -450,7 +516,7 @@ export function ConnectionDialog({
             options={[
               { value: "ssh", label: t("protocols.ssh") },
               { value: "telnet", label: t("protocols.telnet") },
-              ...(personal || local ? [{ value: "local" as const, label: t("protocols.local") }] : []),
+              ...(personal || form.protocol === "local" ? [{ value: "local" as const, label: t("protocols.local") }] : []),
             ]}
             onChange={(value) => set("protocol", value)}
           />
@@ -477,15 +543,17 @@ export function ConnectionDialog({
           )}
           {!local && (
           <div className="field-row">
-            <TextField
-              className="field field-grow"
-              id={field("host")}
-              label={t("connectionDialog.host")}
-              value={form.host}
-              onChange={(value) => set("host", value)}
-              error={problemText("host")}
-              code
-            />
+            {folder === null && (
+              <TextField
+                className="field field-grow"
+                id={field("host")}
+                label={t("connectionDialog.host")}
+                value={form.host}
+                onChange={(value) => set("host", value)}
+                error={problemText("host")}
+                code
+              />
+            )}
             <TextField
               className="field field-port"
               id={field("port")}
@@ -493,6 +561,7 @@ export function ConnectionDialog({
               value={form.port}
               onChange={(value) => set("port", value)}
               placeholder={placeholder("port", String(defaultPort(form.protocol)))}
+              help={inheritedHelp("port")}
               numeric
               code
             />
@@ -511,7 +580,7 @@ export function ConnectionDialog({
                 <Icon name="unencrypted" />
                 <span>{t("connectionDialog.telnetUnencrypted")}</span>
               </p>
-              <p className="dialog-note">{t("connectionDialog.telnetNote")}</p>
+              {folder === null && <p className="dialog-note">{t("connectionDialog.telnetNote")}</p>}
             </>
           )}
         </>
@@ -552,14 +621,16 @@ export function ConnectionDialog({
               help={inheritedHelp("identity_file", t("connectionDialog.identityFileHelp"))}
               code
             />
-            <TextField
-              id={field("certificate")}
-              label={t("editor.certificate")}
-              value={form.certificate}
-              onChange={(value) => set("certificate", value)}
-              help={t("editor.certificateHelp")}
-              code
-            />
+            {folder === null && (
+              <TextField
+                id={field("certificate")}
+                label={t("editor.certificate")}
+                value={form.certificate}
+                onChange={(value) => set("certificate", value)}
+                help={t("editor.certificateHelp")}
+                code
+              />
+            )}
             <TextField
               id={field("password")}
               label={t("editor.password")}
@@ -735,6 +806,15 @@ export function ConnectionDialog({
             onChange={(value) => set("terminalScheme", value)}
             help={from("terminal.scheme") ? t("editor.inheritedFrom", { file: from("terminal.scheme")?.from }) : t("schemes.help")}
           />
+          {ownHighlight && (
+            <HighlightField
+              id={field("terminalHighlight")}
+              rules={highlightRules}
+              choice={form.terminalHighlight}
+              inherited={from("terminal.highlight")}
+              onChange={(choice) => set("terminalHighlight", choice)}
+            />
+          )}
         </>
         )}
 
@@ -1137,7 +1217,7 @@ export function ConnectionDialog({
         ) : (
           <div className="dialog-actions">
             {/* A local shell has no route to test. */}
-            {!local && (
+            {!local && folder === null && (
               <button
                 type="button"
                 className="button dialog-actions-start"
@@ -1152,7 +1232,7 @@ export function ConnectionDialog({
               {t("dialog.cancel")}
             </button>
             <button type="submit" className="button button-primary" disabled={saving}>
-              {key === null ? t("connectionDialog.add") : t("connectionDialog.save")}
+              {folder !== null ? t("folders.defaultsSave") : key === null ? t("connectionDialog.add") : t("connectionDialog.save")}
             </button>
           </div>
         )}

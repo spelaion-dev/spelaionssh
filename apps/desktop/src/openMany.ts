@@ -136,7 +136,7 @@ export function gathered(tabs: Tabs, leader: number): Tabs {
   if (!leaderTab) return tabs;
   const rest = ids.filter((id) => id !== leader).flatMap((id) => byId.get(id) ?? []);
   const groups = new Map([[leader, { layout: tiled(ids), focused: focusedOf(tabs.groups, leader), zoomed: false }]]);
-  return { tabs: [leaderTab, ...rest], active: leader, groups };
+  return { ...tabs, tabs: [leaderTab, ...rest], active: leader, groups };
 }
 
 /** Tab `leader`'s panes spread into tabs of their own, in the grid's order, where the tab was;
@@ -153,5 +153,5 @@ export function spread(tabs: Tabs, leader: number): Tabs {
   const rest = tabs.tabs.filter((tab) => others.has(tab.id) && !ids.includes(tab.id));
   const groups = new Map(tabs.groups);
   groups.delete(leader);
-  return { tabs: [...strip, ...rest], active: group.focused, groups };
+  return { ...tabs, tabs: [...strip, ...rest], active: group.focused, groups };
 }

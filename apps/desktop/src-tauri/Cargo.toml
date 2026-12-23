@@ -49,6 +49,9 @@ fontdb = "0.24"
 enigo = { version = "0.6", optional = true, default-features = false, features = ["x11rb"] }
 # Catches a panic of an async command (src/panics.rs).
 futures-util = "0.3"
+# System notifications (src/notifications.rs, ADR-039). Not Tauri's plugin: its packages for
+# Linux are unmaintained and `deny.toml` refuses them.
+notify-rust = "4.19"
 # Opens approved web links with the default browser.
 open = "5"
 serde = { workspace = true }
@@ -56,6 +59,10 @@ serde = { workspace = true }
 spelaionssh-config = { workspace = true }
 # Sessions and their views (ADR-004, ADR-005): the app drives the core, never the transport.
 spelaionssh-core = { workspace = true }
+# The app's executable started as `spelaionssh-desktop mcp` (src/main.rs, SSH-300) is the MCP
+# server and nothing else: no installer carries the command line, and an AI client needs a
+# program that is there.
+spelaionssh-mcp = { workspace = true }
 # `#[command]`: a Tauri command that answers even when it panics (src/panics.rs).
 spelaionssh-desktop-macros = { path = "../macros" }
 # TypeScript types generated from Rust (AGENTS.md), as SpelaionDB does. Still a release

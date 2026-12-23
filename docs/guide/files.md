@@ -26,9 +26,12 @@ files** shows the entries whose names start with a dot. The line under the list 
 entries there are and which connection they come through. A folder of tens of thousands of
 entries scrolls as one of fifty.
 
+In a narrow pane the options of the bar are icons, and what has no room is in its **More** button
+(**…**): in a split window, for one, **Hidden files**, **New folder…** or **Hide files**.
+
 An entry's menu (right click, the menu key, Shift+F10) has **Open** (a folder), **Edit** (a
 file), **Download**, **Rename…**, **Permissions…** (three or four octal digits, such as `755` or
-`0644`), **New folder…**, **Refresh** and **Delete…**. Deleting asks first, naming what goes
+`0644`), **Upload files…**, **Upload a folder…**, **New folder…**, **Refresh** and **Delete…**. Deleting asks first, naming what goes
 and from where; a folder goes with everything in it. It cannot be undone.
 
 | Keys, with the explorer focused | |
@@ -39,16 +42,30 @@ and from where; a folder goes with everything in it. It cannot be undone.
 | F2 | rename |
 | Delete | delete, after its confirmation |
 | F5 | refresh |
+| Ctrl+U (⌘U on macOS) | upload files into the folder shown |
 | Ctrl+Shift+N | new folder |
 | Ctrl+. | hidden files |
 | the menu key, Shift+F10 | the entry's menu |
 
+Typing a name's first letters, with a list focused (the server's, or this computer's beside
+it), selects the first entry that starts with them; the same letter again goes to the next one.
+
+## Uploading
+
+**Upload files…** and **Upload a folder…**, in the menu of the server's list, open the system's
+dialog to choose what to upload. From a folder's menu it goes into that folder, and from any other
+into the folder shown. Ctrl+U chooses files for the folder shown, also when it is empty.
+
+Files can also be uploaded from [this computer's files](#this-computers-files-and-drag-and-drop), by
+dragging them from the file manager, or by [dropping them on a
+terminal](#dropping-files-on-a-terminal).
+
 ## Following the terminal
 
-**Follow the terminal**, in the explorer's bar, moves the explorer to each directory the shell
-beside it moves to. The shell has to say where it is: until it does, the explorer shows the line
-to add to its startup file (bash, zsh or sh), with **Copy**; add it and open a new shell. Nothing
-is ever typed into the shell for it.
+**Follow the terminal**, in the explorer's bar (the link icon where the bar is narrow), moves the
+explorer to each directory the shell beside it moves to. The shell has to say where it is: until it
+does, the explorer shows the line to add to its startup file (bash, zsh or sh), with **Copy**; add
+it and open a new shell. Nothing is ever typed into the shell for it.
 
 **Add to my startup file**, beside **Copy**, adds it for you, once per server. It asks first,
 showing the shell (which you can switch), the file it writes (`~/.bashrc`, `~/.zshrc` or
@@ -70,6 +87,22 @@ Pasting a whole path into the path bar goes there too.
 If the connection drops, the explorer says so and offers **Connect again**; it does not
 reconnect on its own.
 
+## Dropping files on a terminal
+
+Drag files or folders from the system's file manager onto a server's terminal to upload them to
+the directory its shell is in, with no explorer open. While they are over it, the terminal shows
+where they will go. Nothing is typed into the shell, and in an input group they go to that session
+alone.
+
+The shell has to say which directory it is in, as for [following the
+terminal](#following-the-terminal). When it has not, the drop asks for the folder, and shows the line
+to add so that the next one asks nothing. A guarded server asks first, naming the folder, and what is
+already there is asked about as [in any upload](#when-a-file-already-exists). The terminal then says
+what was queued, with **Show transfers**.
+
+On the shell of a server's container or pod, they are uploaded into it. A Telnet session, a local
+shell and a container of this machine have no files: dropping there uploads nothing, and says so.
+
 ## This computer's files, and drag and drop
 
 **This computer's files**, in the explorer's bar, shows this computer's folders on the
@@ -79,16 +112,70 @@ side and let it go on the other side's list, or on a folder there:
 - dropped on the server's side, it is **uploaded** into that folder;
 - dropped on this computer's side, it is **downloaded** there.
 
+Without dragging, an entry of this computer's side is uploaded from its menu (right click, the menu
+key, Shift+F10): **Upload to …** names the folder the server's side shows, where it goes.
+
 Files and folders from the system's file manager can be dropped on the server's side too.
 Dragging out of the app into the file manager is not done. What is already there is asked once
-for the whole drop: **Replace**, **Continue it** or **Skip what exists**. When a transfer the
-explorer queued ends, the side it went to is listed again.
+for the whole drop, with the choices of [When a file already
+exists](#when-a-file-already-exists). When a transfer the explorer queued ends, the side it went
+to is listed again.
+
+## Comparing and synchronising two folders
+
+With this computer's files shown, **Compare the two folders…**, in the explorer's bar, compares
+the folder open on each side, subfolders included. Reading a large tree takes a while: the
+dialog counts the entries read, and **Cancel** stops it.
+
+Files are compared by **size and modification time**, to the second; their contents are not
+read. Two files of the same size changed within a second of each other look the same. Where a server
+gives no usable times, files are compared by size alone, and the dialog says so.
+
+**Show** chooses what is listed: all the differences, only on this computer, only on the server,
+different, the same, or not compared. What is not compared says why, and is never copied,
+replaced or deleted: symbolic links (never followed), names this computer cannot have or that
+differ only in case, a file on one side where the other has a folder, and folders that could not
+be read whole, with everything in them.
+
+To make one side like the other:
+
+1. Choose the direction, **To the server** or **To this computer**. The list says what would be
+   done with each entry: **Create**, **Copy**, **Replace**.
+2. Untick what you want left out; a folder's box leaves out everything in it.
+3. Tick **Delete from … what … does not have** only if you want that. It is off each time you
+   choose a direction.
+4. **Synchronise**. Deleting from a server whose environment type is guarded, such as
+   production, asks once more.
+
+It runs in **Transfers**, as one job, with its progress, **Pause**, **Cancel** and **Try again**.
+Each entry is looked at again just before it is touched: one that changed on either side since
+the comparison is skipped, never overwritten or deleted. Deletions come last, and only when
+every copy went well. **Show what was not done** lists what was skipped or failed, and **Try
+again** does only what failed. A file that was being downloaded when it stopped starts again
+from its beginning.
+
+A copied file gets the original's modification time, so comparing again shows no differences. If
+a server does not let the app set it, the job says so. Nothing starts by itself: the folders are
+not watched, and synchronising is always one way.
 
 ## Downloads and the Transfers view
 
 **Download** copies a file or a whole folder to the system's Downloads folder, under its name on
-the server. When something is already there, the app asks: **Replace**, **Continue it** (from
-what is already there), or **Skip what exists**.
+the server.
+
+### When a file already exists
+
+When something is already where a download or an upload goes, the app asks what to do, once for
+everything copied together:
+
+- **Skip what exists**;
+- **Continue the partial file**, from what is already there;
+- **Keep both**: the new one is saved beside it, as `report (2).pdf`;
+- **Replace if newer**: only if the file being copied was modified later;
+- **Replace** it.
+
+For a folder, the answer goes for each file in it. "Replace if newer" leaves a file alone when
+either side has no usable time.
 
 Downloads and uploads run in a queue, shown in **Transfers** on the activity bar, which counts the ones in
 progress. Each says where it goes, its progress and speed when they are known, and has **Pause**,
@@ -117,8 +204,8 @@ Kate, gedit, Mousepad or Xed. If none is installed, select a program in Settings
 A server's **Files** tab, or a folder's `[files]` in its file, changes how:
 
 - **Protocol for files:** **Default (SFTP, else SCP)**; **SFTP**, which never falls back; or
-  **SCP, always**. A server with no SFTP subsystem is browsed by commands and copied by SCP, and
-  the line under the list says so ("without SFTP: by commands and SCP"). That mode needs the
+  **SCP, always**. A server with no SFTP is browsed by commands and copied by SCP, and the
+  line under the list says so ("without SFTP: by commands and SCP"). That mode needs the
   account's login shell to be a POSIX one.
 - **Port for files:** for a server whose SFTP listens on another port than the shell's. The
   files then go on a connection of their own, through the same route and with the same

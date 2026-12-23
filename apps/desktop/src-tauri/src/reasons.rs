@@ -12,9 +12,9 @@
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    AddedKeysError, ClusterError, FolderRoot, OpenFolderError, ProfileError, ProfileResolveError,
-    QuickError, ResolveError, SchemeError, SettingProblem, SettingsError, ShortcutProblem,
-    ToolsWriteError, TransferFileError, TrustError, UserFileError,
+    AddedKeysError, ClientFileError, ClientFileShape, ClusterError, FolderRoot, OpenFolderError,
+    ProfileError, ProfileResolveError, QuickError, ResolveError, SchemeError, SettingProblem,
+    SettingsError, ShortcutProblem, ToolsWriteError, TransferFileError, TrustError, UserFileError,
 };
 use spelaionssh_core::agents::AgentAccessError;
 use spelaionssh_core::containers::{ContainerError, ContainerNameProblem};
@@ -123,6 +123,16 @@ pub enum SettingProblemItem {
     },
     TermType,
     SchemeName,
+    HighlightRules {
+        max: u32,
+    },
+    HighlightId {
+        id: String,
+    },
+    HighlightText {
+        id: String,
+        max: u32,
+    },
     WindowTitle,
     UnknownPlaceholder {
         placeholder: String,
@@ -378,6 +388,8 @@ pub enum ReasonItem {
     NotTheAppsFile {
         file: String,
     },
+    /// A host key the server proved (ADR-029) is not offered any more.
+    HostKeyNotOffered,
 
     // The app's state file (servers at hand, the audit).
     StateFolder {
@@ -541,6 +553,12 @@ pub enum ReasonItem {
     ApprovalOnAServerOnly {
         target: String,
     },
+    /// A wait for the person's answer out of the range `ssh/agents.toml` takes (ADR-039).
+    WaitOutOfRange {
+        seconds: u32,
+        shortest: u32,
+        longest: u32,
+    },
 
     // Values a connection asks for.
     NotAsked {
@@ -650,6 +668,15 @@ pub enum ReasonItem {
     NoSftp {
         detail: String,
     },
+    /// The connection to `server` ended while SFTP was starting on it.
+    SftpStartLost {
+        server: String,
+    },
+    /// `server` closed the file channel while SFTP was starting on it, for a reason it did not
+    /// say.
+    SftpStartClosed {
+        server: String,
+    },
     NoSuchFile {
         path: String,
     },
@@ -680,6 +707,9 @@ pub enum ReasonItem {
         name: String,
     },
     FileTimedOut {
+        path: String,
+    },
+    MayHaveRun {
         path: String,
     },
     ConnectionLost {
@@ -736,6 +766,40 @@ pub enum ReasonItem {
     /// An item could not be written as a file: the TOML writer's words.
     ItemNotWritten {
         detail: String,
+    },
+
+    // Setting up AI clients (SSH-300). Of their files, only which one and where in it.
+    /// The system does not say where the person's folders are.
+    HomeFolderNotFound,
+    /// The app runs from a copy that will not be there later, so no client can be told to
+    /// start it.
+    ProgramWillNotLast,
+    ClientFileNotText {
+        file: String,
+    },
+    /// The client's file does not load as it is: where its mistake is.
+    ClientFileMistake {
+        file: String,
+        line: u32,
+        column: u32,
+    },
+    ClientFileNotSettings {
+        file: String,
+    },
+    ClientServersNotATable {
+        file: String,
+    },
+    /// The entry under our name is not a program to start: another server's.
+    ClientEntryNotOurs {
+        file: String,
+    },
+    /// Its servers are written in a way the app does not add to.
+    ClientFileOtherWay {
+        file: String,
+    },
+    /// It changed since the person was shown the change: nothing was written.
+    ClientFileChanged {
+        file: String,
     },
 
     // Links.
@@ -973,6 +1037,7 @@ pub fn trust(error: TrustError) -> Reasoned {
         TrustError::ChangedSinceShown { item } => {
             Reasoned::Own(CommandError::ChangedSinceShown { item })
         }
+        TrustError::Agents(error) => agents_write(error).into(),
         TrustError::Io { file, source } => io(&file, &source).into(),
     }
 }
@@ -1023,6 +1088,9 @@ pub fn setting_problem(problem: SettingProblem) -> SettingProblemItem {
         SettingProblem::Scrollback { found } => SettingProblemItem::Scrollback { found },
         SettingProblem::TermType => SettingProblemItem::TermType,
         SettingProblem::SchemeName => SettingProblemItem::SchemeName,
+        SettingProblem::HighlightRules { max } => SettingProblemItem::HighlightRules { max },
+        SettingProblem::HighlightId { id } => SettingProblemItem::HighlightId { id },
+        SettingProblem::HighlightText { id, max } => SettingProblemItem::HighlightText { id, max },
         SettingProblem::WindowTitle => SettingProblemItem::WindowTitle,
         SettingProblem::UnknownPlaceholder { placeholder } => {
             SettingProblemItem::UnknownPlaceholder { placeholder }
@@ -1228,6 +1296,7 @@ pub fn known_hosts(error: KnownHostsError) -> ReasonItem {
         KnownHostsError::NotTheAppsFile { file } => ReasonItem::NotTheAppsFile {
             file: path_text(&file),
         },
+        KnownHostsError::NotOffered => ReasonItem::HostKeyNotOffered,
         KnownHostsError::Io { file, source } => io(&file, &source),
     }
 }
@@ -1332,10 +1401,53 @@ pub fn agent_access(error: AgentAccessError) -> ReasonItem {
 }
 
 /// The person's `ssh/agents.toml` was not written: it does not load, or the system refused it.
+/// An AI client's file not read or not written (SSH-300).
+pub fn client_file(error: ClientFileError) -> ReasonItem {
+    match error {
+        ClientFileError::Read { file, source } | ClientFileError::Write { file, source } => {
+            io(&file, &source)
+        }
+        ClientFileError::NotText { file } => ReasonItem::ClientFileNotText {
+            file: path_text(&file),
+        },
+        ClientFileError::DoesNotParse { file, line, column } => ReasonItem::ClientFileMistake {
+            file: path_text(&file),
+            line: small(line),
+            column: small(column),
+        },
+        ClientFileError::Shape { file, shape } => {
+            let file = path_text(&file);
+            match shape {
+                ClientFileShape::NotSettings => ReasonItem::ClientFileNotSettings { file },
+                ClientFileShape::ServersNotATable => ReasonItem::ClientServersNotATable { file },
+                ClientFileShape::AnotherEntry => ReasonItem::ClientEntryNotOurs { file },
+                ClientFileShape::WrittenAnotherWay => ReasonItem::ClientFileOtherWay { file },
+            }
+        }
+        ClientFileError::Changed { file } => ReasonItem::ClientFileChanged {
+            file: path_text(&file),
+        },
+    }
+}
+
 pub fn agents_write(error: spelaionssh_config::AgentsWriteError) -> ReasonItem {
     match error {
         spelaionssh_config::AgentsWriteError::Broken(problem) => file_does_not_load(&problem),
         spelaionssh_config::AgentsWriteError::Io { file, source } => io(&file, &source),
+        spelaionssh_config::AgentsWriteError::WaitOutOfRange { seconds } => {
+            ReasonItem::WaitOutOfRange {
+                seconds,
+                shortest: *spelaionssh_config::APPROVAL_WAIT_SECONDS.start(),
+                longest: *spelaionssh_config::APPROVAL_WAIT_SECONDS.end(),
+            }
+        }
+    }
+}
+
+pub fn figures_write(error: spelaionssh_config::FiguresWriteError) -> ReasonItem {
+    match error {
+        spelaionssh_config::FiguresWriteError::Broken(problem) => file_does_not_load(&problem),
+        spelaionssh_config::FiguresWriteError::Io { file, source } => io(&file, &source),
     }
 }
 
@@ -1362,6 +1474,7 @@ pub fn container(error: ContainerError) -> Reasoned {
             engine: engine.program().to_owned(),
         }
         .into(),
+        ContainerError::MayHaveRun { name } => ReasonItem::MayHaveRun { path: name }.into(),
         ContainerError::NoAnswer { engine } => ReasonItem::EngineNoAnswer {
             engine: engine.program().to_owned(),
             seconds: small64(spelaionssh_core::containers::LOCAL_LIMIT.as_secs()),
@@ -1519,6 +1632,8 @@ pub fn files(error: FilesError) -> Reasoned {
         .into(),
         FilesError::NoFreeSession(detail) => ReasonItem::NoFreeSession { detail }.into(),
         FilesError::NoSftp(detail) => ReasonItem::NoSftp { detail }.into(),
+        FilesError::StartLost { server } => ReasonItem::SftpStartLost { server }.into(),
+        FilesError::StartClosed { server } => ReasonItem::SftpStartClosed { server }.into(),
         FilesError::NoSuchFile { path } => ReasonItem::NoSuchFile { path }.into(),
         FilesError::PermissionDenied { path } => ReasonItem::PermissionDenied { path }.into(),
         FilesError::Failed { path, message } => ReasonItem::FileFailed {
@@ -1531,6 +1646,7 @@ pub fn files(error: FilesError) -> Reasoned {
         FilesError::StartupFileNotLogin { file } => ReasonItem::StartupFileNotLogin { file }.into(),
         FilesError::UnsafeName { folder, name } => ReasonItem::UnsafeName { folder, name }.into(),
         FilesError::TimedOut { path } => ReasonItem::FileTimedOut { path }.into(),
+        FilesError::MayHaveRun { path } => ReasonItem::MayHaveRun { path }.into(),
         FilesError::Local { path, message } => ReasonItem::Io {
             file: path,
             detail: message,
@@ -1570,7 +1686,16 @@ fn transfer_file(error: TransferFileError) -> ReasonItem {
             problem: reason.into(),
         },
         TransferFileError::DoesNotLoad(problem) => file_does_not_load(&problem),
-        TransferFileError::Unserializable { detail } => ReasonItem::ItemNotWritten { detail },
+        TransferFileError::Unserializable { detail } | TransferFileError::Step { detail } => {
+            ReasonItem::ItemNotWritten { detail }
+        }
+        // Of one item of an import, which says it in its own outcome.
+        error @ (TransferFileError::Taken { .. } | TransferFileError::NotThere { .. }) => {
+            ReasonItem::ItemNotWritten {
+                detail: error.to_string(),
+            }
+        }
+        TransferFileError::Agents(error) => agents_write(error),
         TransferFileError::Io { file, source } => io(&file, &source),
     }
 }
@@ -2742,6 +2867,14 @@ mod tests {
         let cases = [
             (FilesError::NotSsh, ReasonItem::NotSsh),
             (
+                FilesError::MayHaveRun {
+                    path: "/srv/app.conf".into(),
+                },
+                ReasonItem::MayHaveRun {
+                    path: "/srv/app.conf".into(),
+                },
+            ),
+            (
                 FilesError::NoSuchFile {
                     path: "/etc/x".into(),
                 },
@@ -2756,6 +2889,22 @@ mod tests {
                 },
                 ReasonItem::ConnectionLost {
                     path: "/etc/x".into(),
+                    server: "web".into(),
+                },
+            ),
+            (
+                FilesError::StartLost {
+                    server: "web".into(),
+                },
+                ReasonItem::SftpStartLost {
+                    server: "web".into(),
+                },
+            ),
+            (
+                FilesError::StartClosed {
+                    server: "web".into(),
+                },
+                ReasonItem::SftpStartClosed {
                     server: "web".into(),
                 },
             ),
