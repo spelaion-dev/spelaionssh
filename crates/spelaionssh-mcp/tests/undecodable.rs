@@ -29,6 +29,22 @@ struct Wire {
     store: Store,
     /// The last entry read.
     seen: u64,
+    /// The `_meta` every request carries, for a client that never says `initialize`.
+    meta: Option<Value>,
+    /// The name the audit should give the client.
+    named: &'static str,
+}
+
+/// The `_meta` of a request on MCP 2026-07-28, where a client says who it is each time.
+fn meta(client: Option<Value>) -> Value {
+    let mut meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    if let Some(client) = client {
+        meta["io.modelcontextprotocol/clientInfo"] = client;
+    }
+    meta
 }
 
 impl Wire {
@@ -65,6 +81,8 @@ impl Wire {
                 .await
                 .unwrap(),
             seen: 0,
+            meta: None,
+            named: "wire 1",
         }
     }
 
@@ -81,6 +99,9 @@ impl Wire {
         let mut message = json!({ "jsonrpc": "2.0", "id": self.id, "method": method });
         if let Some(params) = params {
             message["params"] = params;
+        }
+        if let Some(meta) = &self.meta {
+            message["params"]["_meta"] = meta.clone();
         }
         self.send(&message).await;
         let line = tokio::time::timeout(Duration::from_secs(30), self.lines.next_line())
@@ -127,7 +148,7 @@ impl Wire {
             "{sent}: the audit holds what was sent: {entry:?}"
         );
         assert_eq!(entry.outcome, AuditOutcome::Refused, "{sent}");
-        assert_eq!(entry.client, "wire 1", "{sent}");
+        assert_eq!(entry.client, self.named, "{sent}");
         assert_eq!(entry.request, tool, "{sent}");
         assert_eq!(entry.message, reason, "{sent}");
         assert_eq!(
@@ -164,6 +185,17 @@ fn good(property: &Value) -> Value {
     }
 }
 
+/// Arguments that match `tool`'s schema, with only what it requires. They name nothing there is.
+fn matching(tool: &Value) -> serde_json::Map<String, Value> {
+    let schema = &tool["inputSchema"];
+    let required = schema["required"].as_array().cloned().unwrap_or_default();
+    required
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|name| (name.to_owned(), good(&schema["properties"][name])))
+        .collect()
+}
+
 /// Arguments that do not match `tool`'s schema: each property with a value of another type that
 /// carries the marker, each required one missing, and none at all.
 fn mismatched(tool: &Value) -> Vec<Option<Value>> {
@@ -175,10 +207,7 @@ fn mismatched(tool: &Value) -> Vec<Option<Value>> {
         .as_array()
         .map(|names| names.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let whole: serde_json::Map<String, Value> = required
-        .iter()
-        .map(|name| ((*name).to_owned(), good(&properties[*name])))
-        .collect();
+    let whole = matching(tool);
     let mut cases = Vec::new();
     for (name, property) in properties {
         assert!(!takes(property, "object"), "teach this test {property}");
@@ -293,6 +322,7 @@ async fn a_well_formed_call_is_audited_once_and_another_method_is_not() {
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_eq!(entries[0].action, AuditAction::ListConnections);
     assert_eq!(entries[0].outcome, AuditOutcome::Done);
+    assert_eq!(entries[0].client, "wire 1", "as `initialize` named it");
 
     // It decodes, so the core judges it: its entry says the command, as it always did.
     let reply = wire
@@ -314,6 +344,59 @@ async fn a_well_formed_call_is_audited_once_and_another_method_is_not() {
     let reply = wire.request("tools/elsewhere", Some(json!({}))).await;
     assert_eq!(reply["error"]["code"], -32601, "{reply}");
     assert!(wire.new_entries().await.is_empty());
+}
+
+/// On MCP 2026-07-28 a client need not say `initialize`: it names itself in each request, and
+/// that is the name its entry has, whichever tool it calls and however the call ends.
+#[tokio::test]
+async fn a_client_that_never_says_initialize_is_named_as_each_request_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut wire = Wire::connect(dir.path()).await;
+    wire.meta = Some(meta(Some(json!({ "name": "wire", "version": "1" }))));
+
+    // The first thing it says is a call, and it runs.
+    let call = json!({ "name": "list_connections", "arguments": {} });
+    let reply = wire.request("tools/call", Some(call.clone())).await;
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    let entries = wire.new_entries().await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].outcome, AuditOutcome::Done);
+    assert_eq!(entries[0].client, "wire 1");
+
+    for tool in &wire.tools().await {
+        let name = tool["name"].as_str().unwrap();
+        // Arguments the tool takes, so the core records the call.
+        let whole = json!({ "name": name, "arguments": matching(tool) });
+        let reply = wire.request("tools/call", Some(whole)).await;
+        let entries = wire.new_entries().await;
+        assert_eq!(entries.len(), 1, "{name}: {reply}: {entries:?}");
+        assert_eq!(entries[0].client, "wire 1", "{name}");
+        // Arguments it does not take, and arguments that are no object.
+        if let Some(arguments) = mismatched(tool).into_iter().flatten().next() {
+            let params = json!({ "name": name, "arguments": arguments });
+            wire.refused(Some(params), name, DO_NOT_MATCH).await;
+        }
+        let params = json!({ "name": name, "arguments": MARKER });
+        wire.refused(Some(params), name, DO_NOT_MATCH).await;
+    }
+    let unknown = json!({ "name": MARKER, "arguments": {} });
+    wire.refused(Some(unknown.clone()), "", NO_SUCH_TOOL).await;
+
+    // Another name in the next request, none, and one that cannot be read.
+    for (client, named) in [
+        (Some(json!({ "name": "other", "version": "2" })), "other 2"),
+        (None, "unknown client"),
+        (Some(json!({ "name": 7 })), "unknown client"),
+    ] {
+        wire.meta = Some(meta(client));
+        wire.named = named;
+        let reply = wire.request("tools/call", Some(call.clone())).await;
+        assert_ne!(reply["result"]["isError"], true, "{reply}");
+        let entries = wire.new_entries().await;
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].client, named);
+        wire.refused(Some(unknown.clone()), "", NO_SUCH_TOOL).await;
+    }
 }
 
 /// Not what we want, but what `rmcp` does: it judges a request's `_meta` before any code of

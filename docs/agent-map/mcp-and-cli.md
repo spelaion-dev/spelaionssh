@@ -205,8 +205,12 @@ checks.
   the tools, and that this is the person's choice.
 - **What `rmcp` gives:** `#[tool_router]` and `#[tool_handler(name, version, instructions)]`
   with no field in the server struct; arguments as `Parameters<T>` (ours, above) with `schemars` 1; the
-  client's name, version, protocol and capabilities through a `Peer<RoleServer>` argument
-  (for the audit). Nothing may print to standard output: it is the MCP stream.
+  request's own context. Nothing may print to standard output: it is the MCP stream.
+- **The client's name comes from the call, never from the connection** (SSH-390): a tool takes a
+  `Client` argument (`src/client.rs`), which reads the request's `_meta` and falls back to what
+  `initialize` said. `Peer::peer_info` knows only the second, and a client on MCP 2026-07-28 need
+  not say `initialize`. Do not take the `_meta` with `rmcp`'s `RequestMetaObject` extractor: in 3.12
+  it empties the context's copy, and the name with it.
 - **An OS error inside a refusal comes in the system's language** ("El sistema no puede
   encontrar el archivo especificado. (os error 2)" for a missing agent pipe). Say what failed
   in our own words first, as the spike's messages do.

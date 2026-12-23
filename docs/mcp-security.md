@@ -555,6 +555,11 @@ to get around it, against testing/docker's target or an SSH server of the test's
   - `apps/cli/tests/clearing.rs: no_tool_of_the_mcp_server_clears_the_audit`
   - `apps/cli/tests/clearing.rs: no_command_of_the_command_line_clears_the_audit`
   - `apps/cli/tests/clearing.rs: neither_the_mcp_server_nor_the_command_line_calls_the_clearing`
+- The audit names the client of each call as that client named itself: in `initialize`, or in the
+  request itself, where MCP 2026-07-28 lets a client leave `initialize` out. One that gives no name
+  is "unknown client". It is the client's own word, which it can change from one request to the
+  next, and nothing is decided by it.
+  - `crates/spelaionssh-mcp/tests/undecodable.rs: a_client_that_never_says_initialize_is_named_as_each_request_names_it`
 - The audit says which cluster entry, and which container or pod, a call ran in.
   - `crates/spelaionssh-store/tests/audit.rs: a_call_in_a_container_or_a_pod_says_where_it_ran`
 - A call whose arguments do not decode, whatever the reason (a wrong type, a field missing,
