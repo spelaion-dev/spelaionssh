@@ -208,7 +208,13 @@ export function TabStrip({
     const session = sessionOf(tab);
     return session === null ? undefined : states.get(session);
   };
-  const focusTab = (id: number) => document.getElementById(`tab-${id}`)?.focus();
+  // In the next frame, once the terminal shown has taken the focus. By then another key can have
+  // brought another tab to the front: the focus, and the strip with it, never go back to this one.
+  const focusTab = (id: number) =>
+    requestAnimationFrame(() => {
+      const label = document.getElementById(`tab-${id}`);
+      if (label?.getAttribute("aria-selected") === "true") label.focus();
+    });
 
   const onKey = (event: React.KeyboardEvent, tab: Tab, index: number) => {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -216,12 +222,12 @@ export function TabStrip({
       event.preventDefault();
       if (event.shiftKey) {
         onMove(tab.id, index + step);
-        requestAnimationFrame(() => focusTab(tab.id));
+        focusTab(tab.id);
       } else {
         const next = tabs.tabs[(index + step + tabs.tabs.length) % tabs.tabs.length];
         if (next) {
           onActivate(next.id);
-          requestAnimationFrame(() => focusTab(next.id));
+          focusTab(next.id);
         }
       }
     } else if (event.key === "Home" || event.key === "End") {
@@ -229,7 +235,7 @@ export function TabStrip({
       const next = event.key === "Home" ? tabs.tabs[0] : tabs.tabs[tabs.tabs.length - 1];
       if (next) {
         onActivate(next.id);
-        requestAnimationFrame(() => focusTab(next.id));
+        focusTab(next.id);
       }
     } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
