@@ -4,8 +4,8 @@ What each crate gives the others, what it may ask of them, and the rules at each
 Several agents build these crates at the same time; this is what lets their work fit.
 
 - Where a contract is already code, the code is the contract and this document only points to
-  it: the public types of `spelaion-transport`, `spelaionssh-config` and `spelaionssh-core`,
-  with tests for the rules that can be tested.
+  it: the public types of `spelaionssh-config` and `spelaionssh-core`, and of the transport,
+  which is another repository's (below), with tests for the rules that can be tested.
 - Where it is not code yet, it is written here as the signatures to deliver, marked **to
   arrive** with the work item that brings them. An item may change a name or a parameter it
   finds wrong; it changes this document in the same pull request.
@@ -23,12 +23,19 @@ Several agents build these crates at the same time; this is what lets their work
  spelaionssh-config ◄─┘  spelaion-transport     │
       ▲                  spelaionssh-store ◄────┘
       └─────────────────────────────────────────┘
+
+ outside this repository, by version tag:  spelaion-transport ─► spelaion-secret
 ```
+
+`spelaion-transport`, and `spelaion-secret` under it, are the code the three Spelaion products
+share, in [`spelaion-common`](https://github.com/spelaion-dev/spelaion-common) (ADR-043). Their
+version is a tag, written once: `[workspace.dependencies]` of the root `Cargo.toml`. CI's `deny`
+job checks that the commit in `Cargo.lock` is that tag's.
 
 | Crate | Depends on | Never |
 |---|---|---|
 | `spelaionssh-config` | nothing of ours | the network; a secret's value |
-| `spelaion-transport` | nothing of ours | the configuration, Tauri |
+| `spelaion-transport` (`spelaion-common`) | `spelaion-secret`, beside it there | the configuration, Tauri, any product |
 | `spelaionssh-store` | nothing of ours | secrets, session output |
 | `spelaionssh-core` | config, transport, store | Tauri, an adapter |
 | `spelaionssh-mcp` | core, config, store | the transport directly |
@@ -188,11 +195,14 @@ KeyPassphraseAnswer, AnotherConnection, Secret, RouteStage, ConnectionState, Tra
 ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, ByteStream,
 ProgramEnd, KnockSequence, Knock, KnockProtocol, knock, Algorithms, connect_logged, LogEvent,
 Via, HostKeyVerdict, AuthOutcome, ChannelKind}`.
-They are SpelaionDB's, so the code SSH-107 brings from there fits them, but for port knocking
-(`RouteSpec::knock` and the rest, SSH-121), which is new here: `Route::connect` knocks at the
-first hop before connecting to it, and refuses a route that starts with a proxy or with a
-command; a plain stream with no hops (Telnet, `open_stream`) calls `knock` itself. Also new
-here: `RouteSpec::legacy_algorithms`, the server's switch (ADR-019, SSH-130), which offers the
+The code is `spelaion-common`'s, and how it works inside is in its
+[`docs/transport.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.2.0/docs/transport.md).
+What follows is what the core asks of it: a version that does not keep it is not taken.
+
+`Secret` is `spelaion-secret`'s, under the transport's name. Port knocking (`RouteSpec::knock`
+and the rest, SSH-121): `Route::connect` knocks at the first hop before connecting to it, and
+refuses a route that starts with a proxy or with a command; a plain stream with no hops (Telnet, `open_stream`) calls `knock` itself.
+`RouteSpec::legacy_algorithms` is the server's switch (ADR-019, SSH-130), which offers the
 route's last hop alone the legacy key exchanges and ciphers after the modern ones (the core
 sets it only for an SSH server, never for a stream's jump hosts), and `Connection::algorithms()
 -> Option<Algorithms>`, what the last key exchange agreed on, whose `legacy()` names what only
@@ -203,7 +213,7 @@ command or a subsystem; its output as `ChannelEvent`s) and `KnownHosts`, which `
 too: the files a route's host keys are checked against (the trusted team folders' as
 `TeamFile`s, their text as the person trusted it; the user's; the app's own), resolved by the
 core for each connection. `open_stream` is there too
-(SSH-25, `src/stream.rs`): what a Telnet session speaks over, the route kept alive as long as
+(SSH-25): what a Telnet session speaks over, the route kept alive as long as
 the stream.
 
 ```rust
@@ -295,7 +305,9 @@ Rules:
 - **Nor what is asked of it afterwards** (SSH-337). What is asked on a session channel (a
   terminal, a variable, the agent's or X11's forwarding, a shell, SFTP) and a remote forward have
   the same limit and end the same way; the session channel is closed, and a remote forward the
-  server starts late is stopped. Two have no limit in the transport:
+  server starts late is stopped. A remote forward whose end the server does not confirm goes on
+  being refused: a late connection to it never reaches another forward of the same port. Two have
+  no limit in the transport:
   - **a command's start** (`exec`): once asked for, it may be running, so its caller's own limit
     ends it, and says that it timed out, never that it did not start (SSH-333). A caller with no
     limit of its own asks with `exec_answered`, whose start has the same limit as the rest
@@ -308,7 +320,8 @@ Rules:
 - `ByteStream` is `AsyncRead + AsyncWrite + Send + Unpin`.
 - `SessionChannel::into_stream_and_end` gives a `ByteStream` and its `ProgramEnd`, whose
   `exit_status` is asked once the stream ended: a server sends the status after the end of file.
-  It has no time limit of its own (SSH-344).
+  It has no time limit of its own (SSH-344). One that is kept and not asked stops nothing: what
+  the program goes on writing is read and thrown away.
 
 ## Core → adapters
 
@@ -1464,3 +1477,7 @@ both while a cluster that cannot follow is reached through it.
 A pull request that changes a public type of a crate, or a rule above, changes this document
 in the same pull request and says so in its description. If the change goes against an ADR,
 the new ADR comes first (ADR-016).
+
+A change to the transport's comes first in `spelaion-common`, with its tests, and is a version
+there; then a pull request here takes that version, with this document and whatever the core has
+to change (`docs/agent-map/transport.md`, "Taking a new version").

@@ -2,7 +2,8 @@
 # Generates the test keys into ./keys. Run by the `keys` service of compose.yaml on every `up`
 # (inside the container, where this folder is /work); it makes only what is missing.
 #
-# Test values, not secrets: ./keys is ignored by git, and no private key is ever committed.
+# Test values, not secrets: ./keys is ignored by git, and none of its private keys is ever
+# committed.
 #   id_ed25519          the client's key, without a passphrase
 #   id_ed25519_pass     with the passphrase "spelaion-test"
 #   id_rsa              RSA 3072 without a passphrase (the rsa-sha2 path)
@@ -12,8 +13,8 @@
 #                       id_rsa and id_ecdsa again in older formats: PKCS#1 and PKCS#8 with the
 #                       passphrase "spelaion-test", SEC1 and PKCS#8 without one
 #   authorized_keys     what every SSH server accepts for the user "spelaion": the five above,
-#                       and the public halves of the transport's PuTTY test keys (committed with
-#                       their tests, mounted at /ppk)
+#                       and the public halves of the PuTTY test keys (committed in ./ppk, mounted
+#                       at /ppk)
 #   hostkeys/<server>/  each SSH server's ed25519 host key, kept across containers; bastion1
 #                       also has an ECDSA P-256 and an RSA one
 #   known_hosts         those host keys under the names and ports a test uses to reach them
@@ -65,8 +66,7 @@ other_format id_rsa_pem id_rsa PEM spelaion-test        # PKCS#1, AES-128-CBC
 other_format id_rsa_pkcs8 id_rsa PKCS8 spelaion-test    # encrypted PKCS#8
 other_format id_ecdsa_pem id_ecdsa PEM ""               # SEC1, not encrypted
 other_format id_ecdsa_pkcs8 id_ecdsa PKCS8 ""           # PKCS#8, not encrypted
-# The PuTTY keys' private halves are fixtures of crates/spelaion-transport/tests: only their
-# public halves are read here, and they are committed with them.
+# The PuTTY keys are committed, both halves: only the public ones are read here.
 cat id_ed25519.pub id_ed25519_pass.pub id_rsa.pub id_agent.pub id_ecdsa.pub \
   /ppk/ppk_rsa.pub /ppk/ppk_ed25519.pub > authorized_keys
 

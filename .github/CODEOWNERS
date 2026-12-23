@@ -17,17 +17,10 @@
 /crates/**/*host_key*                       @petilolz
 /crates/**/*hostkey*                        @petilolz
 
-# Authentication of each hop: keys, agent, passwords (ADR-003, ADR-007).
-/crates/spelaion-transport/src/**/auth*     @petilolz
-# The SSH agent client (Pageant, OpenSSH's agent): it hands out signatures with the person's keys.
-/crates/spelaion-transport/src/agents.rs    @petilolz
-
 # Secrets and their redaction (ADR-008): `Secret`, secret references, the keychain.
 /crates/**/*secret*                         @petilolz
 /crates/**/*redact*                         @petilolz
 /crates/**/*keychain*                       @petilolz
-# The connection log, which must never hold a password or a passphrase.
-/crates/spelaion-transport/src/log.rs       @petilolz
 
 # The trust of team folders and its snapshots (ADR-014).
 /crates/**/*trust*                          @petilolz
