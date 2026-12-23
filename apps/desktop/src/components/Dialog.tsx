@@ -80,7 +80,11 @@ export function Dialog({
         event.preventDefault();
         onCancel();
       }}
-      onKeyDown={onKeyDown}
+      onKeyDown={(event) => {
+        // React hands on the keys of a dialog drawn in this one too: they are not this one's.
+        if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
+        onKeyDown?.(event);
+      }}
     >
       {closeLabel ? (
         <>

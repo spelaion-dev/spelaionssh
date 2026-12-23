@@ -23,6 +23,8 @@
 // - `windowSize()` and `resizeWindow(width, height)`: the outer size of the window driven, in
 //   pixels, and setting it; `null` and `false` where the driver cannot (CDP: WebView2 has no
 //   such command). For the measurement of PERF-4 at 120 columns (scripts/measure.mjs, SSH-181).
+// - `viewport(size)`: gives the page `{ width, height }`, smaller than the window may be, as a zoom
+//   does, and `null` its own again; `false` where the driver cannot (WebDriver, SSH-375).
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -332,6 +334,11 @@ export async function cdp({ app, env, port, log }) {
     async windowSize() {
       return null;
     },
+    async viewport(size) {
+      if (size === null) await call("Emulation.clearDeviceMetricsOverride");
+      else await call("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 0, mobile: false });
+      return true;
+    },
     async resizeWindow() {
       return false;
     },
@@ -439,6 +446,9 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
     async screenshot(file) {
       const png = await request("GET", `${base}/screenshot`);
       writeFileSync(file, Buffer.from(png, "base64"));
+    },
+    async viewport() {
+      return false;
     },
     async windowSize() {
       const { width, height } = await request("GET", `${base}/window/rect`);

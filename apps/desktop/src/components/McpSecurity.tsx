@@ -271,7 +271,7 @@ export function McpSecurity() {
   const question =
     confirming === null
       ? null
-      : guardedQuestion(confirming, { server: aboutName(confirming.about), environment: typeOf(confirming.about) });
+      : guardedQuestion(confirming, { server: aboutName(confirming.about), environment: typeOf(confirming.about) }, listing.rules);
   /** The boxes of one thing agents may be allowed in. */
   const boxes = (about: About, access: AgentAccessItem, key: string) => (
     <div className="agents-capabilities">

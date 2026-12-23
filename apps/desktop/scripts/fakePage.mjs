@@ -26,7 +26,29 @@ export class FakeElement {
     this.attributes = attributes;
     this.children = [];
     this.parentNode = null;
+    /** Where it is drawn, set by a test that needs it: nowhere otherwise. */
+    this.box = { left: 0, top: 0, right: 0, bottom: 0 };
+    this.styles = {};
+    this.style = { setProperty: (name, value) => (this.styles[name] = value) };
     for (const child of children) this.append(child);
+  }
+  getBoundingClientRect() {
+    return this.box;
+  }
+  get offsetHeight() {
+    return this.box.bottom - this.box.top;
+  }
+  hasAttribute(name) {
+    return name in this.attributes;
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = value;
+  }
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+  scrollIntoView() {
+    this.broughtIntoSight = true;
   }
   append(child) {
     child.remove();
@@ -88,6 +110,32 @@ export class FakeElement {
   }
 }
 
+/** Tells nothing on its own: `resized(element)` says that one it observes changed size. */
+class FakeResizeObserver {
+  static all = new Set();
+  constructor(tell) {
+    this.tell = tell;
+    this.observed = new Set();
+    FakeResizeObserver.all.add(this);
+  }
+  observe(element) {
+    this.observed.add(element);
+  }
+  unobserve(element) {
+    this.observed.delete(element);
+  }
+  disconnect() {
+    this.observed.clear();
+    FakeResizeObserver.all.delete(this);
+  }
+}
+
+/** `element` is drawn at `box` from now on, and who observes it is told. */
+export function resized(element, box) {
+  element.box = box;
+  for (const observer of [...FakeResizeObserver.all]) if (observer.observed.has(element)) observer.tell();
+}
+
 /** An element: `make("div", "class names", child…)`, with attributes in an object if it has more. */
 export function make(tag, attributes, ...children) {
   return new FakeElement(tag, typeof attributes === "string" ? { class: attributes } : attributes, children);
@@ -107,5 +155,8 @@ export function fakePage(...children) {
   body.owner = page;
   globalThis.HTMLElement = FakeElement;
   globalThis.document = page;
+  globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
+  globalThis.requestAnimationFrame = (then) => then();
+  globalThis.ResizeObserver = FakeResizeObserver;
   return page;
 }

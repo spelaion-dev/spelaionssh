@@ -99,10 +99,10 @@ const kinds = {
 const read = { ...none, runCommands: true, readFiles: true };
 
 /** What the two dialogs say, in one language: their title, their paragraphs and their last button. */
-function asked(locale, about, endsApproval, next) {
+function asked(locale, about, endsApproval, next, rules = { readOnly: false, approveEveryWrite: false }) {
   const say = (text) => sayText(translator(locale), text);
   return ["first", "second"].map((step) => {
-    const question = guardedQuestion({ about, endsApproval, next, step }, { server: "db", environment: "Production" });
+    const question = guardedQuestion({ about, endsApproval, next, step }, { server: "db", environment: "Production" }, rules);
     return { title: say(question.title), body: question.body.map(say), confirm: say(question.confirm) };
   });
 }
@@ -187,6 +187,39 @@ test("turning the approval off where agents may do nothing says so, and leaves n
     "Sus comandos, archivos escritos y texto tecleado se ejecutarán entonces sin tu aprobación en la app.",
   ]);
   assert.deepEqual(segundo.body, ["Los agentes dejarán de esperar tu aprobación en db (Production). Ahora no pueden hacer nada ahí. ¿Desactivar la aprobación?"]);
+});
+
+test("with every write asked about, or every agent read-only, turning one approval off says what will happen", () => {
+  const everyWrite = { readOnly: false, approveEveryWrite: true };
+  const [first, second] = asked("en", kinds.server, true, read, everyWrite);
+  assert.equal(
+    first.body[1],
+    "While “Ask me before every agent's write” is on, their commands, files written and input typed still wait for your approval in the app. With both off, they will run without it.",
+  );
+  assert.deepEqual(second.body, [
+    "Agents will still wait for your approval on db (Production), but only while “Ask me before every agent's write” is on. What they may do there: Run commands, Read files. Turn approval off?",
+  ]);
+  const readOnly = "Every agent is read-only now: none runs a command, writes a file or types anything until you turn that off.";
+  const [once, again] = asked("en", kinds.server, true, read, { readOnly: true, approveEveryWrite: false });
+  assert.deepEqual(once.body.slice(1), [readOnly, "Their commands, files written and input typed will then run without your approval in the app."]);
+  assert.equal(again.body[1], readOnly);
+
+  for (const locale of ["en", "es"]) {
+    const name = translator(locale)("mcpPage.security.approveEveryWrite");
+    for (const next of [read, none]) {
+      for (const rules of [everyWrite, { readOnly: true, approveEveryWrite: true }]) {
+        const said = asked(locale, kinds.server, true, next, rules).map((question) => question.body.join(" "));
+        for (const body of said) {
+          assert.ok(body.includes(name), `${locale}: the option is named as its box is: ${body}`);
+          assert.equal(body.includes(translator(locale)("agents.confirmReadOnly")), rules.readOnly);
+        }
+        assert.ok(!said[0].includes(translator(locale)("agents.confirmEndsApproval")));
+        assert.ok(!said[1].includes(locale === "en" ? "no longer wait" : "dejarán de esperar"));
+      }
+    }
+  }
+  // Turning agents on says the same whatever holds for every one of them.
+  assert.deepEqual(asked("en", kinds.server, false, read, everyWrite), asked("en", kinds.server, false, read));
 });
 
 test("servers are told apart by folder and id, and found by id, folder or type", () => {

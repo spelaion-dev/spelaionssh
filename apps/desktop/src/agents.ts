@@ -6,6 +6,7 @@ import type {
   AgentAccessItem,
   AgentClusterItem,
   AgentRuleItem,
+  AgentRulesItem,
   AgentServerItem,
   AgentServersItem,
   AgentTargetItem,
@@ -148,10 +149,13 @@ export type GuardedChange = {
 
 /** What a dialog about a guarded change says: its title, its paragraphs and the button that goes
  *  on. Turning agents on and turning the person's approval off are different questions
- *  (SSH-353). `named` is the server or cluster and its environment type as the page names them. */
+ *  (SSH-353). `named` is the server or cluster and its environment type as the page names them.
+ *  `rules` hold for every agent (ADR-039): with every write asked about, turning one server's
+ *  approval off changes nothing yet, and with every agent read-only nothing runs (SSH-375). */
 export function guardedQuestion(
   { about, next, endsApproval, step }: GuardedChange,
   named: { readonly server: string; readonly environment: string },
+  rules: Pick<AgentRulesItem, "readOnly" | "approveEveryWrite">,
 ): { readonly title: StateText; readonly body: readonly StateText[]; readonly confirm: StateText } {
   const text = (key: string): StateText => ({ key: `agents.${key}`, values: {} });
   const allowed = capabilitiesOf(next);
@@ -161,12 +165,17 @@ export function guardedQuestion(
     lists: { capabilities: allowed.map(text) },
   });
   const cluster = about.kind === "cluster";
+  const readOnly = rules.readOnly ? [text("confirmReadOnly")] : [];
   switch (step) {
     case "first":
       return endsApproval
         ? {
             title: text(cluster ? "endApprovalTitleCluster" : "endApprovalTitle"),
-            body: [body(allowed.length === 0 ? "endApprovalBodyNothing" : "endApprovalBody"), text("confirmEndsApproval")],
+            body: [
+              body(allowed.length === 0 ? "endApprovalBodyNothing" : "endApprovalBody"),
+              ...readOnly,
+              text(rules.approveEveryWrite ? "confirmStillAsked" : "confirmEndsApproval"),
+            ],
             confirm: text("confirmContinue"),
           }
         : {
@@ -178,7 +187,18 @@ export function guardedQuestion(
       return endsApproval
         ? {
             title: text("confirmAgainTitle"),
-            body: [body(allowed.length === 0 ? "endApprovalAgainBodyNothing" : "endApprovalAgainBody")],
+            body: [
+              body(
+                rules.approveEveryWrite
+                  ? allowed.length === 0
+                    ? "endApprovalAgainStillAskedNothing"
+                    : "endApprovalAgainStillAsked"
+                  : allowed.length === 0
+                    ? "endApprovalAgainBodyNothing"
+                    : "endApprovalAgainBody",
+              ),
+              ...readOnly,
+            ],
             confirm: text("endApprovalConfirm"),
           }
         : { title: text("confirmAgainTitle"), body: [body("confirmAgainBody")], confirm: text("confirmTurnOn") };

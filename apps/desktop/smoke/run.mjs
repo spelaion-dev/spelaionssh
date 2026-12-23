@@ -4668,7 +4668,7 @@ async function guardedQuestions(page) {
   const press = (label) => page.act(`the box ${label}`, `${row}.find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})`, `(e) => e.click()`);
   const shows = (label, on) => page.waitFor(`${label} ${on ? "ticked" : "unticked"}`, `${row}.find((e) => e.getAttribute('aria-label') === ${JSON.stringify(label)})?.checked === ${on} || undefined`);
   const closed = () => page.waitFor("the question closed", `!document.querySelector('dialog[open]')`);
-  /** Both dialogs, by their words, each with a picture; then goes on, or cancels (in English). */
+  /** Both dialogs, by their words, each with a picture; then goes on, or cancels. */
   const twice = async (name, [title, ...first], [button, ...second], next, goesOn) => {
     for (const text of [title, ...first]) await page.waitForDialog(text);
     await page.shot(`17-guarded-${name}-first`);
@@ -4676,7 +4676,7 @@ async function guardedQuestions(page) {
     await page.clickButton(next);
     for (const text of [button, ...second]) await page.waitForDialog(text);
     await page.shot(`17-guarded-${name}-second`);
-    await page.clickButton(goesOn ? button : "Cancel");
+    await page.clickButton(goesOn ? button : next === "Continuar" ? "Cancelar" : "Cancel");
     await closed();
   };
 
@@ -4703,9 +4703,35 @@ async function guardedQuestions(page) {
   );
   await shows(approve, true);
 
+  // While every write is asked about, turning this one off changes nothing yet (SSH-375).
+  const everyWrite = async (on) => {
+    const EVERY = `document.querySelector('#agents-panel .agents-every-write input')`;
+    await page.act("asking before every write", EVERY, `(e) => e.click()`);
+    await page.waitFor(`asking before every write ${on ? "on" : "off"}`, `${EVERY}?.checked === ${on} || undefined`);
+  };
+  await everyWrite(true);
+  await press(approve);
+  await twice(
+    "approval-off-still-asked",
+    ["Turn off your approval on a guarded server?", "still wait for your approval in the app. With both off, they will run without it."],
+    ["Turn off approval", "Agents will still wait for your approval on agent-guarded (Production), but only while “Ask me before every agent's write” is on."],
+    "Continue",
+    false,
+  );
+  await shows(approve, true);
+
   await saveSettings({ language: "es" });
   const aprobar = "Aprobar cada una en la app en agent-guarded";
   await shows(aprobar, true);
+  await press(aprobar);
+  await twice(
+    "approval-off-still-asked-es",
+    ["¿Desactivar tu aprobación en un servidor protegido?", "seguirán esperando tu aprobación en la app. Con las dos opciones desactivadas, se ejecutarán sin ella."],
+    ["Desactivar la aprobación", "Los agentes seguirán esperando tu aprobación en agent-guarded (Producción), pero solo mientras «Pedirme permiso antes de cada escritura de un agente» esté activado."],
+    "Continuar",
+    false,
+  );
+  await everyWrite(false);
   await press(aprobar);
   await twice(
     "approval-off-es",
@@ -4957,6 +4983,54 @@ async function approveOverDialogs(page, agent) {
     await driver.pressCharacter(selector, " ");
   };
   const noDialog = () => page.waitFor("no dialog", `!document.querySelector('dialog[open]')`);
+  // SSH-375: the card covers nothing of the dialog in front: every button and field of it, once
+  // scrolled to, is what a click there would press; at 600 × 400 too, as a window at 150% is.
+  const COVERED = `(() => {
+    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+    return [...dialog.querySelectorAll('button, input, select, textarea, a[href]')]
+      .filter((e) => !e.closest('.approvals') && !e.disabled && e.getClientRects().length > 0)
+      .filter((e) => {
+        e.scrollIntoView({ block: 'nearest' });
+        const r = e.getBoundingClientRect();
+        const there = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !there || !(e.contains(there) || there.contains(e) || [...(e.labels ?? [])].some((l) => l.contains(there)));
+      })
+      .map((e) => (e.getAttribute('aria-label') || e.textContent || e.id).trim());
+  })()`;
+  const coversNothing = async (what, picture) => {
+    const check = async (size) => {
+      // Once the dialog has made room, which takes a frame.
+      let covered = [];
+      for (let waited = 0; waited < 3000; waited += 100) {
+        covered = await driver.evaluate(COVERED);
+        if (covered.length === 0) return;
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      throw new Error(`the call waiting covers these of ${what}, ${size}: ${covered.join(", ")}`);
+    };
+    await check("in the window as it is");
+    if (!(await driver.viewport({ width: 600, height: 400 }))) return log(`${what} at 600 × 400: not checked, this driver has no viewport of its own`);
+    await page.waitFor("a page of 600 × 400", `innerWidth === 600 && innerHeight === 400`);
+    await check("at 600 × 400");
+    if (!(await driver.evaluate(`!!${underThePointer("Approve")} && !!${underThePointer("Refuse")}`))) throw new Error(`the call's buttons are not in sight over ${what} at 600 × 400`);
+    await page.shot(picture);
+    // By keyboard: what gets the focus is not under the footer bar, nor under the card.
+    const hidden = [];
+    for (let i = 0; i < 40; i++) {
+      await driver.pressKey(await focused(), "Tab");
+      const at = await driver.evaluate(`(() => {
+        const e = document.activeElement; const r = e.getBoundingClientRect();
+        const there = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { card: !!e.closest('.approval-card'), hidden: e !== document.body && !e.contains(there) && !there?.contains(e), says: (e.getAttribute('aria-label') || e.textContent || e.id).trim() };
+      })()`);
+      if (at.card) break;
+      if (at.hidden) hidden.push(at.says);
+    }
+    if (hidden.length > 0) throw new Error(`the focus went out of sight in ${what} at 600 × 400: ${hidden.join(", ")}`);
+    await driver.viewport(null);
+    await page.waitFor("the window's own size again", `innerWidth !== 600`);
+    await driver.evaluate(`(([...document.querySelectorAll('dialog[open]')].at(-1).querySelector('input, button')).focus(), true)`);
+  };
 
   const mounted = await driver.evaluate(`(() => { window.smokeCards = document.querySelector('.approvals'); return window.smokeCards?.getAttribute('aria-live') === 'polite' && window.smokeCards.childElementCount === 0; })()`);
   if (!mounted) throw new Error("the cards' live region is not in the page before a call waits");
@@ -4981,6 +5055,8 @@ async function approveOverDialogs(page, agent) {
   await page.waitFor("the connection dialog", `!!document.querySelector('dialog[open]')`);
   await answerable("over the connection editor");
   await stillWaits("after a dialog opened");
+  await coversNothing("the connection editor", "17-agents-approval-small-editor");
+  await stillWaits("after the editor made room for it");
   await page.fill("Name", "typed meanwhile");
   await typeKeys(await page.field("Name"));
   await stillWaits("after Enter and Space in a dialog's field");
@@ -5011,6 +5087,11 @@ async function approveOverDialogs(page, agent) {
   await page.waitFor("the generate dialog over Settings", `document.querySelectorAll('dialog[open]').length === 2`);
   await answerable("over two dialogs");
   await stillWaits("after a second dialog opened");
+  await coversNothing("the generate dialog", "17-agents-approval-small-generate");
+  // The keys that close a tab close Settings, never from a dialog in front of it (SSH-375).
+  await driver.evaluate(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true })), true)`);
+  const both = await driver.evaluate(`new Promise((done) => setTimeout(() => done(document.querySelectorAll('dialog[open]').length), 300))`);
+  if (both !== 2) throw new Error(`Ctrl+W in a dialog opened from Settings left ${both} dialogs open, not both`);
   await driver.pressCharacter(await focused(), " ");
   await stillWaits("after Space in the second dialog");
   await driver.pressKey(await focused(), "Escape");
@@ -5019,6 +5100,7 @@ async function approveOverDialogs(page, agent) {
   if (!(await driver.evaluate(`window.smokeSettings.open && window.smokeSettings.isConnected`))) throw new Error("Escape in a dialog opened from Settings closed Settings too");
   await stillWaits("after the second dialog closed");
   await answerable("over Settings");
+  await coversNothing("Settings", "17-agents-approval-small-settings");
   await page.shot("17-agents-approval-over-settings");
   await page.accessible("a call waiting over Settings");
   await driver.evaluate(`(${underThePointer("Approve")}.click(), true)`);

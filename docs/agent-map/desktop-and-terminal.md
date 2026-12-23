@@ -491,13 +491,19 @@ answers it. A modal dialog makes everything outside it inert, so the cards are a
 live region, always mounted, which `src/approvalsPlace.ts` moves into the dialog in front
 (SSH-351, `scripts/approvalsPlace.test.mjs`): `Dialog` says when it opens and closes, the latter
 in a layout effect, before React removes the dialog with the region in it. `showModal()` is
-called only by `Dialog`, or the cards would stay behind. A dialog never gives the focus back to a
+called only by `Dialog`, or the cards would stay behind. The cards cover nothing of a dialog
+(SSH-375): `makeRoom` marks the one in front `data-makes-room` when they would, with their height
+in `--approvals-h`, and it is centered in what is left above them until no card is left; in a
+dialog the cards take half the window at most, and a card alone shortens its command, never its
+buttons. The smoke test's `coversNothing` checks each button and the Tab order at 600 × 400
+(`driver.viewport`, CDP only: on Linux, only at the window's own size). A dialog never gives the focus back to a
 card (`focusToGiveBack`): an Enter still held would answer it. The third, `refuse_and_make_agents_read_only`, refuses in the core first and then
 writes the file; when that fails the card says so. The agents
 page's server place has the box "Approve each in the app" (`SERVER_SWITCHES`, `Switch` in
 `agents.ts`); `turnsOn` counts turning it off, so a guarded server asks twice for that, in words of
 its own: `guardedQuestion` gives both dialogs' texts for each case (SSH-353), and says so when
-agents may do nothing there, where the list would be empty. What holds for every agent is `McpEveryAgent.tsx`, at the
+agents may do nothing there, where the list would be empty. It takes the rules that hold for every
+agent: with every write asked about, or every agent read-only, it says that too (SSH-375). What holds for every agent is `McpEveryAgent.tsx`, at the
 top of the Security: `loosened` in `agents.ts` finds where turning one off loosens something, as
 the core's `first_loosened`, for the question that says what comes back and the second one for
 guarded places; `AgentRulesChanged` makes every open page read them again. The smoke step turns it on for a server, approves one
@@ -817,7 +823,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   element, become the sticky footer bar. The close button is the dialog's last element so the
   first focus does not move; it calls `onCancel`, as Escape does. Escape cancels only
   the dialog in front: React hands its `cancel` to every `Dialog` around it as well, so each one
-  ignores what is not its own (SSH-367). Settings (`closeLabel`) keeps its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
+  ignores what is not its own (SSH-367), and the same with its keys (`onKeyDown`, SSH-375). Settings (`closeLabel`) keeps its panel header. `WelcomeScreen` is the workspace with no tab: its buttons run
   `runCommand` with palette ids, so their labels and keys come from `palette.commands.*` and
   the keymap, never from texts of their own.
 - The keyboard and accessibility pass (SSH-79): `Dialog` keeps what had the focus when it
