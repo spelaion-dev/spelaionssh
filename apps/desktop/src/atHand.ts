@@ -3,8 +3,8 @@
 // first. What is pinned or recent is the core's (`at_hand`); the page shows what it is given.
 import type { AtHandItem_Serialize } from "./bindings";
 import type { MenuItem } from "./components/Menu";
-import { type Connection, type ConnectionKey, displayName, sameKey } from "./connections.ts";
-import type { Folder, Team, Tree } from "./tree.ts";
+import { type Connection, type ConnectionKey, displayName, keyText, sameKey } from "./connections.ts";
+import { type Folder, folderKey, type Team, type Tree } from "./tree.ts";
 
 /** The pinned servers in the order they were pinned, then the recent ones, the latest first;
  *  each a server that loads. */
@@ -48,12 +48,18 @@ export function teamOfServer(connection: Connection, teams: readonly Team[]): Te
 }
 
 /** One entry of the Servers menu (the title bar's, SSH-235): a server, a folder of the tree (a
- *  team folder's group too), a line between groups, or a line that says there is nothing. */
+ *  team folder's group too), a line between groups, or a line that says there is nothing. An
+ *  entry's `id` names what it is, never its place: the menu is open while the servers change. */
 export type MenuNode =
-  | { readonly kind: "server"; readonly label: string; readonly connection: Connection }
-  | { readonly kind: "folder"; readonly label: string; readonly children: readonly MenuNode[] }
+  | { readonly kind: "server"; readonly id: string; readonly label: string; readonly connection: Connection }
+  | { readonly kind: "folder"; readonly id: string; readonly label: string; readonly children: readonly MenuNode[] }
   | { readonly kind: "separator" }
   | { readonly kind: "empty"; readonly label: string };
+
+/** A server's entry, in the group of the menu `group`: one can be in two. */
+function serverNode(group: "pinned" | "recent" | "tree", connection: Connection): MenuNode {
+  return { kind: "server", id: `${group}:${keyText(connection.key)}`, label: displayName(connection), connection };
+}
 
 /** A folder's entries: its folders that hold a server that loads, then its servers. A folder
  *  with none is left out, as the menu could open nothing of it. */
@@ -61,11 +67,11 @@ function folderNodes(folder: Folder): MenuNode[] {
   return [
     ...folder.folders.flatMap((child): MenuNode[] => {
       const children = folderNodes(child);
-      return children.length > 0 ? [{ kind: "folder", label: child.name, children }] : [];
+      return children.length > 0 ? [{ kind: "folder", id: `folder:${folderKey(child.team, child.path)}`, label: child.name, children }] : [];
     }),
     ...folder.servers
       .filter((connection) => connection.listing.kind === "server")
-      .map((connection): MenuNode => ({ kind: "server", label: displayName(connection), connection })),
+      .map((connection) => serverNode("tree", connection)),
   ];
 }
 
@@ -73,14 +79,16 @@ function folderNodes(folder: Folder): MenuNode[] {
  *  side panel has it, the personal servers first and each open team folder as a submenu. Groups
  *  are kept apart by a line; an empty group is left out, and a menu with nothing says so. */
 export function serversMenu(atHand: AtHand, tree: Tree | null, emptyLabel: string): MenuNode[] {
-  const server = (connection: Connection): MenuNode => ({ kind: "server", label: displayName(connection), connection });
-  const groups: MenuNode[][] = [atHand.pinned.map(server), atHand.recent.map(server)];
+  const groups: MenuNode[][] = [
+    atHand.pinned.map((connection) => serverNode("pinned", connection)),
+    atHand.recent.map((connection) => serverNode("recent", connection)),
+  ];
   if (tree) {
     const personal = folderNodes(tree.root);
     // A team folder is always there, as in the side panel: one with nothing to open says so.
     const teams = tree.teams.map((team): MenuNode => {
       const children = folderNodes(team.root);
-      return { kind: "folder", label: team.item.name, children: children.length > 0 ? children : [{ kind: "empty", label: emptyLabel }] };
+      return { kind: "folder", id: `folder:${folderKey(team.item.root, "")}`, label: team.item.name, children: children.length > 0 ? children : [{ kind: "empty", label: emptyLabel }] };
     });
     groups.push([...personal, ...teams]);
   }
@@ -94,20 +102,19 @@ export function serversMenu(atHand: AtHand, tree: Tree | null, emptyLabel: strin
 export function menuItemsOf(nodes: readonly MenuNode[], open: (connection: Connection) => void): MenuItem[] {
   const items: MenuItem[] = [];
   let separate = false;
-  nodes.forEach((node, at) => {
-    const id = String(at);
+  nodes.forEach((node) => {
     switch (node.kind) {
       case "separator":
         separate = items.length > 0;
         return;
       case "server":
-        items.push({ id, label: node.label, separatorBefore: separate, onSelect: () => open(node.connection) });
+        items.push({ id: node.id, label: node.label, separatorBefore: separate, onSelect: () => open(node.connection) });
         break;
       case "folder":
-        items.push({ id, label: node.label, separatorBefore: separate, items: menuItemsOf(node.children, open) });
+        items.push({ id: node.id, label: node.label, separatorBefore: separate, items: menuItemsOf(node.children, open) });
         break;
       case "empty":
-        items.push({ id, label: node.label, separatorBefore: separate, disabled: true, onSelect: () => undefined });
+        items.push({ id: "empty", label: node.label, separatorBefore: separate, disabled: true, onSelect: () => undefined });
         break;
       default: {
         const unknown: never = node;

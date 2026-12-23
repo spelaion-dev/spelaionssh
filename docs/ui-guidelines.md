@@ -366,7 +366,9 @@ the tab strip over the sessions.
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
   come last, in red. Items come in groups by task, the most used first. A menu is never taller
   than the window: it scrolls inside, the arrows keep the focused item in sight, and scrolling it
-  closes its submenu (SSH-355). The focused item has the focus ring, drawn inside it; `--hover` is
+  closes its submenu (SSH-355). When its items or the window's size change while it is open, it
+  stays inside, and the focused item keeps the focus and its place; when that item is gone, no
+  other takes the focus: the menu has it until an arrow moves it (SSH-376). The focused item has the focus ring, drawn inside it; `--hover` is
   the pointer's only (SSH-358). A label that wraps makes its item taller.
 - **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
   title, one sentence and at most one primary action. No illustrations.
