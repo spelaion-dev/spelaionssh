@@ -1265,7 +1265,7 @@ pub struct FieldChangeItem {
     pub before: Option<String>,
     pub after: Option<String>,
     /// The change turns on a field that weakens the connection (ADR-019): the configuration's
-    /// `FieldChange::weakens_connection`, shown as a mark. Never read back: accepting compares
+    /// `weakens_connection`, shown as a mark. Never read back: accepting compares
     /// only the field and its values.
     #[serde(default, skip_deserializing)]
     pub weakens_connection: bool,
@@ -1344,7 +1344,7 @@ impl ReviewItemView {
                 .changes
                 .into_iter()
                 .map(|change| FieldChangeItem {
-                    weakens_connection: change.weakens_connection(),
+                    weakens_connection: spelaionssh_config::weakens_connection(&change),
                     field: change.field,
                     before: change.before,
                     after: change.after,

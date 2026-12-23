@@ -221,7 +221,7 @@
   ],
   "$defs": {
     "AuthMethod": {
-      "description": "A way to authenticate on a hop. The transport has the same list; the core translates one\ninto the other, so a method added to one fails to compile until the other has it. In a file\nit is written `agent`, `key`, `password` or `keyboard-interactive`.",
+      "description": "A way to authenticate at a hop.",
       "type": "string",
       "enum": [
         "agent",
@@ -373,7 +373,7 @@
       ]
     },
     "PasswordRef": {
-      "description": "`password = { secret = \"<reference>\" }`: where a password is, never the password\n(ADR-008). The reference is kept as written; what it names is read when connecting.\n\nA password written as text is refused with a message that does not repeat it.",
+      "description": "`password = { secret = \"<reference>\" }`: where a password is, never the password. The\nreference is kept as written; what it names is read when connecting.\n\nA password written as text is refused with a message that does not repeat it. One written in\nplace of the reference loads, as any text does, and cannot be used; its `{:?}` and its\nsnapshot ([`crate::trust::snapshot_of`]) hide it.",
       "type": "object",
       "properties": {
         "secret": {

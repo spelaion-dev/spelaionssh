@@ -1,0 +1,6 @@
+schema_version = 1
+
+[kubernetes]
+context = "prod"
+namespace = "shop"
+resource = "svc/orders"

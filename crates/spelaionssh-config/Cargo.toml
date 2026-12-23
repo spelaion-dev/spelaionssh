@@ -8,6 +8,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The files the Spelaion products share (ADR-043): profiles, types, variables, references,
+# snapshots and atomic writes. Never its feature `secrets`, which reads the keychain and runs
+# programs: CI builds this crate alone, so that using it here does not compile.
+spelaion-files.workspace = true
 # The keys of a team folder's `known_hosts`, checked by `spelaionssh check`.
 base64 = "0.23"
 # The environment variables of a session, in the file's order.

@@ -1,0 +1,6 @@
+schema_version = 1
+env = "critical"
+tunnel = "bastion"
+
+[session]
+env = { secret = "alone in a folder" }

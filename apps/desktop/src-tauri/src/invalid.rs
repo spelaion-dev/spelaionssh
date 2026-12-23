@@ -693,6 +693,7 @@ pub enum ProfileValueItem {
 pub enum ProfileProblemItem {
     KubernetesWithOthers,
     KubernetesSshSettings,
+    KubernetesResource,
     Empty { value: ProfileValueItem },
     HiddenCharacters { value: ProfileValueItem },
     NoWay,
@@ -728,6 +729,7 @@ impl From<ProfileProblem> for ProfileProblemItem {
         match problem {
             ProfileProblem::KubernetesWithOthers => Self::KubernetesWithOthers,
             ProfileProblem::KubernetesSshSettings => Self::KubernetesSshSettings,
+            ProfileProblem::KubernetesResource => Self::KubernetesResource,
             ProfileProblem::Empty { value } => Self::Empty {
                 value: profile_value(value),
             },

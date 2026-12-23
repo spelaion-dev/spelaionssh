@@ -7,14 +7,16 @@
 //! memory, then dropped. No error message holds one: a [`KeychainError`] names the entry and
 //! what failed, never a value.
 //!
-//! The service of every entry is the brand's, [`KEYCHAIN_SERVICE`], shared with SpelaionDB, in
-//! the same stores it uses: the Credential Manager on Windows, the login keychain on macOS and
-//! the Secret Service on Linux.
+//! The keychain itself, writing an entry and reading it back, and running a program that gives a
+//! password, with its time limit, are `spelaion-files`' (ADR-043): SpelaionDB reads the same
+//! entries. What is here is whose password each one is, and what this product says of a failure.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+pub use spelaion_files::keychain::{Keychain, KeychainError, SystemKeychain, remember};
+pub use spelaion_files::secret_programs::{ProgramFailure, ProgramHow, Programs, SystemPrograms};
 use spelaion_transport::{
     AnotherConnection, HostInfo, Interaction, KeyPassphraseAnswer, PasswordAnswer, Secret,
     SecretRequest,
@@ -24,64 +26,20 @@ use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ResolvedRoute, Se
 
 use crate::entries;
 use crate::route::RouteSecrets;
-use crate::session::{KeychainFailure, SecretFailure};
-pub use crate::session::{ProgramHow, SecretProgram, SecretWhose};
+use crate::session::{self, KeychainFailure, SecretFailure};
+pub use crate::session::{SecretProgram, SecretWhose};
 
-/// Why the keychain could not be used. No message holds a secret's value.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum KeychainError {
-    /// There is no system keychain here: the other ways to log in are named.
-    #[error(
-        "no system keychain is available here (on Linux, a Secret Service such as GNOME \
-         Keyring, KWallet or KeePassXC must be running): log in with a key or an agent \
-         instead, or write `password = {{ secret = \"prompt\" }}` to be asked each time"
-    )]
-    Unavailable,
-
-    /// The keychain answered with an error (locked, refused…).
-    #[error("the system keychain could not use the entry {entry}: {message}")]
-    Failed { entry: String, message: String },
-
-    /// The keychain accepted a write and does not hold the value afterwards: nothing is
-    /// reported as saved that was not.
-    #[error(
-        "the system keychain accepted the password for {entry} but does not have it, so \
-         nothing was saved: check the keychain (on Linux, that the Secret Service's default \
-         collection exists and is unlocked) and try again"
-    )]
-    NotKept { entry: String },
-}
-
-/// The system's keychain, or one of a test's. Entries are named in [`KEYCHAIN_SERVICE`].
-pub trait Keychain: Send + Sync {
-    /// Whether there is a keychain at all. One that exists and fails (locked, refused) is
-    /// available, and fails.
-    fn available(&self) -> bool;
-    /// `Ok(None)` when there is no such entry.
-    fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError>;
-    /// Writes an entry. Callers go through [`remember`], which reads it back.
-    fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError>;
-    /// Deletes an entry; one that does not exist is not an error.
-    fn delete(&self, entry: &str) -> Result<(), KeychainError>;
-}
-
-/// Writes `secret` in `entry` and reads it back: a keychain that answers a write with success
-/// and holds nothing, or something else, afterwards is [`KeychainError::NotKept`]. Every write of
-/// a secret goes through here. What is read back is only compared, then dropped.
-pub fn remember(
-    keychain: &dyn Keychain,
-    entry: &str,
-    secret: &Secret,
-) -> Result<(), KeychainError> {
-    if !keychain.available() {
-        return Err(KeychainError::Unavailable);
-    }
-    keychain.set(entry, secret)?;
-    match keychain.get(entry) {
-        Ok(Some(kept)) if kept == *secret => Ok(()),
-        Ok(Some(_) | None) | Err(_) => Err(KeychainError::NotKept {
-            entry: entry.to_owned(),
-        }),
+/// What a [`KeychainError`] says in this product's terms: with no keychain, the other ways to log
+/// in are named. No message holds a secret's value.
+pub(crate) fn keychain_said(error: &KeychainError) -> String {
+    match error {
+        KeychainError::Unavailable => {
+            format!(
+                "{error}: log in with a key or an agent instead, or write \
+                 `password = {{ secret = \"prompt\" }}` to be asked each time"
+            )
+        }
+        KeychainError::Failed { .. } | KeychainError::NotKept { .. } => error.to_string(),
     }
 }
 
@@ -89,7 +47,7 @@ pub fn remember(
 /// it is (`hop 2 (bastion)`, `proxy proxy.corp`), and never a value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SecretError {
-    #[error("{whose}: {source}")]
+    #[error("{whose}: {}", keychain_said(source))]
     Keychain {
         whose: SecretWhose,
         source: KeychainError,
@@ -104,7 +62,7 @@ pub enum SecretError {
     /// be the password, nor the command itself, nor its error output, which a script may have
     /// written a secret to (`set -x`). That error output is kept apart, for the person only:
     /// [`SecretError::for_person`].
-    #[error("{whose}: the password's {place} failed: {}", failure.how)]
+    #[error("{whose}: the password's {place} failed: {}", session::ProgramHow::from(&failure.how))]
     Program {
         whose: SecretWhose,
         place: SecretProgram,
@@ -176,46 +134,10 @@ impl SecretError {
             } => SecretFailure::Program {
                 whose: whose.clone(),
                 program: *place,
-                how: failure.how.clone(),
+                how: (&failure.how).into(),
                 output: failure.error_output.clone(),
             },
         }
-    }
-}
-
-/// Why a program that gives a password failed: how, in words that hold nothing it printed, and
-/// the start of its error output, kept apart because a script may write a secret there.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ProgramFailure {
-    /// It could not be run, it exited with a status, or it printed no password.
-    pub how: ProgramHow,
-    /// At most [`ERROR_OUTPUT_KEPT`] characters of what it wrote to its error output.
-    pub error_output: Option<String>,
-}
-
-impl ProgramFailure {
-    /// A failure with no error output.
-    pub fn new(how: ProgramHow) -> Self {
-        ProgramFailure {
-            how,
-            error_output: None,
-        }
-    }
-}
-
-/// The error output's size, never its text: a failure may be printed with `{:?}`.
-impl std::fmt::Debug for ProgramFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramFailure")
-            .field("how", &self.how)
-            .field(
-                "error_output",
-                &self
-                    .error_output
-                    .as_ref()
-                    .map(|output| format!("{} characters", output.chars().count())),
-            )
-            .finish()
     }
 }
 
@@ -243,7 +165,7 @@ pub fn read_secrets(
         personal,
         keychain,
         &|name| std::env::var(name).ok(),
-        &SystemPrograms,
+        &SystemPrograms::default(),
     )
 }
 
@@ -339,12 +261,12 @@ fn read_one(
         whose: whose(),
         source,
     };
-    let program = |place, result: Result<String, ProgramFailure>| match result {
-        Ok(value) if !value.is_empty() => Ok((Some(Secret::new(value)), None)),
+    let program = |place, result: Result<Secret, ProgramFailure>| match result {
+        Ok(secret) if !secret.expose().is_empty() => Ok((Some(secret), None)),
         Ok(_) => Err(SecretError::Program {
             whose: whose(),
             place,
-            failure: ProgramFailure::new(ProgramHow::NoPassword),
+            failure: ProgramFailure::new(ProgramHow::NoSecret),
         }),
         Err(failure) => Err(SecretError::Program {
             whose: whose(),
@@ -498,152 +420,5 @@ impl Interaction for KeychainInteraction {
 
     fn gains_host_keys(&self) -> bool {
         self.inner.gains_host_keys()
-    }
-}
-
-/// The programs a password may come from (`op://`, `cmd:`): the system's, or a test's. The
-/// configuration names one only from the personal layer or a trusted folder.
-pub trait Programs: Send + Sync {
-    /// Runs `program` with `args`. Its standard output without the line end, or why it failed:
-    /// its exit and error output, never its standard output, which would be the password.
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, ProgramFailure>;
-    /// Runs `command` in the system's shell (`sh -c`, `cmd /C`), as [`Programs::run`] does.
-    fn run_shell(&self, command: &str) -> Result<String, ProgramFailure>;
-}
-
-/// The system's programs and shell. A program is run with no input, and waited for.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemPrograms;
-
-impl Programs for SystemPrograms {
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, ProgramFailure> {
-        let mut command = std::process::Command::new(program);
-        command.args(args);
-        capture(program, command)
-    }
-
-    fn run_shell(&self, command: &str) -> Result<String, ProgramFailure> {
-        // On Windows the command is passed as it is: Rust escapes quotes as `\"`, which
-        // `cmd.exe` does not understand (SpelaionDB's `run_shell`).
-        #[cfg(windows)]
-        let process = {
-            use std::os::windows::process::CommandExt;
-            let mut process = std::process::Command::new("cmd");
-            process.arg("/C").raw_arg(command);
-            process
-        };
-        #[cfg(not(windows))]
-        let process = {
-            let mut process = std::process::Command::new("sh");
-            process.args(["-c", command]);
-            process
-        };
-        capture(if cfg!(windows) { "cmd" } else { "sh" }, process)
-    }
-}
-
-/// The longest part of a program's error output a message keeps.
-pub const ERROR_OUTPUT_KEPT: usize = 300;
-
-/// Runs `command`: its standard output, or its exit and error output (never its standard
-/// output, which would be the password). `program` names it, never the command line, which a
-/// password may have been written into by mistake.
-fn capture(program: &str, mut command: std::process::Command) -> Result<String, ProgramFailure> {
-    let output = command
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| {
-            ProgramFailure::new(ProgramHow::NotRun {
-                program: program.to_owned(),
-                detail: error.to_string(),
-            })
-        })?;
-    if !output.status.success() {
-        let error_output: String = String::from_utf8_lossy(&output.stderr)
-            .trim()
-            .chars()
-            .take(ERROR_OUTPUT_KEPT)
-            .collect();
-        return Err(ProgramFailure {
-            how: ProgramHow::Exited {
-                program: program.to_owned(),
-                status: output.status.to_string(),
-            },
-            error_output: (!error_output.is_empty()).then_some(error_output),
-        });
-    }
-    let value = String::from_utf8(output.stdout).map_err(|_| {
-        ProgramFailure::new(ProgramHow::NotText {
-            program: program.to_owned(),
-        })
-    })?;
-
-    // The password with its line end: wiped once the password is copied out of it.
-    let value = zeroize::Zeroizing::new(value);
-    Ok(value.trim_end_matches(['\r', '\n']).to_owned())
-}
-
-/// The system's keychain, in [`KEYCHAIN_SERVICE`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemKeychain;
-
-/// Picks the platform's store. Only a success is kept: a Secret Service started after the app
-/// (or unlocked later) is found on the next use, without restarting. SpelaionDB's
-/// `ensure_store`, as it is.
-fn ensure_store() -> Result<(), String> {
-    static STORE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    if STORE.get().is_some() {
-        return Ok(());
-    }
-    #[cfg(target_os = "windows")]
-    let store = windows_native_keyring_store::Store::new();
-    #[cfg(target_os = "macos")]
-    let store = apple_native_keyring_store::keychain::Store::new();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let store = dbus_secret_service_keyring_store::Store::new();
-    let store = store.map_err(|error| error.to_string())?;
-    // Two threads may both get here first: they set the same kind of store, harmlessly.
-    keyring_core::set_default_store(store);
-    let _ = STORE.set(());
-    Ok(())
-}
-
-fn system_entry(entry: &str) -> Result<keyring_core::Entry, KeychainError> {
-    ensure_store().map_err(|_| KeychainError::Unavailable)?;
-    keyring_core::Entry::new(KEYCHAIN_SERVICE, entry).map_err(|error| failed(entry, &error))
-}
-
-/// A keychain's error names what failed; `keyring_core` never puts the value in one.
-fn failed(entry: &str, error: &keyring_core::Error) -> KeychainError {
-    KeychainError::Failed {
-        entry: entry.to_owned(),
-        message: error.to_string(),
-    }
-}
-
-impl Keychain for SystemKeychain {
-    fn available(&self) -> bool {
-        ensure_store().is_ok()
-    }
-
-    fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
-        match system_entry(entry)?.get_password() {
-            Ok(value) => Ok(Some(Secret::new(value))),
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(error) => Err(failed(entry, &error)),
-        }
-    }
-
-    fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError> {
-        system_entry(entry)?
-            .set_password(secret.expose())
-            .map_err(|error| failed(entry, &error))
-    }
-
-    fn delete(&self, entry: &str) -> Result<(), KeychainError> {
-        match system_entry(entry)?.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(error) => Err(failed(entry, &error)),
-        }
     }
 }

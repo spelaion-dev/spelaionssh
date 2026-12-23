@@ -13,6 +13,8 @@ publish = false
 spelaionssh-config = { path = "crates/spelaionssh-config" }
 # The code the three Spelaion products share (ADR-043), by version tag, written only here.
 spelaion-transport = { git = "https://github.com/spelaion-dev/spelaion-common", tag = "v0.2.0" }
+# Its feature `secrets` (the keychain, and programs that give a password) is the core's alone.
+spelaion-files = { git = "https://github.com/spelaion-dev/spelaion-common", tag = "v0.2.0" }
 spelaionssh-core = { path = "crates/spelaionssh-core" }
 spelaionssh-store = { path = "crates/spelaionssh-store" }
 spelaionssh-mcp = { path = "crates/spelaionssh-mcp" }

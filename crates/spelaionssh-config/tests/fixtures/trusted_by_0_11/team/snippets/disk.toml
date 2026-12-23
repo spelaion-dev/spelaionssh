@@ -1,0 +1,4 @@
+schema_version = 1
+name = "Disk"
+description = "Not pinned"
+line = "df -h ${server.name}"

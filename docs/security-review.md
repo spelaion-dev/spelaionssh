@@ -3,6 +3,11 @@
 What was reviewed, what was found and where each finding went. A later review adds a section
 on top; this one is kept as it was.
 
+Since ADR-043, part of the code named below is in
+[`spelaion-common`](https://github.com/spelaion-dev/spelaion-common): the transport (`auth.rs`,
+`proxy.rs`, `keygen.rs`), `Secret`, and the keychain and the password programs that were the
+core's `secrets.rs` (`keychain.rs` and `secret_programs.rs` of `spelaion-files`).
+
 ## 2026-12-09 (v0.2.0 and `dev` after it)
 
 Done by an agent, reading the code; nothing in it was tried against a running app by a person.

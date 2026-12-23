@@ -21,9 +21,11 @@ Before editing, read the component's file in `docs/agent-map/`: what it owns, th
 keeps, the tests it needs, and what the experiments found that its code must take into
 account. Keep new component-specific guidance in those files, not here.
 
-The SSH transport is not in this repository: it is `spelaion-common`'s, taken by version tag
-(ADR-043). A change to it is a pull request and a version there, then a pull request here that
-takes it. `docs/agent-map/transport.md` says how, and how to try one before it has a version.
+The SSH transport and the files the Spelaion products share (profiles, types, variables, secret
+references, the keychain) are not in this repository: they are `spelaion-common`'s, taken by one
+version tag (ADR-043). A change to them is a pull request and a version there, then a pull request
+here that takes it. `docs/agent-map/transport.md` says how, and how to try one before it has a
+version.
 
 ## Branches
 Several agents work at the same time: nobody pushes to `dev` or `main`.

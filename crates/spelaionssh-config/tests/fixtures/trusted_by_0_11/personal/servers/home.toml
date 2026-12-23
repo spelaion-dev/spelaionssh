@@ -1,0 +1,5 @@
+#:schema https://spelaion.dev/schema/ssh/server.schema.json
+schema_version = 1
+host = "home.lan"
+env = "prod"
+tunnel = "home"

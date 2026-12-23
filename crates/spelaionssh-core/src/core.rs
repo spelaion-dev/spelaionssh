@@ -308,7 +308,12 @@ impl Core {
         known_hosts: KnownHosts,
         keychain: Arc<dyn Keychain>,
     ) -> Self {
-        Self::with_secrets(config, known_hosts, keychain, Arc::new(SystemPrograms))
+        Self::with_secrets(
+            config,
+            known_hosts,
+            keychain,
+            Arc::new(SystemPrograms::default()),
+        )
     }
 
     /// [`Core::new`], with the secrets of `keychain` and the password programs (`op://`,

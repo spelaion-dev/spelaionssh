@@ -5065,6 +5065,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "spelaion-files"
+version = "0.2.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.2.0#dee36bf807951cfde61fcd51ccdad5436b0f571e"
+dependencies = [
+ "apple-native-keyring-store",
+ "dbus-secret-service-keyring-store",
+ "keyring-core",
+ "rustix",
+ "schemars 1.2.3",
+ "serde",
+ "spelaion-secret",
+ "thiserror 2.0.21",
+ "toml",
+ "toml_edit",
+ "win32job",
+ "windows-native-keyring-store",
+ "zeroize",
+]
+
+[[package]]
 name = "spelaion-secret"
 version = "0.2.0"
 source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.2.0#dee36bf807951cfde61fcd51ccdad5436b0f571e"
@@ -5119,6 +5139,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "spelaion-files",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -5130,17 +5151,14 @@ name = "spelaionssh-core"
 version = "0.11.1"
 dependencies = [
  "aes-gcm",
- "apple-native-keyring-store",
  "argon2",
  "async-trait",
  "cap-fs-ext",
  "cap-std",
- "dbus-secret-service-keyring-store",
  "encoding_rs",
  "getrandom 0.4.4",
  "hmac 0.13.0",
  "jiff 1.1.0",
- "keyring-core",
  "log",
  "portable-pty",
  "rusqlite",
@@ -5149,6 +5167,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "spelaion-files",
  "spelaion-transport",
  "spelaionssh-config",
  "spelaionssh-store",
@@ -5158,7 +5177,6 @@ dependencies = [
  "tokio",
  "vt100",
  "vte",
- "windows-native-keyring-store",
  "zeroize",
 ]
 

@@ -12,24 +12,28 @@
 //! server's review covered, and only that.
 //!
 //! A snapshot is the item as its file says it, flattened into `field = value` pairs, each value
-//! written as TOML. It holds no secret: a file holds none (a password is a reference).
+//! written as TOML. It holds no secret: a file holds none (a password is a reference), and what is
+//! written in place of a reference is not copied. How two are compared is `spelaion-files`'
+//! (ADR-043); how one is taken, which items there are and this file are here.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+pub(crate) use spelaion_files::known_hosts::{
+    known_hosts_changes, known_hosts_entries, trusted_text,
+};
+use spelaion_files::reference::shown_reference;
+pub(crate) use spelaion_files::trust::{Snapshot, changes};
 
+use crate::FolderRoot;
 use crate::atomic;
 use crate::model::SCHEMA_VERSION;
 use crate::problem::FileProblem;
-use crate::{FieldChange, FolderRoot};
 
 /// The file of trust, under the personal folder.
 pub const TRUST_FILE: &str = "ssh/trusted-folders.toml";
-
-/// One item's fields, as its file says them: `field` → its value as TOML.
-pub(crate) type Snapshot = BTreeMap<String, String>;
 
 /// `ssh/trusted-folders.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,24 +156,32 @@ pub(crate) fn save_trust(personal: &Path, trust: &TrustFile) -> Result<PathBuf, 
 }
 
 /// `value` flattened into `field = value` pairs, tables into dotted fields, leaving out the
-/// top-level fields in `skip`.
+/// top-level fields in `skip`. What is written as TOML here is what `ssh/trusted-folders.toml` has
+/// had since it exists: a different text would ask for the review of every folder already trusted.
 pub(crate) fn snapshot_of(value: &impl Serialize, skip: &[&str]) -> Snapshot {
     let mut snapshot = Snapshot::new();
     if let Ok(toml::Value::Table(table)) = toml::Value::try_from(value) {
         for (key, value) in table {
             if !skip.contains(&key.as_str()) {
-                flatten(&key, value, &mut snapshot);
+                flatten(&key, &key, value, &mut snapshot);
             }
         }
     }
     snapshot
 }
 
-fn flatten(prefix: &str, value: toml::Value, into: &mut Snapshot) {
+/// `prefix` is the field's whole name, and `name` its last key.
+fn flatten(prefix: &str, name: &str, value: toml::Value, into: &mut Snapshot) {
     match value {
-        toml::Value::Table(table) => {
+        toml::Value::Table(mut table) => {
+            // `password = { secret = "…" }`: a password written there by mistake is not copied.
+            if name == "password"
+                && let Some(toml::Value::String(reference)) = table.get_mut("secret")
+            {
+                *reference = shown_reference(reference).to_owned();
+            }
             for (key, value) in table {
-                flatten(&format!("{prefix}.{key}"), value, into);
+                flatten(&format!("{prefix}.{key}"), &key, value, into);
             }
         }
         // `[[hops]]`: each table by its place, counted from 1, so a change names the hop.
@@ -177,7 +189,7 @@ fn flatten(prefix: &str, value: toml::Value, into: &mut Snapshot) {
             if items.iter().all(toml::Value::is_table) && !items.is_empty() =>
         {
             for (index, item) in items.into_iter().enumerate() {
-                flatten(&format!("{prefix}.{}", index + 1), item, into);
+                flatten(&format!("{prefix}.{}", index + 1), name, item, into);
             }
         }
         other => {
@@ -186,190 +198,56 @@ fn flatten(prefix: &str, value: toml::Value, into: &mut Snapshot) {
     }
 }
 
-/// The entries of a `known_hosts` text, each line as written, comments and blank lines aside.
-pub(crate) fn known_hosts_entries(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// `text` with every entry that is not in `trusted` left out as an empty line, comments and
-/// blank lines as they are: what of a team's `known_hosts` is used. Lines keep their numbers.
-pub(crate) fn trusted_text(text: &str, trusted: &[String]) -> String {
-    let mut kept = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        let entry = line.trim();
-        if entry.is_empty() || entry.starts_with('#') || trusted.iter().any(|t| t == entry) {
-            kept.push_str(line);
-        } else if line.ends_with('\n') {
-            kept.push('\n');
-        }
-    }
-    kept
-}
-
-/// What differs between the trusted entries of a team's `known_hosts` and its entries now
-/// (`None`: no file), entry by entry: each one gone, each one new. A changed key is both.
-pub(crate) fn known_hosts_changes(
-    before: Option<&[String]>,
-    now: Option<&[String]>,
-) -> Vec<FieldChange> {
-    let (before, now) = (before.unwrap_or_default(), now.unwrap_or_default());
-    // Named by its hosts (and its marker), so a changed key shows as one field.
-    let field = |entry: &str| {
-        let mut words = entry.split_whitespace();
-        let first = words.next().unwrap_or_default();
-        let hosts = if first.starts_with('@') {
-            format!("{first} {}", words.next().unwrap_or_default())
-        } else {
-            first.to_owned()
-        };
-        format!("known_hosts: {hosts}")
-    };
-    let gone = before
-        .iter()
-        .filter(|entry| !now.contains(entry))
-        .map(|entry| FieldChange {
-            field: field(entry),
-            before: Some(entry.clone()),
-            after: None,
-        });
-    let new = now
-        .iter()
-        .filter(|entry| !before.contains(entry))
-        .map(|entry| FieldChange {
-            field: field(entry),
-            before: None,
-            after: Some(entry.clone()),
-        });
-    let mut changes: Vec<FieldChange> = gone.chain(new).collect();
-    changes.sort_by(|a, b| a.field.cmp(&b.field));
-    changes
-}
-
-/// What differs between `before` (the snapshot; `None` for an item that is new) and `after`
-/// (the item now; `None` for one that is gone), each field named `<item>: <field>`.
-pub(crate) fn changes(
-    item: &str,
-    before: Option<&Snapshot>,
-    after: Option<&Snapshot>,
-) -> Vec<FieldChange> {
-    let empty = Snapshot::new();
-    let (old, new) = (before.unwrap_or(&empty), after.unwrap_or(&empty));
-    let mut fields: Vec<&String> = old.keys().chain(new.keys()).collect();
-    fields.sort();
-    fields.dedup();
-    let mut changes: Vec<FieldChange> = fields
-        .into_iter()
-        .filter(|field| old.get(*field) != new.get(*field))
-        .map(|field| FieldChange {
-            field: format!("{item}: {field}"),
-            before: old.get(field).cloned(),
-            after: new.get(field).cloned(),
-        })
-        .collect();
-    // A new item with no field to show (an empty file), or a gone one, still is a change.
-    if changes.is_empty() && before.is_some() != after.is_some() {
-        changes.push(FieldChange {
-            field: item.to_owned(),
-            before: before.map(|_| "trusted".to_owned()),
-            after: after.map(|_| "present".to_owned()),
-        });
-    }
-    changes
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_snapshot_flattens_tables_and_leaves_out_what_it_is_told() {
-        let value: toml::Value = toml::from_str(
-            "name = \"Web\"\nhost = \"h\"\nport = 22\n[session]\nenv = { A = \"1\" }\n",
-        )
-        .unwrap();
-        let snapshot = snapshot_of(&value, &["name"]);
-        assert_eq!(
-            snapshot.into_iter().collect::<Vec<_>>(),
-            [
-                ("host".to_owned(), "\"h\"".to_owned()),
-                ("port".to_owned(), "22".to_owned()),
-                ("session.env.A".to_owned(), "\"1\"".to_owned()),
-            ]
-        );
+    fn snapshot(text: &str) -> Vec<(String, String)> {
+        let value: toml::Table = toml::from_str(text).unwrap();
+        snapshot_of(&value, &["name"]).into_iter().collect()
     }
 
-    #[test]
-    fn changes_are_named_field_by_field() {
-        let before: Snapshot = [
-            ("host".into(), "\"a\"".into()),
-            ("port".into(), "22".into()),
-        ]
-        .into_iter()
-        .collect();
-        let after: Snapshot = [
-            ("host".into(), "\"b\"".into()),
-            ("user".into(), "\"u\"".into()),
-        ]
-        .into_iter()
-        .collect();
-        let found = changes("servers/web.toml", Some(&before), Some(&after));
-        let fields: Vec<&str> = found.iter().map(|c| c.field.as_str()).collect();
-        assert_eq!(
-            fields,
-            [
-                "servers/web.toml: host",
-                "servers/web.toml: port",
-                "servers/web.toml: user"
-            ]
-        );
-        assert!(changes("x", Some(&before), Some(&before)).is_empty());
-        assert_eq!(changes("x", None, Some(&Snapshot::new())).len(), 1);
-    }
-
-    #[test]
-    fn only_trusted_entries_are_kept_and_lines_keep_their_numbers() {
-        let text = "# team\r\nweb ssh-ed25519 AAAA\r\n\nnew ssh-ed25519 BBBB\nweb ssh-rsa CCCC";
-        let trusted = vec![
-            "web ssh-ed25519 AAAA".to_owned(),
-            "web ssh-rsa CCCC".to_owned(),
-        ];
-        assert_eq!(
-            trusted_text(text, &trusted),
-            "# team\r\nweb ssh-ed25519 AAAA\r\n\n\nweb ssh-rsa CCCC"
-        );
-        assert_eq!(trusted_text(text, &[]), "# team\r\n\n\n\n");
-    }
-
-    #[test]
-    fn known_hosts_changes_are_named_entry_by_entry() {
-        let before = vec![
-            "web ssh-ed25519 AAAA".to_owned(),
-            "@cert-authority *.lan ssh-ed25519 CA".to_owned(),
-        ];
-        let now = vec![
-            "web ssh-ed25519 ZZZZ".to_owned(),
-            "@cert-authority *.lan ssh-ed25519 CA".to_owned(),
-            "db ssh-ed25519 DDDD".to_owned(),
-        ];
-        let found = known_hosts_changes(Some(&before), Some(&now));
-        let shown: Vec<(&str, Option<&str>, Option<&str>)> = found
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
             .iter()
-            .map(|c| (c.field.as_str(), c.before.as_deref(), c.after.as_deref()))
-            .collect();
+            .map(|(field, value)| ((*field).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    /// Every table says what it holds; a password that is no reference is not copied.
+    #[test]
+    fn only_a_password_that_is_no_reference_is_left_out() {
         assert_eq!(
-            shown,
-            [
-                ("known_hosts: db", None, Some("db ssh-ed25519 DDDD")),
-                ("known_hosts: web", Some("web ssh-ed25519 AAAA"), None),
-                ("known_hosts: web", None, Some("web ssh-ed25519 ZZZZ")),
-            ]
+            snapshot(
+                "name = \"x\"\nplain = { secret = \"one\" }\npassword = { secret = \"hunter2\" }\n\
+                 [session]\nenv = { secret = \"two\" }\n[a.b]\nsecret = \"three\"\n\
+                 [[hops]]\nlabels = { secret = \"four\" }\npassword = { secret = \"hunter2\" }\n\
+                 [[hops]]\nsecret = \"five\"\n",
+            ),
+            pairs(&[
+                ("a.b.secret", "\"three\""),
+                ("hops.1.labels.secret", "\"four\""),
+                ("hops.1.password.secret", "\"(not a secret reference)\""),
+                ("hops.2.secret", "\"five\""),
+                ("password.secret", "\"(not a secret reference)\""),
+                ("plain.secret", "\"one\""),
+                ("session.env.secret", "\"two\""),
+            ])
         );
-        assert!(known_hosts_changes(Some(&before), Some(&before)).is_empty());
-        assert!(known_hosts_changes(None, None).is_empty());
-        assert_eq!(known_hosts_changes(None, Some(&now)).len(), 3);
+    }
+
+    /// Text that only TOML's quotes keep apart, and values that are not text.
+    #[test]
+    fn a_text_is_written_as_toml_writes_it() {
+        assert_eq!(
+            snapshot(
+                "[env]\nsecret = \"a \\\"b\\\"\\nc\"\n[n]\nsecret = 5\n[l]\nsecret = [\"a\"]\n"
+            ),
+            pairs(&[
+                ("env.secret", "\"\"\"\na \"b\"\nc\"\"\""),
+                ("l.secret", "[\"a\"]"),
+                ("n.secret", "5"),
+            ])
+        );
     }
 }

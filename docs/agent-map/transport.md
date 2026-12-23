@@ -3,7 +3,9 @@
 `spelaion-transport`: a route in, an authenticated SSH connection to its last hop out, or a byte
 stream to a target. It is **not in this repository**: it is shared with the other Spelaion
 products and lives in [`spelaion-common`](https://github.com/spelaion-dev/spelaion-common), taken
-by version tag (ADR-043). `Secret` comes with it, from `spelaion-secret` beside it.
+by version tag (ADR-043). `Secret` comes with it, from `spelaion-secret` beside it. The files the
+products share, `spelaion-files`, come from there by the same tag, and are changed and tried as this
+file says: what our code adds to them is in `configuration.md` and `core.md`.
 
 - **How it works, its rules, what the experiments found and its tests:**
   [`docs/transport.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.2.0/docs/transport.md)
@@ -11,7 +13,7 @@ by version tag (ADR-043). `Secret` comes with it, from `spelaion-secret` beside 
   `SSH-n` in it are SpelaionSSH's.
 - **What the core asks of it:** `docs/contracts.md`, "Transport → core".
 - **The version:** the root `Cargo.toml`, `[workspace.dependencies]`, and nowhere else but the
-  links to its guide (this file and `docs/contracts.md`).
+  links to its guides (this file, `docs/contracts.md` and `docs/agent-map/configuration.md`).
 - **Its code on this computer**, once Cargo has fetched it: `spelaion-common-*` in
   `~/.cargo/git/checkouts`. To read, never to change.
 
@@ -38,6 +40,7 @@ repository:
 # ../try-transport.toml
 [patch."https://github.com/spelaion-dev/spelaion-common"]
 spelaion-transport = { path = "C:/path/to/spelaion-common/crates/spelaion-transport" }
+spelaion-files = { path = "C:/path/to/spelaion-common/crates/spelaion-files" }
 ```
 
 ```sh

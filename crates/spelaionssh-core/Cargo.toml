@@ -25,6 +25,9 @@ encoding_rs.workspace = true
 vte = "0.15"
 jiff = "1"
 spelaion-transport.workspace = true
+# The system keychain and the programs that give a password (secrets.rs), as every Spelaion product
+# reads them (ADR-043): the feature is on here and nowhere else.
+spelaion-files = { workspace = true, features = ["secrets"] }
 spelaionssh-config.workspace = true
 # The audit of agents' calls (agents.rs, ADR-011, ADR-013).
 spelaionssh-store.workspace = true
@@ -44,26 +47,9 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "io-util", "fs", "net"] }
 vt100.workspace = true
-# The system keychain (secrets.rs): the same crates and versions as SpelaionDB's
-# `crates/spelaion-config`, one store per platform, as keyring-rs recommends for applications.
-keyring-core = "1"
 # The file client (src/files.rs, ADR-010): SFTP on a session channel. `raw-string` keeps names
 # as the server's bytes: a name that is not UTF-8 is used again as it came (phase 0, SSH-2).
 russh-sftp = { version = "4", features = ["raw-string"] }
-
-# On Windows, the Credential Manager.
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = { version = "1", default-features = false }
-
-# On macOS, the login keychain.
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = { version = "1", features = ["keychain"] }
-
-# On Linux, the Secret Service through libdbus (the zbus variant pulls in unmaintained crates,
-# as SpelaionDB found: RUSTSEC-2026-0370/0371/0372); `crypto-rust` encrypts the secret over
-# D-Bus without OpenSSL. CI installs libdbus-1-dev when `libdbus-sys` is in Cargo.lock.
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [dev-dependencies]
 async-trait.workspace = true
