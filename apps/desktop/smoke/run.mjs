@@ -2177,6 +2177,7 @@ async function openSeveral(page) {
     const before = await driver.evaluate(SESSIONS);
     await fromPalette(page, "Spread the grid into tabs");
     await page.waitFor("thirteen tabs", `document.querySelectorAll('[role=tab]').length === 13`);
+    await frontTabInSight(page);
     await fromPalette(page, "Gather all tabs into a grid");
     await page.waitFor("one tab of thirteen panes again", `document.querySelectorAll('[role=tab]').length === 1 && ${PANES}.length === 13`);
     await page.waitFor("each terminal rebuilt with the line's answer", `${ANSWERED} === 12`);
@@ -2193,6 +2194,77 @@ async function openSeveral(page) {
     rmSync(cluster, { recursive: true, force: true });
   }
   await page.waitFor("the cluster folder gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.trim().startsWith('cluster'))`);
+}
+
+/** SSH-378: with more tabs than fit, the tab that comes to the front is in sight in the strip,
+ *  chosen with the keys, opened, or left in front by the one that closed; and a strip that was
+ *  scrolled by hand stays where it is while no other tab comes to the front. */
+async function frontTabInSight(page) {
+  const STRIP = `document.querySelector('.tab-strip[role=tablist]')`;
+  const look = () =>
+    driver.evaluate(`(() => {
+      const strip = ${STRIP}; const s = strip.getBoundingClientRect(); const tab = strip.querySelector('.tab[data-active=true]'); const b = tab.getBoundingClientRect();
+      const all = [...strip.querySelectorAll('.tab')];
+      return { at: all.indexOf(tab), of: all.length, name: tab.querySelector('.tab-name').textContent, seen: b.left >= s.left && b.right <= s.right, scrolled: strip.scrollLeft, room: strip.scrollWidth - strip.clientWidth };
+    })()`);
+  const scroll = (to) => driver.evaluate(`(${STRIP}.scrollLeft = ${to}, ${STRIP}.scrollLeft)`);
+  const inFront = async (how, at) => {
+    await page.waitFor(`the tab ${at} in front, ${how}`, `[...${STRIP}.querySelectorAll('.tab')].findIndex((e) => e.dataset.active === 'true') === ${at}`);
+    const now = await look();
+    if (!now.seen) throw new Error(`the tab in front, ${how}, is out of sight in the strip: ${JSON.stringify(now)}`);
+  };
+  const press = (key, more = "") =>
+    driver.evaluate(`(document.querySelector('[role=tab][aria-selected=true]').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true${more} })), true)`);
+
+  const start = await look();
+  if (start.room <= 0) throw new Error(`${start.of} tabs fit in the strip, so this shows nothing`);
+  await press("PageDown", ", ctrlKey: true");
+  await inFront("after Ctrl+PageDown", (start.at + 1) % start.of);
+  await press("End");
+  await inFront("after End", start.of - 1);
+  await press("PageDown", ", ctrlKey: true");
+  await inFront("after Ctrl+PageDown on the last one", 0);
+  await press("PageUp", ", ctrlKey: true");
+  await inFront("after Ctrl+PageUp on the first one", start.of - 1);
+
+  // The one in front grows, as when its state is written in it: in sight, it stays in sight.
+  const grow = async (by) => {
+    await driver.evaluate(`(${STRIP}.querySelector('.tab[data-active=true] .tab-label').style.paddingRight = ${JSON.stringify(by)}, true)`);
+    await new Promise((done) => setTimeout(done, 300));
+  };
+  await grow("60px");
+  await inFront("after it grew", start.of - 1);
+  // Scrolled away by hand, the strip stays there though that tab grows and the strip is drawn again.
+  await scroll(0);
+  await grow("90px");
+  await driver.evaluate(`(${STRIP}.querySelector('.tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 60 })), true)`);
+  await page.waitFor("the tab's menu", `!!document.querySelector('[role=menu]')`);
+  await driver.evaluate(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), true)`);
+  await page.waitFor("the menu closed", `!document.querySelector('[role=menu]')`);
+  await grow("");
+  const left = await look();
+  if (left.scrolled !== 0) throw new Error(`the strip scrolled by hand moved with no other tab in front: ${JSON.stringify(left)}`);
+
+  // Opened, and closed with the strip scrolled away from it. It answers nothing, so it asks nothing.
+  const folder = await page.mark('the tree row "cluster"', `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.trim().startsWith('cluster'))`);
+  await driver.evaluate(`(document.querySelector(${JSON.stringify(folder)}).dispatchEvent(new MouseEvent('click', { bubbles: true })), true)`);
+  await page.open("Cluster unreachable");
+  await page.waitFor("one tab more", `${STRIP}.querySelectorAll('.tab').length === ${start.of + 1}`);
+  const opened = await look();
+  if (!opened.seen || opened.name !== "Cluster unreachable") throw new Error(`the tab opened is out of sight in the strip: ${JSON.stringify(opened)}`);
+  await page.waitFor("its failure", `/Could not reach hop 1/.test(document.querySelector('.tab-panel:not([hidden])')?.innerText ?? '')`);
+  await page.waitFor("the failure in its tab", `!!${STRIP}.querySelector('.tab[data-active=true] .tab-state-trouble')`);
+  await inFront("after it failed", start.of);
+  await page.shot("07e-tab-in-sight");
+  await scroll(0);
+  await driver.evaluate(`(${STRIP}.querySelector('.tab[data-active=true] .tab-close').click(), true)`);
+  await page.waitFor("that tab closed", `${STRIP}.querySelectorAll('.tab').length === ${start.of}`);
+  const next = await look();
+  if (!next.seen) throw new Error(`the tab left in front by the one closed is out of sight in the strip: ${JSON.stringify(next)}`);
+  // The one that was in front before the step, for what follows it.
+  await driver.evaluate(`(${STRIP}.querySelectorAll('[role=tab]')[${start.at}].click(), true)`);
+  await inFront("after a click", start.at);
+  log(`with ${start.of} tabs, ${start.room} px more than fit, the one in front was in sight however it got there`);
 }
 
 /** SSH-230: servers chosen one by one in the tree, with Ctrl+click, open together as a grid from
