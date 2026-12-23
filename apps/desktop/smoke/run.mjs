@@ -2197,8 +2197,9 @@ async function openSeveral(page) {
 }
 
 /** SSH-378: with more tabs than fit, the tab that comes to the front is in sight in the strip,
- *  chosen with the keys, opened, or left in front by the one that closed; and a strip that was
- *  scrolled by hand stays where it is while no other tab comes to the front. */
+ *  chosen with the keys, opened, or left in front by the one that closed. It stays in sight as it
+ *  grows, as the strip narrows and as its keys move it (SSH-384); and a strip that was scrolled by
+ *  hand stays where it is while no other tab comes to the front. */
 async function frontTabInSight(page) {
   const STRIP = `document.querySelector('.tab-strip[role=tablist]')`;
   const look = () =>
@@ -2248,9 +2249,27 @@ async function frontTabInSight(page) {
   };
   await grow("60px");
   await inFront("after it grew", start.of - 1);
-  // Scrolled away by hand, the strip stays there though that tab grows and the strip is drawn again.
+  // The strip narrows and widens, as with the window: by a little, and to less than the tab, which
+  // then does not fit and is whole again when there is room.
+  const narrow = async (by) => {
+    await driver.evaluate(`(${STRIP}.style.marginRight = ${JSON.stringify(by)}, true)`);
+    await new Promise((done) => setTimeout(done, 300));
+  };
+  await narrow("300px");
+  await inFront("after the strip narrowed", start.of - 1);
+  await driver.evaluate(`(${STRIP}.style.maxWidth = '90px', true)`);
+  await new Promise((done) => setTimeout(done, 300));
+  await driver.evaluate(`(${STRIP}.style.maxWidth = '', true)`);
+  await new Promise((done) => setTimeout(done, 300));
+  await inFront("after the strip was narrower than it", start.of - 1);
+  await narrow("");
+  await inFront("after the strip widened", start.of - 1);
+  // Scrolled away by hand, the strip stays there though that tab grows, the strip narrows and is
+  // drawn again.
   await scroll(0);
   await grow("90px");
+  await narrow("300px");
+  await narrow("");
   await driver.evaluate(`(${STRIP}.querySelector('.tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 60 })), true)`);
   await page.waitFor("the tab's menu", `!!document.querySelector('[role=menu]')`);
   await driver.evaluate(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), true)`);
@@ -2258,6 +2277,18 @@ async function frontTabInSight(page) {
   await grow("");
   const left = await look();
   if (left.scrolled !== 0) throw new Error(`the strip scrolled by hand moved with no other tab in front: ${JSON.stringify(left)}`);
+
+  // Moved by its keys, all along the strip and back.
+  await press("End");
+  await inFront("after End, before it is moved", start.of - 1);
+  for (let at = start.of - 2; at >= 0; at -= 1) {
+    await press("ArrowLeft", ", shiftKey: true");
+    await inFront("moved left with its keys", at);
+  }
+  for (let at = 1; at < start.of; at += 1) {
+    await press("ArrowRight", ", shiftKey: true");
+    await inFront("moved right with its keys", at);
+  }
 
   // Opened, and closed with the strip scrolled away from it. It answers nothing, so it asks nothing.
   const folder = await page.mark('the tree row "cluster"', `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.trim().startsWith('cluster'))`);

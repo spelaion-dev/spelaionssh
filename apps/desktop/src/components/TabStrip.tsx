@@ -15,6 +15,9 @@ import { Menu, type MenuItem } from "./Menu";
 /** How far the pointer moves before a press on a tab becomes a drag, in CSS pixels. */
 const DRAG_DISTANCE = 4;
 
+/** Scrolls the strip as little as shows the whole tab, its close button too. */
+const bringIntoSight = (tab: Element | null) => tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
 type Drag = { readonly id: number; readonly x: number; readonly moving: boolean; readonly to: number | null };
 
 /** The strip of tabs, one per session (SSH-20, SSH-23, WORK-1): each named by the person's name
@@ -109,23 +112,31 @@ export function TabStrip({
   const strip = useRef<HTMLDivElement>(null);
 
   // The tab that comes to the front is brought into sight when the tabs do not fit (SSH-378).
-  // Only then, and while it grows in sight, as when its state is written beside its name: a strip
-  // the person scrolled away from it stays where they left it.
+  // In sight, it stays there as it grows, as when its state is written beside its name, and as the
+  // strip narrows with the window (SSH-384). A strip the person scrolled away from it stays where
+  // they left it.
   useLayoutEffect(() => {
     const box = strip.current;
     const front = box?.querySelector<HTMLElement>('[data-active="true"]');
     if (!box || !front) return;
-    const show = () => front.scrollIntoView({ block: "nearest", inline: "nearest" });
+    let shownAt = 0;
+    const show = () => {
+      bringIntoSight(front);
+      shownAt = box.scrollLeft;
+    };
     show();
     let width = front.offsetWidth;
+    let room = box.offsetWidth;
     const observer = new ResizeObserver(() => {
-      const before = width;
+      const start = front.getBoundingClientRect().left - box.getBoundingClientRect().left;
+      // Not moved since it was shown: a tab wider than the strip counts too.
+      const inSight = box.scrollLeft === shownAt || (start >= 0 && start + width <= room);
       width = front.offsetWidth;
-      const seen = box.getBoundingClientRect();
-      const left = front.getBoundingClientRect().left;
-      if (width > before && left >= seen.left && left + before <= seen.right) show();
+      room = box.offsetWidth;
+      if (inSight) show();
     });
     observer.observe(front);
+    observer.observe(box);
     return () => observer.disconnect();
   }, [tabs.active]);
 
@@ -210,10 +221,13 @@ export function TabStrip({
   };
   // In the next frame, once the terminal shown has taken the focus. By then another key can have
   // brought another tab to the front: the focus, and the strip with it, never go back to this one.
+  // A tab moved with its keys has the focus already, so the focus alone would not bring it back.
   const focusTab = (id: number) =>
     requestAnimationFrame(() => {
       const label = document.getElementById(`tab-${id}`);
-      if (label?.getAttribute("aria-selected") === "true") label.focus();
+      if (label?.getAttribute("aria-selected") !== "true") return;
+      label.focus();
+      bringIntoSight(label.closest(".tab"));
     });
 
   const onKey = (event: React.KeyboardEvent, tab: Tab, index: number) => {
