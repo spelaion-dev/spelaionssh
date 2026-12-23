@@ -13,7 +13,8 @@ not repeated here.
 Secrets are passwords, key passphrases, keyboard-interactive answers, keychain values, proxy
 passwords, the sudo password of the explorer, the export passphrase and the X11 cookie.
 
-- **The type.** `Secret` (`crates/spelaion-transport/src/secret.rs`) prints as `***` and
+- **The type.** `Secret` (then `crates/spelaion-transport/src/secret.rs`; since ADR-043,
+  `spelaion-secret` in `spelaion-common`) prints as `***` and
   cannot be serialized (tested). The page's `SecretText` (`apps/desktop/src-tauri/src/prompts.rs`)
   can be read from the page, never sent to it.
 - **Each `expose()` outside tests** hands the text only to what needs it, and no error made

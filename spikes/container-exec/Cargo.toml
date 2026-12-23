@@ -15,8 +15,9 @@ async-trait = "0.1"
 # The local pseudo-terminal under test: ConPTY on Windows, a pty on Linux and macOS.
 portable-pty = "0.9"
 # The product's own transport, so what is measured is what the core would use. The spike
-# depends on the product, never the other way round.
-spelaion-transport = { path = "../../crates/spelaion-transport" }
+# depends on the product, never the other way round. The crate left this repository (ADR-043):
+# this is the commit that recorded the measurements, with the transport they were made with.
+spelaion-transport = { git = "https://github.com/spelaion-dev/spelaionssh", rev = "24438832b7cc7e52eafa2479d12d67028108fdb8" }
 tokio = { version = "1", features = ["full"] }
 
 [profile.dev]

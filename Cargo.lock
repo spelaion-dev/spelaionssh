@@ -5065,21 +5065,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "spelaion-secret"
+version = "0.2.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.2.0#dee36bf807951cfde61fcd51ccdad5436b0f571e"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "spelaion-transport"
-version = "0.11.1"
+version = "0.2.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.2.0#dee36bf807951cfde61fcd51ccdad5436b0f571e"
 dependencies = [
  "argon2",
  "async-trait",
  "data-encoding",
- "futures-util",
  "gethostname",
  "md5",
  "ring",
  "russh",
  "rustix",
- "serde",
- "spelaionssh-testing",
- "tempfile",
+ "spelaion-secret",
  "thiserror 2.0.21",
  "tokio",
  "win32job",

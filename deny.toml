@@ -69,3 +69,6 @@ allow-wildcard-paths = true
 # is listed here, with why.
 unknown-registry = "deny"
 unknown-git = "deny"
+# The code the three Spelaion products share (ADR-043), by version tag only.
+required-git-spec = "tag"
+allow-git = ["https://github.com/spelaion-dev/spelaion-common"]
