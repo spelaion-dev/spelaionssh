@@ -243,6 +243,6 @@ On Windows the certificate is imported into the runner's store and Tauri signs t
 the installer with it by thumbprint, timestamped by DigiCert. A certificate bought since June
 2023 lives on a hardware token or in a cloud service and cannot be exported as a `.pfx`: then
 that step is replaced by Tauri's `bundle.windows.signCommand` for that service (for example
-Azure Artifact Signing), in a pull request that waits for the owner. On macOS Tauri reads the
-`APPLE_*` variables itself: it imports the certificate into a temporary keychain, signs with
-the identity, and notarizes and staples when the account's variables are there.
+Azure Artifact Signing), in a pull request that waits for the other owner (ADR-045). On macOS
+Tauri reads the `APPLE_*` variables itself: it imports the certificate into a temporary keychain,
+signs with the identity, and notarizes and staples when the account's variables are there.

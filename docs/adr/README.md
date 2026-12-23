@@ -9,8 +9,8 @@ the rules are SpelaionDB's.
 - **Proposed**: written, waiting for the owner's yes. Work that depends on it does not start.
 
 To change a decision the old ADR is not edited: a new one is written that supersedes it, and
-the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; the owner accepts
-it by approving its pull request (ADR-016).
+the old one is marked **Superseded by ADR-XXX**. An agent may write an ADR; it is accepted when
+an owner who is not its author approves its pull request (ADR-045).
 
 ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 on
 2026-12-02, and ADR-022 and ADR-023 on 2026-12-03.
@@ -32,7 +32,7 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 
 | [013](0013-local-storage.md) | Local SQLite for the audit, the workspace and recents (clearing the audit amended by ADR-038) | Accepted |
 | [014](0014-team-folders.md) | Team folders: trust pinned to content, shared host keys, onboarding, `spelaionssh check` | Accepted |
 | [015](0015-containers-and-pods.md) | Containers and pods are sessions, reached with `docker`, `podman` and `kubectl`; a local shell too | Accepted; experiment passed on Windows and Linux (SSH-91) |
-| [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane | Accepted |
+| [016](0016-license-repository-and-process.md) | Apache-2.0, public repository, CI as the reviewer, owner's approval for security files and ADRs, Plane (who approves superseded by ADR-045) | Accepted |
 | [017](0017-configuration-schema.md) | The schema of the configuration files, in the folders SpelaionDB already uses: `servers/`, shared network profiles, the brand's personal folder (amends ADR-006 and ADR-008; how a built-in environment type is named amended by ADR-027; how a team folder's keychain entries are named by ADR-042) | Accepted |
 | [018](0018-external-tools.md) | External tools: a server opens in another program (RDP, VNC, a browser, the person's own), through its route; only the person chooses a program | Accepted |
 | [019](0019-legacy-algorithms.md) | Legacy algorithms: off by default, turned on per server, never used silently | Accepted, conditional (SSH-130) |
@@ -61,3 +61,4 @@ ADR-001 to ADR-016 were accepted by the owner on 2026-12-01, ADR-017 to ADR-021 
 | [042](0042-keychain-names-of-team-folders.md) | A team folder's keychain entries end the folder in `//` and write its path as SpelaionDB does, on Windows too, so a bastion's password is typed once for both products and no folder reaches another's; an entry under an old name is moved only when no other folder can have written it, otherwise the password is asked and nothing is deleted (amends ADR-017) | Accepted |
 | [043](0043-shared-code-from-spelaion-common.md) | The SSH transport and the shared files' code come from `spelaion-dev/spelaion-common` by version tag, after 0.11.0 and once that repository has what was added here since the copy; `deny.toml` allows that one address, and CI checks that the locked commit is the tag's; a security fix is prepared in a private advisory there and taken here as soon as it is tagged (supersedes part of ADR-003) | Accepted |
 | [044](0044-tool-calls-rmcp-refuses-before-our-code.md) | A `tools/call` that `rmcp` refuses before our code (for its `_meta`, before `initialize`, or over 16 MiB) stays unaudited and documented: no tool runs and a model cannot send most of them; `rmcp` is not updated past 3.12, where it would also hide calls ADR-036 audits, without a `Transport` of ours around its own that audits what it refuses (amends ADR-011 and ADR-036) | Accepted |
+| [045](0045-two-owners-approve-security-files.md) | A pull request that touches a file of `.github/CODEOWNERS`, an ADR included, waits for the owner who is not its author; every pattern names both owners and `dev`'s protection requires the review; `main` does not (supersedes part of ADR-016) | Accepted |

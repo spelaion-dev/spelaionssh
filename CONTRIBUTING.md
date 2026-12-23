@@ -94,8 +94,8 @@ powershell -NoProfile -File scripts\full-smoke.ps1
   [Developer Certificate of Origin](https://developercertificate.org/), that you have the right
   to submit the change under the project's license. There is no CLA.
 - The checks are the code reviewer: a pull request is merged when they pass and it agrees with
-  the rules above. One that changes a decision (`docs/adr/`) or a security file also needs a
-  maintainer's approval.
+  the rules above. One that changes a decision (`docs/adr/`) or a security file
+  (`.github/CODEOWNERS`) also needs the approval of an owner who is not its author.
 
 ## Reporting problems
 - **Bugs and ideas:** [open an issue](https://github.com/spelaion-dev/spelaionssh/issues/new).
