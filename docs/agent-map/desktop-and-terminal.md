@@ -768,6 +768,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   and rename), `DeleteFolder.tsx`, `MoveFolder` in `MoveConnection.tsx`, and the connection
   editor's `folder` mode for the defaults, whose fields are `fieldsOf(form, "folder")`. Dragging a
   folder and a layer's own top `_folder.toml` are not there.
+- What a change made or moved is shown in the tree by `showChanged` (`Sidebar.tsx`, SSH-372),
+  never by a `setSelection` after `reload`: the change's own `connectionsChanged` can have the tree
+  read before the command answers, and the focus a dialog gives back would take the first row. The
+  smoke step forces those orders by holding the core's answers in the page.
 - `src-tauri/src/transfer.rs` and `components/MoveConnections.tsx` (SSH-74): export and import
   of personal servers, in Settings → Connections; the file by its path (no file dialog yet),
   the passphrase as `SecretText`, read from its field when sent and the field emptied after.

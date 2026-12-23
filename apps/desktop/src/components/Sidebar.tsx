@@ -206,6 +206,8 @@ export function Sidebar({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [selection, setSelection] = useState<Selection | null>(null);
+  // What a change just made or moved: selected, and with no row until the tree is read again.
+  const [awaited, setAwaited] = useState<Selection | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
   // Quick connect (CONN-5) is one of the ways to add in New connection's arrow: its field shows
@@ -289,28 +291,42 @@ export function Sidebar({
   }, [marksAsked]);
   useEffect(() => onceListening((changed) => events.proposalsChanged.listen(changed), () => void readMarks()), [readMarks]);
 
-  const reload = useCallback(
-    async (select?: ConnectionKey) => {
-      void readMarks();
-      const newest = treeAsked();
-      const result = await commands.listConnections();
-      const applies = newest();
-      if (result.status === "ok") {
-        if (applies) setState({ kind: "loaded", tree: buildTree(result.data, i18n.language, (name) => environmentName(t, name)), count: result.data.connections.length });
-        if (select) reveal(select);
-      } else if (applies) {
-        setState({ kind: "failed", message: errorText(t, "list", result.error) });
-      }
+  const reload = useCallback(async () => {
+    void readMarks();
+    const newest = treeAsked();
+    const result = await commands.listConnections();
+    if (!newest()) return;
+    if (result.status === "ok") {
+      setState({ kind: "loaded", tree: buildTree(result.data, i18n.language, (name) => environmentName(t, name)), count: result.data.connections.length });
+    } else {
+      setState({ kind: "failed", message: errorText(t, "list", result.error) });
+    }
+  }, [i18n.language, t, readMarks, treeAsked]);
+  /** Reads the tree again after a change, with `what` it made or moved selected and the folders
+   *  of `open` open. It is selected now, not once the tree is read (SSH-372): a row the person
+   *  selects meanwhile stays, and the focus a dialog gives back does not take the first row in
+   *  its place (`awaited`). */
+  const showChanged = useCallback(
+    async (what: Selection, open: (now: ReadonlySet<string>) => Set<string>) => {
+      setSelection(what);
+      setAwaited(what);
+      await reload();
+      setExpanded(open);
+      setAwaited((now) => (now === what ? null : now));
     },
-    [i18n.language, t, reveal, readMarks, treeAsked],
+    [reload],
+  );
+  const showServer = useCallback(
+    (key: ConnectionKey) => showChanged({ kind: "server", key }, (now) => new Set([...now, ...keysToReveal(key)])),
+    [showChanged],
   );
   // Read once this panel listens, and when a file changed on disk (a pull, a share, another
   // window): the tree and its team folders' state are read again, without a restart.
   useEffect(() => onceListening((changed) => events.connectionsChanged.listen(changed), () => void reload()), [reload]);
 
   useEffect(() => {
-    if (reloadTo) void reload(reloadTo.key);
-  }, [reloadTo, reload]);
+    if (reloadTo) void showServer(reloadTo.key);
+  }, [reloadTo, showServer]);
   useEffect(() => {
     if (said === null) return;
     setNotice(said);
@@ -434,19 +450,16 @@ export function Sidebar({
     const team = folder.team === null ? null : tree?.teams.find((candidate) => candidate.item.root === folder.team);
     return folder.team === null || (team !== undefined && team !== null && canWrite(team.item));
   };
-  /** Selects `folder`, where the core has just put it, once the tree is read again: selected
-   *  before, the tree has no such row, and taking the focus back it would select its first. */
-  const showFolder = async (folder: TreeFolderItem_Serialize, from?: Folder) => {
-    await reload();
-    setExpanded(
+  /** Shows `folder` where the core has just put it, its own folders open as they were at `from`. */
+  const showFolder = (folder: TreeFolderItem_Serialize, from?: Folder) =>
+    showChanged(
+      { kind: "folder", team: folder.team, path: folder.path },
       (now) =>
         new Set([
           ...(from ? expandedAfterMove(now, from, folder) : now),
           ...keysToReveal({ folder: folder.team, id: folder.path }),
         ]),
     );
-    setSelection({ kind: "folder", team: folder.team, path: folder.path });
-  };
   const editFolder = async (folder: Folder) => {
     setNotice(null);
     const result = await commands.folderFields({ team: folder.team, path: folder.path });
@@ -565,7 +578,7 @@ export function Sidebar({
     const result = await commands.duplicateConnection(connection.key, t("connections.copyName", { name: displayName(connection) }));
     if (result.status === "ok") {
       say(clearedHere(result.data.cleared, "server"));
-      await reload(result.data.key);
+      await showServer(result.data.key);
     } else setNotice(errorText(t, "duplicate", result.error));
   };
   /** Moves a personal server by dragging it onto a personal folder. */
@@ -575,7 +588,7 @@ export function Sidebar({
     const result = await commands.moveConnection(connection.key, folder, null);
     if (result.status === "ok") {
       sayNotFollowed(result.data);
-      await reload(result.data.key);
+      await showServer(result.data.key);
     } else setNotice(errorText(t, "move", result.error));
   };
   const focusTree = () => treeRef.current?.focus();
@@ -585,12 +598,12 @@ export function Sidebar({
   };
   const afterSaved = (key: ConnectionKeyItem_Serialize) => {
     closeDialog();
-    void reload(key);
+    void showServer(key);
   };
   /** What was removed from the path of a connection just added. */
   const afterCleared = (cleared: readonly ClearedItem[]) => say(clearedHere(cleared, "server"));
   /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
-  const afterChanged = (key: ConnectionKeyItem_Serialize) => void reload(key);
+  const afterChanged = (key: ConnectionKeyItem_Serialize) => void showServer(key);
 
   /** "Open all…" for these servers (SSH-138): as tabs, as a grid, or as a grid typing together.
    *  Only those that open in a terminal count; with none, the items are off. */
@@ -1015,7 +1028,7 @@ export function Sidebar({
           data-dragging={drag?.moving || undefined}
           onKeyDown={onTreeKey}
           onFocus={() => {
-            if (!current && rows[0]) setSelection(selectionOf(rows[0]));
+            if (!current && !awaited && rows[0]) setSelection(selectionOf(rows[0]));
           }}
         >
           {rows.map((row, at) => (
@@ -1259,9 +1272,7 @@ export function Sidebar({
           onSaved={(key, cleared) => {
             say(clearedHere(cleared, "cluster"));
             closeDialog();
-            if (key.folder !== null) setExpanded((now) => new Set([...now, folderKey(key.folder, "")]));
-            setSelection({ kind: "cluster", key });
-            void reload();
+            void showChanged({ kind: "cluster", key }, (now) => new Set([...now, ...(key.folder === null ? [] : [folderKey(key.folder, "")])]));
           }}
         />
       )}
@@ -1270,9 +1281,7 @@ export function Sidebar({
           onCancel={closeDialog}
           onOpened={(root) => {
             closeDialog();
-            setExpanded((now) => new Set([...now, folderKey(root, "")]));
-            setSelection({ kind: "folder", team: root, path: "" });
-            void reload();
+            void showChanged({ kind: "folder", team: root, path: "" }, (now) => new Set([...now, folderKey(root, "")]));
           }}
         />
       )}
