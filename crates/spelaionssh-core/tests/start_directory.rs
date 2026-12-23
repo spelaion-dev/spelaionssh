@@ -212,6 +212,36 @@ async fn make_folder(core: &Core, path: &str) {
         .unwrap_or_else(|error| panic!("{path}: {error}"));
 }
 
+/// Removes a folder a test made on the server when dropped, so a check that fails does not
+/// leave it there: the environment is shared, and each run's would stay in its home directory.
+struct Removed<'a> {
+    core: &'a Core,
+    path: &'a str,
+}
+
+impl Drop for Removed<'_> {
+    fn drop(&mut self) {
+        let removed = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                let files = self
+                    .core
+                    .open_files(&key(), Arc::new(NonInteractive))
+                    .await?;
+                files.remove_tree(&RemotePath::from(self.path)).await
+            })
+        });
+        if let Err(error) = removed {
+            let left = format!("{} stays on the server: {error}", self.path);
+            // A panic during a failed check's own would end the whole run.
+            if std::thread::panicking() {
+                eprintln!("{left}");
+            } else {
+                panic!("{left}");
+            }
+        }
+    }
+}
+
 async fn exists(core: &Core, path: &str) -> bool {
     let files = core
         .open_files(&key(), Arc::new(NonInteractive))
@@ -363,6 +393,10 @@ async fn a_directory_under_home_and_a_command_that_runs_as_written() {
         &format!("start_directory = \"~/{name}\""),
     );
     make_folder(&core, &under_home).await;
+    let _removed = Removed {
+        core: &core,
+        path: &under_home,
+    };
     let mut open = open_session(&core).await;
     assert_eq!(open.notices, []);
     assert_eq!(open.pwd(&core).await, under_home);
