@@ -144,6 +144,9 @@
   --hairline: 1px;
   --edge: 2px;
   --focus-ring: 2px;
+  /* What a ring drawn outside its control takes, its gap and itself: a box that scrolls keeps it
+     when the focus brings a control in (SSH-369). */
+  --focus-ring-room: calc(2 * var(--focus-ring));
   /* Icons: 16px everywhere, 20px in the activity bar, 24px in an empty state. */
   --icon-md: 16px;
   --icon-lg: 20px;
@@ -1555,6 +1558,8 @@ button {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  /* What does not fit in a narrow pane comes in with the focus, and its ring with it. */
+  scroll-padding-inline: var(--focus-ring-room);
   border: var(--hairline) solid var(--line-strong);
   border-radius: var(--radius-panel);
   background: var(--panel);
@@ -2093,6 +2098,7 @@ button {
   max-width: var(--settings-max-w);
   padding: var(--space-xl) var(--space-2xl) var(--space-2xl);
   overflow-y: auto;
+  scroll-padding: var(--focus-ring-room);
 }
 .settings-intro,
 .settings-note {
@@ -2840,6 +2846,7 @@ button {
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  scroll-padding: var(--focus-ring-room);
   padding: var(--space-2xl) var(--space-3xl);
   background: var(--panel);
 }
@@ -3884,6 +3891,11 @@ button {
   padding: 0 var(--space-md);
   border-bottom: var(--hairline) solid var(--line);
 }
+/* Inside the button: in a narrow pane the bar's last ones reach its edge, which would cut a ring
+   drawn around them. */
+.files-bar .icon-button:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring));
+}
 .files-path {
   flex: 1;
   min-width: 0;
@@ -4517,6 +4529,8 @@ button {
   padding: var(--space-2xs) 0;
 }
 .runner-server .checkbox {
+  /* The list scrolls inside the dialog, which scrolls too: the room is kept in both. */
+  scroll-margin: var(--focus-ring-room);
   margin: 0;
 }
 .runner-none {

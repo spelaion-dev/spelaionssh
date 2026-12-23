@@ -549,7 +549,10 @@ Connecting through hops, transfers and listing a remote folder follow the same r
 - Prefer native controls and semantic HTML. Interactive elements need accessible names, a
   logical tab order and keyboard behavior matching their role.
 - Keyboard focus is a `--focus-ring` `--accent` outline with a matching offset (inset in dense
-  bars) on every focusable element. Never rely on hover alone.
+  bars) on every focusable element. A box that scrolls keeps `--focus-ring-room` at its edges
+  (`scroll-padding`), so the ring of what the focus brings in is seen whole (SSH-369); a page
+  with text fields also has `showWholeField` (`src/wholeField.ts`), as WebKitGTK brings in only
+  their text. Never rely on hover alone.
 - **The focus goes back where it was** (SSH-79): a dialog, the palette or Settings, once
   closed, gives it back to what had it before (the terminal the person was typing in, the
   button that opened it), unless a command it ran focused something on purpose. `Dialog` does
