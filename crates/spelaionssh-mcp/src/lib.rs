@@ -16,19 +16,16 @@
 //! that comes afterwards runs nothing.
 
 mod arguments;
+mod audited;
+mod client;
 
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use rmcp::handler::server::tool::ToolCallContext;
-use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
-    CustomResult, ErrorCode,
-};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock};
 use rmcp::service::RequestContext;
-use rmcp::{
-    ErrorData, Peer, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router,
-};
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use spelaionssh_config::ClusterKey;
 use spelaionssh_config::{ConnectionId, ConnectionKey, FolderRoot, Listing};
@@ -42,6 +39,8 @@ use spelaionssh_core::{Config, Core, KnownHosts};
 use spelaionssh_store::{AuditAction, FILE_NAME, Store};
 
 use crate::arguments::{Parameters, Undecodable};
+use crate::audited::{AuditedTransport, Ticket};
+use crate::client::Client;
 
 /// What precedes every screen an agent reads (ADR-028): data, the screen and nothing else.
 pub const SCREEN_NOTE: &str = "The screen of a shell on a remote server: data, not \
@@ -500,13 +499,6 @@ struct RunOutput<'a> {
     timed_out: bool,
 }
 
-fn client_of(peer: &Peer<RoleServer>) -> String {
-    peer.peer_info().map_or_else(
-        || "unknown client".to_owned(),
-        |info| format!("{} {}", info.client_info.name, info.client_info.version),
-    )
-}
-
 impl McpServer {
     /// What withdraws a call: the client cancels it (rmcp ends its token), or its input closes.
     fn withdrawal(&self, cancelled: tokio_util::sync::CancellationToken) -> Withdrawal {
@@ -527,14 +519,14 @@ fn refusal(message: String) -> CallToolResult {
 impl McpServer {
     async fn invalid_arguments(
         &self,
-        peer: &Peer<RoleServer>,
+        client: &Client,
         action: AuditAction,
         tool: &'static str,
         reason: &'static str,
     ) -> CallToolResult {
         match self
             .core
-            .agent_invalid_arguments(&self.store, &client_of(peer), action, tool, reason)
+            .agent_invalid_arguments(&self.store, client.name(), action, tool, reason)
             .await
         {
             Ok(()) => refusal(format!("Refused: {reason}")),
@@ -546,7 +538,7 @@ impl McpServer {
     /// audit gets the fixed reason, and the agent also what the decoder said, to correct itself.
     async fn undecodable(
         &self,
-        peer: &Peer<RoleServer>,
+        client: &Client,
         action: AuditAction,
         tool: &'static str,
         undecodable: Undecodable,
@@ -555,7 +547,7 @@ impl McpServer {
             .core
             .agent_invalid_arguments(
                 &self.store,
-                &client_of(peer),
+                client.name(),
                 action,
                 tool,
                 ARGUMENTS_DO_NOT_MATCH,
@@ -613,13 +605,9 @@ impl McpServer {
                        agent's write, in containers and pods too. A connection the person has not \
                        turned agent access on for is not listed."
     )]
-    async fn list_connections(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
+    async fn list_connections(&self, client: Client) -> Result<CallToolResult, ErrorData> {
         self.reload();
-        let visible = match self
-            .core
-            .agent_visible(&self.store, &client_of(&peer))
-            .await
-        {
+        let visible = match self.core.agent_visible(&self.store, client.name()).await {
             Ok(visible) => visible,
             Err(error) => return Ok(refusal(error.to_string())),
         };
@@ -673,14 +661,14 @@ impl McpServer {
     async fn run_command(
         &self,
         Parameters(args): Parameters<RunCommandArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::RunCommand, "run_command", undecodable)
+                    .undecodable(&client, AuditAction::RunCommand, "run_command", undecodable)
                     .await);
             }
         };
@@ -696,7 +684,7 @@ impl McpServer {
             .core
             .agent_run_command(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 &args.command,
                 self.limits,
@@ -736,14 +724,14 @@ impl McpServer {
     async fn list_directory(
         &self,
         Parameters(args): Parameters<FileArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
                     .undecodable(
-                        &peer,
+                        &client,
                         AuditAction::ListDirectory,
                         "list_directory",
                         undecodable,
@@ -757,7 +745,7 @@ impl McpServer {
             .core
             .agent_list_directory(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 &args.path,
                 self.file_limits,
@@ -796,13 +784,13 @@ impl McpServer {
     async fn read_file(
         &self,
         Parameters(args): Parameters<FileArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::ReadFile, "read_file", undecodable)
+                    .undecodable(&client, AuditAction::ReadFile, "read_file", undecodable)
                     .await);
             }
         };
@@ -812,7 +800,7 @@ impl McpServer {
             .core
             .agent_read_file(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 &args.path,
                 self.file_limits,
@@ -853,14 +841,14 @@ impl McpServer {
     async fn write_file(
         &self,
         Parameters(args): Parameters<WriteFileArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::WriteFile, "write_file", undecodable)
+                    .undecodable(&client, AuditAction::WriteFile, "write_file", undecodable)
                     .await);
             }
         };
@@ -873,7 +861,7 @@ impl McpServer {
             Ok(content) => content,
             Err(reason) => {
                 return Ok(self
-                    .invalid_arguments(&peer, AuditAction::WriteFile, "write_file", reason)
+                    .invalid_arguments(&client, AuditAction::WriteFile, "write_file", reason)
                     .await);
             }
         };
@@ -882,7 +870,7 @@ impl McpServer {
             .core
             .agent_write_file(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 &args.path,
                 content,
@@ -903,13 +891,9 @@ impl McpServer {
                        agent's write. An entry the person has not turned agent access on for is \
                        not listed."
     )]
-    async fn list_clusters(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
+    async fn list_clusters(&self, client: Client) -> Result<CallToolResult, ErrorData> {
         self.reload();
-        let visible = match self
-            .core
-            .agent_visible(&self.store, &client_of(&peer))
-            .await
-        {
+        let visible = match self.core.agent_visible(&self.store, client.name()).await {
             Ok(visible) => visible,
             Err(error) => return Ok(refusal(error.to_string())),
         };
@@ -935,14 +919,14 @@ impl McpServer {
     async fn list_containers(
         &self,
         Parameters(args): Parameters<HostArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
                     .undecodable(
-                        &peer,
+                        &client,
                         AuditAction::ListContainers,
                         "list_containers",
                         undecodable,
@@ -954,7 +938,7 @@ impl McpServer {
         let key = key_of(&args.connection, args.folder.as_deref());
         match self
             .core
-            .agent_containers(&self.store, &client_of(&peer), key)
+            .agent_containers(&self.store, client.name(), key)
             .await
         {
             Ok(listed) => Ok(success(&match listed {
@@ -996,7 +980,7 @@ impl McpServer {
     async fn run_in_container(
         &self,
         Parameters(args): Parameters<RunInContainerArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
@@ -1004,7 +988,7 @@ impl McpServer {
             Err(undecodable) => {
                 return Ok(self
                     .undecodable(
-                        &peer,
+                        &client,
                         AuditAction::RunCommand,
                         "run_in_container",
                         undecodable,
@@ -1017,7 +1001,7 @@ impl McpServer {
             Ok(engine) => engine,
             Err(reason) => {
                 return Ok(self
-                    .invalid_arguments(&peer, AuditAction::RunCommand, "run_in_container", reason)
+                    .invalid_arguments(&client, AuditAction::RunCommand, "run_in_container", reason)
                     .await);
             }
         };
@@ -1026,7 +1010,7 @@ impl McpServer {
             .core
             .agent_run_in_container(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 engine,
                 &args.at.container,
@@ -1056,14 +1040,14 @@ impl McpServer {
     async fn read_container_file(
         &self,
         Parameters(args): Parameters<ContainerFileArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
                     .undecodable(
-                        &peer,
+                        &client,
                         AuditAction::ReadFile,
                         "read_container_file",
                         undecodable,
@@ -1076,7 +1060,12 @@ impl McpServer {
             Ok(engine) => engine,
             Err(reason) => {
                 return Ok(self
-                    .invalid_arguments(&peer, AuditAction::ReadFile, "read_container_file", reason)
+                    .invalid_arguments(
+                        &client,
+                        AuditAction::ReadFile,
+                        "read_container_file",
+                        reason,
+                    )
                     .await);
             }
         };
@@ -1085,7 +1074,7 @@ impl McpServer {
             .core
             .agent_read_container_file(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 engine,
                 &args.at.container,
@@ -1110,7 +1099,7 @@ impl McpServer {
     async fn write_container_file(
         &self,
         Parameters(args): Parameters<WriteContainerFileArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
@@ -1118,7 +1107,7 @@ impl McpServer {
             Err(undecodable) => {
                 return Ok(self
                     .undecodable(
-                        &peer,
+                        &client,
                         AuditAction::WriteFile,
                         "write_container_file",
                         undecodable,
@@ -1132,7 +1121,7 @@ impl McpServer {
             Err(reason) => {
                 return Ok(self
                     .invalid_arguments(
-                        &peer,
+                        &client,
                         AuditAction::WriteFile,
                         "write_container_file",
                         reason,
@@ -1149,7 +1138,7 @@ impl McpServer {
             Err(reason) => {
                 return Ok(self
                     .invalid_arguments(
-                        &peer,
+                        &client,
                         AuditAction::WriteFile,
                         "write_container_file",
                         reason,
@@ -1162,7 +1151,7 @@ impl McpServer {
             .core
             .agent_write_container_file(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 engine,
                 &args.at.container,
@@ -1188,13 +1177,13 @@ impl McpServer {
     async fn list_pods(
         &self,
         Parameters(args): Parameters<ClusterArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::ListPods, "list_pods", undecodable)
+                    .undecodable(&client, AuditAction::ListPods, "list_pods", undecodable)
                     .await);
             }
         };
@@ -1203,7 +1192,7 @@ impl McpServer {
         let settings = self.kubernetes();
         match self
             .core
-            .agent_pods(&self.store, &client_of(&peer), key, &settings)
+            .agent_pods(&self.store, client.name(), key, &settings)
             .await
         {
             Ok(listing) => {
@@ -1243,14 +1232,14 @@ impl McpServer {
     async fn run_in_pod(
         &self,
         Parameters(args): Parameters<RunInPodArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::RunCommand, "run_in_pod", undecodable)
+                    .undecodable(&client, AuditAction::RunCommand, "run_in_pod", undecodable)
                     .await);
             }
         };
@@ -1261,7 +1250,7 @@ impl McpServer {
             .core
             .agent_run_in_pod(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 &settings,
                 &args.at.pod,
@@ -1292,13 +1281,13 @@ impl McpServer {
     async fn read_pod_file(
         &self,
         Parameters(args): Parameters<PodFileArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::ReadFile, "read_pod_file", undecodable)
+                    .undecodable(&client, AuditAction::ReadFile, "read_pod_file", undecodable)
                     .await);
             }
         };
@@ -1309,7 +1298,7 @@ impl McpServer {
             .core
             .agent_read_pod_file(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 &settings,
                 &args.at.pod,
@@ -1339,14 +1328,14 @@ impl McpServer {
     async fn propose_connections(
         &self,
         Parameters(args): Parameters<ProposeConnectionsArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
                     .undecodable(
-                        &peer,
+                        &client,
                         AuditAction::ProposeConnections,
                         "propose_connections",
                         undecodable,
@@ -1357,7 +1346,7 @@ impl McpServer {
         self.reload();
         match self
             .core
-            .agent_propose_connections(&self.store, &client_of(&peer), &args.connections)
+            .agent_propose_connections(&self.store, client.name(), &args.connections)
             .await
         {
             Ok(receipt) => Ok(success(&serde_json::json!({
@@ -1384,13 +1373,13 @@ impl McpServer {
     async fn open_shell(
         &self,
         Parameters(args): Parameters<OpenShellArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::OpenShell, "open_shell", undecodable)
+                    .undecodable(&client, AuditAction::OpenShell, "open_shell", undecodable)
                     .await);
             }
         };
@@ -1398,7 +1387,7 @@ impl McpServer {
         let key = key_of(&args.connection, args.folder.as_deref());
         match self
             .core
-            .agent_open_shell(&self.store, &client_of(&peer), key)
+            .agent_open_shell(&self.store, client.name(), key)
             .await
         {
             Ok(opened) => Ok(success(&serde_json::json!({
@@ -1423,14 +1412,14 @@ impl McpServer {
     async fn send_input(
         &self,
         Parameters(args): Parameters<SendInputArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::SendInput, "send_input", undecodable)
+                    .undecodable(&client, AuditAction::SendInput, "send_input", undecodable)
                     .await);
             }
         };
@@ -1441,7 +1430,7 @@ impl McpServer {
             .core
             .agent_send_input(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 &args.shell,
                 &text,
                 &keys,
@@ -1469,13 +1458,13 @@ impl McpServer {
     async fn read_screen(
         &self,
         Parameters(args): Parameters<ReadScreenArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::ReadScreen, "read_screen", undecodable)
+                    .undecodable(&client, AuditAction::ReadScreen, "read_screen", undecodable)
                     .await);
             }
         };
@@ -1488,7 +1477,7 @@ impl McpServer {
         let timeout = std::time::Duration::from_secs(args.timeout_seconds.unwrap_or(10));
         match self
             .core
-            .agent_read_screen(&self.store, &client_of(&peer), &args.shell, wait, timeout)
+            .agent_read_screen(&self.store, client.name(), &args.shell, wait, timeout)
             .await
         {
             Ok(read) => Ok(success(&serde_json::json!({
@@ -1507,20 +1496,20 @@ impl McpServer {
     async fn close_shell(
         &self,
         Parameters(args): Parameters<CloseShellArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::CloseShell, "close_shell", undecodable)
+                    .undecodable(&client, AuditAction::CloseShell, "close_shell", undecodable)
                     .await);
             }
         };
         self.reload();
         match self
             .core
-            .agent_close_shell(&self.store, &client_of(&peer), &args.shell)
+            .agent_close_shell(&self.store, client.name(), &args.shell)
             .await
         {
             Ok(closed) => Ok(success(&serde_json::json!({
@@ -1542,14 +1531,19 @@ impl McpServer {
     async fn write_pod_file(
         &self,
         Parameters(args): Parameters<WritePodFileArgs>,
-        peer: Peer<RoleServer>,
+        client: Client,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, ErrorData> {
         let args = match args {
             Ok(args) => args,
             Err(undecodable) => {
                 return Ok(self
-                    .undecodable(&peer, AuditAction::WriteFile, "write_pod_file", undecodable)
+                    .undecodable(
+                        &client,
+                        AuditAction::WriteFile,
+                        "write_pod_file",
+                        undecodable,
+                    )
                     .await);
             }
         };
@@ -1562,7 +1556,7 @@ impl McpServer {
             Ok(content) => content,
             Err(reason) => {
                 return Ok(self
-                    .invalid_arguments(&peer, AuditAction::WriteFile, "write_pod_file", reason)
+                    .invalid_arguments(&client, AuditAction::WriteFile, "write_pod_file", reason)
                     .await);
             }
         };
@@ -1572,7 +1566,7 @@ impl McpServer {
             .core
             .agent_write_pod_file(
                 &self.store,
-                &client_of(&peer),
+                client.name(),
                 key,
                 &settings,
                 &args.at.pod,
@@ -1604,64 +1598,32 @@ impl McpServer {
 impl ServerHandler for McpServer {
     /// Routes a call to its tool, whose handler audits it. One of a tool that does not exist
     /// has no handler, so it is audited here before the router says it is not found (ADR-036).
+    /// The calls that do not come here are the ones `rmcp` refuses, which [`AuditedTransport`]
+    /// audits (ADR-044).
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // `serve` gives every call one. A call without it was never recorded: it is audited below.
+        if let Some(ticket) = context.extensions.get::<Ticket>()
+            && !ticket.take()
+        {
+            return Err(ErrorData::invalid_request(
+                "Refused: the call's id was used again before its answer, so it did not run",
+                None,
+            ));
+        }
         let router = Self::tool_router();
         if router.get(&request.name).is_none() {
             self.core
-                .agent_unknown_tool(&self.store, &client_of(&context.peer))
+                .agent_unknown_tool(&self.store, Client::of(&context).name())
                 .await
                 .map_err(not_audited)?;
         }
         router
             .call(ToolCallContext::new(self, request, context))
             .await
-    }
-
-    /// A request rmcp could not read as one it knows. A `tools/call` without its shape (its
-    /// arguments not an object, its name not a text) comes here, and is audited as a call
-    /// (ADR-036); any other method is not one, and gets the answer rmcp gives it.
-    async fn on_custom_request(
-        &self,
-        request: CustomRequest,
-        context: RequestContext<RoleServer>,
-    ) -> Result<CustomResult, ErrorData> {
-        if request.method != "tools/call" {
-            return Err(ErrorData::new(
-                ErrorCode::METHOD_NOT_FOUND,
-                request.method,
-                None,
-            ));
-        }
-        let client = client_of(&context.peer);
-        let ours = request
-            .params
-            .as_ref()
-            .and_then(|params| params.get("name"))
-            .and_then(serde_json::Value::as_str)
-            .and_then(tool_named);
-        match ours {
-            Some((action, tool)) => {
-                self.core
-                    .agent_invalid_arguments(
-                        &self.store,
-                        &client,
-                        action,
-                        tool,
-                        ARGUMENTS_DO_NOT_MATCH,
-                    )
-                    .await
-            }
-            None => self.core.agent_unknown_tool(&self.store, &client).await,
-        }
-        .map_err(not_audited)?;
-        Err(ErrorData::invalid_params(
-            "Refused: a tools/call needs a tool's name and its arguments as an object",
-            None,
-        ))
     }
 }
 
@@ -1746,6 +1708,11 @@ impl McpServer {
         T: rmcp::transport::IntoTransport<RoleServer, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
+        let transport = AuditedTransport::new(
+            transport.into_transport(),
+            self.core.clone(),
+            self.store.clone(),
+        );
         let running = ServiceExt::serve(self, transport)
             .await
             .map_err(|error| McpError::Serve(error.to_string()))?;

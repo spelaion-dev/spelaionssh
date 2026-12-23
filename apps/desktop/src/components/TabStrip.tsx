@@ -26,7 +26,8 @@ type Drag = { readonly id: number; readonly x: number; readonly moving: boolean;
  *  tab; dragging one reorders it; its menu (right click, the menu key or Shift+F10) renames,
  *  duplicates, reconnects a session that is disconnected or failed, moves it to another window
  *  or a new one (as dropping it outside the window does, SSH-41), shows or hides the server's
- *  files beside the terminal (SSH-53), and closes. The arrows move between tabs; with Shift they move the tab. It draws
+ *  files beside the terminal (SSH-53), and closes. A split tab is given as its focused pane
+ *  (`stripTabs`): what the menu says and does is that pane's, but for what is the whole tab's. The arrows move between tabs; with Shift they move the tab. It draws
  *  no tablist while there is no tab: an empty one is a list of nothing to assistive technology. */
 export function TabStrip({
   tabs,
@@ -77,7 +78,7 @@ export function TabStrip({
   tellOfTab: (id: number) => Tell | null;
   /** Asks to be told when the session of the tab's focused pane finishes, or no longer. */
   onToggleTell: (id: number) => void;
-  /** Shows or hides the files panel beside the tab's terminal. */
+  /** Shows or hides the files panel beside the terminal of the tab's focused pane. */
   onToggleFiles: (id: number) => void;
   onMove: (id: number, to: number) => void;
   /** Splits the tab's focused pane beside it (`row`) or below it (`column`), SSH-40. */
@@ -96,7 +97,7 @@ export function TabStrip({
   windows: readonly WindowItem[];
   /** Moves the tab, its session kept, to the window `to`, or to a new one (`null`). */
   onMoveToWindow: (id: number, to: string | null) => void;
-  /** Opens or closes the session's connection log (SSH-156). */
+  /** Opens or closes the connection log of the session of the tab's focused pane (SSH-156). */
   onLog: (id: number) => void;
   /** The menu's items for input groups (SSH-43): a new group, joining one, leaving. */
   groupMenu: (id: number) => MenuItem[];

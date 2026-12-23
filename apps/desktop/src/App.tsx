@@ -76,6 +76,7 @@ import {
   filesInside,
   hasFiles,
   withFilesPanel,
+  withFilesToggled,
   openedQuick,
   panelOf,
   type QuickItem,
@@ -1495,12 +1496,10 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       case "tile_panes":
         if (active !== null) tilePanes(active);
         return;
-      case "toggle_files": {
-        // As the tab's menu does: a server reached over SSH, its terminal open (SSH-53).
-        const tab = tabsRef.current.tabs.find((candidate) => candidate.id === active);
-        if (tab && hasFiles(tab) && tab.session.kind !== "noTerminal") setTabs((current) => withFilesPanel(current, tab.id, !tab.filesPanel));
+      case "toggle_files":
+        // As the tab's menu does: the focused pane's (SSH-53, SSH-389).
+        if (active !== null) setTabs((current) => withFilesToggled(current, active));
         return;
-      }
       case "search_scrollback":
         if (active !== null) {
           const pane = focusedOf(tabsRef.current.groups, active);
@@ -1705,7 +1704,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           remoteTitles={remoteTitles}
           onActivate={(id) => setTabs((current) => ({ ...current, active: id }))}
           onClose={(id) => requestClose([id])}
-          onCloseOthers={(id) => requestClose(tabsRef.current.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))}
+          // The strip's other tabs: the panes of this one stay (SSH-389).
+          onCloseOthers={(id) => requestClose(stripTabs(tabsRef.current).filter((tab) => tab.id !== id).map((tab) => tab.id))}
           onRename={setRenaming}
           onDuplicate={duplicateTab}
           onReconnect={reconnectTab}
@@ -1713,7 +1713,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           tellOfTab={(id) => tabTell(tells, sessionsOfTab(id))}
           onToggleTell={toggleTell}
           onLog={(id) => {
-            const tab = tabsRef.current.tabs.find((candidate) => candidate.id === id);
+            const focused = focusedOf(tabsRef.current.groups, id);
+            const tab = tabsRef.current.tabs.find((candidate) => candidate.id === focused);
             const session = tab ? sessionOf(tab) : null;
             if (session !== null) toggleLog(session);
           }}
@@ -1725,7 +1726,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           splitTabs={new Set(tabs.groups.keys())}
           windows={windows}
           onMoveToWindow={(id, to) => void moveToWindow(panesOf(tabsRef.current.groups, id), to)}
-          onToggleFiles={(id) => setTabs((current) => withFilesPanel(current, id, !current.tabs.find((tab) => tab.id === id)?.filesPanel))}
+          onToggleFiles={(id) => setTabs((current) => withFilesToggled(current, id))}
           onMove={(id, to) => setTabs((current) => moved(current, id, to))}
           groupMenu={groupMenu}
           gridMenu={gridMenu}
@@ -2063,8 +2064,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
       )}
       {renaming !== null && (
         <RenameTab
-          initial={tabs.tabs.find((tab) => tab.id === renaming)?.customName ?? ""}
-          placeholder={tabs.tabs.find((tab) => tab.id === renaming)?.name ?? ""}
+          initial={strip.find((tab) => tab.id === renaming)?.customName ?? ""}
+          placeholder={strip.find((tab) => tab.id === renaming)?.name ?? ""}
           onCancel={() => setRenaming(null)}
           onRename={(name) => {
             setTabs((current) => renamed(current, renaming, name));

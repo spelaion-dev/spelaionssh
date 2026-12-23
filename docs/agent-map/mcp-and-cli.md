@@ -10,7 +10,7 @@ ADR-014).
 `spelaionssh_core::agents`): a tool calls `Core::agent_call` with its `Capability` and its
 request, and gets back its result or an `AgentError` whose text is what the agent reads;
 listing is `Core::agent_connections`. The server and its first tools are in (SSH-61):
-`spelaionssh mcp` serves `list_connections` and `run_command` over stdio with `rmcp` 3.12
+`spelaionssh mcp` serves `list_connections` and `run_command` over stdio with `rmcp` 3.17
 (`crates/spelaionssh-mcp`, `McpServer`), the core's `agent_run_command` running each command
 on its own channel, without a PTY or input, within `CommandLimits` (256 KiB of each output, 60
 s by default). The files are read again at every call, so a change to `ssh/agents.toml` or a
@@ -184,14 +184,21 @@ checks.
   since `#[tool]` finds the input schema by that name.
 - **Protocol errors stay for a request that reaches no handler**, both audited before the reply:
   a tool that does not exist (`call_tool`, `AuditAction::UnknownTool` with no name, then
-  `rmcp`'s `-32602`), and a `tools/call` without its shape (`on_custom_request`, `-32602` with a
-  fixed text; under its tool's action and name when it names one of ours). `tool_named` gives
-  that action and name: a new tool adds its line there. `tests/undecodable.rs` walks
+  `rmcp`'s `-32602`), and a call `rmcp` refuses by itself (next). `tool_named` gives the action
+  and name of the second: a new tool adds its line there. `tests/undecodable.rs` walks
   `tools/list`, so it fails for a tool that is missing there or takes its arguments otherwise.
-  What `rmcp` refuses before our code (a message that is not a request, a `_meta` it does not
-  accept, a line of over 16 MiB) is not audited: "Not covered" in `docs/mcp-security.md`.
-- **Do not update `rmcp` past 3.12 without ADR-044's `Transport` wrapper**: from 3.13 it refuses a
-  `tools/call` without its shape by itself, and our `on_custom_request` never sees it.
+- **`rmcp` refuses some calls before our code, and `src/audited.rs` audits them** (ADR-044,
+  SSH-387): a `tools/call` without its shape, one whose `_meta` it does not accept, one before
+  `initialize`. `AuditedTransport` holds `rmcp`'s own transport, notes each call it reads and gives
+  its request a `Ticket`, which `call_tool` takes. A call whose ticket nobody took is one `rmcp`
+  refused: its entry is written before the reply. The ticket and the transport ask the same
+  `Progress`, so one of them writes the entry and never both, also when a client repeats an id. The
+  reply is `rmcp`'s. What is not a message to `rmcp` (not JSON, a line of over 16 MiB) is not
+  audited: "Not covered" in `docs/mcp-security.md`.
+- **Updating `rmcp`:** what it refuses by itself changes with its version (3.13 took the calls
+  without their shape, `"arguments": null` among them, which ran until then). `tests/undecodable.rs`
+  says whether every call is still audited once; read `rmcp`'s changelog for a new way to answer a
+  request, and for what it asks of a `Transport`.
 - **Clients offer elicitation; do not use it.** Codex declares the capability, so the server
   could ask the person through the agent's client. Accepting a host key or typing a
   passphrase there is not the person checking it in the app, and that client may run with
@@ -205,8 +212,11 @@ checks.
   the tools, and that this is the person's choice.
 - **What `rmcp` gives:** `#[tool_router]` and `#[tool_handler(name, version, instructions)]`
   with no field in the server struct; arguments as `Parameters<T>` (ours, above) with `schemars` 1; the
-  client's name, version, protocol and capabilities through a `Peer<RoleServer>` argument
-  (for the audit). Nothing may print to standard output: it is the MCP stream.
+  request's own context. Nothing may print to standard output: it is the MCP stream.
+- **The client's name comes from the call, never from the connection** (SSH-390): a tool takes a
+  `Client` argument (`src/client.rs`), which reads the request's `_meta` and falls back to what
+  `initialize` said. `Peer::peer_info` knows only the second, and a client on MCP 2026-07-28 need
+  not say `initialize`.
 - **An OS error inside a refusal comes in the system's language** ("El sistema no puede
   encontrar el archivo especificado. (os error 2)" for a missing agent pipe). Say what failed
   in our own words first, as the spike's messages do.
