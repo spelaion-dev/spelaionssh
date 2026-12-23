@@ -1858,7 +1858,8 @@ async function manyPinned(page) {
 
 /** SSH-73 (WORK-9): a snippet written in Settings' Snippets, pinned as a button, goes to the
  *  session in front with its button; from the palette, its dialog shows the line the session
- *  will get (its `$$` made a `$`) before Send. */
+ *  will get (its `$$` made a `$`) before Send. Then its keys send it, but not with a dialog open
+ *  ([`shortcutsBehindADialog`]). */
 async function snippets(page) {
   const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .terminal-host')]`;
   const ANSWERS = `[...(${PANES}[0]?.querySelectorAll('.xterm-rows > div') ?? [])].filter((r) => r.textContent.trim() === 'snip-43').length`;
@@ -1874,6 +1875,7 @@ async function snippets(page) {
   await page.clickButton("Add a snippet");
   await setValue("Name", "Smoke snip");
   await setValue("Line", SHELL.snip);
+  await setValue("Keys", "Ctrl+Alt+U");
   const pin = await page.mark(
     "the snippet's button box",
     `[...document.querySelectorAll('dialog[open] .field-check')].find((e) => e.textContent.includes('A button above the terminal'))?.querySelector('input')`,
@@ -1931,6 +1933,71 @@ async function snippets(page) {
   await page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
   await page.waitFor(`"snip-43" again`, `${ANSWERS} === ${before + 2}`);
   log("the palette's snippet showed its line, then sent it");
+
+  await shortcutsBehindADialog(page, () => driver.evaluate(ANSWERS));
+}
+
+/** SSH-379: while a dialog is open no shortcut acts on what is behind it. Over a connected
+ *  session, with a name typed in the connection editor, a snippet's keys (Ctrl+Alt+U) do not send its
+ *  line, and neither the keys of the tabs, of the panes nor of the app's views do anything: the
+ *  dialog stays with what was typed. With it closed, the snippet's keys send the line. */
+async function shortcutsBehindADialog(page, answers) {
+  const press = (key, { ctrl = false, shift = false, alt = false } = {}) =>
+    driver.evaluate(
+      `((document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: ${ctrl}, shiftKey: ${shift}, altKey: ${alt}, bubbles: true, cancelable: true })), true)`,
+    );
+  // The side panel has New connection: shown with its keys if a step before left it hidden, and
+  // hidden again at the end.
+  const SIDE = `!!document.querySelector('aside.sidebar')`;
+  const hidden = !(await driver.evaluate(SIDE));
+  if (hidden) await press("b", { ctrl: true });
+  await page.waitFor("the side panel", SIDE);
+  await page.clickButton("New connection…", { label: true });
+  await page.waitFor("the connection dialog", `!!document.querySelector('dialog[open]')`);
+  await page.fill("Name", "typed over a session");
+  const name = await page.field("Name");
+  const look = () =>
+    driver.evaluate(`(async () => ({
+      dialogs: [...document.querySelectorAll('dialog[open] .dialog-title')].map((e) => e.textContent),
+      typed: document.querySelector(${JSON.stringify(name)})?.value ?? null,
+      tabs: [...document.querySelectorAll('.tab-strip [role=tab]')].map((e) => e.textContent + e.getAttribute('aria-selected')),
+      panes: document.querySelectorAll('.tab-panel:not([hidden]) .pane').length,
+      beside: document.querySelectorAll('.tab-panel:not([hidden]) .containers-panel').length,
+      side: !!document.querySelector('aside.sidebar'),
+      windows: (await window.__TAURI_INTERNALS__.invoke('other_windows')).length,
+    }))()`);
+  const before = await answers();
+  const asItWas = JSON.stringify(await look());
+  for (const [what, key, modifiers] of [
+    ["the snippet's Ctrl+Alt+U", "u", { ctrl: true, alt: true }],
+    ["Ctrl+W", "w", { ctrl: true }],
+    ["Ctrl+Shift+W", "W", { ctrl: true, shift: true }],
+    ["Alt+Shift+Plus", "+", { alt: true, shift: true }],
+    ["Ctrl+Shift+K", "K", { ctrl: true, shift: true }],
+    ["Ctrl+Shift+P", "P", { ctrl: true, shift: true }],
+    ["Ctrl+,", ",", { ctrl: true }],
+    ["Ctrl+B", "b", { ctrl: true }],
+    ["Ctrl+Shift+Y", "Y", { ctrl: true, shift: true }],
+    ["Ctrl+Shift+N", "N", { ctrl: true, shift: true }],
+  ]) {
+    await press(key, modifiers);
+    // Nothing is to happen, so there is nothing to wait for but time.
+    await new Promise((done) => setTimeout(done, 400));
+    const now = await look();
+    if (JSON.stringify(now) !== asItWas) throw new Error(`${what} acted behind the open dialog: ${asItWas} became ${JSON.stringify(now)}`);
+    if ((await answers()) !== before) throw new Error(`${what} sent the snippet to the session behind the open dialog`);
+  }
+  await page.clickButton("Cancel");
+  await page.waitFor("the dialog closed", `!document.querySelector('dialog[open]')`);
+  // Sent once now, after anything sent before it.
+  await press("u", { ctrl: true, alt: true });
+  for (let waited = 0; (await answers()) !== before + 1; waited += 100) {
+    if (waited > 10_000) throw new Error(`the snippet's keys, with no dialog, left ${(await answers()) - before} answers more, not 1`);
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  if (hidden) await press("b", { ctrl: true });
+  await page.waitFor("the side panel as it was", hidden ? `!(${SIDE})` : SIDE);
+  log("with a dialog open no shortcut acted behind it, a snippet's keys included; with it closed they sent the snippet");
 }
 
 /** SSH-138 (WORK-10): a folder of twelve servers of the same host and one that cannot be

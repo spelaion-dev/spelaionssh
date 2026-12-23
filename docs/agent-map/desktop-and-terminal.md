@@ -909,6 +909,8 @@ only for the personal folder and hides host, route, session, files and forwards 
   `new_window` and `move_to_new_window` (SSH-179) are commands, Ctrl+Shift+N and Ctrl+Shift+M
   by default, no longer pane keys: a focused explorer still takes Ctrl+Shift+N for a new folder
   (it prevents the default, which App's listener respects).
+  App's listener leaves every key alone while a `dialog[open]` is in the page, but for the regions'
+  (SSH-379): what a dialog does with a key is the dialog's own `onKeyDown`.
 - `src-tauri/src/import_from.rs` (SSH-167, SSH-70, CONN-7): "Import from OpenSSH…", "…PuTTY…"
   and "…WinSSHTerm…", in the menu of the side panel's New connection arrow and the
   palette. `import_preview(source, path)` reads the file (each source's default place when
