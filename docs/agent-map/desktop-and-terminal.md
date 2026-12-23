@@ -221,7 +221,7 @@ for from the terminal's menu; states of the page only, kept while the explorer i
   `src/terminalPath.ts` decodes `%XX` as UTF-8 and leaves a report that is not an absolute
   path, is not UTF-8 or holds a control character. The host is not checked. A view rebuilt
   from the core's buffer reads the reports it replays, so it ends on the latest one.
-- **Following** is a checkbox in the explorer's bar. Each report moves the explorer while it
+- **Following** is a checkbox in the explorer's bar (an icon button in a narrow one). Each report moves the explorer while it
   is on. Before the shell has reported, the explorer shows a snippet to add to its startup
   file for bash, zsh and sh, checked in bash 5, zsh 5 and BusyBox ash. Its text is the core's
   (`StartupShell::snippet`, through `follow_snippet`): the page never holds a copy. Nothing is
@@ -343,7 +343,11 @@ the components read with `getComputedStyle`. What the person chose is the window
 store's migration 6) and restored at start; the width chosen is kept as it was when the window
 shrinks, so it comes back when it grows. A list too narrow for its columns gets `data-columns`
 (`components/fittingColumns.ts`, from `--files-name-min-w` and the columns' tokens) and hides them
-from the right. The panel under the terminal does not exist, so there is no horizontal one. The
+from the right. A path bar too narrow for the texts of its tick boxes shows them as icon buttons
+(SSH-380: `useNarrowBar` and `BarToggle` in `components/filesBar.tsx`, `data-narrow` on the bar);
+the texts' widths are measured, so a new control or language needs no number, and the focus stays
+on the control that changes. A smoke step that uses one accepts both forms: CI's window is
+narrower. The panel under the terminal does not exist, so there is no horizontal one. The
 smoke step drags the panel's splitter, moves it with an arrow, resets it, and checks both lists
 over their minimum with this computer's shown.
 The local pane and drag and drop (SSH-54, FILE-3): the explorer's "This computer's files"

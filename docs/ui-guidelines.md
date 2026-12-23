@@ -264,7 +264,10 @@ the tab strip over the sessions.
   dialog that asks for more.
 - **Toolbars.** Ghost icon buttons grouped by task, groups separated by 12px or a single
   divider, never boxed. Text buttons only for the main action or where an icon would be
-  ambiguous.
+  ambiguous. The files panel's bar shows its tick boxes ("Hidden files", "Follow the terminal")
+  as icon buttons only where their texts do not fit (SSH-380): pressed (`aria-pressed`), with the
+  text as name and tooltip, and what is on has a line around it (`--shadow-pressed`), not only
+  another color.
 - **Tabs** are chips (SpelaionDB's ADR-099): `--control-md` tall with `--radius-md`; the
   active one is `--panel` inside a `--line` border, the others have no surface (`--hover` under
   the pointer). Every tab keeps its border's width, so none moves when it becomes active. The

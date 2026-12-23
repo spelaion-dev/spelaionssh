@@ -92,6 +92,9 @@ for (const [name, theme] of THEMES) {
     atLeast(theme, "--fg", "--panel", 4.5, "the chosen segment's text");
     // The focused pane of a split is told by its border alone.
     atLeast(theme, "--accent", "--bg", 3, "the focused pane's border on the window");
+    // An option that is on, as an icon in a narrow files bar, is told by a line around it (SSH-380).
+    atLeast(theme, "--accent", "--panel", 3, "the line around an icon button that is on");
+    atLeast(theme, "--accent", over(theme, "--accent-soft", "--panel"), 3, "the icon of a button that is on, on its fill");
     // A terminal's text on its own surface, inside its panel.
     atLeast(theme, "--terminal-fg", "--terminal-bg", 4.5, "a terminal's text");
   });

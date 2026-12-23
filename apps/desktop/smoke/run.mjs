@@ -761,7 +761,7 @@ async function followThroughStartupFile(page, folder) {
   await page.waitForStatus("Connected");
   await tabMenu(page, "Smoke follow", "Show files");
   await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
-  const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input')`);
+  const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input, button.files-follow')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
   // Its shell reports nothing: the snippet, with the button.
   await page.waitFor("the snippet", `(${explorer()}?.querySelector('.files-snippet-code')?.textContent ?? '').startsWith('__spelaion_cwd')`);
@@ -805,7 +805,7 @@ async function followThroughStartupFile(page, folder) {
   await page.waitForStatus("Connected");
   // A duplicated tab keeps its files panel, not following yet.
   await page.waitFor("the new tab's explorer", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
-  const followed = await page.mark("Follow the terminal in the new tab", `${explorer()}?.querySelector('.files-follow input')`);
+  const followed = await page.mark("Follow the terminal in the new tab", `${explorer()}?.querySelector('.files-follow input, button.files-follow')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(followed)}).click()`);
   await typeUntilAnswered(page, `mkdir -p "${folder}" && cd "${folder}" && echo moved-$((40 + 6))`, "moved-46");
   await page.waitFor("the explorer following the new shell's cd", `${explorer()}?.querySelector('.files-path')?.value === ${JSON.stringify(folder)}`);
@@ -836,7 +836,7 @@ async function terminalPaths(page) {
   const file = `spelaion-smoke-${process.pid}.log`;
   await tabMenu(page, "Smoke password", "Show files");
   await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
-  const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input')`);
+  const follow = await page.mark("Follow the terminal", `${explorer()}?.querySelector('.files-follow input, button.files-follow')`);
   await driver.evaluate(`document.querySelector(${JSON.stringify(follow)}).click()`);
   // The shell has said nothing yet: the explorer shows what to add to it, for the shell chosen.
   const shell = await page.mark("the snippet's shell", `${explorer()}?.querySelector('.files-snippet select')`);
@@ -942,7 +942,7 @@ async function filesPanelResize(page) {
   await page.waitFor("the panel back at its default width", `Math.abs(${tab}.querySelector('.tab-split > .files').getBoundingClientRect().width - ${before.files}) < 2`);
 
   // Both lists: each wider than its minimum at the default width, and their splitter drags.
-  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-local-toggle')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
   await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
   const lists = () =>
@@ -979,7 +979,7 @@ async function filesTypeAhead(page) {
   await page.waitFor("the root in the explorer", `${explorer()}.querySelector('.files-path').value === '/' && [...${explorer()}.querySelectorAll('.files-remote .files-row')].some((r) => r.textContent.trim().startsWith('tmp'))`);
   await typeAheadIn(page, `${explorer()}.querySelector('.files-remote .files-list')`, "the server's list", true);
 
-  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-local-toggle')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
   await page.waitFor("this computer's files listed", `${explorer()}.querySelectorAll('.files-local .files-row').length > 0`);
   await typeAheadIn(page, `${explorer()}.querySelector('.files-local .files-list')`, "this computer's list", false);
@@ -1005,7 +1005,7 @@ async function foldersSynchronised(page) {
   await page.waitForTerminal("sync-ready");
   await tabMenu(page, "Smoke password", "Show files");
   await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
-  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-local-toggle')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
   await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
   /** Writes `folder` in the path bar found by `bar`, and waits for `file` to be listed there. */
@@ -1087,7 +1087,7 @@ async function filesUploadedByKeyboard(page) {
   await page.waitForTerminal("upload-made-42");
   await tabMenu(page, "Smoke password", "Show files");
   await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
-  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-bar button[aria-pressed]')`);
+  const localToggle = await page.mark("the local pane's button", `${explorer()}.querySelector('.files-local-toggle')`);
   await driver.pressEnter(localToggle);
   await page.waitFor("the local pane", `(${explorer()}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
   const goTo = async (bar, folder) => {
@@ -1285,6 +1285,122 @@ async function filesPanelClose(page) {
   await driver.evaluate(`(document.querySelector(${JSON.stringify(again)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
   await tabMenu(page, "Smoke password", "Hide files");
   await page.waitFor("the explorer hidden", `!${explorer()}`);
+}
+
+/** SSH-380: at the window's least size the bar of the files panel shows its two tick boxes as icon
+ *  buttons, and holds every control: each in sight, under the pointer and reached with Tab and
+ *  Shift+Tab, which never slide the pane over the terminal's text. In English and Spanish, with and
+ *  without this computer's files. Where the bar is wide it keeps the tick boxes, each as it was, and
+ *  the focus stays on one while the bar changes. Any server's shell will do. */
+async function filesBarHoldsItsControls(page) {
+  const E = explorer();
+  const wide = { width: 1280, height: 800 };
+  const least = { width: 900, height: 600 };
+  const before = await driver.windowSize();
+  const sized = async ({ width, height }) => {
+    if (!(await driver.viewport({ width, height }))) await driver.resizeWindow(width, height);
+    await page.waitFor(`a page ${width} px wide`, `Math.abs(innerWidth - ${width}) < 20`);
+  };
+  // What of the bars is out of sight or under something else, and any box around them that slid.
+  const WRONG = `(() => { const wrong = [];
+    for (const bar of ${E}.querySelectorAll('.files-bar')) {
+      const r = bar.getBoundingClientRect(); const p = bar.closest('.pane-body').getBoundingClientRect();
+      for (const e of bar.querySelectorAll('button, input')) {
+        const b = e.getBoundingClientRect(); const s = getComputedStyle(e);
+        const name = e.getAttribute('aria-label') ?? e.closest('label')?.textContent ?? e.className;
+        const out = Math.max(b.right - Math.min(r.right, p.right), Math.max(r.left, p.left) - b.left);
+        if (out > 0.6) wrong.push(name + ' is ' + out.toFixed(1) + ' px out');
+        else if (e.matches('.files-path') && b.width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) < 3) wrong.push(name + ' has no room for its text');
+        else { const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); if (!at || !(e.contains(at) || at.contains(e))) wrong.push(name + ' is covered'); }
+      }
+    }
+    for (let box = ${E}; box; box = box.parentElement) if (box.scrollLeft !== 0) wrong.push(box.className + ' slid ' + box.scrollLeft + ' px');
+    return wrong; })()`;
+  const right = async (what) => {
+    // The bar takes a frame to change, and WebKitGTK scrolls to the focus with the next one.
+    await driver.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(true)))))`);
+    const wrong = await driver.evaluate(WRONG);
+    if (wrong.length > 0) throw new Error(`the files panel's bar, ${what}: ${wrong.join("; ")}`);
+  };
+  const focused = () => page.mark("what has the focus", "document.activeElement");
+  const tabThrough = async (what) => {
+    const all = await driver.evaluate(`[...${E}.querySelectorAll(':scope > .files-bar :is(button, input):not(:disabled)')].length`);
+    await driver.evaluate(`(${E}.querySelector(':scope > .files-bar button').focus(), true)`);
+    for (const shift of [false, true]) {
+      for (let i = 1; i < all; i += 1) {
+        await driver.pressKey(await focused(), "Tab", { shift });
+        await right(`${what}, ${shift ? "Shift+Tab" : "Tab"} pressed ${i} times`);
+      }
+      const there = await driver.evaluate(`[...${E}.querySelectorAll(':scope > .files-bar :is(button, input):not(:disabled)')].indexOf(document.activeElement)`);
+      if (there !== (shift ? 0 : all - 1)) throw new Error(`${what}: ${shift ? "Shift+Tab" : "Tab"} left the focus on the bar's control ${there + 1} of ${all}`);
+    }
+  };
+  const HIDDEN = `${E}.querySelector(':scope > .files-bar .files-hidden')`;
+  const FOLLOW = `${E}.querySelector(':scope > .files-bar .files-follow')`;
+  const ticks = (e) => `${e}?.querySelector('input[type=checkbox]')`;
+  const icon = (e) => `(${e}?.matches('button.icon-button[aria-pressed]') ? ${e} : null)`;
+  const localToggle = `${E}.querySelector('.files-local-toggle')`;
+  // The side panel takes its room too: a step before may have left it hidden.
+  const SIDE = `document.querySelector('.activity-button[aria-pressed=true]')`;
+  const connections = () => page.act("the side panel's button", `[...document.querySelectorAll('.activity-button')].find((b) => b.getAttribute('aria-label') === 'Connections')`, "(e) => e.click()");
+  const sideHidden = !(await driver.evaluate(`!!${SIDE}`));
+  if (sideHidden) {
+    await connections();
+    await page.waitFor("the side panel", `!!${SIDE}`);
+  }
+  try {
+    await sized(least);
+    await tabMenu(page, "Smoke password", "Show files");
+    await page.waitFor("the explorer beside the terminal", `${E}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
+    for (const [language, hidden, follow] of [["en", "Hidden files", "Follow the terminal"], ["es", "Archivos ocultos", "Seguir al terminal"]]) {
+      await saveSettings({ language });
+      await page.waitFor(`the bar in "${language}"`, `${HIDDEN}.textContent === ${JSON.stringify(hidden)} || ${HIDDEN}.getAttribute('aria-label') === ${JSON.stringify(hidden)}`);
+      for (const local of [false, true]) {
+        if (local) {
+          await driver.evaluate(`(${localToggle}.click(), true)`);
+          await page.waitFor("this computer's files", `(${E}.querySelector('.files-local .files-path')?.value ?? '') !== ''`);
+        }
+        const what = `in "${language}" at 900 × 600${local ? " with this computer's files" : ""}`;
+        await right(what);
+        for (const [e, name] of [[HIDDEN, hidden], [FOLLOW, follow]]) {
+          const told = await driver.evaluate(`(() => { const e = ${icon(e)}; return e && [e.getAttribute('aria-label'), e.title, e.getAttribute('aria-pressed')]; })()`);
+          if (told?.join() !== [name, name, "false"].join()) throw new Error(`${what}: "${name}" is not an icon button with its name, tooltip and state: ${JSON.stringify(told)}`);
+        }
+        await tabThrough(what);
+        await page.shot(`05hd-files-bar-${language}${local ? "-two-lists" : ""}`);
+      }
+      await driver.evaluate(`(${localToggle}.click(), true)`);
+      await page.waitFor("this computer's files hidden", `!${E}.querySelector('.files-local')`);
+    }
+    await saveSettings({ language: "en" });
+    await page.waitFor("the bar in English", `${icon(HIDDEN)}?.title === 'Hidden files'`);
+    log("the files panel's bar holds every control at 900 × 600, in both languages, and Tab never slides the pane");
+
+    // On as a button, then as a tick box and a button again, with the focus on it all along.
+    await driver.evaluate(`(${HIDDEN}.focus(), ${HIDDEN}.click(), true)`);
+    await page.waitFor("the hidden files' button on, marked by a line around it and not by color alone", `${icon(HIDDEN)}?.getAttribute('aria-pressed') === 'true' && getComputedStyle(${HIDDEN}).boxShadow.includes('inset') && getComputedStyle(${FOLLOW}).boxShadow === 'none'`);
+    await sized(wide);
+    await page.waitFor("the hidden files' tick box, on and with the focus", `${ticks(HIDDEN)}?.checked && document.activeElement === ${ticks(HIDDEN)}`);
+    const texts = await driver.evaluate(`[${HIDDEN}, ${FOLLOW}].map((e) => e.innerText.trim()).join()`);
+    if (texts !== "Hidden files,Follow the terminal" || (await driver.evaluate(`${ticks(FOLLOW)}.checked`))) throw new Error(`the wide bar's tick boxes are not as they were: ${texts}`);
+    await right("wide");
+    await sized(least);
+    await page.waitFor("the hidden files' button, on and with the focus", `${icon(HIDDEN)}?.getAttribute('aria-pressed') === 'true' && document.activeElement === ${HIDDEN}`);
+    await right("narrow again");
+    await driver.evaluate(`(${HIDDEN}.click(), true)`);
+    await page.waitFor("the hidden files' button off", `${icon(HIDDEN)}?.getAttribute('aria-pressed') === 'false'`);
+    log("a tick box of the bar and its icon button are one control: its state and the focus stay as the bar changes");
+  } finally {
+    await saveSettings({ language: "en" });
+    if (!(await driver.viewport(null)) && before) await driver.resizeWindow(before.width, before.height);
+  }
+  await page.waitFor("the window's own size again", `innerWidth !== 900`);
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${E}`);
+  if (sideHidden) {
+    await connections();
+    await page.waitFor("the side panel hidden again", `!${SIDE}`);
+  }
 }
 
 /** Files from the system's file manager over and onto a terminal (SSH-150), as Tauri's own drop
@@ -3000,7 +3116,7 @@ async function containersPanel(page) {
   const upName = `from-here-${Date.now()}.txt`;
   writeFileSync(join(localDir, upName), "uploaded\n");
   const panel = ".tab-panel:not([hidden])";
-  const localToggle = await page.mark("the local pane's button", `document.querySelector('${panel} .files-bar button[aria-pressed]')`);
+  const localToggle = await page.mark("the local pane's button", `document.querySelector('${panel} .files-local-toggle')`);
   await driver.evaluate(`(document.querySelector(${JSON.stringify(localToggle)}).click(), true)`);
   await page.waitFor("the local pane", `(document.querySelector('${panel} .files-local .files-path')?.value ?? '') !== ''`);
   await driver.evaluate(`(() => { const e = document.querySelector('${panel} .files-local .files-path');
@@ -5913,6 +6029,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await filesPanelClose(page);
+      },
+    },
+    {
+      name: "the files panel's bar holds every control in the smallest window, and Tab never slides the pane (SSH-380)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await filesBarHoldsItsControls(page);
       },
     },
     {

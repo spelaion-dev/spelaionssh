@@ -36,6 +36,7 @@ import { resolvedPath, SNIPPET_SHELLS, textAsPath } from "../terminalPath";
 import { cssPoint, type DragSource, type DropTarget, dragAction, dropTargetOf, startsDrag } from "../fileDrag";
 import { draggedShare, filesSizes, localShare, pixels, shareSeparator, steppedShare } from "../filesPanel";
 import { Dialog } from "./Dialog";
+import { BarToggle, useNarrowBar } from "./filesBar";
 import { useFittingColumns } from "./fittingColumns";
 import { Icon } from "./Icons";
 import { CompareDialog } from "./CompareDialog";
@@ -227,6 +228,7 @@ export function FileExplorer({
   const sharePressed = useRef(0.5);
   const shareMoving = useRef<number | null>(null);
   const columns = useFittingColumns(list, 3);
+  const { bar, narrow } = useNarrowBar(i18n.language);
   /** Bumped when a download into the local pane ends: it lists its folder again. */
   const [localReload, setLocalReload] = useState(0);
   const [dragging, setDragging] = useState<Dragging | null>(null);
@@ -761,7 +763,9 @@ export function FileExplorer({
   return (
     <section ref={section} className="files" aria-label={t("files.label", { name })} style={width === null ? undefined : { width }}>
       <form
+        ref={bar}
         className="files-bar"
+        data-narrow={narrow ? "" : undefined}
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
           void reach(typed.trim() === "" ? "/" : typed, "open");
@@ -788,15 +792,9 @@ export function FileExplorer({
             void reach(pasted, "open");
           }}
         />
-        <label className="check-field files-hidden">
-          <input type="checkbox" className="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
-          <span>{t("files.hidden")}</span>
-        </label>
+        <BarToggle which="hidden" icon="show" label={t("files.hidden")} on={showHidden} narrow={narrow} onChange={setShowHidden} />
         {terminal && (
-          <label className="check-field files-follow">
-            <input type="checkbox" className="checkbox" checked={terminal.follow} onChange={(event) => terminal.onFollow(event.target.checked)} />
-            <span>{t("files.follow")}</span>
-          </label>
+          <BarToggle which="follow" icon="follow" label={t("files.follow")} on={terminal.follow} narrow={narrow} onChange={terminal.onFollow} />
         )}
         <button
           type="button"
@@ -810,7 +808,7 @@ export function FileExplorer({
         </button>
         <button
           type="button"
-          className="icon-button"
+          className="icon-button files-local-toggle"
           aria-label={t("files.localToggle")}
           aria-pressed={localShown}
           title={t("files.localToggle")}
