@@ -1,7 +1,9 @@
 # ADR-043: The SSH transport and the shared files' code come from `spelaion-common`, by tag, after 0.11.0
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
+- **Accepted by the owner:** 2026-12-23, through the coordinator ("Acepto los dos", for this ADR
+  and ADR-044: the five answers below, as recommended)
 - **Supersedes, in part:** ADR-003 (that the transport is a crate of this repository). SSH in
   process with `russh`, one connection per server and everything else of ADR-003 stay.
 - **Builds on:** ADR-001 of SpelaionAPI
@@ -100,7 +102,7 @@ Both crates, one tag, in the root `Cargo.toml` only:
 spelaion-transport = { git = "https://github.com/spelaion-dev/spelaion-common", tag = "vX.Y.Z" }
 ```
 
-**The exception this asks of `deny.toml`**, written by SSH-310 and not before:
+**The exception in `deny.toml`**, written by SSH-310 and not before:
 
 ```toml
 [sources]
@@ -204,7 +206,7 @@ So **the code is taken to `spelaion-common` now**, while 0.11.0 is finished, and
 first thing after it.
 
 ## What changes in other documents
-With this acceptance: ADR-003 and its row in the index say what this supersedes.
+With this acceptance, done: ADR-003 and its row in the index say what this supersedes.
 
 With SSH-310 and SSH-311:
 - **`docs/contracts.md`:** the two crates are drawn outside this repository, with where their
@@ -246,6 +248,8 @@ With SSH-310 and SSH-311:
 - Cargo or `cargo deny` can prove by itself that a locked commit is its tag's: the check in CI goes.
 
 ## What the owner decides
+Decided on 2026-12-23: all five, as recommended.
+
 1. Take the transport and the shared files from `spelaion-common`, by tag, with the exception in
    `deny.toml` shown above? **Yes** (recommended) / only the transport / keep the copy.
 2. Who approves later versions? **An ordinary pull request, with the new check, once all the
