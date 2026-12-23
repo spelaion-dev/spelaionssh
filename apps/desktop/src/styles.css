@@ -1747,6 +1747,8 @@ button {
 /* ---------------------------------------------------------------- tabs */
 .tab-strip[role="tablist"] {
   overflow-x: auto;
+  /* A tab brought into sight (TabStrip.tsx) stays off the strip's edge. */
+  scroll-padding-inline: var(--space-xs);
 }
 /* A tab is a chip (SpelaionDB's ADR-099): the active one is the one with a surface, --panel
    inside a --line border; the others have none. Every tab keeps a border's width, so none

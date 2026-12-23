@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionStateItem, WindowItem } from "../bindings";
 import { type Agreed, exchangesLine } from "../keyExchange";
@@ -106,6 +106,28 @@ export function TabStrip({
   const { t } = useTranslation("shell");
   const [menu, setMenu] = useState<{ readonly tab: Tab; readonly x: number; readonly y: number } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
+
+  // The tab that comes to the front is brought into sight when the tabs do not fit (SSH-378).
+  // Only then, and while it grows in sight, as when its state is written beside its name: a strip
+  // the person scrolled away from it stays where they left it.
+  useLayoutEffect(() => {
+    const box = strip.current;
+    const front = box?.querySelector<HTMLElement>('[data-active="true"]');
+    if (!box || !front) return;
+    const show = () => front.scrollIntoView({ block: "nearest", inline: "nearest" });
+    show();
+    let width = front.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      const before = width;
+      width = front.offsetWidth;
+      const seen = box.getBoundingClientRect();
+      const left = front.getBoundingClientRect().left;
+      if (width > before && left >= seen.left && left + before <= seen.right) show();
+    });
+    observer.observe(front);
+    return () => observer.disconnect();
+  }, [tabs.active]);
 
   // Dragging a tab moves it to where the pointer is over the strip.
   useEffect(() => {
@@ -217,7 +239,7 @@ export function TabStrip({
   };
 
   return (
-    <div className="tab-strip" role="tablist" aria-label={t("tabs.label")} data-dragging={drag?.moving || undefined}>
+    <div ref={strip} className="tab-strip" role="tablist" aria-label={t("tabs.label")} data-dragging={drag?.moving || undefined}>
       {tabs.tabs.map((tab, index) => {
         const active = tab.id === tabs.active;
         const name = tabLabel(tab, remoteTitles);
