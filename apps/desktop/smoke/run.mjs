@@ -1571,7 +1571,8 @@ async function filesBarMenuInSplitPanes(page) {
 /** SSH-389: in a tab split into panes, the tab's menu and the commands act on the pane with the
  *  focus. Each of two panes has its files shown and hidden while the other's stay as they are, from
  *  the menu, from the palette and with the command's keys, and the menu's entry says which it will
- *  do there. The menu's "Connection log" opens the focused pane's. */
+ *  do there. The menu's "Connection log" opens the focused pane's, and "Close other tabs" leaves the
+ *  tab both of its panes. */
 async function menuActsOnTheFocusedPane(page) {
   const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane')]`;
   const TABS = `[...document.querySelectorAll('[role=tab]')]`;
@@ -1636,6 +1637,21 @@ async function menuActsOnTheFocusedPane(page) {
   await tabMenu(page, "Smoke password", "Connection log");
   await shown("no connection log", ".log-panel", false, false);
   log("the menu's Connection log is the focused pane's");
+
+  // A copy of the tab, and the split one's menu while the copy is in front.
+  await tabMenu(page, "Smoke password", "Duplicate");
+  await page.waitFor("the copy in front, connected", `${TABS}.length === 2 && ${TABS}[1].getAttribute('aria-selected') === 'true' && ${PANES}.length === 1 && ${PANES}[0].querySelector('.session-status')?.innerText.includes('Connected')`);
+  const SESSIONS = `window.__TAURI_INTERNALS__.invoke('list_sessions').then((s) => s.length)`;
+  const open = await driver.evaluate(SESSIONS);
+  await tabMenu(page, "Smoke password", "Close other tabs");
+  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  await page.act("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`, "(e) => e.click()");
+  await page.waitFor("the copy closed", `${TABS}.length === 1`);
+  await page.waitFor("its session gone", `${SESSIONS}.then((n) => n < ${open})`);
+  await page.waitFor("the split tab with both of its panes connected", TWO_CONNECTED);
+  const left = await driver.evaluate(SESSIONS);
+  if (left !== open - 1) throw new Error(`closing the other tab closed ${open - left} sessions, not 1`);
+  log("Close other tabs closed the other tab alone, and the split tab kept both of its panes");
 
   await focus("right");
   await closedAndTyped(page, 0);
