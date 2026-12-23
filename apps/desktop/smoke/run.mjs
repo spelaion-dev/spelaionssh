@@ -1568,6 +1568,80 @@ async function filesBarMenuInSplitPanes(page) {
   }
 }
 
+/** SSH-389: in a tab split into panes, the tab's menu and the commands act on the pane with the
+ *  focus. Each of two panes has its files shown and hidden while the other's stay as they are, from
+ *  the menu, from the palette and with the command's keys, and the menu's entry says which it will
+ *  do there. The menu's "Connection log" opens the focused pane's. */
+async function menuActsOnTheFocusedPane(page) {
+  const PANES = `[...document.querySelectorAll('.tab-panel:not([hidden]) .pane')]`;
+  const TABS = `[...document.querySelectorAll('[role=tab]')]`;
+  const MENU = `document.querySelector('.menu')`;
+  const FILES_ENTRY = `[...(${MENU}?.querySelectorAll('[role=menuitem]') ?? [])].map((e) => e.textContent.trim()).find((text) => text === 'Show files' || text === 'Hide files')`;
+  const TWO_CONNECTED = `${PANES}.length === 2 && ${PANES}.every((p) => p.querySelector('.session-status')?.innerText.includes('Connected'))`;
+  /** Both panes at once: the wrong one changed is seen, and not only the right one left alone. */
+  const shown = (what, selector, left, right) =>
+    page.waitFor(what, `${PANES}.map((p) => !!p.querySelector('${selector}')).join() === '${left},${right}'`);
+  const files = (left, right, how) => shown(`the files shown ${how}: left ${left}, right ${right}`, ".files", left, right);
+  /** Alt and an arrow: the pane on that side takes the focus. */
+  const focus = async (side) => {
+    await pressAlt(side === "left" ? "ArrowLeft" : "ArrowRight", false);
+    await page.waitFor(`the focus in the ${side} pane`, `${PANES}[${side === "left" ? 0 : 1}].dataset.focused === 'true'`);
+  };
+  const fromMenu = async (entry) => {
+    await page.openMenu("the split tab", `${TABS}[0]`);
+    const said = await page.waitFor("the menu's entry for the files", FILES_ENTRY);
+    if (said !== entry) throw new Error(`the tab's menu says "${said}", not "${entry}"`);
+    await page.act(`the menu's "${entry}"`, `[...${MENU}.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === '${entry}')`, "(e) => e.click()");
+  };
+  const toggle = {
+    "from the tab's menu": (on) => fromMenu(on ? "Show files" : "Hide files"),
+    "from the palette": () => fromPalette(page, "Show or hide the server's files"),
+    "with its keys": () => pressCtrlShift("X"),
+  };
+
+  await pressAlt("+", true);
+  await page.waitFor("two panes, both connected", TWO_CONNECTED);
+  // The command has no keys of its own.
+  await saveSettings({ shortcuts: { toggle_files: "Ctrl+Shift+X" } });
+  try {
+    await page.waitFor("the command's keys in the palette's settings", `window.__TAURI_INTERNALS__.invoke('get_settings').then((s) => s.settings.shortcuts.toggle_files === 'Ctrl+Shift+X')`);
+    for (const [how, press] of Object.entries(toggle)) {
+      // The new pane, on the right, has the focus first: it is not the one the strip lists.
+      await focus("right");
+      await press(true);
+      await files(false, true, how);
+      await focus("left");
+      await press(true);
+      await files(true, true, how);
+      await focus("right");
+      await press(false);
+      await files(true, false, how);
+      if (how === "from the tab's menu") await page.shot("05hh-files-of-one-pane");
+      await press(true);
+      await files(true, true, `again ${how}`);
+      await press(false);
+      await files(true, false, `again ${how}`);
+      await focus("left");
+      await press(false);
+      await files(false, false, how);
+      log(`each pane's files shown and hidden on their own ${how}`);
+    }
+  } finally {
+    await saveSettings({ shortcuts: {} });
+  }
+
+  await focus("right");
+  await tabMenu(page, "Smoke password", "Connection log");
+  await shown("the connection log of the right pane alone", ".log-panel", false, true);
+  await tabMenu(page, "Smoke password", "Connection log");
+  await shown("no connection log", ".log-panel", false, false);
+  log("the menu's Connection log is the focused pane's");
+
+  await focus("right");
+  await closedAndTyped(page, 0);
+  await page.waitFor("one terminal again", `${PANES}.length === 1`);
+}
+
 /** Files from the system's file manager over and onto a terminal (SSH-150), as Tauri's own drop
  *  events, which the window cannot tell from a real drag: at the middle of `terminal`, in
  *  physical pixels. Returns what the terminal showed while they were over it, and drops them
@@ -1903,6 +1977,12 @@ async function paneNames(page) {
       throw new Error(`a line is not name left, state right: ${JSON.stringify(line)}`);
     }
   }
+  // Renaming the tab offers the name it has now, that pane's (SSH-389).
+  await tabMenu(page, shell, "Rename…");
+  const hint = await page.waitFor("the tab's name asked", `document.querySelector('dialog[open] input')?.placeholder`);
+  if (hint !== shell) throw new Error(`the split tab "${shell}" is renamed from "${hint}"`);
+  await page.clickButton("Cancel");
+  await page.waitFor("the rename put away", `!document.querySelector('dialog[open]')`);
   await page.shot("05ia-pane-names");
   // Made short, the name is cut and the state and the padlock are whole.
   const cut = await driver.evaluate(`(() => {
@@ -6208,6 +6288,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await filesBarMenuInSplitPanes(page);
+      },
+    },
+    {
+      name: "in a split tab, the tab's menu and the commands act on the pane with the focus (SSH-389)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await menuActsOnTheFocusedPane(page);
       },
     },
     {

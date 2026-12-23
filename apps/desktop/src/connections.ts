@@ -911,6 +911,15 @@ export function withFilesPanel(tabs: Tabs, id: number, shown: boolean): Tabs {
   };
 }
 
+/** The files panel of `leader`'s tab shown, or hidden when it is: its focused pane's (SSH-389),
+ *  the one `stripTabs` shows the tab as. A pane with no files beside a terminal changes nothing. */
+export function withFilesToggled(tabs: Tabs, leader: number): Tabs {
+  const focused = focusedOf(tabs.groups, leader);
+  const pane = tabs.tabs.find((tab) => tab.id === focused);
+  if (!pane || !hasFiles(pane) || pane.session.kind === "noTerminal") return tabs;
+  return withFilesPanel(tabs, focused, !pane.filesPanel);
+}
+
 /** Whether a tab can show files: an SSH server's, saved (a quick connection's key names no file
  *  the core can open files from). A host's container's tab shows the container's files,
  *  through its host's engine (SSH-97), and a pod's tab its container's, through its host's

@@ -1,7 +1,7 @@
 // Split panes (src/panes.ts and the pane-aware tabs of src/connections.ts, SSH-40).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closed, focusedPane, NO_TABS, opened, panelOf, splitTab, stripTabs, withGroup } from "../src/connections.ts";
+import { closed, focusedPane, NO_TABS, opened, panelOf, splitTab, stripTabs, withFilesToggled, withGroup, withSession } from "../src/connections.ts";
 import { gathered, spread } from "../src/openMany.ts";
 import { cssLength, leaderOf, neighbour, paneIds, placed, rects, removeFromLayout, resized, splitLayout, swapped, tiled, withSizes } from "../src/panes.ts";
 import { cycled, duplicated, moved } from "../src/tabs.ts";
@@ -183,4 +183,31 @@ test("panes and dividers are placed in reading order, each divider in the gap af
     ["column", [1], 0, [0.5, 0.5], 1],
   ]);
   assert.equal(cssLength({ share: 0.5, gaps: -1 }), "calc(50% + -1 * var(--space-sm))");
+});
+
+test("a tab's files are shown and hidden in its focused pane, each pane's on their own (SSH-389)", () => {
+  const shown = (tabs) => tabs.tabs.map((t) => [t.id, t.filesPanel]);
+  let tabs = opened(NO_TABS, server("a", "A"), 1);
+  tabs = opened(tabs, server("b", "B"), 2);
+  tabs = splitTab(tabs, 1, "row", pane(3));
+  // The new pane has the focus, and the strip lists the other.
+  tabs = withFilesToggled(tabs, 1);
+  assert.deepEqual(shown(tabs), [[1, false], [2, false], [3, true]]);
+  assert.equal(stripTabs(tabs)[0].filesPanel, true, "what the tab's menu offers is that pane's");
+  tabs = withFilesToggled(focusedPane(tabs, 1), 1);
+  assert.deepEqual(shown(tabs), [[1, true], [2, false], [3, true]]);
+  tabs = withFilesToggled(focusedPane(tabs, 3), 1);
+  assert.deepEqual(shown(tabs), [[1, true], [2, false], [3, false]]);
+  assert.equal(stripTabs(tabs)[0].filesPanel, false);
+  // A tab that is not split, and one there is not.
+  assert.deepEqual(shown(withFilesToggled(tabs, 2)), [[1, true], [2, true], [3, false]]);
+  assert.equal(withFilesToggled(tabs, 9), tabs);
+});
+
+test("a focused pane with no files beside a terminal changes nothing, in it or in the others (SSH-389)", () => {
+  const split = splitTab(opened(NO_TABS, server("a", "A"), 1), 1, "row", pane(2));
+  const with2 = (change) => ({ ...split, tabs: split.tabs.map((t) => (t.id === 2 ? { ...t, ...change } : t)) });
+  for (const none of [with2({ protocol: "telnet" }), with2({ quick: { text: "x", legacyAlgorithms: false } }), withSession(split, 2, { kind: "noTerminal" })]) {
+    assert.equal(withFilesToggled(none, 1), none);
+  }
 });
