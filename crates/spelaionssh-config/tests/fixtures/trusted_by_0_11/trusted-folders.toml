@@ -1,0 +1,118 @@
+schema_version = 1
+
+[[folder]]
+root = '@TEAM@'
+known_hosts = ["web.internal ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIKyKAhXyjWIvtR0RdXCqdQ7DjUcUFdJ2KOiXWGIvGwm"]
+
+[folder.servers.plain]
+env = '"quiet"'
+host = '"plain.internal"'
+"password.secret" = '"prompt"'
+
+[folder.servers."prod/db"]
+host = '"db.internal"'
+"password.secret" = '"keychain"'
+"session.env.a.b" = '"dots"'
+"session.env.nested" = '"x"'
+"session.env.password" = """"a variable's name""""
+
+[folder.servers."prod/web"]
+auth = '["key", "keyboard-interactive"]'
+"files.protocol" = '"scp"'
+"forwards.1.port" = "8080"
+"forwards.1.to_host" = '"db.internal"'
+"forwards.1.to_port" = "5432"
+"forwards.1.type" = '"local"'
+"forwards.2.port" = "1080"
+"forwards.2.type" = '"dynamic"'
+host = '"web.internal"'
+identity_file = '"~/.ssh/id_work"'
+knock_pause_ms = "100"
+legacy_algorithms = "false"
+"password.secret" = '"env:WEB_PASSWORD"'
+port = "2222"
+"session.env.secret" = '"alone in a server"'
+"session.login_commands" = '["cd /srv", "ls"]'
+tags = '["web", "eu"]'
+"terminal.type" = '"xterm"'
+"tools.1.name" = '"browser"'
+"tools.1.port" = "8443"
+"tools.1.scheme" = '"https"'
+
+[folder.folder_files.""]
+"password.secret" = '"keychain:team"'
+"session.env.LANG" = '"C.UTF-8"'
+"session.env.secret" = """"folder's text""""
+user = '"${user.name}"'
+
+[folder.folder_files.prod]
+env = '"critical"'
+"session.env.secret" = '"alone in a folder"'
+tunnel = '"bastion"'
+
+[folder.profiles.bastion]
+"hops.1.auth" = '["agent"]'
+"hops.1.host" = '"bastion.internal"'
+"hops.1.user" = '"${user.name}"'
+"hops.2.auth" = '["password"]'
+"hops.2.host" = '"inner.internal"'
+"hops.2.password.secret" = '"keychain"'
+"hops.2.port" = "2200"
+"hops.2.user" = '"deploy"'
+keepalive_count = "5"
+keepalive_interval = "30"
+"proxy.host" = '"proxy.internal"'
+"proxy.password.secret" = '"keychain:proxy"'
+"proxy.port" = "3128"
+"proxy.type" = '"http"'
+"proxy.user" = '"deploy"'
+
+[folder.profiles.cluster]
+"kubernetes.context" = '"prod"'
+"kubernetes.namespace" = '"shop"'
+"kubernetes.resource" = '"svc/orders"'
+
+[folder.clusters.labels]
+context = '"${user.kube_context}"'
+namespace = '"shop"'
+schema_version = "1"
+"selector.secret" = '"orders"'
+
+[folder.clusters.more]
+context = '"${user.kube_context}"'
+env = '"critical"'
+namespace = '"shop"'
+schema_version = "1"
+"selector.app.kubernetes.io/name" = '"orders"'
+"selector.password" = '"a-labels-name"'
+"selector.secret" = '"beside-others"'
+
+[folder.clusters.workload]
+context = '"prod"'
+namespace = '"shop"'
+schema_version = "1"
+server = '"plain"'
+"workload.kind" = '"deployment"'
+"workload.name" = '"orders"'
+
+[folder.snippets.disk]
+line = '"df -h ${server.name}"'
+name = '"Disk"'
+schema_version = "1"
+
+[folder.connection_types]
+"types.critical.close_idle_after" = "Some(600)"
+"types.critical.close_idle_transaction_after" = "None"
+"types.critical.confirm_agent_writes" = "true"
+"types.critical.confirm_data_changes" = "false"
+"types.critical.confirm_execution" = "true"
+"types.critical.manual_commit" = "false"
+"types.critical.mask_columns" = '["*password*", "iban"]'
+"types.critical.smart_commit" = "false"
+"types.quiet.close_idle_after" = "None"
+"types.quiet.close_idle_transaction_after" = "None"
+"types.quiet.confirm_data_changes" = "false"
+"types.quiet.confirm_execution" = "false"
+"types.quiet.manual_commit" = "false"
+"types.quiet.mask_columns" = "[]"
+"types.quiet.smart_commit" = "false"

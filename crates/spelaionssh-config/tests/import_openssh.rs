@@ -136,12 +136,14 @@ fn a_config_with_jumps_and_patterns_imports_to_the_expected_tree_and_report() {
 
     // The profiles: the jumps of a jump come first.
     let profile = |name: &str| {
-        &import
+        import
             .profiles
             .iter()
             .find(|p| p.name == name)
             .unwrap_or_else(|| panic!("{name}"))
             .profile
+            .way_to_open()
+            .unwrap()
     };
     assert_eq!(import.profiles.len(), 3);
     let hosts = |name: &str| -> Vec<(String, Option<u16>, String)> {
@@ -184,7 +186,7 @@ fn a_config_with_jumps_and_patterns_imports_to_the_expected_tree_and_report() {
         import
             .profiles
             .iter()
-            .flat_map(|p| &p.profile.hops)
+            .flat_map(|p| p.profile.way_to_open().unwrap().hops)
             .all(|hop| hop.command.is_none())
     );
 

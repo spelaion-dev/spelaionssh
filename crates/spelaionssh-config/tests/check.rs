@@ -229,7 +229,7 @@ fn every_file_that_does_not_load_is_named_with_its_line() {
 
 #[test]
 fn a_profile_that_is_missing_or_serves_spelaiondb_only_is_an_error() {
-    // `unused-ssm` serves SpelaionDB, and no server names it: it is not an error.
+    // `unused-ssm` and `unused-vpn` serve SpelaionDB, and no server names them: not an error.
     assert_found(
         &check("profiles"),
         &[
@@ -246,6 +246,12 @@ fn a_profile_that_is_missing_or_serves_spelaiondb_only_is_an_error() {
                 "Kubernetes",
             ),
             (Error, "servers/through-ssm.toml", Some(4), "AWS SSM"),
+            (
+                Error,
+                "servers/through-vpn.toml",
+                Some(4),
+                "the program `tailscale` to run before its route opens",
+            ),
         ],
     );
 }

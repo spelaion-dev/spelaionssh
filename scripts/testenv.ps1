@@ -14,7 +14,6 @@ An environment lives in <home>\<name> (home: SPELAION_TESTENV_HOME, or .spelaion
 the home folder), never inside a worktree: archiving a session deletes its worktree with its
 ignored files, and the containers would lose the keys they mount. It holds:
   testing\docker\     a copy of this checkout's testing/docker, made by `up`, with its keys\
-  crates\...\ppk\     the public halves of the transport's PuTTY test keys, which keys\ lets in
   environment.json    its name, compose project, ports, and the checkout and commit of its last `up`
   test.env            the variables of the tests (testing/docker/README.md) and of the smoke test
                       (SMOKE_*) for this environment, ready to load
@@ -73,7 +72,6 @@ $defaultPorts = '242'
 # Where a copy of its own looks for free ports: 250xx to 299xx.
 $firstAutoPorts = 250
 $lastAutoPorts = 299
-$ppkPath = 'crates/spelaion-transport/tests/fixtures/ppk'
 
 function Write-Phase([string]$text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
 
@@ -233,10 +231,10 @@ function Write-Variables([string]$name, [string]$prefix) {
 # has that this checkout no longer has removed. keys\ is never copied nor removed.
 function Copy-DockerFolder([string]$name) {
     $envDir = Get-TestEnvDir $name
-    $r = Invoke-NativeCaptured -File 'git' -Arguments @('-C', $root, 'ls-files', '--cached', '--others', '--exclude-standard', '--', 'testing/docker', $ppkPath)
+    $r = Invoke-NativeCaptured -File 'git' -Arguments @('-C', $root, 'ls-files', '--cached', '--others', '--exclude-standard', '--', 'testing/docker')
     if ($r.Code -ne 0) { throw "git ls-files failed: $($r.Output)" }
     $files = @($r.Output -split "`r?`n" | Where-Object { $_ } | Where-Object {
-            ($_ -like 'testing/docker/*' -and $_ -notlike 'testing/docker/keys/*') -or ($_ -like "$ppkPath/*.pub")
+            $_ -like 'testing/docker/*' -and $_ -notlike 'testing/docker/keys/*'
         } | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf })
     if (-not ($files -contains 'testing/docker/compose.yaml')) { throw "git lists no testing/docker/compose.yaml in $root" }
     $wanted = @{}
@@ -247,13 +245,10 @@ function Copy-DockerFolder([string]$name) {
         Copy-Item -LiteralPath (Join-Path $root $f) -Destination $to -Force
     }
     $keys = Get-ComparablePath (Get-TestEnvKeysDir $name)
-    foreach ($top in @((Get-TestEnvDockerDir $name), (Join-Path $envDir $ppkPath))) {
-        if (-not (Test-Path -LiteralPath $top)) { continue }
-        foreach ($f in @(Get-ChildItem -LiteralPath $top -Recurse -File)) {
-            $p = Get-ComparablePath $f.FullName
-            if ($p.StartsWith("$keys\") -or $p.StartsWith("$keys/")) { continue }
-            if (-not $wanted.ContainsKey($p)) { Remove-Item -LiteralPath $f.FullName -Force }
-        }
+    foreach ($f in @(Get-ChildItem -LiteralPath (Get-TestEnvDockerDir $name) -Recurse -File)) {
+        $p = Get-ComparablePath $f.FullName
+        if ($p.StartsWith("$keys\") -or $p.StartsWith("$keys/")) { continue }
+        if (-not $wanted.ContainsKey($p)) { Remove-Item -LiteralPath $f.FullName -Force }
     }
     return $files.Count
 }

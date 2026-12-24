@@ -542,6 +542,7 @@
         "doesNotLoad": "{{problem}}; that network profile is the server's route, which is not used until the file loads"
       },
       "route": {
+        "programBefore": "it needs the program {{program}} to run before its route opens ([before]), and this version of SpelaionSSH does not run it: a server cannot use it",
         "ssm": "it goes through AWS SSM ([ssm]), which SpelaionSSH does not speak: a server cannot use it",
         "kubernetes": "it is a Kubernetes port-forward ([kubernetes]), which SpelaionSSH does not speak: a server cannot use it",
         "proxyPassword": "the proxy's password: {{problem}}",
@@ -667,12 +668,27 @@
         "ssmProfile": "ssm.profile",
         "ssmAws": "ssm.aws"
       },
+      "beforeText": {
+        "program": "before.program",
+        "args": "before.args"
+      },
+      "beforeProblem": {
+        "noProgram": "before.program cannot be empty",
+        "spacesAround": "before.program cannot start or end with spaces",
+        "relative": "before.program must be a program's name (found on the PATH), an absolute path or one under your home folder (~/…), not a path relative to a folder",
+        "tooManyArguments": "before.args has at most {{max}} arguments",
+        "tooLong": "each text of {{text}} is at most {{max}} characters",
+        "hiddenCharacters": "{{text}} cannot hold line breaks or hidden characters",
+        "otherVariable": "{{text}} only takes ${user.…} variables",
+        "timeout": "before.timeout is in seconds, from 1 to {{max}}"
+      },
       "profileProblem": {
         "kubernetesWithOthers": "a Kubernetes profile reaches its target through kubectl: it has no [[hops]], [proxy] or [ssm]",
         "kubernetesSshSettings": "keepalive_interval, keepalive_count and connect_timeout are SSH settings: a Kubernetes profile has none",
+        "kubernetesResource": "kubernetes.resource must be svc/…, pod/… or deployment/… and a name",
         "empty": "{{value}} is empty: leave it out instead",
         "hiddenCharacters": "{{value}} has hidden characters",
-        "noWay": "a network profile needs at least one hop in [[hops]], a [proxy], [ssm] or [kubernetes]",
+        "noWay": "a network profile needs at least one hop in [[hops]], a [proxy], [ssm], [kubernetes] or [before]",
         "ssmAndProxy": "AWS SSM and a [proxy] cannot both lead to the first hop: keep one",
         "commandAndSsm": "the first hop's command already is the way to it: it cannot go through AWS SSM too",
         "ssmNoTarget": "ssm.target needs the managed node (i-…, mi-… or an ECS target)",
@@ -728,6 +744,10 @@
     "newerVersion": "a newer version of SpelaionSSH wrote it (schema_version {{found}}); this one reads up to {{reads}} and leaves the file as it is",
     "wrongSchemaVersion": "`schema_version` must be {{expected}}",
     "wrongSchemaVersionFound": "`schema_version` must be {{expected}}, not {{found}}",
+    "maskTooMany": "the environment type `{{type}}` has more than {{max}} patterns in `mask_columns`: remove some",
+    "maskEmpty": "in the environment type `{{type}}`, pattern {{number}} of `mask_columns` is empty: write a column's name, or remove it",
+    "maskTooLong": "in the environment type `{{type}}`, pattern {{number}} of `mask_columns` (`{{pattern}}`) has more than {{max}} characters: shorten it",
+    "maskHiddenCharacters": "in the environment type `{{type}}`, pattern {{number}} of `mask_columns` (`{{pattern}}`) has hidden characters: write it without them",
     "other": "{{detail}}"
   },
   "sessions": {
@@ -1185,6 +1205,7 @@
       "programHow": {
         "notRun": "{{program}} could not be run: {{detail}}",
         "exited": "{{program}} exited with {{status}}",
+        "timedOut": "{{program}} did not finish within {{seconds}} seconds and was stopped",
         "notText": "{{program}} printed something that is not text",
         "noPassword": "it printed no password"
       },

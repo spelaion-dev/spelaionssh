@@ -13,6 +13,8 @@ use crate::{AuthMethod, KnockProtocol};
 /// The `schema_version` this version of SpelaionSSH reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
 
+pub use spelaion_files::profiles::PasswordRef;
+
 /// The address of a server file's JSON Schema, in the `#:schema` comment of every file the
 /// app creates (editors with TOML support use it).
 pub const SERVER_SCHEMA_URL: &str = "https://spelaion.dev/schema/ssh/server.schema.json";
@@ -514,56 +516,6 @@ pub enum FilesProtocol {
     Scp,
 }
 
-/// `password = { secret = "<reference>" }`: where a password is, never the password
-/// (ADR-008). The reference is kept as written; what it names is read when connecting.
-///
-/// A password written as text is refused with a message that does not repeat it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(try_from = "toml::Value")]
-#[schemars(!try_from, deny_unknown_fields)]
-pub struct PasswordRef {
-    /// `keychain`, `keychain:<name>`, `prompt`, `env:<VAR>`, `op://…` or `cmd:<command>`.
-    pub secret: String,
-}
-
-impl PasswordRef {
-    pub fn new(secret: impl Into<String>) -> Self {
-        Self {
-            secret: secret.into(),
-        }
-    }
-}
-
-impl TryFrom<toml::Value> for PasswordRef {
-    type Error = &'static str;
-
-    /// Every message here is fixed text: none repeats what was written, which may be a
-    /// password.
-    fn try_from(value: toml::Value) -> Result<Self, Self::Error> {
-        const HOW: &str = "write `password = { secret = \"keychain\" }`, or another reference";
-        let toml::Value::Table(table) = value else {
-            return Err("a password is never written in a file: write where it is, \
-                 `password = { secret = \"keychain\" }` (or `prompt`, `env:<VAR>`, …)");
-        };
-        let mut secret = None;
-        for (key, value) in table {
-            match (key.as_str(), value) {
-                ("secret", toml::Value::String(reference)) => secret = Some(reference),
-                ("secret", _) => {
-                    return Err("`secret` is the reference's text: write it in quotes");
-                }
-                _ => {
-                    return Err("`password` holds only `secret`: write it as `{ secret = \"…\" }`");
-                }
-            }
-        }
-        match secret {
-            Some(secret) => Ok(Self { secret }),
-            None => Err(HOW),
-        }
-    }
-}
-
 /// Reads a server file's text. `file` only names it in the problem.
 ///
 /// The `schema_version` is read first: a newer one is [`ProblemKind::NewerVersion`] whatever
@@ -610,59 +562,23 @@ pub fn parse_folder(file: &Path, text: &str) -> Result<FolderFile, FileProblem> 
     toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))
 }
 
-/// The `schema_version` is read first: a newer one is [`ProblemKind::NewerVersion`] whatever
-/// else the file holds, since a newer format may have fields this version does not know.
+/// The `schema_version` of a file that is only SpelaionSSH's, read first: a newer one is
+/// [`ProblemKind::NewerVersion`] whatever else the file holds, since a newer format may have
+/// fields this version does not know. Says which product to update, which the shared check
+/// cannot.
 pub(crate) fn check_version(file: &Path, text: &str) -> Result<(), FileProblem> {
-    #[derive(Deserialize)]
-    struct Version {
-        schema_version: Option<toml::Spanned<toml::Value>>,
-    }
-    let version: Version =
-        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
-    let Some(version) = version.schema_version else {
-        return Err(FileProblem::new(
-            file,
-            ProblemKind::Invalid,
-            format!("missing field `schema_version`: write `schema_version = {SCHEMA_VERSION}`"),
-        )
-        .because(crate::problem::ProblemReason::MissingSchemaVersion {
-            expected: SCHEMA_VERSION,
-        }));
-    };
-    let span = Some(version.span());
-    match version.into_inner() {
-        toml::Value::Integer(found) if found > i64::from(SCHEMA_VERSION) => {
-            return Err(FileProblem::at(
-                file,
-                text,
-                span,
-                ProblemKind::NewerVersion { found },
-                format!(
+    crate::problem::check_version(file, text).map_err(|mut problem| {
+        match problem.kind {
+            ProblemKind::NewerVersion { found } => {
+                problem.message = format!(
                     "a newer version of SpelaionSSH wrote this file (schema_version {found}); \
                      this one reads up to {SCHEMA_VERSION}, and leaves the file as it is"
-                ),
-            )
-            .because(crate::problem::ProblemReason::NewerVersion {
-                found,
-                reads: SCHEMA_VERSION,
-            }));
+                );
+            }
+            ProblemKind::Unreadable | ProblemKind::Invalid => {}
         }
-        toml::Value::Integer(found) if found >= 1 => {}
-        _ => {
-            return Err(FileProblem::at(
-                file,
-                text,
-                span,
-                ProblemKind::Invalid,
-                format!("`schema_version` is {SCHEMA_VERSION}"),
-            )
-            .because(crate::problem::ProblemReason::WrongSchemaVersion {
-                expected: SCHEMA_VERSION,
-                found: None,
-            }));
-        }
-    }
-    Ok(())
+        problem
+    })
 }
 
 #[cfg(test)]
@@ -781,18 +697,18 @@ x11 = false
         let missing = crate::ProblemReason::MissingSchemaVersion {
             expected: SCHEMA_VERSION,
         };
-        let wrong = crate::ProblemReason::WrongSchemaVersion {
+        let wrong = |found| crate::ProblemReason::WrongSchemaVersion {
             expected: SCHEMA_VERSION,
-            found: None,
+            found,
         };
         for (text, reason) in [
-            ("host = \"h\"\n", &missing),
-            ("schema_version = 0\nhost = \"h\"\n", &wrong),
-            ("schema_version = \"1\"\nhost = \"h\"\n", &wrong),
+            ("host = \"h\"\n", missing),
+            ("schema_version = 0\nhost = \"h\"\n", wrong(Some(0))),
+            ("schema_version = \"1\"\nhost = \"h\"\n", wrong(None)),
         ] {
             let problem = parse(text).unwrap_err();
             assert_eq!(problem.kind, ProblemKind::Invalid, "{text}");
-            assert_eq!(&*problem.reason, reason, "{text}");
+            assert_eq!(*problem.reason, reason, "{text}");
         }
         // An unknown field is named as a value, not inside a sentence.
         let problem = parse("schema_version = 1\nhots = \"h\"\n").unwrap_err();

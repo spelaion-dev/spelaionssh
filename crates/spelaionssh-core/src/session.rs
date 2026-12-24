@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use spelaion_files::secret_programs;
 use spelaionssh_config::ConnectionKey;
 
 /// A session of this run of the core. Never reused, and it stays the same across a
@@ -388,6 +389,8 @@ pub enum ProgramHow {
     NotRun { program: String, detail: String },
     /// It exited with `status`, as the system words it.
     Exited { program: String, status: String },
+    /// It was still running after `seconds`, and was stopped.
+    TimedOut { program: String, seconds: u64 },
     /// It printed something that is not text.
     NotText { program: String },
     /// It printed no password.
@@ -399,8 +402,38 @@ impl std::fmt::Display for ProgramHow {
         match self {
             Self::NotRun { program, detail } => write!(f, "{program} could not be run: {detail}"),
             Self::Exited { program, status } => write!(f, "{program} exited with {status}"),
+            Self::TimedOut { program, seconds } => {
+                write!(
+                    f,
+                    "{program} did not finish within {seconds} seconds and was stopped"
+                )
+            }
             Self::NotText { program } => write!(f, "{program} printed something that is not text"),
             Self::NoPassword => f.write_str("it printed no password"),
+        }
+    }
+}
+
+impl From<&secret_programs::ProgramHow> for ProgramHow {
+    fn from(how: &secret_programs::ProgramHow) -> Self {
+        use secret_programs::ProgramHow as Shared;
+        match how {
+            Shared::NotRun { program, detail } => Self::NotRun {
+                program: program.clone(),
+                detail: detail.clone(),
+            },
+            Shared::Exited { program, status } => Self::Exited {
+                program: program.clone(),
+                status: status.clone(),
+            },
+            Shared::TimedOut { program, limit } => Self::TimedOut {
+                program: program.clone(),
+                seconds: limit.as_secs(),
+            },
+            Shared::NotText { program } => Self::NotText {
+                program: program.clone(),
+            },
+            Shared::NoSecret => Self::NoPassword,
         }
     }
 }

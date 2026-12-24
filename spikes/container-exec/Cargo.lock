@@ -1642,6 +1642,7 @@ dependencies = [
 [[package]]
 name = "spelaion-transport"
 version = "0.1.0"
+source = "git+https://github.com/spelaion-dev/spelaionssh?rev=24438832b7cc7e52eafa2479d12d67028108fdb8#24438832b7cc7e52eafa2479d12d67028108fdb8"
 dependencies = [
  "async-trait",
  "data-encoding",

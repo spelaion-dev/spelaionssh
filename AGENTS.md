@@ -21,6 +21,12 @@ Before editing, read the component's file in `docs/agent-map/`: what it owns, th
 keeps, the tests it needs, and what the experiments found that its code must take into
 account. Keep new component-specific guidance in those files, not here.
 
+The SSH transport and the files the Spelaion products share (profiles, types, variables, secret
+references, the keychain) are not in this repository: they are `spelaion-common`'s, taken by one
+version tag (ADR-043). A change to them is a pull request and a version there, then a pull request
+here that takes it. `docs/agent-map/transport.md` says how, and how to try one before it has a
+version.
+
 ## Branches
 Several agents work at the same time: nobody pushes to `dev` or `main`.
 - The repository is public: `spelaion-dev/spelaionssh`. `dev` and `main` change only through
@@ -43,10 +49,11 @@ Several agents work at the same time: nobody pushes to `dev` or `main`.
   checks ran and where, and what CI cannot run.
 - **Never merge with `--admin`** or otherwise bypass branch protection: today the agents use
   the owner's account, so GitHub would let them (`.github/branch-protection/README.md`).
-- **What waits for the owner (ADR-016).** A pull request is not merged by its author, and
-  waits for the owner's approval, when it touches `docs/adr/` or a security file: host keys,
+- **What waits for the other owner (ADR-045).** A pull request waits for the approval of an
+  owner who is not its author when it touches `docs/adr/` or a security file: host keys,
   secrets and their redaction, the trust of team folders, agent access and the MCP server,
-  updates, CI. `.github/CODEOWNERS` is the list. When in doubt, it waits.
+  updates, CI. `.github/CODEOWNERS` is the list, and GitHub asks its owners for the review.
+  When in doubt, ask for it by hand and wait.
 - To release, a pull request `dev` → `main`, merged with a merge commit; nothing else goes
   into `dev` until it is tagged.
 

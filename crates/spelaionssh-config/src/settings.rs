@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use spelaion_files::edit::merge_tables;
 use toml_edit::DocumentMut;
 
 use crate::atomic;
 use crate::highlight::{HighlightRule, highlight_problem, ready_highlight_rules};
 use crate::log::SessionLogSettings;
 use crate::problem::{FileProblem, ProblemKind};
-use crate::save::merge_tables;
 
 /// The `schema_version` of the settings file this version reads and writes.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;

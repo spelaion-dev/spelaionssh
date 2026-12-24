@@ -5065,21 +5065,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "spelaion-files"
+version = "0.3.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.3.0#b46e6d3b382e695cf7f4282e8cf78a42816d8e77"
+dependencies = [
+ "apple-native-keyring-store",
+ "dbus-secret-service-keyring-store",
+ "keyring-core",
+ "rustix",
+ "schemars 1.2.3",
+ "serde",
+ "spelaion-secret",
+ "thiserror 2.0.21",
+ "toml",
+ "toml_edit",
+ "win32job",
+ "windows-native-keyring-store",
+ "zeroize",
+]
+
+[[package]]
+name = "spelaion-secret"
+version = "0.3.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.3.0#b46e6d3b382e695cf7f4282e8cf78a42816d8e77"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "spelaion-transport"
-version = "0.11.1"
+version = "0.3.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.3.0#b46e6d3b382e695cf7f4282e8cf78a42816d8e77"
 dependencies = [
  "argon2",
  "async-trait",
  "data-encoding",
- "futures-util",
  "gethostname",
  "md5",
  "ring",
  "russh",
  "rustix",
- "serde",
- "spelaionssh-testing",
- "tempfile",
+ "spelaion-secret",
  "thiserror 2.0.21",
  "tokio",
  "win32job",
@@ -5088,7 +5114,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-cli"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rmcp",
  "serde_json",
@@ -5103,7 +5129,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-config"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
@@ -5113,6 +5139,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "spelaion-files",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -5121,20 +5148,17 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-core"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "aes-gcm",
- "apple-native-keyring-store",
  "argon2",
  "async-trait",
  "cap-fs-ext",
  "cap-std",
- "dbus-secret-service-keyring-store",
  "encoding_rs",
  "getrandom 0.4.4",
  "hmac 0.13.0",
  "jiff 1.1.0",
- "keyring-core",
  "log",
  "portable-pty",
  "rusqlite",
@@ -5143,6 +5167,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "spelaion-files",
  "spelaion-transport",
  "spelaionssh-config",
  "spelaionssh-store",
@@ -5152,13 +5177,12 @@ dependencies = [
  "tokio",
  "vt100",
  "vte",
- "windows-native-keyring-store",
  "zeroize",
 ]
 
 [[package]]
 name = "spelaionssh-desktop"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "enigo",
  "fontdb",
@@ -5187,7 +5211,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-desktop-macros"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5196,7 +5220,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-mcp"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "base64 0.23.1",
  "rmcp",
@@ -5216,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-store"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -5226,7 +5250,7 @@ dependencies = [
 
 [[package]]
 name = "spelaionssh-testing"
-version = "0.11.1"
+version = "0.12.0"
 
 [[package]]
 name = "spki"

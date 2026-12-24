@@ -29,7 +29,7 @@ use spelaionssh_config::{
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::left::KeychainPasswords;
-use crate::secrets::{Keychain, KeychainError, remember};
+use crate::secrets::{Keychain, KeychainError, keychain_said, remember};
 pub use crate::transfer::sealed::{Cost, MIN_PASSPHRASE_CHARS, SealError};
 
 /// The decrypted document. Not `Debug`: its secrets are zeroed when it is dropped.
@@ -74,7 +74,7 @@ pub enum TransferError {
     PassphrasesDiffer,
     #[error("{0}")]
     Files(#[from] spelaionssh_config::TransferFileError),
-    #[error("the keychain could not be read: {0}")]
+    #[error("the keychain could not be read: {}", keychain_said(.0))]
     Keychain(KeychainError),
     #[error("{}: {source}", file.display())]
     Io {
@@ -247,8 +247,8 @@ pub fn export(
         if let Ok(CheckedItem::Profile(profile)) =
             check_item(config.personal_folder(), ItemKind::Profile, item)
         {
-            if let Some(text) =
-                reference_text(profile.proxy.as_ref().and_then(|p| p.password.as_ref()))
+            let way = profile.way_as_written();
+            if let Some(text) = reference_text(way.proxy.as_ref().and_then(|p| p.password.as_ref()))
             {
                 let owner = SecretOwner::ProfileProxy {
                     layer: None,
@@ -260,7 +260,7 @@ pub fn export(
                     secrets.insert("proxy".to_owned(), value);
                 }
             }
-            for (hop, entry_hop) in profile.hops.iter().enumerate() {
+            for (hop, entry_hop) in way.hops.iter().enumerate() {
                 if let Some(text) = reference_text(entry_hop.password.as_ref()) {
                     let owner = SecretOwner::ProfileHop {
                         layer: None,
@@ -400,7 +400,14 @@ fn plan(
             Err(error) => plan.refused = Some(error.to_string()),
             Ok(CheckedItem::Profile(profile)) if plan.refused.is_none() => {
                 let mut slots: Vec<(String, Option<String>, SecretOwner)> = Vec::new();
-                if let Some(proxy) = &profile.proxy {
+                let way = profile.way_as_written();
+                if profile.before.is_some() {
+                    plan.refused = Some(
+                        "it runs a program before its route opens: add it again on this machine"
+                            .into(),
+                    );
+                }
+                if let Some(proxy) = &way.proxy {
                     slots.push((
                         "proxy".into(),
                         reference_text(proxy.password.as_ref()),
@@ -410,7 +417,7 @@ fn plan(
                         },
                     ));
                 }
-                for (hop, entry) in profile.hops.iter().enumerate() {
+                for (hop, entry) in way.hops.iter().enumerate() {
                     if entry.command.is_some() {
                         plan.refused = Some(
                             "a hop is reached by running a program: add it again on this machine"
@@ -683,7 +690,7 @@ fn write_whole(
     for (entry, value) in steps {
         if !keychain.available() {
             undo(&changed);
-            return Err(KeychainError::Unavailable.to_string());
+            return Err(keychain_said(&KeychainError::Unavailable));
         }
         let old = match keychain.get(entry) {
             Ok(old) => old,

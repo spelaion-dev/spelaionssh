@@ -4,7 +4,7 @@
 //! not tested.
 //!
 //! The routes to a Telnet device through hops and proxies are tested in the transport
-//! (`crates/spelaion-transport/tests/stream.rs`): the configuration does not read network
+//! (`tests/stream.rs`, in `spelaion-common`): the configuration does not read network
 //! profiles yet, so a session here reaches the device directly.
 
 use std::path::Path;

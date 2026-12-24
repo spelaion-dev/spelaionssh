@@ -2066,13 +2066,18 @@ mod tests {
     #[test]
     fn profiles_tools_schemes_and_snippets_are_their_problems() {
         use spelaionssh_config::{
-            InvalidProfile, ProfileProblem, RouteProblem, SchemeProblem, SnippetFileError,
-            SnippetProblem, ToolsProblem,
+            BeforeProblem, BeforeText, InvalidProfile, ProfileProblem, RouteProblem, SchemeProblem,
+            SnippetFileError, SnippetProblem, ToolsProblem,
         };
         let error = ProfileResolveError::Invalid {
             problem: InvalidProfile::Route {
                 file: PathBuf::from("/p/ssh/networks/vpn.toml"),
-                problems: vec![RouteProblem::HopNoHost { hop: 2 }],
+                problems: vec![
+                    RouteProblem::ProgramBefore {
+                        program: "tailscale".into(),
+                    },
+                    RouteProblem::HopNoHost { hop: 2 },
+                ],
             },
         };
         let english = error.to_string();
@@ -2083,7 +2088,12 @@ mod tests {
             ReasonItem::InvalidProfile {
                 problem: InvalidProfileItem::Route {
                     file: "/p/ssh/networks/vpn.toml".into(),
-                    problems: vec![crate::invalid::RouteProblemItem::HopNoHost { hop: 2 }],
+                    problems: vec![
+                        crate::invalid::RouteProblemItem::ProgramBefore {
+                            program: "tailscale".into(),
+                        },
+                        crate::invalid::RouteProblemItem::HopNoHost { hop: 2 },
+                    ],
                 }
             }
         );
@@ -2096,6 +2106,24 @@ mod tests {
             got,
             ReasonItem::ProfileNotValid {
                 problem: ProfileProblemItem::KeepaliveCount { max: 100 }
+            }
+        );
+
+        let error =
+            ProfileError::Invalid(ProfileProblem::Before(BeforeProblem::HiddenCharacters {
+                text: BeforeText::Args,
+            }));
+        let english = error.to_string();
+        let got = reason(profile(error));
+        no_sentence(&got, &english);
+        assert_eq!(
+            got,
+            ReasonItem::ProfileNotValid {
+                problem: ProfileProblemItem::Before {
+                    problem: crate::invalid::BeforeProblemItem::HiddenCharacters {
+                        text: crate::invalid::BeforeTextItem::Args
+                    }
+                }
             }
         );
 

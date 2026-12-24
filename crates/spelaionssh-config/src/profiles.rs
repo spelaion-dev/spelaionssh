@@ -1,327 +1,32 @@
 //! Network profiles (ADR-017, ADR-006, ROUTE-4): the files of `tunnels/`, a server's route.
 //!
-//! The file is SpelaionDB's, in its format: [`ProfileFile`] mirrors its
-//! `crates/spelaion-config/src/model.rs` (`TunnelFile`, `HopConfig`, `ProxyConfig`, `SsmConfig`,
-//! `KubernetesProfileConfig`) field for field, in the same order, with the same defaults and the
-//! same fields left out when written, so this program refuses what it refuses, reads what it
-//! writes, and writes what it reads. A profile is checked as its `validate_tunnel` checks it.
-//! SpelaionSSH never adds a field to one, and edits one keeping every line it does not change
-//! ([`save_personal_profile`]).
+//! Reading one, checking it and saving it keeping every line that does not change are
+//! `spelaion-files`' (ADR-043), as SpelaionDB does them. What is here is what this product makes of
+//! one: the route of a server ([`route_of`]), which refuses the ways it does not speak, and the
+//! personal folder's names.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-use toml_edit::DocumentMut;
-
-use crate::atomic;
-use crate::invalid::{ProfileProblem, ProfileText, ProfileValue, RouteProblem};
-use crate::model::{PasswordRef, check_version};
-use crate::problem::{FileProblem, ProblemKind};
-use crate::{
-    AuthMethod, FolderRoot, NetworkOptions, ProxyKind, ResolvedHop, ResolvedProxy, ResolvedRoute,
-    SecretOwner, secret_reference,
+use spelaion_files::FileOf;
+use spelaion_files::before::BeforeNotRun;
+pub use spelaion_files::before::{BeforeProblem, BeforeText, ProfileBefore};
+use spelaion_files::edit::SaveError;
+pub(crate) use spelaion_files::profiles::find_profiles;
+use spelaion_files::profiles::{
+    MAX_CONNECT_TIMEOUT, MAX_KEEPALIVE_COUNT, MAX_KEEPALIVE_INTERVAL, save_profile,
+};
+pub use spelaion_files::profiles::{
+    ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind, ProfileSsm,
+    ProfileWay, TUNNELS_DIR, parse_profile,
 };
 
-/// The directory of a layer that holds its network profiles, shared with SpelaionDB.
-pub const TUNNELS_DIR: &str = "tunnels";
-
-/// Longest keep-alive interval, count and connect timeout a profile may give (SpelaionDB's
-/// `TunnelFile` constants).
-const MAX_KEEPALIVE_INTERVAL: u32 = 86_400;
-const MAX_KEEPALIVE_COUNT: u32 = 1_000;
-const MAX_CONNECT_TIMEOUT: u32 = 600;
-
-/// SpelaionDB's `TunnelFile`: a network profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileFile {
-    pub schema_version: u32,
-    /// Seconds between keep-alives; 15 when absent, 0 sends none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keepalive_interval: Option<u32>,
-    /// Unanswered keep-alives before the route is down; 3 when absent, 0 never gives up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keepalive_count: Option<u32>,
-    /// Seconds each hop may take to answer; 15 when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connect_timeout: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub proxy: Option<ProfileProxy>,
-    /// AWS SSM: read so that SpelaionDB's profiles load, refused for a server.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssm: Option<ProfileSsm>,
-    /// Kubernetes: read so that SpelaionDB's profiles load, refused for a server.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kubernetes: Option<ProfileKubernetes>,
-    /// Hops in order; the last one is the one that reaches the server.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hops: Vec<ProfileHop>,
-}
-
-/// SpelaionDB's `ProxyConfig`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileProxy {
-    #[serde(rename = "type")]
-    pub kind: ProfileProxyKind,
-    pub host: String,
-    pub port: u16,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub password: Option<PasswordRef>,
-}
-
-/// SpelaionDB's `ProxyType`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProfileProxyKind {
-    Socks5,
-    /// A user id (`user`) and no password.
-    Socks4,
-    Http,
-}
-
-/// SpelaionDB's `SsmConfig`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileSsm {
-    pub target: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub region: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub aws: Option<String>,
-}
-
-/// SpelaionDB's `KubernetesProfileConfig`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileKubernetes {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resource: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kubeconfig: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kubectl: Option<String>,
-}
-
-/// SpelaionDB's `HopConfig`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileHop {
-    pub host: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
-    pub user: String,
-    /// `["agent"]` when absent; always written, as SpelaionDB writes it.
-    #[serde(default = "default_auth")]
-    pub auth: Vec<AuthMethod>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity_file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub password: Option<PasswordRef>,
-    /// An external command as the way to this hop (`%h`, `%p`). First hop only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-}
-
-fn default_auth() -> Vec<AuthMethod> {
-    vec![AuthMethod::Agent]
-}
-
-/// Reads a profile's text, checked as SpelaionDB checks it when it loads. `file` only names it
-/// in the problem. A password written as text is refused without being repeated.
-pub fn parse_profile(file: &Path, text: &str) -> Result<ProfileFile, FileProblem> {
-    check_version(file, text)?;
-    let profile: ProfileFile =
-        toml::from_str(text).map_err(|error| FileProblem::from_toml(file, text, &error))?;
-    validate(&profile)
-        .map_err(|problem| FileProblem::new(file, ProblemKind::Invalid, problem.to_string()))?;
-    Ok(profile)
-}
-
-/// SpelaionDB's `validate_tunnel`, with its `check_ssm` and `check_kubernetes_profile`: what it
-/// refuses is refused here too.
-fn validate(profile: &ProfileFile) -> Result<(), ProfileProblem> {
-    if let Some(kubernetes) = &profile.kubernetes {
-        if !profile.hops.is_empty() || profile.proxy.is_some() || profile.ssm.is_some() {
-            return Err(ProfileProblem::KubernetesWithOthers);
-        }
-        if profile.keepalive_interval.is_some()
-            || profile.keepalive_count.is_some()
-            || profile.connect_timeout.is_some()
-        {
-            return Err(ProfileProblem::KubernetesSshSettings);
-        }
-        for (name, value) in [
-            (ProfileValue::KubernetesContext, &kubernetes.context),
-            (ProfileValue::KubernetesNamespace, &kubernetes.namespace),
-            (ProfileValue::KubernetesResource, &kubernetes.resource),
-            (ProfileValue::KubernetesKubeconfig, &kubernetes.kubeconfig),
-            (ProfileValue::KubernetesKubectl, &kubernetes.kubectl),
-        ] {
-            check_plain(name, value.as_ref())?;
-        }
-        return Ok(());
-    }
-    if profile.hops.is_empty() && profile.proxy.is_none() && profile.ssm.is_none() {
-        return Err(ProfileProblem::NoWay);
-    }
-    if let Some(ssm) = &profile.ssm {
-        if profile.proxy.is_some() {
-            return Err(ProfileProblem::SsmAndProxy);
-        }
-        if profile
-            .hops
-            .first()
-            .is_some_and(|hop| hop.command.is_some())
-        {
-            return Err(ProfileProblem::CommandAndSsm);
-        }
-        if ssm.target.trim().is_empty() {
-            return Err(ProfileProblem::SsmNoTarget);
-        }
-        for (name, value) in [
-            (ProfileValue::SsmTarget, Some(&ssm.target)),
-            (ProfileValue::SsmRegion, ssm.region.as_ref()),
-            (ProfileValue::SsmProfile, ssm.profile.as_ref()),
-            (ProfileValue::SsmAws, ssm.aws.as_ref()),
-        ] {
-            check_plain(name, value)?;
-        }
-    }
-    if let Some(proxy) = &profile.proxy {
-        if proxy.host.trim().is_empty() {
-            return Err(ProfileProblem::ProxyNoHost);
-        }
-        if proxy.port == 0 {
-            return Err(ProfileProblem::ProxyPort);
-        }
-        if proxy.password.is_some() && proxy.user.is_none() {
-            return Err(ProfileProblem::ProxyPasswordWithoutUser);
-        }
-        if proxy.kind == ProfileProxyKind::Socks4 && proxy.password.is_some() {
-            return Err(ProfileProblem::Socks4Password);
-        }
-        if profile
-            .hops
-            .first()
-            .is_some_and(|hop| hop.command.is_some())
-        {
-            return Err(ProfileProblem::CommandAndProxy);
-        }
-    }
-    if profile
-        .keepalive_interval
-        .is_some_and(|seconds| seconds > MAX_KEEPALIVE_INTERVAL)
-    {
-        return Err(ProfileProblem::KeepaliveInterval {
-            max: MAX_KEEPALIVE_INTERVAL,
-        });
-    }
-    if profile
-        .keepalive_count
-        .is_some_and(|count| count > MAX_KEEPALIVE_COUNT)
-    {
-        return Err(ProfileProblem::KeepaliveCount {
-            max: MAX_KEEPALIVE_COUNT,
-        });
-    }
-    if profile
-        .connect_timeout
-        .is_some_and(|seconds| seconds == 0 || seconds > MAX_CONNECT_TIMEOUT)
-    {
-        return Err(ProfileProblem::ConnectTimeout {
-            max: MAX_CONNECT_TIMEOUT,
-        });
-    }
-    Ok(())
-}
-
-/// A value that, when given, is not empty and has no character that hides text (SpelaionDB's
-/// `is_hidden_char`: controls, bidirectional overrides, zero-width marks).
-fn check_plain(name: ProfileValue, value: Option<&String>) -> Result<(), ProfileProblem> {
-    let Some(value) = value else {
-        return Ok(());
-    };
-    if value.trim().is_empty() {
-        return Err(ProfileProblem::Empty { value: name });
-    }
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
-    };
-    if value.chars().any(hidden) {
-        return Err(ProfileProblem::HiddenCharacters { value: name });
-    }
-    Ok(())
-}
-
-/// A profile file found under a layer's `tunnels/`, read or not.
-pub(crate) struct FoundProfile {
-    /// Its path under `tunnels/` without the extension, with `/` between folders, as
-    /// SpelaionDB names it.
-    pub name: String,
-    pub file: PathBuf,
-    pub state: Result<ProfileFile, FileProblem>,
-}
-
-/// Every `*.toml` under `tunnels` (hidden folders aside), read, sorted by name; and what could
-/// not be read. A layer with no `tunnels/` has none.
-pub(crate) fn find_profiles(tunnels: &Path) -> (Vec<FoundProfile>, Vec<FileProblem>) {
-    let mut found = Vec::new();
-    let mut problems = Vec::new();
-    if fs::symlink_metadata(tunnels).is_ok() {
-        walk(tunnels, "", &mut found, &mut problems);
-    }
-    found.sort_by(|a, b| a.name.cmp(&b.name));
-    (found, problems)
-}
-
-fn walk(dir: &Path, prefix: &str, found: &mut Vec<FoundProfile>, problems: &mut Vec<FileProblem>) {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) => {
-            problems.push(FileProblem::folder_unreadable(dir, &error));
-            return;
-        }
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            problems.push(FileProblem::name_not_text(&path));
-            continue;
-        };
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_dir() {
-            if !name.starts_with('.') {
-                walk(&path, &format!("{prefix}{name}/"), found, problems);
-            }
-            continue;
-        }
-        let Some(stem) = name.strip_suffix(".toml") else {
-            continue;
-        };
-        let state = fs::read_to_string(&path)
-            .map_err(|error| FileProblem::unreadable(&path, &error))
-            .and_then(|text| parse_profile(&path, &text));
-        found.push(FoundProfile {
-            name: format!("{prefix}{stem}"),
-            file: path,
-            state,
-        });
-    }
-}
+use crate::invalid::{ProfileText, RouteProblem};
+use crate::problem::FileProblem;
+use crate::{
+    FolderRoot, NetworkOptions, ProfileProblem, ProfileValue, ProxyKind, ResolvedHop,
+    ResolvedProxy, ResolvedRoute, SecretOwner, secret_reference,
+};
 
 /// A profile, as the route of a server: the hops and proxy of the contract, and the network
 /// options its hops take. `base` is the folder its relative paths hang from (the personal
@@ -335,13 +40,22 @@ pub(crate) fn route_of(
 ) -> Result<(ResolvedRoute, NetworkOptions), Vec<RouteProblem>> {
     let mut problems = Vec::new();
     let mut problem = |found: RouteProblem| problems.push(found);
-    if profile.ssm.is_some() {
+    // Nothing here runs a program first, so its route is never opened as if it had none. What else
+    // is wrong with it is said too.
+    let way = match profile.way_to_open() {
+        Ok(way) => way,
+        Err(BeforeNotRun { program }) => {
+            problem(RouteProblem::ProgramBefore { program });
+            profile.way_as_written()
+        }
+    };
+    if way.ssm.is_some() {
         problem(RouteProblem::Ssm);
     }
-    if profile.kubernetes.is_some() {
+    if way.kubernetes.is_some() {
         problem(RouteProblem::Kubernetes);
     }
-    let proxy = profile.proxy.as_ref().map(|proxy| {
+    let proxy = way.proxy.as_ref().map(|proxy| {
         let password = proxy.password.as_ref().and_then(|reference| {
             let owner = SecretOwner::ProfileProxy {
                 layer: layer.cloned(),
@@ -363,8 +77,8 @@ pub(crate) fn route_of(
             password,
         }
     });
-    let mut hops = Vec::with_capacity(profile.hops.len());
-    for (index, hop) in profile.hops.iter().enumerate() {
+    let mut hops = Vec::with_capacity(way.hops.len());
+    for (index, hop) in way.hops.iter().enumerate() {
         let number = index + 1;
         if hop.host.trim().is_empty() {
             problem(RouteProblem::HopNoHost { hop: number });
@@ -450,18 +164,18 @@ fn resolve_path(value: &str, base: &Path) -> PathBuf {
     }
 }
 
-/// The text values of a profile a route uses, where variables are replaced, labelled as in the
-/// file. Not a password (a reference, read as written) nor a command (a program is never chosen
-/// by a variable).
-pub(crate) fn texts_mut(profile: &mut ProfileFile) -> Vec<(ProfileText, &mut String)> {
+/// The text values of a profile's way that a route uses, where variables are replaced, labelled as
+/// in the file. Not a password (a reference, read as written) nor a command (a program is never
+/// chosen by a variable).
+pub(crate) fn texts_mut(way: &mut ProfileWay) -> Vec<(ProfileText, &mut String)> {
     let mut texts: Vec<(ProfileText, &mut String)> = Vec::new();
-    if let Some(proxy) = &mut profile.proxy {
+    if let Some(proxy) = &mut way.proxy {
         texts.push((ProfileText::ProxyHost, &mut proxy.host));
         if let Some(user) = &mut proxy.user {
             texts.push((ProfileText::ProxyUser, user));
         }
     }
-    for (index, hop) in profile.hops.iter_mut().enumerate() {
+    for (index, hop) in way.hops.iter_mut().enumerate() {
         let number = index + 1;
         texts.push((ProfileText::HopHost { hop: number }, &mut hop.host));
         texts.push((ProfileText::HopUser { hop: number }, &mut hop.user));
@@ -540,80 +254,93 @@ pub fn save_personal_profile(
     profile: &ProfileFile,
 ) -> Result<PathBuf, ProfileError> {
     let file = profile_path(personal, name)?;
-    validate(profile).map_err(ProfileError::Invalid)?;
-    let io_error = |source| ProfileError::Io {
-        file: file.clone(),
-        source,
-    };
-    let mut fresh: DocumentMut = toml::to_string(profile)
-        .map_err(|error| ProfileError::WouldNotReadBack {
-            file: file.clone(),
-            detail: error.to_string(),
-        })?
-        .parse()
-        .map_err(
-            |error: toml_edit::TomlError| ProfileError::WouldNotReadBack {
-                file: file.clone(),
-                detail: error.message().to_owned(),
-            },
-        )?;
-    // `[proxy]` and each `[[hops]]` stay tables; what is inside them (a password reference) is
-    // written inline: `password = { secret = "…" }`.
-    let root = fresh.as_table_mut();
-    for name in ["proxy", "ssm", "kubernetes"] {
-        if let Some(table) = root.get_mut(name).and_then(|item| item.as_table_mut()) {
-            crate::save::inline_below(table, &[]);
-        }
-    }
-    if let Some(hops) = root
-        .get_mut("hops")
-        .and_then(|item| item.as_array_of_tables_mut())
-    {
-        for hop in hops.iter_mut() {
-            crate::save::inline_below(hop, &[]);
-        }
-    }
-    let existing = match fs::read_to_string(&file) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(io_error(error)),
-    };
-    let text = match &existing {
-        Some(old) => {
-            parse_profile(&file, old).map_err(ProfileError::Refused)?;
-            let mut document: DocumentMut =
-                old.parse().map_err(|error: toml_edit::TomlError| {
-                    ProfileError::WouldNotReadBack {
-                        file: file.clone(),
-                        detail: error.message().to_owned(),
-                    }
-                })?;
-            crate::save::merge_tables(document.as_table_mut(), fresh.as_table(), false);
-            document.to_string()
-        }
-        None => fresh.to_string(),
-    };
-    match parse_profile(&file, &text) {
-        Ok(read_back) if read_back == *profile => {}
-        Ok(_) => {
-            return Err(ProfileError::WouldNotReadBack {
-                file,
-                detail: "a value differs".into(),
-            });
-        }
-        Err(problem) => {
-            return Err(ProfileError::WouldNotReadBack {
+    match save_profile(&file, profile, FileOf::Person) {
+        Ok(()) => Ok(file),
+        Err(SaveError::Invalid(problem)) => Err(match problem_said(&problem.message) {
+            Some(problem) => ProfileError::Invalid(problem),
+            // Not the profile's own: its `schema_version`, which this program writes.
+            None => ProfileError::WouldNotReadBack {
                 file,
                 detail: problem.message,
-            });
+            },
+        }),
+        Err(SaveError::Refused(problem)) => Err(ProfileError::Refused(problem)),
+        Err(SaveError::Io { file, source }) => Err(ProfileError::Io { file, source }),
+        Err(SaveError::WouldNotReadBack { file, detail }) => {
+            Err(ProfileError::WouldNotReadBack { file, detail })
         }
     }
-    if existing.as_deref() == Some(text.as_str()) {
-        return Ok(file);
-    }
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(io_error)?;
-    }
-    atomic::replace(&file, text.as_bytes()).map_err(io_error)?;
-    Ok(file)
+}
+
+/// The reason `message` says: the shared crate gives why a profile was not saved as its sentence,
+/// and the window words the reason in its own language.
+fn problem_said(message: &str) -> Option<ProfileProblem> {
+    let values = [
+        ProfileValue::KubernetesContext,
+        ProfileValue::KubernetesNamespace,
+        ProfileValue::KubernetesResource,
+        ProfileValue::KubernetesKubeconfig,
+        ProfileValue::KubernetesKubectl,
+        ProfileValue::SsmTarget,
+        ProfileValue::SsmRegion,
+        ProfileValue::SsmProfile,
+        ProfileValue::SsmAws,
+    ];
+    let of_its_program = [BeforeText::Program, BeforeText::Args]
+        .into_iter()
+        .flat_map(|text| {
+            [
+                BeforeProblem::TooLong {
+                    text,
+                    max: ProfileBefore::MAX_TEXT,
+                },
+                BeforeProblem::HiddenCharacters { text },
+                BeforeProblem::OtherVariable { text },
+            ]
+        })
+        .chain([
+            BeforeProblem::NoProgram,
+            BeforeProblem::SpacesAround,
+            BeforeProblem::Relative,
+            BeforeProblem::TooManyArguments {
+                max: ProfileBefore::MAX_ARGS,
+            },
+            BeforeProblem::Timeout {
+                max: ProfileBefore::MAX_TIMEOUT,
+            },
+        ])
+        .map(ProfileProblem::Before);
+    let of_a_value = values.into_iter().flat_map(|value| {
+        [
+            ProfileProblem::Empty { value },
+            ProfileProblem::HiddenCharacters { value },
+        ]
+    });
+    [
+        ProfileProblem::KubernetesWithOthers,
+        ProfileProblem::KubernetesSshSettings,
+        ProfileProblem::KubernetesResource,
+        ProfileProblem::NoWay,
+        ProfileProblem::SsmAndProxy,
+        ProfileProblem::CommandAndSsm,
+        ProfileProblem::SsmNoTarget,
+        ProfileProblem::ProxyNoHost,
+        ProfileProblem::ProxyPort,
+        ProfileProblem::ProxyPasswordWithoutUser,
+        ProfileProblem::Socks4Password,
+        ProfileProblem::CommandAndProxy,
+        ProfileProblem::KeepaliveInterval {
+            max: MAX_KEEPALIVE_INTERVAL,
+        },
+        ProfileProblem::KeepaliveCount {
+            max: MAX_KEEPALIVE_COUNT,
+        },
+        ProfileProblem::ConnectTimeout {
+            max: MAX_CONNECT_TIMEOUT,
+        },
+    ]
+    .into_iter()
+    .chain(of_a_value)
+    .chain(of_its_program)
+    .find(|problem| problem.to_string() == message)
 }

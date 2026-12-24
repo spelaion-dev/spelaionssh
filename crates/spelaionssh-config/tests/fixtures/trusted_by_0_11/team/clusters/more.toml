@@ -1,0 +1,9 @@
+schema_version = 1
+env = "critical"
+context = "${user.kube_context}"
+namespace = "shop"
+
+[selector]
+"app.kubernetes.io/name" = "orders"
+password = "a-labels-name"
+secret = "beside-others"

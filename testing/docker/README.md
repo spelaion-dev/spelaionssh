@@ -173,7 +173,7 @@ turns a missing variable into a failure.
 | `SPELAION_TEST_SOCKS4` | `127.0.0.1:24284` | SOCKS4 and SOCKS4a without authentication: OpenSSH's dynamic forward through the target, so names resolve and connections start on the target's side (`127.0.0.1` there is the target's loopback) |
 | `SPELAION_TEST_KEYS` | `testing/docker/keys` | the generated keys and `known_hosts`; a relative path is taken from the repository's root (an environment's `test.env` gives an absolute one) |
 | `SPELAION_TEST_REQUIRE` | unset | `1`: a missing variable fails the test instead of skipping it |
-| `SPELAION_TEST_SSH_AGENT` | unset (not in `test.env`) | the agent tests run, and put their keys into an agent: on Unix the one of `$SSH_AUTH_SOCK` (any value; the route test also wants `id_agent` loaded with `ssh-add`), on Windows `openssh` (the ssh-agent service) or `pageant`. CI's Linux job starts an agent and sets it |
+| `SPELAION_TEST_SSH_AGENT` | unset (not in `test.env`) | any value: the test of a forwarded agent runs (`tests/session_options.rs` of the core), with the agent of this computer, which must be running: on Unix the one of `$SSH_AUTH_SOCK`, on Windows OpenSSH's service or Pageant. CI's Linux job starts an agent and sets it. The tests that put keys into one are `spelaion-common`'s |
 
 [`test.env`](test.env) holds them all. From the repository's root, in bash:
 
@@ -279,8 +279,8 @@ generator made (SSH-220). Its keys are `keys/hostkeys/hybrid`, made by the `hybr
 ## Keys
 
 The `keys` service runs [`gen-keys.sh`](gen-keys.sh) on every `up` and makes whatever is
-missing in `./keys`, which git ignores. No private key is ever committed: delete `./keys` and
-the next `up` makes new ones.
+missing in `./keys`, which git ignores. None of its private keys is ever committed: delete
+`./keys` and the next `up` makes new ones.
 
 | File | What it is |
 |---|---|
@@ -291,7 +291,7 @@ the next `up` makes new ones.
 | `id_ecdsa` | ECDSA P-256 without a passphrase |
 | `id_rsa_pem`, `id_rsa_pkcs8` | `id_rsa` as PKCS#1 PEM (AES-128-CBC) and as encrypted PKCS#8, both with the passphrase `spelaion-test` |
 | `id_ecdsa_pem`, `id_ecdsa_pkcs8` | `id_ecdsa` as SEC1 PEM and as PKCS#8, without a passphrase |
-| `authorized_keys` | what every SSH server accepts for `spelaion`: `id_ed25519`, `id_ed25519_pass`, `id_rsa`, `id_agent`, `id_ecdsa`, and the PuTTY test keys of `crates/spelaion-transport/tests/fixtures/ppk` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
+| `authorized_keys` | what every SSH server accepts for `spelaion`: `id_ed25519`, `id_ed25519_pass`, `id_rsa`, `id_agent`, `id_ecdsa`, and the PuTTY test keys of `ppk/` (`ppk_rsa.pub`, `ppk_ed25519.pub`) |
 | `hostkeys/<server>/` | each SSH server's ed25519 host key, the same across containers; bastion1 also has `ssh_host_ecdsa_key` (P-256) and `ssh_host_rsa_key` (3072) |
 | `user_ca`, `user_ca.pub` | a user certificate authority, which the targets trust (`TrustedUserCAKeys`) |
 | `id_cert`, `id_cert-cert.pub` | a key that is in no `authorized_keys`, and its certificate from `user_ca` for `spelaion`: it logs in to the targets only with the certificate |
@@ -303,8 +303,10 @@ the next `up` makes new ones.
 asks for. A test of a changed host key writes its own `known_hosts` with another key for the
 same name.
 
-The PuTTY keys' private halves are committed with the transport's tests, which are what log in
-with them; the `keys` service mounts that folder read-only and reads only the `.pub` files.
+The PuTTY keys are test values committed in `ppk/`, private halves included, byte for byte (two
+have Windows line endings, which its `.gitattributes` keeps): the core's `tests/install_key.rs`
+logs in with one. The `keys` service mounts that folder read-only and reads only the `.pub` files.
+`spelaion-common`, whose transport's tests log in with every one of them, has the same files.
 
 On Linux the files belong to whoever owns this folder. When the folder looks like root's
 (Docker Desktop's mounts of Windows folders, which WSL then sees as root's), the private keys

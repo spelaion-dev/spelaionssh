@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/desktop/macros", "testing/support"]
 
 [workspace.package]
-version = "0.11.1"
+version = "0.12.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/spelaion-dev/spelaionssh"
@@ -11,7 +11,10 @@ publish = false
 
 [workspace.dependencies]
 spelaionssh-config = { path = "crates/spelaionssh-config" }
-spelaion-transport = { path = "crates/spelaion-transport" }
+# The code the three Spelaion products share (ADR-043), by version tag, written only here.
+spelaion-transport = { git = "https://github.com/spelaion-dev/spelaion-common", tag = "v0.3.0" }
+# Its feature `secrets` (the keychain, and programs that give a password) is the core's alone.
+spelaion-files = { git = "https://github.com/spelaion-dev/spelaion-common", tag = "v0.3.0" }
 spelaionssh-core = { path = "crates/spelaionssh-core" }
 spelaionssh-store = { path = "crates/spelaionssh-store" }
 spelaionssh-mcp = { path = "crates/spelaionssh-mcp" }

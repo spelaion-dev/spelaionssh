@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use portable_pty::{ChildKiller, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::first_size::EarlySize;
 use crate::session::TerminalSize;
 
 /// A local program a session runs: what the window shows, and what starts.
@@ -46,8 +47,12 @@ pub enum LocalContainer {
     Logs,
     /// A shell, which the engine leaves running when its client goes (SSH-349). `ends` are the
     /// program's arguments that end it. The core adds a number after them, and the same one
-    /// after the session's own arguments: a new one each time it starts.
-    Shell { ends: Vec<String> },
+    /// after the session's own arguments: a new one each time it starts. `early_size`: what is
+    /// done with a size that changes while the client starts.
+    Shell {
+        ends: Vec<String>,
+        early_size: EarlySize,
+    },
 }
 
 /// How many reads may wait for the session before the program is held back: the slowest view

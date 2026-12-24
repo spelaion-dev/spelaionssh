@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use spelaion_files::FileOf;
+
 use crate::agents::{AgentRules, AgentTarget, AgentsState, changing_access, load_agents};
 use crate::clusters::{
     CLUSTERS_DIR, ClusterEntry, ClusterFile, ClusterKey, ClusterState, cluster_label,
@@ -34,7 +36,7 @@ use crate::trust::{
     known_hosts_entries, load_trust, save_trust, snapshot_of, trusted_text,
 };
 use crate::types::{TypeRefusal, TypesLayer, load_types, resolve_type, safeguards_snapshot};
-use crate::vars::{self, Piece, UserVariables, load_user_variables};
+use crate::vars::{self, UserVariables, Variable, load_user_variables};
 use crate::{
     Accepted, AgentAccess, AgentCluster, AgentServer, AgentsWriteError, AuthMethod, ConnectionId,
     ConnectionKey, FieldChange, FileOptions, FolderRoot, ItemPath, Knock, KnockProtocol,
@@ -315,7 +317,7 @@ impl Config {
             folders: Vec::new(),
             problems: Vec::new(),
             user: load_user_variables(personal),
-            types: load_types(personal, false),
+            types: load_types(personal, FileOf::Person),
             profiles: Vec::new(),
             network_defaults: NetworkOptions::default(),
             session_log: SessionLogSettings::default(),
@@ -348,7 +350,7 @@ impl Config {
             config.problems.extend(problems);
             config
                 .team_types
-                .push((root.clone(), load_types(&team, true)));
+                .push((root.clone(), load_types(&team, FileOf::Team)));
         }
         config
             .profiles
@@ -960,8 +962,8 @@ impl Config {
         {
             match self.find_profile(key.folder.as_ref(), name) {
                 Ok(found) => {
-                    let mut profile = found.profile.clone();
-                    for (field, text) in profiles::texts_mut(&mut profile) {
+                    let mut way = found.profile.way_as_written();
+                    for (field, text) in profiles::texts_mut(&mut way) {
                         let label = VariableLabel::Profile {
                             name: name.to_owned(),
                             text: field,
@@ -970,6 +972,8 @@ impl Config {
                             *text = value;
                         }
                     }
+                    let mut profile = found.profile.clone();
+                    profile.set_way(way);
                     route = Some(
                         profiles::route_of(
                             &profile,
@@ -1715,19 +1719,15 @@ impl Config {
         let Ok(found) = self.find_profile(key.folder.as_ref(), name) else {
             return;
         };
-        if let Some(reference) = found
-            .profile
-            .proxy
-            .as_ref()
-            .and_then(|p| p.password.as_ref())
-        {
+        let way = found.profile.way_as_written();
+        if let Some(reference) = way.proxy.as_ref().and_then(|p| p.password.as_ref()) {
             let owner = SecretOwner::ProfileProxy {
                 layer: found.layer.clone(),
                 profile: found.name.clone(),
             };
             push_named(into, &reference.secret, &owner);
         }
-        for (hop, entry) in found.profile.hops.iter().enumerate() {
+        for (hop, entry) in way.hops.iter().enumerate() {
             if let Some(reference) = &entry.password {
                 let owner = SecretOwner::ProfileHop {
                     layer: found.layer.clone(),
@@ -1989,7 +1989,8 @@ impl Config {
             missing: Vec::new(),
             problems: Vec::new(),
         };
-        for (field, text) in profiles::texts_mut(&mut profile) {
+        let mut way = profile.way_as_written();
+        for (field, text) in profiles::texts_mut(&mut way) {
             let label = VariableLabel::Profile {
                 name: name.to_owned(),
                 text: field,
@@ -2011,6 +2012,7 @@ impl Config {
                 },
             });
         }
+        profile.set_way(way);
         profiles::route_of(&profile, &self.personal, None, &entry.name).map_err(|problems| {
             ProfileResolveError::Invalid {
                 problem: InvalidProfile::Route {
@@ -2774,56 +2776,73 @@ impl<'a> Replacer<'a> {
         from: Option<PathBuf>,
         text: &str,
     ) -> Option<String> {
-        let pieces = match vars::parse(text) {
-            Ok(pieces) => pieces,
+        let malformed = |error| VariableProblem::Malformed {
+            label: label.clone(),
+            from: from.clone(),
+            error,
+        };
+        let variables = match vars::variables(text) {
+            Ok(variables) => variables,
             Err(error) => {
-                self.problems
-                    .push(VariableProblem::Malformed { label, from, error });
+                self.problems.push(malformed(error));
                 return None;
             }
         };
-        let mut out = String::with_capacity(text.len());
+        let no_values = BTreeMap::new();
+        let user = match self.user {
+            UserVariables::Loaded(values) => values,
+            UserVariables::Broken(_) => &no_values,
+        };
+        let mut environment = BTreeMap::new();
         let mut complete = true;
-        for piece in pieces {
-            match piece {
-                Piece::Text(text) => out.push_str(text),
-                Piece::User(name) => match self.user {
-                    UserVariables::Loaded(vars) => match vars.get(name) {
-                        Some(value) => out.push_str(value),
-                        None => {
-                            complete = false;
-                            let name = format!("user.{name}");
-                            if !self.missing.contains(&name) {
-                                self.missing.push(name);
-                            }
+        for variable in variables {
+            match variable {
+                Variable::User(name) => match self.user {
+                    UserVariables::Loaded(values) if values.contains_key(&name) => {}
+                    UserVariables::Loaded(_) => {
+                        complete = false;
+                        let name = format!("user.{name}");
+                        if !self.missing.contains(&name) {
+                            self.missing.push(name);
                         }
-                    },
+                    }
                     UserVariables::Broken(problem) => {
                         complete = false;
                         self.problems.push(VariableProblem::UserFileDoesNotLoad {
                             label: label.clone(),
                             from: from.clone(),
-                            name: name.to_owned(),
+                            name,
                             problem: Box::new(problem.clone()),
                         });
                     }
                 },
-                Piece::Env(name) => {
-                    match (self.environment)(name).filter(|value| !value.is_empty()) {
-                        Some(value) => out.push_str(&value),
+                Variable::Env(name) => {
+                    match (self.environment)(&name).filter(|value| !value.is_empty()) {
+                        Some(value) => {
+                            environment.insert(name, value);
+                        }
                         None => {
                             complete = false;
                             self.problems.push(VariableProblem::NotInEnvironment {
                                 label: label.clone(),
                                 from: from.clone(),
-                                name: name.to_owned(),
+                                name,
                             });
                         }
                     }
                 }
             }
         }
-        complete.then_some(out)
+        if !complete {
+            return None;
+        }
+        match vars::expand(text, user, &environment) {
+            Ok(replaced) => Some(replaced),
+            Err(error) => {
+                self.problems.push(malformed(error));
+                None
+            }
+        }
     }
 }
 

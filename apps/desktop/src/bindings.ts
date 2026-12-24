@@ -1451,6 +1451,12 @@ export type BeforeConnectProblemItem =
 /**  The person's answers to team folders do not load. */
 { kind: "answersUnreadable"; detail: string };
 
+/**  Why a profile's `[before]` is not one its file can hold. Never what was written. */
+export type BeforeProblemItem = { kind: "noProgram" } | { kind: "spacesAround" } | { kind: "relative" } | { kind: "tooManyArguments"; max: number } | { kind: "tooLong"; text: BeforeTextItem; max: number } | { kind: "hiddenCharacters"; text: BeforeTextItem } | { kind: "otherVariable"; text: BeforeTextItem } | { kind: "timeout"; max: number };
+
+/**  A text of a profile's `[before]`, as its file writes it. */
+export type BeforeTextItem = "program" | "args";
+
 export type BellItem = "visual" | "sound" | "none";
 
 /**  A built-in environment type, whose name the page words in its language (ADR-027). */
@@ -2677,7 +2683,7 @@ export type FieldChangeItem_Serialize = {
 	after: string | null,
 	/**
 	 *  The change turns on a field that weakens the connection (ADR-019): the configuration's
-	 *  `FieldChange::weakens_connection`, shown as a mark. Never read back: accepting compares
+	 *  `weakens_connection`, shown as a mark. Never read back: accepting compares
 	 *  only the field and its values.
 	 */
 	weakensConnection: boolean,
@@ -2757,6 +2763,7 @@ export type FileProblemItem_Deserialize = {
 	file: string,
 	line?: number | null,
 	column?: number | null,
+	/**  Boxed, as the configuration has it: every command's error can hold one, and stays small. */
 	reason: ProblemReasonItem_Deserialize,
 };
 
@@ -2765,6 +2772,7 @@ export type FileProblemItem_Serialize = {
 	file: string,
 	line: number | null,
 	column: number | null,
+	/**  Boxed, as the configuration has it: every command's error can hold one, and stays small. */
 	reason: ProblemReasonItem_Serialize,
 };
 
@@ -4286,22 +4294,32 @@ export type PreviewStateItem = { kind: "new" } | { kind: "exists" } | { kind: "r
 export type ProblemReasonItem = ProblemReasonItem_Serialize | ProblemReasonItem_Deserialize;
 
 /**  Why a file did not load. */
-export type ProblemReasonItem_Deserialize = { kind: "couldNotRead"; detail: string } | { kind: "folderCouldNotRead"; detail: string } | { kind: "nameNotText" } | { kind: "unknownField"; field: string } | { kind: "missingField"; field: string } | { kind: "toml"; detail: string } | { kind: "missingSchemaVersion"; expected: number } | { kind: "newerVersion"; found: string; reads: number } | { kind: "wrongSchemaVersion"; expected: number; found?: string | null } | { kind: "other"; detail: string };
+export type ProblemReasonItem_Deserialize = { kind: "couldNotRead"; detail: string } | { kind: "folderCouldNotRead"; detail: string } | { kind: "nameNotText" } | { kind: "unknownField"; field: string } | { kind: "missingField"; field: string } | { kind: "toml"; detail: string } | { kind: "missingSchemaVersion"; expected: number } | { kind: "newerVersion"; found: string; reads: number } | { kind: "wrongSchemaVersion"; expected: number; found?: string | null } | 
+/**
+ *  The masking patterns of an environment type, which SpelaionDB reads: `number` counts
+ *  them from 1, and `pattern` is one as it can be shown.
+ */
+{ kind: "maskTooMany"; type_id: string; max: number } | { kind: "maskEmpty"; type_id: string; number: number } | { kind: "maskTooLong"; type_id: string; number: number; pattern: string; max: number } | { kind: "maskHiddenCharacters"; type_id: string; number: number; pattern: string } | { kind: "other"; detail: string };
 
 /**  Why a file did not load. */
-export type ProblemReasonItem_Serialize = { kind: "couldNotRead"; detail: string } | { kind: "folderCouldNotRead"; detail: string } | { kind: "nameNotText" } | { kind: "unknownField"; field: string } | { kind: "missingField"; field: string } | { kind: "toml"; detail: string } | { kind: "missingSchemaVersion"; expected: number } | { kind: "newerVersion"; found: string; reads: number } | { kind: "wrongSchemaVersion"; expected: number; found: string | null } | { kind: "other"; detail: string };
+export type ProblemReasonItem_Serialize = { kind: "couldNotRead"; detail: string } | { kind: "folderCouldNotRead"; detail: string } | { kind: "nameNotText" } | { kind: "unknownField"; field: string } | { kind: "missingField"; field: string } | { kind: "toml"; detail: string } | { kind: "missingSchemaVersion"; expected: number } | { kind: "newerVersion"; found: string; reads: number } | { kind: "wrongSchemaVersion"; expected: number; found: string | null } | 
+/**
+ *  The masking patterns of an environment type, which SpelaionDB reads: `number` counts
+ *  them from 1, and `pattern` is one as it can be shown.
+ */
+{ kind: "maskTooMany"; type_id: string; max: number } | { kind: "maskEmpty"; type_id: string; number: number } | { kind: "maskTooLong"; type_id: string; number: number; pattern: string; max: number } | { kind: "maskHiddenCharacters"; type_id: string; number: number; pattern: string } | { kind: "other"; detail: string };
 
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
- *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
- *  the file has them.
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
+ *  `[before]`, whose program it does not run, are kept as the file has them.
  */
 export type ProfileFields = ProfileFields_Serialize | ProfileFields_Deserialize;
 
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
- *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
- *  the file has them.
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
+ *  `[before]`, whose program it does not run, are kept as the file has them.
  */
 export type ProfileFields_Deserialize = {
 	connectTimeout?: number | null,
@@ -4313,8 +4331,8 @@ export type ProfileFields_Deserialize = {
 
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
- *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
- *  the file has them.
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
+ *  `[before]`, whose program it does not run, are kept as the file has them.
  */
 export type ProfileFields_Serialize = {
 	connectTimeout: number | null,
@@ -4356,7 +4374,7 @@ export type ProfileItem_Serialize = {
 };
 
 /**  Why a network profile is not one its file can hold. */
-export type ProfileProblemItem = { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "socks4Password" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
+export type ProfileProblemItem = { kind: "before"; problem: BeforeProblemItem } | { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "kubernetesResource" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "socks4Password" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
 
 /**  A text value of a network profile. A hop counts from 1. */
 export type ProfileTextItem = { kind: "proxyHost" } | { kind: "proxyUser" } | { kind: "hopHost"; hop: number } | { kind: "hopUser"; hop: number } | { kind: "hopIdentityFile"; hop: number };
@@ -4365,7 +4383,7 @@ export type ProfileTextItem = { kind: "proxyHost" } | { kind: "proxyUser" } | { 
 export type ProfileValueItem = "kubernetesContext" | "kubernetesNamespace" | "kubernetesResource" | "kubernetesKubeconfig" | "kubernetesKubectl" | "ssmTarget" | "ssmRegion" | "ssmProfile" | "ssmAws";
 
 /**  How a program that gives a password failed; `detail` and `status` are the system's words. */
-export type ProgramHowItem = { kind: "notRun"; program: string; detail: string } | { kind: "exited"; program: string; status: string } | { kind: "notText"; program: string } | { kind: "noPassword" };
+export type ProgramHowItem = { kind: "notRun"; program: string; detail: string } | { kind: "exited"; program: string; status: string } | { kind: "timedOut"; program: string; seconds: number } | { kind: "notText"; program: string } | { kind: "noPassword" };
 
 /**  A program this machine was to start, and does not have: as written. */
 export type ProgramMissingItem = { kind: "noFile"; program: string } | { kind: "notOnPath"; program: string };
@@ -5446,8 +5464,11 @@ export type RightButtonItem = "menu" | "paste";
 /**  Why a route could not be opened or used. */
 export type RouteFailureItem = { kind: "noHops" } | { kind: "connectionNeedsHop" } | { kind: "noSession" } | { kind: "noX11Cookie" } | { kind: "down"; hop: FailedHopItem; problem: HopFailureItem } | { kind: "closed" } | { kind: "closedWhileOpening" } | { kind: "knockThroughProxy" } | { kind: "knockBeforeCommand" } | { kind: "commandBehindProxy" } | { kind: "commandNotFirst" };
 
-/**  Why a network profile is not a route a server can use. A hop counts from 1. */
-export type RouteProblemItem = { kind: "ssm" } | { kind: "kubernetes" } | { kind: "proxyPassword"; problem: SecretReferenceProblemItem } | { kind: "hopNoHost"; hop: number } | { kind: "hopNoUser"; hop: number } | { kind: "hopPortZero"; hop: number } | { kind: "hopNoAuth"; hop: number } | { kind: "hopPassword"; hop: number; problem: SecretReferenceProblemItem } | { kind: "hopCommandInTeamFolder"; hop: number } | { kind: "hopCommandNotFirst"; hop: number };
+/**
+ *  Why a network profile is not a route a server can use. A hop counts from 1. `program` is the one
+ *  its `[before]` names, as the file writes it: never its arguments.
+ */
+export type RouteProblemItem = { kind: "programBefore"; program: string } | { kind: "ssm" } | { kind: "kubernetes" } | { kind: "proxyPassword"; problem: SecretReferenceProblemItem } | { kind: "hopNoHost"; hop: number } | { kind: "hopNoUser"; hop: number } | { kind: "hopPortZero"; hop: number } | { kind: "hopNoAuth"; hop: number } | { kind: "hopPassword"; hop: number; problem: SecretReferenceProblemItem } | { kind: "hopCommandInTeamFolder"; hop: number } | { kind: "hopCommandNotFirst"; hop: number };
 
 /**  A run changed, told to every window: the one that shows it reads it again. */
 export type RunChanged = {

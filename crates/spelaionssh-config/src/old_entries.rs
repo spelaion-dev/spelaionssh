@@ -3,24 +3,22 @@
 //! An entry is `repo:<folder>//<own part>` or `ssh-repo:<folder>//<own part>` (`references.rs`).
 //! Before, one `/` followed the folder, so on Linux and macOS a name did not say where its folder
 //! ended: `/work/a`'s server `sub/web` and `/work/a/sub`'s `web` had the same one. An old name is
-//! given out only when no other folder can have written it, which is SpelaionDB's rule
-//! (`legacy_account` in its `accounts.rs`, its ADR-113). Otherwise nothing reads, moves or deletes
+//! given out only when no other folder can have written it, which is every product's rule
+//! ([`only_this_folder`], SpelaionDB's ADR-113). Otherwise nothing reads, moves or deletes
 //! it, and the password is asked.
 //!
 //! The answer is looked for on disk and in the lists each time: it is only good for the moment.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use spelaion_files::keychain_names::only_this_folder;
 
-use crate::folder::TEAM_DIR;
 use crate::open_folders::plain;
 use crate::trust::{TrustState, load_trust};
-
-/// SpelaionDB's name for a repository's folder before `.spelaion/`.
-const EARLIER_TEAM_DIR: &str = ".spelunk";
 
 /// SpelaionDB's list of trusted folders, in the personal folder both products share.
 const SPELAIONDB_TRUST_FILE: &str = "trusted-workspaces.toml";
@@ -60,49 +58,16 @@ pub fn old_entries(personal: &Path, entry: &str) -> Vec<String> {
 }
 
 /// Whether `<folder>/<own>` can only be `folder`'s: it holds no `//`, so it is no entry's name
-/// now, and no other folder it could be cut at is a team folder, or may have been one.
+/// now, and no other folder it could be cut at is a team folder, or may have been one: when a list
+/// of trusted folders cannot be read, any may.
 fn only_of(personal: &Path, folder: &str, own: &str) -> bool {
-    let name = format!("{folder}/{own}");
-    if name.contains("//") {
-        return false;
-    }
-    let others: Vec<&str> = name
-        .match_indices('/')
-        .map(|(at, _)| &name[..at])
-        .filter(|other| *other != folder && could_be_a_folder(other))
-        .collect();
-    if others.is_empty() {
-        return true;
-    }
-    if others.iter().any(|other| may_be_a_team_folder(other)) {
-        return false;
-    }
-    trusted_somewhere(personal).is_some_and(|trusted| {
-        !others
-            .iter()
-            .any(|other| trusted.contains(Path::new(other)))
+    let trusted = OnceCell::new();
+    only_this_folder(folder, own, &|other| {
+        trusted
+            .get_or_init(|| trusted_somewhere(personal))
+            .as_ref()
+            .is_none_or(|trusted| trusted.contains(other))
     })
-}
-
-/// Whether a text could be a full path: on Windows none holds a `/`.
-fn could_be_a_folder(text: &str) -> bool {
-    !text.is_empty() && !(cfg!(windows) && text.contains('/'))
-}
-
-/// Whether `folder` is a team folder of either product. One that cannot be looked at counts as
-/// one, and so does a text that may stand for a path that is not UTF-8, whose name has U+FFFD in
-/// place of what it is.
-fn may_be_a_team_folder(folder: &str) -> bool {
-    folder.contains(char::REPLACEMENT_CHARACTER)
-        || [TEAM_DIR, EARLIER_TEAM_DIR].iter().any(|dir| {
-            match std::fs::symlink_metadata(Path::new(folder).join(dir)) {
-                Ok(_) => true,
-                Err(error) => !matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ),
-            }
-        })
 }
 
 /// Every folder that either product's list of trusted folders names, one that is not on disk now

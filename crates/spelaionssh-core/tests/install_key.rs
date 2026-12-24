@@ -220,7 +220,7 @@ async fn a_new_key_is_installed_once_and_logs_in() {
 
     // A PuTTY key saved as an OpenSSH one, installed, logs in.
     let ppk = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../spelaion-transport/tests/fixtures/ppk/ppk_ed25519_v3_pass.ppk");
+        .join("../../testing/docker/ppk/ppk_ed25519_v3_pass.ppk");
     let converted = local.path().join("from_ppk");
     let ppk_line =
         save_as_openssh(&ppk, Some(&Secret::new(env::KEY_PASSPHRASE)), &converted).unwrap();

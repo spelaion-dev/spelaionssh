@@ -89,10 +89,10 @@ impl Keychain for MemoryKeychain {
 struct NoPrograms;
 
 impl Programs for NoPrograms {
-    fn run(&self, program: &str, _: &[&str]) -> Result<String, ProgramFailure> {
+    fn run(&self, program: &str, _: &[&str]) -> Result<Secret, ProgramFailure> {
         panic!("{program} was run")
     }
-    fn run_shell(&self, command: &str) -> Result<String, ProgramFailure> {
+    fn run_shell(&self, command: &str) -> Result<Secret, ProgramFailure> {
         panic!("{command} was run")
     }
 }

@@ -1,0 +1,21 @@
+schema_version = 1
+keepalive_interval = 30
+keepalive_count = 5
+
+[proxy]
+type = "http"
+host = "proxy.internal"
+port = 3128
+user = "deploy"
+password = { secret = "keychain:proxy" }
+
+[[hops]]
+host = "bastion.internal"
+user = "${user.name}"
+
+[[hops]]
+host = "inner.internal"
+port = 2200
+user = "deploy"
+auth = ["password"]
+password = { secret = "keychain" }

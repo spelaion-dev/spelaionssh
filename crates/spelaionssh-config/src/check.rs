@@ -23,6 +23,8 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use spelaion_files::FileOf;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
@@ -36,7 +38,7 @@ use crate::problem::FileProblem;
 use crate::profiles::{self, ProfileFile, TUNNELS_DIR, find_profiles, route_of};
 use crate::team_snippets::TEAM_SNIPPETS_DIR;
 use crate::types::{TypesLayer, load_types, resolve_type};
-use crate::vars::{self, Piece};
+use crate::vars;
 use crate::{ConnectionId, ConnectionKey, FolderRoot, NetworkOptions};
 
 /// How much a finding weighs.
@@ -228,7 +230,7 @@ pub fn check_team_folder(root: &Path) -> Result<CheckReport, CheckError> {
         }
     }
 
-    let types = load_types(&team, true);
+    let types = load_types(&team, FileOf::Team);
     if let TypesLayer::Broken(problem) = &types {
         check.problems(Severity::Error, std::slice::from_ref(problem));
     }
@@ -367,16 +369,12 @@ impl Check {
         let mut unknown = Vec::new();
         let mut malformed = Vec::new();
         for (field, text) in texts_mut(&mut stand_in) {
-            match vars::parse(text) {
-                Ok(pieces) => {
-                    let has_variables = pieces
-                        .iter()
-                        .any(|piece| matches!(piece, Piece::User(_) | Piece::Env(_)));
-                    if has_variables {
-                        unknown.push(field.clone());
-                        *text = with_stand_ins(&pieces);
-                    }
+            match vars::with_stand_ins(text) {
+                Ok((with_stand_ins, true)) => {
+                    unknown.push(field.clone());
+                    *text = with_stand_ins;
                 }
+                Ok((_, false)) => {}
                 Err(error) => malformed.push((field.clone(), error)),
             }
         }
@@ -440,8 +438,8 @@ impl Check {
         let mut stand_in = cluster.clone();
         let mut malformed = false;
         for (field, value) in clusters::texts_mut(&mut stand_in) {
-            match vars::parse(value) {
-                Ok(pieces) => *value = with_stand_ins(&pieces),
+            match vars::with_stand_ins(value) {
+                Ok((with_stand_ins, _)) => *value = with_stand_ins,
                 Err(error) => {
                     malformed = true;
                     found.push((Some(field.clone()), format!("`{field}`: {error}")));
@@ -505,11 +503,12 @@ impl Check {
             )]));
         };
         let profile = profile.as_ref()?;
-        let mut stand_in = profile.clone();
+        let mut way = profile.way_as_written();
+        let hops = way.hops.clone();
         let text = fs::read_to_string(file).ok();
-        for (label, value) in profiles::texts_mut(&mut stand_in) {
-            match vars::parse(value) {
-                Ok(pieces) => *value = with_stand_ins(&pieces),
+        for (label, value) in profiles::texts_mut(&mut way) {
+            match vars::with_stand_ins(value) {
+                Ok((with_stand_ins, _)) => *value = with_stand_ins,
                 Err(error) => {
                     let span = text.as_deref().and_then(|text| {
                         text.find(value.as_str())
@@ -525,7 +524,7 @@ impl Check {
                 }
             }
         }
-        for (number, hop) in profile.hops.iter().enumerate() {
+        for (number, hop) in hops.iter().enumerate() {
             if let Some(path) = &hop.identity_file {
                 let span = text.as_deref().and_then(|text| {
                     text.find(path.as_str())
@@ -540,6 +539,8 @@ impl Check {
                 );
             }
         }
+        let mut stand_in = profile.clone();
+        stand_in.set_way(way);
         Some(
             route_of(&stand_in, &self.repository, Some(&self.layer), name).map_err(|problems| {
                 problems
@@ -732,17 +733,6 @@ impl Check {
             }
         }
     }
-}
-
-/// `pieces` with each variable replaced by a stand-in that every field accepts.
-fn with_stand_ins(pieces: &[Piece<'_>]) -> String {
-    pieces
-        .iter()
-        .map(|piece| match piece {
-            Piece::Text(text) => *text,
-            Piece::User(_) | Piece::Env(_) => "value",
-        })
-        .collect()
 }
 
 /// The directories of `servers/` whose `_folder.toml` applies to server `id`, from `servers/`

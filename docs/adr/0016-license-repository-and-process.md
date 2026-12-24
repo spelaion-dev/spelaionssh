@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-01
 - **Decided by the owner:** 2026-12-01
+- **Superseded in part by ADR-045** (2026-12-23): with a second owner, a pull request that
+  touches a file of `.github/CODEOWNERS`, an ADR included, waits for the owner who is not its
+  author. The text below is as it was accepted.
 
 ## Context
 All the code is written by agents and nobody reviews it line by line: the compiler, the tests

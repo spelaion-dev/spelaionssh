@@ -6,10 +6,10 @@
 use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
-    ArgumentProblem, ClusterProblem, ConnectionProblem, InvalidCluster, InvalidConnection,
-    InvalidProfile, ProfileProblem, ProfileText, ProfileValue, RouteProblem, SchemeProblem,
-    SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem, TunnelProblem,
-    VariableError, VariableLabel, VariableProblem, WebPathProblem,
+    ArgumentProblem, BeforeProblem, BeforeText, ClusterProblem, ConnectionProblem, InvalidCluster,
+    InvalidConnection, InvalidProfile, ProfileProblem, ProfileText, ProfileValue, RouteProblem,
+    SchemeProblem, SecretReferenceProblem, Section, ServerProblem, SnippetProblem, ToolsProblem,
+    TunnelProblem, VariableError, VariableLabel, VariableProblem, WebPathProblem,
 };
 
 use crate::problems::FileProblemItem;
@@ -441,10 +441,14 @@ impl From<TunnelProblem> for TunnelProblemItem {
     }
 }
 
-/// Why a network profile is not a route a server can use. A hop counts from 1.
+/// Why a network profile is not a route a server can use. A hop counts from 1. `program` is the one
+/// its `[before]` names, as the file writes it: never its arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RouteProblemItem {
+    ProgramBefore {
+        program: String,
+    },
     Ssm,
     Kubernetes,
     ProxyPassword {
@@ -477,6 +481,7 @@ pub enum RouteProblemItem {
 impl From<RouteProblem> for RouteProblemItem {
     fn from(problem: RouteProblem) -> Self {
         match problem {
+            RouteProblem::ProgramBefore { program } => Self::ProgramBefore { program },
             RouteProblem::Ssm => Self::Ssm,
             RouteProblem::Kubernetes => Self::Kubernetes,
             RouteProblem::ProxyPassword(problem) => Self::ProxyPassword {
@@ -691,8 +696,10 @@ pub enum ProfileValueItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProfileProblemItem {
+    Before { problem: BeforeProblemItem },
     KubernetesWithOthers,
     KubernetesSshSettings,
+    KubernetesResource,
     Empty { value: ProfileValueItem },
     HiddenCharacters { value: ProfileValueItem },
     NoWay,
@@ -707,6 +714,57 @@ pub enum ProfileProblemItem {
     KeepaliveInterval { max: u32 },
     KeepaliveCount { max: u32 },
     ConnectTimeout { max: u32 },
+}
+
+/// A text of a profile's `[before]`, as its file writes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum BeforeTextItem {
+    Program,
+    Args,
+}
+
+/// Why a profile's `[before]` is not one its file can hold. Never what was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BeforeProblemItem {
+    NoProgram,
+    SpacesAround,
+    Relative,
+    TooManyArguments { max: u32 },
+    TooLong { text: BeforeTextItem, max: u32 },
+    HiddenCharacters { text: BeforeTextItem },
+    OtherVariable { text: BeforeTextItem },
+    Timeout { max: u32 },
+}
+
+impl From<BeforeText> for BeforeTextItem {
+    fn from(text: BeforeText) -> Self {
+        match text {
+            BeforeText::Program => Self::Program,
+            BeforeText::Args => Self::Args,
+        }
+    }
+}
+
+impl From<BeforeProblem> for BeforeProblemItem {
+    fn from(problem: BeforeProblem) -> Self {
+        match problem {
+            BeforeProblem::NoProgram => Self::NoProgram,
+            BeforeProblem::SpacesAround => Self::SpacesAround,
+            BeforeProblem::Relative => Self::Relative,
+            BeforeProblem::TooManyArguments { max } => Self::TooManyArguments { max: small(max) },
+            BeforeProblem::TooLong { text, max } => Self::TooLong {
+                text: text.into(),
+                max: small(max),
+            },
+            BeforeProblem::HiddenCharacters { text } => {
+                Self::HiddenCharacters { text: text.into() }
+            }
+            BeforeProblem::OtherVariable { text } => Self::OtherVariable { text: text.into() },
+            BeforeProblem::Timeout { max } => Self::Timeout { max },
+        }
+    }
 }
 
 fn profile_value(value: ProfileValue) -> ProfileValueItem {
@@ -726,8 +784,12 @@ fn profile_value(value: ProfileValue) -> ProfileValueItem {
 impl From<ProfileProblem> for ProfileProblemItem {
     fn from(problem: ProfileProblem) -> Self {
         match problem {
+            ProfileProblem::Before(problem) => Self::Before {
+                problem: problem.into(),
+            },
             ProfileProblem::KubernetesWithOthers => Self::KubernetesWithOthers,
             ProfileProblem::KubernetesSshSettings => Self::KubernetesSshSettings,
+            ProfileProblem::KubernetesResource => Self::KubernetesResource,
             ProfileProblem::Empty { value } => Self::Empty {
                 value: profile_value(value),
             },

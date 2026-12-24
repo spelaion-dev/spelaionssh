@@ -1,0 +1,5 @@
+schema_version = 1
+
+[types.prod]
+tone = "amber"
+waive_smart_commit = true

@@ -35,6 +35,20 @@ export function reasonSaid(reason: ProblemReasonItem): StateText {
       return reason.found == null
         ? { key: "problems.wrongSchemaVersion", values: { expected: String(reason.expected) } }
         : { key: "problems.wrongSchemaVersionFound", values: { expected: String(reason.expected), found: reason.found } };
+    case "maskTooMany":
+      return { key: "problems.maskTooMany", values: { type: reason.type_id, max: String(reason.max) } };
+    case "maskEmpty":
+      return { key: "problems.maskEmpty", values: { type: reason.type_id, number: String(reason.number) } };
+    case "maskTooLong":
+      return {
+        key: "problems.maskTooLong",
+        values: { type: reason.type_id, number: String(reason.number), pattern: reason.pattern, max: String(reason.max) },
+      };
+    case "maskHiddenCharacters":
+      return {
+        key: "problems.maskHiddenCharacters",
+        values: { type: reason.type_id, number: String(reason.number), pattern: reason.pattern },
+      };
     case "other":
       return { key: "problems.other", values: { detail: reason.detail } };
     default: {

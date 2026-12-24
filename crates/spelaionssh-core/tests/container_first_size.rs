@@ -1,8 +1,11 @@
 //! The size of a container's shell that is resized as it opens (SSH-347): the engine's client on
 //! the server can miss a size that changes while it starts, so the core sends it once more, one
-//! row less and then right. An SSH server of this file's own keeps what it is sent, so these
-//! tests run everywhere; `container_sessions.rs` and `local_containers.rs` have the real engine.
+//! row less and then right. Podman's, which can stop taking sizes for good, is told once it has
+//! started, and not before (SSH-396). An SSH server of this file's own keeps what it is sent, so
+//! these tests run everywhere; `container_sessions.rs` and `local_containers.rs` have the real
+//! engine.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,7 +38,14 @@ struct Ssh {
     /// What the program shows as it starts.
     shows: &'static [u8],
     sent: Arc<Mutex<Vec<Sent>>>,
+    /// Whether a program was asked for, which the server answers after [`STARTING`].
+    asked: Arc<AtomicBool>,
+    /// What it answers what is typed with, instead of its echo, when it is not empty.
+    echoes: Arc<Mutex<Vec<u8>>>,
 }
+
+/// How long the server takes to answer that it starts a program.
+const STARTING: Duration = Duration::from_millis(300);
 
 impl russh::server::Handler for Ssh {
     type Error = russh::Error;
@@ -78,6 +88,8 @@ impl russh::server::Handler for Ssh {
         _command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.asked.store(true, Ordering::SeqCst);
+        tokio::time::sleep(STARTING).await;
         session.channel_success(channel)?;
         session.data(channel, self.shows.to_vec())
     }
@@ -114,7 +126,15 @@ impl russh::server::Handler for Ssh {
     ) -> Result<(), Self::Error> {
         let typed = String::from_utf8_lossy(data).into_owned();
         self.sent.lock().unwrap().push(Sent::Typed(typed));
-        session.data(channel, data.to_vec())
+        let echoes = self.echoes.lock().unwrap().clone();
+        session.data(
+            channel,
+            if echoes.is_empty() {
+                data.to_vec()
+            } else {
+                echoes
+            },
+        )
     }
 }
 
@@ -122,6 +142,8 @@ impl russh::server::Handler for Ssh {
 struct Fixture {
     core: Core,
     sent: Arc<Mutex<Vec<Sent>>>,
+    asked: Arc<AtomicBool>,
+    echoes: Arc<Mutex<Vec<u8>>>,
     _dir: tempfile::TempDir,
 }
 
@@ -135,11 +157,17 @@ async fn fixture(shows: &'static [u8]) -> Fixture {
     });
     let sent: Arc<Mutex<Vec<Sent>>> = Arc::default();
     let kept = sent.clone();
+    let asked: Arc<AtomicBool> = Arc::default();
+    let was_asked = asked.clone();
+    let echoes: Arc<Mutex<Vec<u8>>> = Arc::default();
+    let echo = echoes.clone();
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let handler = Ssh {
                 shows,
                 sent: kept.clone(),
+                asked: was_asked.clone(),
+                echoes: echo.clone(),
             };
             let config = config.clone();
             tokio::spawn(async move {
@@ -189,6 +217,8 @@ async fn fixture(shows: &'static [u8]) -> Fixture {
     Fixture {
         core,
         sent,
+        asked,
+        echoes,
         _dir: dir,
     }
 }
@@ -235,11 +265,19 @@ async fn soon(what: &str, done: impl Fn() -> bool) {
 
 impl Fixture {
     fn container(&self, session: ContainerSession) -> SessionId {
+        self.open(ContainerEngine::Docker, session)
+    }
+
+    fn podman(&self) -> SessionId {
+        self.open(ContainerEngine::Podman, ContainerSession::Shell)
+    }
+
+    fn open(&self, engine: ContainerEngine, session: ContainerSession) -> SessionId {
         self.core
             .open_container(
                 &web(),
                 ContainerTarget {
-                    engine: ContainerEngine::Docker,
+                    engine,
                     name: "app".into(),
                     session,
                 },
@@ -251,17 +289,22 @@ impl Fixture {
 
     /// A view of `session`, once it is connected.
     async fn view(&self, session: SessionId) -> ViewId {
+        let (view, seen) = self.attach(session);
+        soon("connected", || {
+            *seen.state.lock().unwrap() == Some(SessionState::Connected)
+        })
+        .await;
+        view
+    }
+
+    fn attach(&self, session: SessionId) -> (ViewId, Arc<Seen>) {
         let seen = Arc::new(Seen::default());
         let view = self
             .core
             .attach(session, Arc::new(Sink(seen.clone())))
             .expect("the session is there");
         *seen.core.lock().unwrap() = Some((self.core.clone(), view));
-        soon("connected", || {
-            *seen.state.lock().unwrap() == Some(SessionState::Connected)
-        })
-        .await;
-        view
+        (view, seen)
     }
 
     fn resize(&self, view: ViewId, cols: u16, rows: u16) {
@@ -401,4 +444,65 @@ async fn a_closed_session_is_told_nothing_more() {
     on.core.close(session);
     tokio::time::sleep(QUIET).await;
     assert_eq!(on.sent(), [Sent::Size(100, 30), Sent::Size(100, 29)]);
+}
+
+/// SSH-396: a size that reaches `podman exec` between its first look at the terminal and the start
+/// of its shell ends what passes sizes on, so none after it is taken either. It is told once, when
+/// it surely runs, and nothing before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_podman_container_resized_as_it_opens_is_told_its_size_only_once_it_runs() {
+    let on = fixture(b"~ # ").await;
+    let view = on.view(on.podman()).await;
+    on.resize(view, 100, 30);
+    on.resize(view, 110, 40);
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(on.sent(), [Sent::Size(110, 40)]);
+    // Once per opening: a later size is sent at once.
+    on.resize(view, 90, 20);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(on.sent()[1..], [Sent::Size(90, 20)]);
+}
+
+/// The size a pane says while the server still starts the program: the terminal was asked for with
+/// another, and `podman` may already be starting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_podman_container_resized_before_the_server_answers_is_told_its_size_once_it_runs() {
+    let on = fixture(b"~ # ").await;
+    let session = on.podman();
+    let (view, seen) = on.attach(session);
+    soon("the program asked for", || on.asked.load(Ordering::SeqCst)).await;
+    on.resize(view, 100, 30);
+    soon("connected", || {
+        *seen.state.lock().unwrap() == Some(SessionState::Connected)
+    })
+    .await;
+    // What is typed meanwhile goes at once, and first.
+    on.core
+        .write(session, b"ls\r".to_vec(), InputOrigin::View(view));
+    tokio::time::sleep(QUIET).await;
+    let typed = Sent::Typed("ls\r".into());
+    assert_eq!(on.sent().first(), Some(&typed));
+    on.until_sent(&Sent::Size(100, 30)).await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(on.sent(), [typed, Sent::Size(100, 30)]);
+}
+
+/// On a slow server `podman` may take longer to start than any wait, and what is typed meanwhile
+/// is echoed by the server's terminal, not by the shell. The size waits for the shell's own text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_podman_container_typed_into_before_it_starts_is_told_its_size_when_it_shows_a_prompt() {
+    let on = fixture(b"").await;
+    let session = on.podman();
+    let view = on.view(session).await;
+    on.resize(view, 100, 30);
+    let type_line = |line: &str| {
+        on.core.write(session, line.into(), InputOrigin::View(view));
+    };
+    type_line("ls /\r");
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(on.sent(), [Sent::Typed("ls /\r".into())]);
+    // The server echoes what it is sent, so this stands for the shell's prompt and its own echo.
+    *on.echoes.lock().unwrap() = b"/ # ls /\r\nbin\r\n/ # ".to_vec();
+    type_line("\r");
+    on.until_sent(&Sent::Size(100, 30)).await;
 }

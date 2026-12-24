@@ -3,6 +3,11 @@
 What was reviewed, what was found and where each finding went. A later review adds a section
 on top; this one is kept as it was.
 
+Since ADR-043, part of the code named below is in
+[`spelaion-common`](https://github.com/spelaion-dev/spelaion-common): the transport (`auth.rs`,
+`proxy.rs`, `keygen.rs`), `Secret`, and the keychain and the password programs that were the
+core's `secrets.rs` (`keychain.rs` and `secret_programs.rs` of `spelaion-files`).
+
 ## 2026-12-09 (v0.2.0 and `dev` after it)
 
 Done by an agent, reading the code; nothing in it was tried against a running app by a person.
@@ -13,7 +18,8 @@ not repeated here.
 Secrets are passwords, key passphrases, keyboard-interactive answers, keychain values, proxy
 passwords, the sudo password of the explorer, the export passphrase and the X11 cookie.
 
-- **The type.** `Secret` (`crates/spelaion-transport/src/secret.rs`) prints as `***` and
+- **The type.** `Secret` (then `crates/spelaion-transport/src/secret.rs`; since ADR-043,
+  `spelaion-secret` in `spelaion-common`) prints as `***` and
   cannot be serialized (tested). The page's `SecretText` (`apps/desktop/src-tauri/src/prompts.rs`)
   can be read from the page, never sent to it.
 - **Each `expose()` outside tests** hands the text only to what needs it, and no error made
@@ -58,6 +64,8 @@ GitHub does not enforce that approval yet: the owner and the agents share one ac
 requiring it would only force merges with `--admin` (`.github/branch-protection/README.md`).
 It is a rule the agents keep (ADR-016, `AGENTS.md`), and `CODEOWNERS` marks those pull
 requests for the owner. It becomes enforced once agents have an account of their own.
+(Since ADR-045, 2026-12-23, there are two owners: the one who is not the author approves, and
+`dev`'s protection requires it.)
 
 ### Findings
 None is blocking: no realistic path takes a secret to a log, a message, an event, the audit, an

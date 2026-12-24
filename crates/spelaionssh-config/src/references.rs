@@ -1,6 +1,7 @@
 //! Secret references (ADR-008, ADR-017): what `password = { secret = "…" }` names, and the
-//! keychain entry each one reads. The reference's text is SpelaionDB's: `keychain`,
-//! `keychain:<name>`, `prompt`, `env:<VAR>`, `op://…`, `cmd:<command>`.
+//! keychain entry each one reads. The reference's text (`keychain`, `keychain:<name>`, `prompt`,
+//! `env:<VAR>`, `op://…`, `cmd:<command>`) and the names both products read are
+//! `spelaion-files`' (ADR-043); a server's own entry, and which layer may name a program, are here.
 //!
 //! Which entry a name reads:
 //!
@@ -20,6 +21,9 @@
 //!
 //! No message here repeats what is written: a password typed in a reference by mistake would be
 //! shown.
+
+use spelaion_files::keychain_names::{self, KeychainScope};
+use spelaion_files::reference::{ReferenceProblem, SecretReference};
 
 use crate::open_folders::full;
 use crate::{ConnectionKey, FolderRoot, SecretRef, SecretReferenceProblem};
@@ -56,54 +60,48 @@ impl SecretOwner {
     /// The entry `password = { secret = "keychain" }` reads.
     pub fn own_entry(&self) -> String {
         match self {
-            SecretOwner::Server(key) => app_entry(
-                Reader::SpelaionSsh,
-                key.folder.as_ref(),
-                format!("{}/password", key.id),
-            ),
-            // SpelaionDB's `tunnel_account` and `proxy_account` (its `accounts.rs`): the hop
-            // counts from 1.
+            SecretOwner::Server(key) => server_entry(key),
+            // The hop counts from 1.
             SecretOwner::ProfileHop {
                 layer,
                 profile,
                 hop,
-            } => app_entry(
-                Reader::Both,
+            } => shared_entry(
                 layer.as_ref(),
-                format!("tunnel/{profile}/{}/password", hop + 1),
+                &format!("tunnel/{profile}/{}/password", hop + 1),
             ),
-            SecretOwner::ProfileProxy { layer, profile } => app_entry(
-                Reader::Both,
-                layer.as_ref(),
-                format!("tunnel/{profile}/proxy/password"),
-            ),
+            SecretOwner::ProfileProxy { layer, profile } => {
+                shared_entry(layer.as_ref(), &format!("tunnel/{profile}/proxy/password"))
+            }
         }
     }
 }
 
-/// Which products read an entry the app names.
-#[derive(Clone, Copy)]
-enum Reader {
-    /// SpelaionDB too, under the same name (its `keychain_prefix`).
-    Both,
-    SpelaionSsh,
-}
-
-/// The name of the entry `own` of the folder `layer`, or of the personal files: every name the
-/// app gives one is made here.
-fn app_entry(reader: Reader, layer: Option<&FolderRoot>, own: String) -> String {
-    let (personal, team) = match reader {
-        Reader::Both => ("~/", "repo:"),
-        Reader::SpelaionSsh => ("ssh~/", "ssh-repo:"),
-    };
-    match layer {
-        None => format!("{personal}{own}"),
-        Some(folder) => format!("{team}{}//{own}", full(folder.as_path()).display()),
+/// A server's own entry, which only SpelaionSSH reads.
+fn server_entry(key: &ConnectionKey) -> String {
+    match &key.folder {
+        None => format!("ssh~/{}/password", key.id),
+        Some(folder) => format!(
+            "ssh-repo:{}//{}/password",
+            full(folder.as_path()).display(),
+            key.id
+        ),
     }
 }
 
-/// How another kind of entry's name starts: a named reference cannot.
-const RESERVED: [&str; 5] = ["~/", "repo:", "key:", "ssh~/", "ssh-repo:"];
+/// The entry `own` of the folder `layer`, or of the personal files, that SpelaionDB reads too.
+fn shared_entry(layer: Option<&FolderRoot>, own: &str) -> String {
+    let Some(folder) = layer else {
+        return KeychainScope::Person.entry(own);
+    };
+    let root = full(folder.as_path());
+    match keychain_names::FolderRoot::known(&root) {
+        Ok(root) => KeychainScope::Folder(root).entry(own),
+        // A line written by hand in the list of open folders, of a folder that cannot be reached:
+        // nothing of it is resolved, and its entries keep the name they had.
+        Err(_) => format!("repo:{}//{own}", root.display()),
+    }
+}
 
 /// The secret reference `text` names for `owner`, or why it cannot be one. A program
 /// (`op://`, `cmd:`) is only named by the personal layer: a team folder's file never chooses a
@@ -112,53 +110,25 @@ pub fn secret_reference(
     text: &str,
     owner: &SecretOwner,
 ) -> Result<SecretRef, SecretReferenceProblem> {
-    let text = text.trim();
-    let runs_a_program = || {
-        if owner.layer().is_some() {
-            Err(SecretReferenceProblem::RunsAProgram)
-        } else {
-            Ok(())
-        }
-    };
-    match text {
-        "keychain" => {
-            return Ok(SecretRef::Keychain {
-                entry: owner.own_entry(),
-            });
-        }
-        "prompt" => return Ok(SecretRef::Prompt),
-        _ => {}
+    let reference: SecretReference = text.parse()?;
+    if owner.layer().is_some() && reference.runs_a_program() {
+        return Err(ReferenceProblem::RunsAProgram.into());
     }
-    if text.starts_with("op://") {
-        runs_a_program()?;
-        return Ok(SecretRef::OnePassword {
-            reference: text.to_owned(),
-        });
-    }
-    match text.split_once(':') {
-        Some(("keychain", name)) if !name.trim().is_empty() => {
-            let name = name.trim();
-            if RESERVED.iter().any(|prefix| name.starts_with(prefix)) {
-                return Err(SecretReferenceProblem::ReservedName);
-            }
-            let entry = match owner.layer() {
-                None => name.to_owned(),
-                Some(folder) => app_entry(Reader::Both, Some(folder), name.to_owned()),
-            };
-            Ok(SecretRef::Keychain { entry })
-        }
-        Some(("env", variable)) if !variable.trim().is_empty() => Ok(SecretRef::Env {
-            variable: variable.trim().to_owned(),
-        }),
-        Some(("cmd", command)) if !command.trim().is_empty() => {
-            runs_a_program()?;
-            Ok(SecretRef::Command {
-                command: command.trim().to_owned(),
-            })
-        }
-        Some(("vault", _)) => Err(SecretReferenceProblem::Vault),
-        _ => Err(SecretReferenceProblem::NotAReference),
-    }
+    Ok(match reference {
+        SecretReference::Keychain => SecretRef::Keychain {
+            entry: owner.own_entry(),
+        },
+        SecretReference::KeychainNamed(name) => SecretRef::Keychain {
+            entry: match owner.layer() {
+                None => name,
+                Some(folder) => shared_entry(Some(folder), &name),
+            },
+        },
+        SecretReference::Prompt => SecretRef::Prompt,
+        SecretReference::Env(variable) => SecretRef::Env { variable },
+        SecretReference::OnePassword(reference) => SecretRef::OnePassword { reference },
+        SecretReference::Command(command) => SecretRef::Command { command },
+    })
 }
 
 #[cfg(test)]

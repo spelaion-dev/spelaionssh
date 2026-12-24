@@ -26,10 +26,8 @@ use crate::import::{
     ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, NoteReason,
     ProxyProblem, file_name, literal, literal_name, note, profile_name,
 };
-use crate::model::{
-    FilesProtocol, FilesSection, SCHEMA_VERSION, ServerFile, SessionSection, ToolUse,
-};
-use crate::profiles::{ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind};
+use crate::model::{FilesProtocol, FilesSection, ServerFile, SessionSection, ToolUse};
+use crate::profiles::{ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind, ProfileWay};
 use crate::{AuthMethod, ConnectionId};
 
 /// Why WinSSHTerm's file could not be read.
@@ -109,11 +107,7 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
     let proxy = |kind: ProfileProxyKind, default_port: u16, label: &str| match host {
         None => Route::Refused(ProxyProblem::NoHost),
         Some(host) => Route::Profile(
-            Box::new(ProfileFile {
-                schema_version: SCHEMA_VERSION,
-                keepalive_interval: None,
-                keepalive_count: None,
-                connect_timeout: None,
+            Box::new(ProfileFile::new(ProfileWay {
                 proxy: Some(ProfileProxy {
                     kind,
                     host: literal(host),
@@ -121,10 +115,8 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
                     user: user.map(literal),
                     password: None,
                 }),
-                ssm: None,
-                kubernetes: None,
-                hops: Vec::new(),
-            }),
+                ..ProfileWay::default()
+            })),
             format!("{label}-{}", file_name(host)),
         ),
     };
@@ -148,16 +140,10 @@ fn route_of(node: roxmltree::Node<'_, '_>) -> Route {
                     command: None,
                 };
                 Route::Profile(
-                    Box::new(ProfileFile {
-                        schema_version: SCHEMA_VERSION,
-                        keepalive_interval: None,
-                        keepalive_count: None,
-                        connect_timeout: None,
-                        proxy: None,
-                        ssm: None,
-                        kubernetes: None,
+                    Box::new(ProfileFile::new(ProfileWay {
                         hops: vec![hop],
-                    }),
+                        ..ProfileWay::default()
+                    })),
                     file_name(host),
                 )
             }

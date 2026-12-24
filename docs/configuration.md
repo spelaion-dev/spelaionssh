@@ -184,6 +184,11 @@ A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
   waits for as long as the server tries to reach its target, as OpenSSH's does.
 - A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
   SpelaionDB only: a server that names one is refused, saying which.
+- A profile with `[before]` (`program`, `args`, `timeout`) needs a program to run before its route
+  opens, a VPN's for example. SpelaionDB runs it; this version of SpelaionSSH does not. The profile
+  loads and an edit keeps it, but a server that names it is refused, and so is the profile's own
+  test, saying which program is missing: the route is never opened as if the table were not there.
+  In a team folder, a `[before]` that a pull adds or changes is reviewed like any other field.
 - Variables are replaced in the profile's hosts, users and key paths, never in a `command`:
   a variable never chooses a program to run. A relative path hangs from the folder the
   profile is in (your personal folder, or the repository).
@@ -214,13 +219,16 @@ A server's `env` is read as SpelaionDB reads it: case does not matter, and `prod
 `prod`. Its name and tone come from your file, then the team's, then the built-in type; a
 safeguard only adds up, so `confirm_data_changes = false` never makes `prod` unguarded. A type
 no file defines is an error that names it, and while a `connection-types.toml` does not load,
-no server with an `env` is used. A team folder's types count once you trust the folder.
+no server with an `env` is used, and while a trusted team folder's does not, none of its servers
+and clusters is. A team folder's types count once you trust the folder.
 
 What only SpelaionDB uses is accepted and changes nothing here: `close_idle_after`,
 `close_idle_transaction_after`, `manual_commit`, `smart_commit`, `confirm_agent_writes`,
 `mask_columns`, and the waivers of your own file (`waive_confirm_data_changes`,
-`waive_confirm_execution`, `waive_smart_commit`). A waiver in a team's file is an error, as in
-SpelaionDB, and in yours it never makes a type unguarded here. Any other field is an error.
+`waive_confirm_execution`, `waive_smart_commit`). Its masking patterns are checked as SpelaionDB
+checks them: at most 100 in a type, each a column's name of up to 128 characters, not empty and
+with no hidden ones. A waiver in a team's file is an error, as in SpelaionDB, and in yours it never
+makes a type unguarded here. Any other field is an error.
 
 ### `clusters/payments.toml`
 
@@ -682,17 +690,17 @@ Importing it on the new machine reads the file only with its passphrase; a chang
 refused as a wrong passphrase is, and nothing is written. Every item is checked first and
 listed: new, already here (kept unless you choose to replace it), or not imported and why. An
 import never brings a server or profile whose password runs a program or is read from the
-environment (`cmd:`, `op://`, `env:`), a hop reached by a command, a `${env:…}` variable, or a
-local shell (a server with `protocol = "local"`, or one a `_folder.toml` would make local),
-since it would choose a program to run on the new machine; add those again by hand. The
-export carries them as they are written, like every chosen server, and the import lists each
-as not imported, with why. A named secret is imported only when the file carries it and this
-machine keeps no other under that name. A server is checked with the `_folder.toml` files
-that will be above it afterwards, the file's or the ones this machine keeps: one that would
-take a named secret, a program or an environment variable from a folder file of this machine
-is not imported. The list shows each server's host, and says when a server forwards your SSH
-agent to it. Each item's passwords go to the keychain first, read
-back, then its file; if a step fails, what it changed is put back.
+environment (`cmd:`, `op://`, `env:`), a hop reached by a command, a profile with a program to
+run before its route (`[before]`), a `${env:…}` variable, or a local shell (a server with
+`protocol = "local"`, or one a `_folder.toml` would make local), since it would choose a
+program to run on the new machine; add those again by hand. The export carries them as they
+are written, like every chosen server, and the import lists each as not imported, with why. A
+named secret is imported only when the file carries it and this machine keeps no other under
+that name. A server is checked with the `_folder.toml` files that will be above it afterwards,
+the file's or the ones this machine keeps: one that would take a named secret, a program or an
+environment variable from a folder file of this machine is not imported. The list shows each
+server's host, and says when a server forwards your SSH agent to it. Each item's passwords go
+to the keychain first, read back, then its file; if a step fails, what it changed is put back.
 
 The file is for moving passwords, not for keeping them: delete it once imported.
 
@@ -1411,12 +1419,12 @@ variable never chooses what it names. `description` and `tags` are shown as writ
 | `op://…` | 1Password, read with its command |
 | `cmd:<command>` | A command's output: your team's secret manager |
 
-The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run
-a program: only from your personal files, never from a team folder's, trusted or not (a
-repository's file never chooses a program to run, nor does a profile hop's `command`). A
-command's output is never
-shown, nor the command itself when it fails: only how it ended and what it said on its error
-output. Variables are not replaced in a reference: it is read as written.
+The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run a
+program: only from your personal files, never from a team folder's, trusted or not (a repository's
+file never chooses a program to run, nor does a profile hop's `command`). One that has not ended
+after 30 seconds is stopped, with everything it started. A command's output is never shown, nor the
+command itself when it fails: only how it ended and what it said on its error output. Variables are
+not replaced in a reference: it is read as written.
 
 Which keychain entry a reference reads, all in the keychain service `Spelaion`, shared with
 SpelaionDB:

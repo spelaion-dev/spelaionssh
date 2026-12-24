@@ -304,10 +304,11 @@ connections (`TypedPasswords`), both below. No log line, event, audit entry or
 error message holds one: each of those places has a test that says so.
 
 `src/entries.rs` (SSH-313, ADR-042): one function each to read an entry the configuration named
-(`read`, which moves a value found under an older name: written, read back, then deleted there),
-to look at it (`look`, `is_saved`: nothing moved) and to delete it (`forget`, older names
-included). An entry that a file may name is never read or deleted with the keychain directly, or
-an old password stays behind for another server. The older names come from
+(`read`, which moves a value found under an older name: written, read back, then deleted there), to
+look at it (`look`, `is_saved`: nothing moved) and to delete it (`forget`, older names included),
+over `spelaion-files`' own (ADR-043). With no keychain, `forget` is an error: what was saved may
+still be there. An entry that a file may name is never read or deleted with the keychain directly,
+or an old password stays behind for another server. The older names come from
 `spelaionssh_config::old_entries`; one it does not give is not touched. `tests/keychain_names.rs`
 tries to get around it, and its tests of folders inside one another run only on Linux and macOS.
 
@@ -316,12 +317,12 @@ transport's hop order; an empty keychain entry is left to be asked and noted in
 `ReadSecrets::remember_in`. `KeychainInteraction` wraps the session's `Interaction`: it offers
 to remember a hop's password only where the reference is the keychain (`password_kept`), and
 `remember_password` (called by the transport once the server accepted it) goes through
-`remember`, which writes and **reads back**: a keychain that answers success and keeps nothing
+`remember` (`spelaion-files`'), which writes and **reads back**: a keychain that answers success and keeps nothing
 is `KeychainError::NotKept`, told to the window as `CoreEvent::SecretNotSaved`. `Keychain` is
-a trait: `SystemKeychain` is SpelaionDB's stores (Credential Manager, login keychain, Secret
+a trait: `SystemKeychain`, `spelaion-files`' too, is SpelaionDB's stores (Credential Manager, login keychain, Secret
 Service over libdbus) in the brand's service `Spelaion`; tests use one in memory, and
 `Core::with_keychain` takes it. No keychain at all is `KeychainError::Unavailable`, whose
-message names a key, an agent and `prompt`.
+message names a key, an agent and `prompt` here (`keychain_said`: the shared one cannot).
 
 `src/agents.rs` (SSH-60, ADR-011): agent access and the audit. `agent_check` reads the
 access from the configuration (`Config::agent_access`, the person's `ssh/agents.toml` only):
@@ -452,13 +453,13 @@ kept. Variables go to `user.toml`, secrets through `remember`. `named_secrets`,
 `set_named_secret` and `forget_named_secret` take only entries that `Config::named_secrets`
 lists (personal files and trusted, unchanged team folders): never a value read out.
 
-`op://` and `cmd:` (SSH-83) run through the `Programs` trait (`SystemPrograms`: `op read
-<reference>`, `sh -c` or `cmd /C`), on a blocking thread with the rest of the reading
-(`Actor::plan`). A failure (`ProgramFailure`) says how the program ended, never its standard
-output (the password) nor the command line (`tests/references.rs`). What it wrote on its error
-output is kept apart: `SecretError::for_person` adds it, only where the message goes to the
-person's own app; `to_string`, which an agent's refusal and the audit use, never has it, and
-neither has `{:?}` (SSH-222).
+`op://` and `cmd:` (SSH-83) run through `spelaion-files`' `Programs` (`SystemPrograms`: `op read
+<reference>`, `sh -c` or `cmd /C`, stopped after 30 seconds with all it started), on a blocking
+thread with the rest of the reading (`Actor::plan`). A failure (`ProgramFailure`) says how the
+program ended, never its standard output (the password) nor the command line
+(`tests/references.rs`). What it wrote on its error output is kept apart: `SecretError::for_person`
+adds it, only where the message goes to the person's own app; `to_string`, which an agent's refusal
+and the audit use, never has it, and neither has `{:?}` (SSH-222).
 
 `src/unlocked.rs` (SSH-134, AUTH-8): `UnlockedKeys`, the keys unlocked until the app closes,
 owned by `Prompts` (`Prompts::unlocked_keys`) and shared by every session's interaction. A key
@@ -1115,12 +1116,25 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   - `kubectl` on this machine, on Windows, lost none of 192. At the rate it has on a host that could
     still be chance, and on Linux and macOS it is the same client behind the same kind of
     terminal: it is told again too.
-  - `podman` 5.3.2, rootless on a host over SSH, lost none of 49 without it (`docker`, in the same
-    runs, 33 of 49), and takes the repeat well (28 of 28). It is told again too, as `docker` is:
-    that says nothing of its other versions, nor of a daemon behind it.
+  - **Podman is told once, when its shell runs, and nothing before** (SSH-396). `podman exec`
+    passes sizes on from a loop that ends at its first error, and a size is an error from its
+    first look at the terminal until its shell is started. That shell then takes no size at all:
+    not the repeat, nor the person's next change of the pane. Seldom at ease (0 of 81, one shell
+    at a time), more when the container is busy (9 of 405, eight at once; `podman` 5.3.2, rootless,
+    and the same code is in its `main` in December 2026). After its first text none was lost (0 of
+    840). So the core holds a size that changes meanwhile (`EarlySize::Held`), the one a pane says
+    before the server answers included, and the shell shows its opening size until then.
+    - Its first text took up to 13 s on a busy host, so nothing is sent by the clock before 30 s.
+      Text after something typed counts when the echo of what was typed does not account for it.
+      With 5 s, as for the others, the real test failed 11 of 24 times on a `dockerhost` held to
+      0.4 CPUs, eight at once.
+    - Not covered: a warning of Podman's own as it starts is text too. The size then goes 500 ms
+      after it, which is lost if the shell takes longer than that to start.
+    - This machine's Podman is held too. On Linux it is the same program. On Windows and macOS it
+      is the remote client, whose loop goes on after an error: read in its code, not tried.
   - `tests/container_first_size.rs` has an SSH server of its own that keeps every size it is
     sent; `tests/container_sessions.rs` and `tests/local_containers.rs` resize the real engine's
-    as it opens. All of them fail without it.
+    as it opens. All of them fail without it, the real Podman's only now and then.
 - **A container's shell is ended when its session is closed** (`src/container_shell.rs`, SSH-349).
   When the client of `docker exec -it`, `podman exec -it` or `kubectl exec -it` goes, what it
   started goes on in the container, holding a pseudo-terminal of the host. The shell is told from

@@ -33,7 +33,8 @@ on an experiment: see `adr/README.md`.
 | Crate | What it owns |
 |---|---|
 | `spelaionssh-config` | The connections' files: model, folders and inheritance, team folders and the personal layer, trust and its snapshots, per-person variables, secret references, validation and `check`, imports and exports. No network. |
-| `spelaion-transport` | A chain of hops to a target: proxies, per-hop authentication, `known_hosts`. It yields an authenticated SSH connection to the target, or a byte stream to it (for Telnet). Started from SpelaionDB's `spelaion-ssh` and independent of the rest, so another product can use it (ADR-003). |
+| `spelaion-transport`, in [`spelaion-common`](https://github.com/spelaion-dev/spelaion-common), by version tag (ADR-043) | A chain of hops to a target: proxies, per-hop authentication, `known_hosts`. It yields an authenticated SSH connection to the target, or a byte stream to it (for Telnet). It knows no product: SpelaionSSH, SpelaionAPI and, later, SpelaionDB use the same code. |
+| `spelaion-files`, beside it there (ADR-043) | The files the products share: network profiles, environment types, per-person variables, secret references and the names of keychain entries, snapshots, atomic writes. With its feature `secrets`, which only the core turns on, the system keychain and the programs that give a password. |
 | `spelaionssh-core` | Everything that happens with a connection: terminal sessions, input groups, the file client and the transfer queue, port forwards, agent access and the audit. It does not depend on Tauri. |
 | `spelaionssh-store` | The local SQLite file: audit entries, the workspace to restore, recent and pinned connections. |
 | `spelaionssh-mcp` | The MCP server: tools over the core, with a non-interactive `Interaction`. |

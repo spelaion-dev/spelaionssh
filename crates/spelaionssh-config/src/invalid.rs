@@ -11,6 +11,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use spelaion_files::reference::ReferenceProblem;
+
 use crate::problem::FileProblem;
 use crate::{Field, FolderRoot, IdProblem, ShortcutProblem};
 
@@ -327,6 +329,12 @@ pub enum TunnelProblem {
 /// Why a network profile that loads cannot be a server's route. `hop` counts from 1.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RouteProblem {
+    /// Its `[before]`: the program as written, never its arguments.
+    #[error(
+        "it needs the program `{program}` to run before its route opens (`[before]`), and this \
+         version of SpelaionSSH does not run it: a server cannot use it"
+    )]
+    ProgramBefore { program: String },
     #[error(
         "it goes through AWS SSM (`[ssm]`), which SpelaionSSH does not speak: a server cannot \
          use it"
@@ -358,7 +366,8 @@ pub enum RouteProblem {
     HopCommandNotFirst { hop: usize },
 }
 
-/// Why a secret reference (`password = { secret = "…" }`) cannot be one. Never what is written.
+/// Why a secret reference (`password = { secret = "…" }`) cannot be one, as this product says it.
+/// Never what is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum SecretReferenceProblem {
     /// `op://…` or `cmd:…` in a team folder's file.
@@ -378,6 +387,17 @@ pub enum SecretReferenceProblem {
          `op://…` or `cmd:<command>`"
     )]
     NotAReference,
+}
+
+impl From<ReferenceProblem> for SecretReferenceProblem {
+    fn from(problem: ReferenceProblem) -> Self {
+        match problem {
+            ReferenceProblem::RunsAProgram => Self::RunsAProgram,
+            ReferenceProblem::ReservedName => Self::ReservedName,
+            ReferenceProblem::Vault => Self::Vault,
+            ReferenceProblem::NotAReference => Self::NotAReference,
+        }
+    }
 }
 
 /// A text a variable was in, as a problem names it.
@@ -493,83 +513,62 @@ pub enum InvalidProfile {
     },
 }
 
-/// A value of a network profile that is checked as plain text (SpelaionDB's `check_plain`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ProfileValue {
-    KubernetesContext,
-    KubernetesNamespace,
-    KubernetesResource,
-    KubernetesKubeconfig,
-    KubernetesKubectl,
-    SsmTarget,
-    SsmRegion,
-    SsmProfile,
-    SsmAws,
+/// Why a masking pattern of a `connection-types.toml` is not one. SpelaionDB masks columns by
+/// them, and SpelaionSSH only keeps them: the file does not load in either until it is mended.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MaskPatternProblem {
+    /// The environment type's id, as `[types.<id>]` names it.
+    pub type_id: String,
+    pub fault: MaskPatternFault,
 }
 
-impl fmt::Display for ProfileValue {
+/// `number` counts a type's patterns from 1. `pattern` is as it can be shown: what hides text
+/// written as an escape, and a long one cut.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum MaskPatternFault {
+    TooMany {
+        max: usize,
+    },
+    Empty {
+        number: usize,
+    },
+    TooLong {
+        number: usize,
+        pattern: String,
+        max: usize,
+    },
+    HiddenCharacters {
+        number: usize,
+        pattern: String,
+    },
+}
+
+impl fmt::Display for MaskPatternProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            ProfileValue::KubernetesContext => "kubernetes.context",
-            ProfileValue::KubernetesNamespace => "kubernetes.namespace",
-            ProfileValue::KubernetesResource => "kubernetes.resource",
-            ProfileValue::KubernetesKubeconfig => "kubernetes.kubeconfig",
-            ProfileValue::KubernetesKubectl => "kubernetes.kubectl",
-            ProfileValue::SsmTarget => "ssm.target",
-            ProfileValue::SsmRegion => "ssm.region",
-            ProfileValue::SsmProfile => "ssm.profile",
-            ProfileValue::SsmAws => "ssm.aws",
-        })
+        write!(f, "type `{}`: ", self.type_id)?;
+        match &self.fault {
+            MaskPatternFault::TooMany { max } => {
+                write!(f, "`mask_columns` has more than {max} patterns")
+            }
+            MaskPatternFault::Empty { number } => write!(
+                f,
+                "pattern {number} of `mask_columns` is empty: write a column's name, or remove it"
+            ),
+            MaskPatternFault::TooLong {
+                number,
+                pattern,
+                max,
+            } => write!(
+                f,
+                "pattern {number} of `mask_columns`, `{pattern}`, has more than {max} characters"
+            ),
+            MaskPatternFault::HiddenCharacters { number, pattern } => write!(
+                f,
+                "pattern {number} of `mask_columns`, `{pattern}`, has hidden characters: write it \
+                 without them"
+            ),
+        }
     }
-}
-
-/// Why a network profile is not one SpelaionDB loads (its `validate_tunnel`):
-/// [`crate::ProfileError::Invalid`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
-pub enum ProfileProblem {
-    #[error(
-        "a Kubernetes profile reaches its target through kubectl: it has no [[hops]], [proxy] or \
-         [ssm]"
-    )]
-    KubernetesWithOthers,
-    #[error(
-        "keepalive_interval, keepalive_count and connect_timeout are SSH settings: a Kubernetes \
-         profile has none"
-    )]
-    KubernetesSshSettings,
-    #[error("{value} is empty: leave it out instead")]
-    Empty { value: ProfileValue },
-    #[error("{value} has hidden characters")]
-    HiddenCharacters { value: ProfileValue },
-    #[error(
-        "a network profile needs at least one hop in [[hops]], a [proxy], [ssm] or [kubernetes]"
-    )]
-    NoWay,
-    #[error("AWS SSM and a [proxy] cannot both lead to the first hop: keep one")]
-    SsmAndProxy,
-    #[error("the first hop's command already is the way to it: it cannot go through AWS SSM too")]
-    CommandAndSsm,
-    #[error("ssm.target needs the managed node (i-…, mi-… or an ECS target)")]
-    SsmNoTarget,
-    #[error("the proxy needs a host")]
-    ProxyNoHost,
-    #[error("the proxy's port must be from 1 to 65535")]
-    ProxyPort,
-    #[error("the proxy's password goes with a user: add `user` or remove `password`")]
-    ProxyPasswordWithoutUser,
-    #[error(
-        "a SOCKS4 proxy has no password, only a user id: remove the proxy's `password` or use \
-         `type = \"socks5\"`"
-    )]
-    Socks4Password,
-    #[error("the first hop's command already is the way to it: it cannot go through the proxy too")]
-    CommandAndProxy,
-    #[error("keepalive_interval is in seconds, at most {max} (0 turns keep-alives off)")]
-    KeepaliveInterval { max: u32 },
-    #[error("keepalive_count is at most {max} (0 never gives up)")]
-    KeepaliveCount { max: u32 },
-    #[error("connect_timeout is in seconds, from 1 to {max}")]
-    ConnectTimeout { max: u32 },
 }
 
 /// Why a page's path a server names for its tool (`{path}`) cannot be one.

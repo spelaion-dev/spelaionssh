@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
     Config, PasswordRef, ProfileError, ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind,
-    SCHEMA_VERSION, personal_folder, save_personal_profile,
+    ProfileWay, personal_folder, save_personal_profile,
 };
 use spelaionssh_core::{CheckError, CheckOutcome, CheckPart, ConnectionCheck};
 use spelaionssh_desktop_macros::command;
@@ -77,8 +77,8 @@ pub struct HopFields {
 }
 
 /// What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
-/// route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
-/// the file has them.
+/// route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
+/// `[before]`, whose program it does not run, are kept as the file has them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileFields {
@@ -97,11 +97,12 @@ fn said(text: Option<String>) -> Option<String> {
 
 impl ProfileFields {
     fn of(profile: &ProfileFile) -> Self {
+        let way = profile.way_as_written();
         Self {
             connect_timeout: profile.connect_timeout,
             keepalive_interval: profile.keepalive_interval,
             keepalive_count: profile.keepalive_count,
-            proxy: profile.proxy.as_ref().map(|proxy| ProxyFields {
+            proxy: way.proxy.as_ref().map(|proxy| ProxyFields {
                 kind: match proxy.kind {
                     ProfileProxyKind::Socks5 => ProxyKindItem::Socks5,
                     ProfileProxyKind::Socks4 => ProxyKindItem::Socks4,
@@ -112,7 +113,7 @@ impl ProfileFields {
                 user: proxy.user.clone(),
                 password: proxy.password.as_ref().map(|r| r.secret.clone()),
             }),
-            hops: profile
+            hops: way
                 .hops
                 .iter()
                 .map(|hop| HopFields {
@@ -133,7 +134,8 @@ impl ProfileFields {
         profile.connect_timeout = self.connect_timeout;
         profile.keepalive_interval = self.keepalive_interval;
         profile.keepalive_count = self.keepalive_count;
-        profile.proxy = self.proxy.map(|proxy| ProfileProxy {
+        let mut way = profile.way_as_written();
+        way.proxy = self.proxy.map(|proxy| ProfileProxy {
             kind: match proxy.kind {
                 ProxyKindItem::Socks5 => ProfileProxyKind::Socks5,
                 ProxyKindItem::Socks4 => ProfileProxyKind::Socks4,
@@ -144,7 +146,7 @@ impl ProfileFields {
             user: said(proxy.user),
             password: said(proxy.password).map(PasswordRef::new),
         });
-        profile.hops = self
+        way.hops = self
             .hops
             .into_iter()
             .map(|hop| ProfileHop {
@@ -157,6 +159,7 @@ impl ProfileFields {
                 command: said(hop.command),
             })
             .collect();
+        profile.set_way(way);
     }
 }
 
@@ -179,16 +182,19 @@ pub async fn list_profiles() -> CmdResult<Vec<ProfileItem>> {
                 .map(|key| key.id.as_str().to_owned())
                 .collect();
             match summary.state {
-                Ok(profile) => ProfileItem {
-                    name: summary.name,
-                    proxy: profile
-                        .proxy
-                        .as_ref()
-                        .map(|proxy| format!("{}:{}", proxy.host, proxy.port)),
-                    hops: profile.hops.iter().map(|hop| hop.host.clone()).collect(),
-                    problem: None,
-                    used_by,
-                },
+                Ok(profile) => {
+                    let way = profile.way_as_written();
+                    ProfileItem {
+                        name: summary.name,
+                        proxy: way
+                            .proxy
+                            .as_ref()
+                            .map(|proxy| format!("{}:{}", proxy.host, proxy.port)),
+                        hops: way.hops.iter().map(|hop| hop.host.clone()).collect(),
+                        problem: None,
+                        used_by,
+                    }
+                }
                 Err(problem) => ProfileItem {
                     name: summary.name,
                     proxy: None,
@@ -240,16 +246,7 @@ pub async fn save_profile(name: String, fields: ProfileFields, create: bool) -> 
                 reason: crate::reasons::ReasonItem::ProfileDoesNotLoad { name },
             });
         }
-        None => ProfileFile {
-            schema_version: SCHEMA_VERSION,
-            keepalive_interval: None,
-            keepalive_count: None,
-            connect_timeout: None,
-            proxy: None,
-            ssm: None,
-            kubernetes: None,
-            hops: Vec::new(),
-        },
+        None => ProfileFile::new(ProfileWay::default()),
     };
     fields.apply_to(&mut profile);
     save_personal_profile(config.personal_folder(), &name, &profile).map_err(not_saved)?;

@@ -7,8 +7,18 @@ is `docs/configuration.md`. No network, and never a secret's value.
 The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
 `ResolveError`) and, from SSH-13, the server file and the personal folder:
 
+- **The files the Spelaion products share are `spelaion-files`'** (ADR-043), taken from
+  `spelaion-common` by the transport's version tag: network profiles, `connection-types.toml`,
+  `[vars]`, a reference's text and the shared entries' names, how snapshots are compared,
+  `known_hosts` entries,
+  `FileProblem`, atomic writes. Its guide is
+  [`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.3.0/docs/files.md).
+  To change one: a pull request and a version there first (`transport.md`, "Trying a change of it
+  here"). Here is what this product adds to each, and "What stays ours" below. **Never turn on its
+  feature `secrets` in this crate**: CI builds it alone, where using it does not compile.
 - `model.rs`: `ServerFile`, the server of ADR-017 as written, and `parse_server`. A password
-  is a `PasswordRef`, its reference kept as text and never interpreted here yet.
+  is a `PasswordRef`, its reference kept as text and never interpreted here yet. `check_version` is
+  the shared check, saying that it was SpelaionSSH that wrote a newer file.
 - `folder.rs`: the personal folder (`SPELAION_USER_DIR`, else SpelaionDB's own default, read
   the same way as its `load.rs`), ids and the walk of `servers/`.
 - `config.rs`: `Config::load`, `list`, `folders`, `problems`, `server`, `inherited` and
@@ -21,15 +31,16 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   that does not load holds back every server below it (`Invalid`), never skipped: a lost
   `env = "prod"` would make a guarded server look like any other. A folder's SSH-only
   defaults (`Field::ssh_only`) do not reach a Telnet server.
-- `vars.rs` (SSH-82): `${user.<name>}`, `${env:<NAME>}`, `$$`, as SpelaionDB's `vars.rs` reads
-  them. `Config::load` reads only `schema_version` and `[vars]` of `user.toml`, tolerating the
-  rest (SpelaionDB's); `set_user_variables` edits only `[vars]` with `toml_edit`. `resolve`
-  replaces the variables of the inherited server (`texts_mut`) before anything else: the
-  missing `${user.…}` together (`MissingVariables`), then malformed ones and unset `${env:…}`
-  (`Invalid`). Never in `password`. `resolve_with` takes the environment, for tests (edition
-  2024 makes `set_var` unsafe, which the workspace forbids).
+- `vars.rs` (SSH-82): `${user.<name>}`, `${env:<NAME>}`, `$$`, read by `spelaion-files`, which
+  also edits only the `[vars]` of `user.toml`. Added here: an empty value counts as missing, and
+  `${env:<NAME>}` takes only the names `${user.<name>}` does (the shared reader takes any the
+  system may have). `variables` first, to look each one up and tell every missing one together,
+  then `expand`. `resolve` replaces the variables of the inherited server (`texts_mut`) before
+  anything else: the missing `${user.…}` together (`MissingVariables`), then malformed ones and
+  unset `${env:…}` (`Invalid`). Never in `password`. `resolve_with` takes the environment, for
+  tests (edition 2024 makes `set_var` unsafe, which the workspace forbids).
 - `save.rs`: merges a server's new values into the file's `toml_edit` document, so only the
-  changed lines change; `atomic.rs` writes it.
+  changed lines change; `atomic.rs` writes it (the shared one; a new file is its owner's only).
   `delete_personal_server` removes a server's file, loaded or not (SSH-21).
 - `settings.rs` (SSH-48): `ssh/settings.toml`, the person's preferences: `Settings`, every
   field defaulted, checked by `Settings::invalid` (ranges, the window title's placeholders, a
@@ -44,15 +55,20 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
 - `schema/server.schema.json` and `schema/folder.schema.json`, kept equal to the types by a
   test (`SPELAIONSSH_WRITE_SCHEMA=1 cargo test -p spelaionssh-config` rewrites them).
 
-- `types.rs` (SSH-116): `connection-types.toml`, read with a mirror of SpelaionDB's
-  `ConnectionTypesFile` (every field, `deny_unknown_fields`, its `validate_type` but for the
-  masking patterns) and merged as its `types.rs`: looks personal, then the first team, then
-  built-in; `guarded` is any layer's `confirm_execution || confirm_data_changes`, never turned
-  off. Waivers are SpelaionDB's editor's only and never loosen `guarded`. The mirror is of its
-  v0.23.0 (SSH-312): when SpelaionDB adds a field, the whole file stops loading here until this
-  type has it, so add it with its line in `SPELAIONDB_FIELDS` or `SPELAIONDB_WAIVERS` of
-  `tests/environment_types.rs`. A new safeguard goes in `safeguards_snapshot` only when it is
-  on, or every folder already trusted would ask for a review. The personal layer
+- `types.rs` (SSH-116): `connection-types.toml`, read and checked by `spelaion-files` (every
+  field, `deny_unknown_fields`, the masking patterns too) and merged here as SpelaionDB's
+  `types.rs` does: looks personal, then the first team, then built-in; `guarded` is any layer's
+  `confirm_execution || confirm_data_changes`, never turned off. Waivers are SpelaionDB's editor's
+  only and never loosen `guarded`. When SpelaionDB adds a field, the whole file stops loading here
+  until a version of `spelaion-files` has it: take it, with its line in `SPELAIONDB_FIELDS` or
+  `SPELAIONDB_WAIVERS` of `tests/environment_types.rs`. A new safeguard goes in
+  `safeguards_snapshot` only when it is on, or every folder already trusted would ask for a review.
+  A masking pattern that is not one is said with its type, its place and its text
+  (`MaskPatternProblem`): the shared error names neither, and only SpelaionDB masks, so the person
+  may never have seen it. `FileProblem` has no reason for it: `MaskPatternProblem::of` finds it
+  again from the sentence. What a file that does not load stops is in `tests/shared_files.rs`: the
+  personal one, every server and cluster with a type; a trusted team folder's, all of that
+  folder's servers and clusters, since what they were trusted with is not known. The personal layer
   is loaded; team layers are not, because no folder is trusted yet: SSH-39 loads them and
   passes the trusted ones to `resolve_type`, and a trusted folder's broken file then holds
   back the typed servers it touches. A type's name is an `EnvironmentName` (ADR-027, SSH-187):
@@ -97,15 +113,17 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   (`[terminal] highlight`, `Field::TerminalHighlight`), and always `None` for a team folder's,
   whose field is ignored rather than refused: a server moved there keeps its file as it is.
   Nothing here matches text, and a pattern is not checked here: the page has the only matcher.
-- `profiles.rs` (SSH-33): `ProfileFile`, a mirror of SpelaionDB's `TunnelFile` (every field,
-  its order, its defaults and what it leaves out when writing), checked as its
-  `validate_tunnel` (with `check_ssm` and `check_kubernetes_profile`). `Config` loads every
+- `profiles.rs` (SSH-33): `ProfileFile`, SpelaionDB's `TunnelFile`, read, checked and saved by
+  `spelaion-files`. `Config` loads every
   layer's `tunnels/`; `find_profile` applies the lookup rules (several team folders is a
   refusal; a team folder's profile waits for trust, SSH-39); `route_of` makes the contract's
   route, refusing SSM, Kubernetes, password references (SSH-83) and a command after the first
-  hop. The server's variables and its profile's go through one `Replacer`, so every missing
-  one is asked together. `save_personal_profile` merges into the file with `toml_edit`
-  (`[[hops]]` table by table when their number is unchanged); `delete_personal_profile`
+  hop. It begins with `way_to_open`, the only thing that gives a way to open: a profile with a
+  `[before]` (SSH-398), whose program nothing here runs, is `RouteProblem::ProgramBefore`, and
+  `way_as_written` is only for what shows, checks or edits a profile. The server's variables and its profile's go through one `Replacer`, so every missing
+  one is asked together. `save_personal_profile` gives why a profile is refused as a
+  `ProfileProblem`, found again from the shared crate's sentence (`problem_said`; its test goes
+  through every reason); `delete_personal_profile`
   refuses while `servers_naming_profile` names any. For the profile editor (SSH-36):
   `personal_profiles` lists the personal folder's, read or not; `personal_profile` is one as
   its file says it; `resolve_personal_profile` makes one a route on its own (its variables
@@ -120,13 +138,15 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `repo:<folder>//<name>` in a team folder), refusing names with another entry's prefix and,
   from a team folder, `op://` and `cmd:` until trust (SSH-39). No message repeats the text.
   The core reads them (`spelaionssh_core::secrets`, `Programs` for `op` and `cmd:`).
-  `app_entry` is the one function that makes an entry's name (ADR-042): the folder in its full
-  form (`open_folders::full`, `\\?\` on Windows), then `//`. SpelaionDB must make the same text:
+  An entry SpelaionDB reads too is named by `spelaion-files` (`KeychainScope`), a server's own here
+  (ADR-042): the folder in its full form (`open_folders::full`, `\\?\` on Windows), then `//`. A
+  folder the shared crate would not name (a relative path written by hand) keeps the same form.
   `tests/keychain_names.rs` holds its names as text for each system. Never change one alone.
 - `old_entries.rs` (SSH-313, ADR-042): the older names an entry may still be under, and only
   those that no other folder can have written. It looks at the disk and at both products' lists
   of trusted folders each time, never at what is loaded; anything it cannot look at or read is
-  "not certain", and the name is not given out. Of SpelaionDB's `trusted-workspaces.toml` it reads
+  "not certain", and the name is not given out (the rule is `only_this_folder`, shared; the lists
+  are read here). Of SpelaionDB's `trusted-workspaces.toml` it reads
   the paths and nothing else, for this check only.
 
 - `added_keys.rs` (SSH-163): `ssh/keys.toml`, the key files the person added to the keys page
@@ -342,7 +362,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   antivirus, one that synchronises folders) changes neither its size nor its time, so the
   fingerprint does not notice when it lets go. One that is not valid or not text is not waited for.
 
-- `FieldChange::weakens_connection` (SSH-158): a change of a server's or folder file's key
+- `weakens_connection(&FieldChange)` (SSH-158): a change of a server's or folder file's key
   that `Field::named` reads as a field whose `weakens_connection()` is true, turned on
   (`after` is `true` and `before` was not). The review's mark and `check`'s warning come from
   `Field`, never from a list of names.
@@ -447,8 +467,8 @@ fixed order and resolves nothing of an item before refusing it.
   problem shown beside the rest, which still loads.
 - **A route is a network profile**: `tunnel = "<name>"`. A team's server looks in its own
   folder's `tunnels/`, then the personal one; a personal server in the personal one, else in
-  the one open folder that has it; several is a refusal. A profile with `ssm` or `kubernetes`
-  is refused for a server, never used in part.
+  the one open folder that has it; several is a refusal. A profile with `ssm`, `kubernetes` or
+  `before` is refused for a server, never used in part.
 - **Trust is pinned to content** and is SpelaionSSH's own (`ssh/trusted-folders.toml`). A
   server is resolved only when it, every `_folder.toml` above it, its network profile and the
   environment types are as trusted. Before that: no variable replaced, no secret reference
@@ -457,19 +477,28 @@ fixed order and resolves nothing of an item before refusing it.
   only the person's `ssh/agents.toml`.
 - **Keychain entry names carry the team folder's canonical path**, which no file can choose:
   two repositories never share an entry. A network profile's entries have SpelaionDB's names,
-  so a bastion's password is typed once for both products; take those names from its code
-  (`crates/spelaion-config/src/secrets.rs` and `load.rs`), do not guess them.
+  so a bastion's password is typed once for both products; those names are `spelaion-files`',
+  never written here.
 - **What asks first is a guarded environment type** (`Environment::guarded`): one whose type
   in `connection-types.toml` has `confirm_execution` or `confirm_data_changes`. Never the
   tone.
 - A relative path in a team folder hangs from the repository's root; `~/` is the home. A
   private key inside a team folder is refused.
 
+## What stays ours of the shared files
+- **How an item's snapshot is taken** (`snapshot_of` in `trust.rs`), so that it says the same as it
+  always has, free tables (a session's `env`, a cluster's `selector`) included: another text would
+  ask for the review of folders already trusted. A `password` that is not a reference is not copied.
+  A new free table gets its line in `tests/shared_files.rs`.
+- `tests/fixtures/trusted_by_0_11` is a personal and a team folder with the trust file 0.11.1 wrote.
+  Never write that file again with a newer version: it is what proves that an update asks nothing.
+- The file of trust, the types' own snapshot, how the layers add up, the names only SpelaionSSH gave
+  entries (`old_entries.rs`), and that a team's file never names a program.
+
 ## Reading SpelaionDB
-The shared formats are its code, not a description of it: `crates/spelaion-config/src/model.rs`
-(`TunnelFile`, `HopConfig`, `ProxyConfig`, `ConnectionTypesFile`), `vars.rs`, `secrets.rs`,
-`trust.rs`. Read them with `gh api repos/spelaion-dev/spelaiondb/contents/<path>`. ADR-017
-was written against commit `ae18589`; if a format has changed since, that is an ADR here.
+What is not in `spelaion-files` yet is read in its code, not in a description of it:
+`gh api repos/spelaion-dev/spelaiondb/contents/<path>` (`crates/spelaion-config/src`). ADR-017 was
+written against commit `ae18589`; if a format has changed since, that is an ADR here.
 
 ## Learned building it
 - **A TOML error's display quotes the file's line**, and that line may be a password written

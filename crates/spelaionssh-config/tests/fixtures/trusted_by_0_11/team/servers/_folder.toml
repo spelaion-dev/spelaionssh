@@ -1,0 +1,7 @@
+schema_version = 1
+name = "Servers"
+user = "${user.name}"
+password = { secret = "keychain:team" }
+
+[session]
+env = { LANG = "C.UTF-8", secret = "folder's text" }

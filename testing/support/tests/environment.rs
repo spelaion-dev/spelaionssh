@@ -67,7 +67,8 @@ fn the_target_answers_ssh() {
 
 #[test]
 fn the_target_with_one_key_exchange_answers_ssh() {
-    // Which one each offers is what spelaion-transport's tests/key_exchange.rs checks.
+    // Which one each offers is what the transport's tests/key_exchange.rs checks, in
+    // spelaion-common.
     ssh_banner_at(env::SSH_SNTRUP);
     ssh_banner_at(env::SSH_CLASSICAL_KEX);
 }

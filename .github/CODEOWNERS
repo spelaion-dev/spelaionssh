@@ -1,76 +1,74 @@
-# A pull request that changes one of these files waits for the owner's approval, on top of
-# green CI (ADR-016, and "What waits for the owner" in AGENTS.md). It is not merged by its
-# author. This file is the list: the decisions, the security barriers and what checks the code.
+# A pull request that changes one of these files needs the approval of one of its owners, on
+# top of green CI (ADR-045, and "What waits for the other owner" in AGENTS.md). The author
+# cannot approve their own pull request, so a change by one owner is approved by the other.
+# This file is the list: the decisions, the security barriers and what checks the code.
 #
 # Security code lives in files whose names say what they are, so the patterns below catch them
 # wherever they are created. A pull request that puts security code in a file not covered here
-# adds its line in the same pull request. When in doubt, it waits.
+# adds its line, with both owners, in the same pull request. When in doubt, it waits.
 #
 # GitHub reads this file from the base branch (`dev`): a pull request that changes it is judged
 # by the version already there.
 
-# Decisions (ADR-016): an ADR is accepted when the owner approves its pull request.
-/docs/adr/                                  @petilolz
+# Decisions (ADR-045): an ADR is accepted when an owner who is not its author approves it.
+/docs/adr/                                  @petilolz @frglez
 
 # SSH host keys: known_hosts, verification and acceptance (ADR-007).
-/crates/**/*known_hosts*                    @petilolz
-/crates/**/*host_key*                       @petilolz
-/crates/**/*hostkey*                        @petilolz
-
-# Authentication of each hop: keys, agent, passwords (ADR-003, ADR-007).
-/crates/spelaion-transport/src/**/auth*     @petilolz
-# The SSH agent client (Pageant, OpenSSH's agent): it hands out signatures with the person's keys.
-/crates/spelaion-transport/src/agents.rs    @petilolz
+/crates/**/*known_hosts*                    @petilolz @frglez
+/crates/**/*host_key*                       @petilolz @frglez
+/crates/**/*hostkey*                        @petilolz @frglez
 
 # Secrets and their redaction (ADR-008): `Secret`, secret references, the keychain.
-/crates/**/*secret*                         @petilolz
-/crates/**/*redact*                         @petilolz
-/crates/**/*keychain*                       @petilolz
-# The connection log, which must never hold a password or a passphrase.
-/crates/spelaion-transport/src/log.rs       @petilolz
+/crates/**/*secret*                         @petilolz @frglez
+/crates/**/*redact*                         @petilolz @frglez
+/crates/**/*keychain*                       @petilolz @frglez
+# Which entry of the keychain a password is read from, moved to and deleted in (ADR-042).
+/crates/spelaionssh-config/src/references.rs   @petilolz @frglez
+/crates/spelaionssh-config/src/old_entries.rs  @petilolz @frglez
+/crates/spelaionssh-core/src/entries.rs        @petilolz @frglez
 
 # The trust of team folders and its snapshots (ADR-014).
-/crates/**/*trust*                          @petilolz
-/crates/spelaionssh-core/src/transfer/      @petilolz
-/crates/spelaionssh-config/src/transfer.rs  @petilolz
+/crates/**/*trust*                          @petilolz @frglez
+/crates/spelaionssh-core/src/transfer/      @petilolz @frglez
+/crates/spelaionssh-config/src/transfer.rs  @petilolz @frglez
 # Which program runs before a session connects, and the person's tools: a repository's file can
 # never choose a program to run.
-/crates/**/*before_connect*                 @petilolz
-/crates/spelaionssh-config/src/tools.rs     @petilolz
+/crates/**/*before_connect*                 @petilolz @frglez
+/crates/spelaionssh-config/src/tools.rs     @petilolz @frglez
 
 # Agent access, the audit and the MCP server (ADR-011).
-/crates/spelaionssh-mcp/                    @petilolz
-/crates/**/*agent_access*                   @petilolz
-/crates/spelaionssh-config/src/agents.rs    @petilolz
+/crates/spelaionssh-mcp/                    @petilolz @frglez
+/crates/**/*agent_access*                   @petilolz @frglez
+/crates/spelaionssh-config/src/agents.rs    @petilolz @frglez
 # Setting up an AI client: writing another program's file, which may hold its tokens (SSH-300).
-/crates/**/*mcp_clients*                    @petilolz
-/apps/desktop/src-tauri/src/mcp_clients.rs  @petilolz
-/crates/spelaionssh-core/src/agents.rs      @petilolz
+/crates/**/*mcp_clients*                    @petilolz @frglez
+/apps/desktop/src-tauri/src/mcp_clients.rs  @petilolz @frglez
+/crates/spelaionssh-core/src/agents.rs      @petilolz @frglez
 # The tree's folders (CONN-6): whether agent access follows a server that moves, and what is
 # recorded as trusted of a team folder's.
-/crates/spelaionssh-config/src/folders.rs   @petilolz
-/apps/desktop/src-tauri/src/agents.rs       @petilolz
-/docs/mcp-security.md                       @petilolz
-/crates/**/*audit*                          @petilolz
-/apps/cli/src/**/*mcp*                      @petilolz
+/crates/spelaionssh-config/src/folders.rs   @petilolz @frglez
+/apps/desktop/src-tauri/src/agents.rs       @petilolz @frglez
+/docs/mcp-security.md                       @petilolz @frglez
+/crates/**/*audit*                          @petilolz @frglez
+/apps/cli/src/**/*mcp*                      @petilolz @frglez
 # The person's approval of agents' calls in the app (ADR-034): the endpoint, its key, the wire.
-/crates/spelaionssh-core/src/approval/      @petilolz
-/apps/desktop/src-tauri/src/approvals.rs    @petilolz
+/crates/spelaionssh-core/src/approval/      @petilolz @frglez
+/apps/desktop/src-tauri/src/approvals.rs    @petilolz @frglez
 
 # Updates of the app and their signing. When the updater arrives, its keys and endpoints go in
 # a file this pattern covers, not in the app's general configuration.
-/apps/desktop/src-tauri/**/*update*         @petilolz
+/apps/desktop/src-tauri/**/*update*         @petilolz @frglez
 
 # What may get into the binaries: licenses, advisories, sources.
-/deny.toml                                  @petilolz
+/deny.toml                                  @petilolz @frglez
 
 # What the app's pages may do: the Tauri capabilities and the content security policy.
-/apps/desktop/src-tauri/capabilities/       @petilolz
-/apps/desktop/src-tauri/tauri.conf.json     @petilolz
+/apps/desktop/src-tauri/capabilities/       @petilolz @frglez
+/apps/desktop/src-tauri/tauri.conf.json     @petilolz @frglez
 
 # How to report a vulnerability, and what is promised.
-/SECURITY.md                                @petilolz
+/SECURITY.md                                @petilolz @frglez
 
 # CI is the reviewer: the workflows, branch protection and this file. Weakening any of them
 # needs a person.
-/.github/                                   @petilolz
+/.github/                                   @petilolz @frglez

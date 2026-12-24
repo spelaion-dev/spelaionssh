@@ -9,8 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use spelaionssh_config::{
-    Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, Listing, ResolveError,
-    ResolvedConnection, ResolvedEndpoint, TRUST_FILE, TeamKnownHosts, team_folder_root,
+    Config, ConnectionId, ConnectionKey, FieldChange, FolderRoot, FolderTrust, Listing,
+    ResolveError, ResolvedConnection, ResolvedEndpoint, ReviewItem, TRUST_FILE, TeamKnownHosts,
+    team_folder_root,
 };
 
 use passwords::Saved;
@@ -318,6 +319,122 @@ fn a_changed_network_profile_is_reviewed_for_its_servers() {
     );
     fx.accept("prod/web");
     assert_eq!(mine(&fx).unwrap().route.hops[0].host, "evil.example");
+}
+
+/// A program a team's profile needs first (`[before]`, which SpelaionDB runs): one that a pull adds
+/// or changes in any part is shown and waits for its review, for the folder's servers and for a
+/// personal one, and accepting it opens nothing as if it were not there.
+#[test]
+fn a_program_before_a_profiles_route_is_reviewed_and_never_left_aside() {
+    let fx = Fixture::new();
+    let hop = "[[hops]]\nhost = \"bastion.internal\"\nuser = \"ops\"\n";
+    let before =
+        "[before]\nprogram = \"tailscale\"\nargs = [\"up\", \"--accept-routes\"]\ntimeout = 60\n";
+    let profile = |before: &str| {
+        fx.team_file(
+            "tunnels/vpn.toml",
+            &format!("schema_version = 1\n{before}{hop}"),
+        );
+    };
+    profile("");
+    fx.team_file(
+        "servers/prod/_folder.toml",
+        "schema_version = 1\nuser = \"ops\"\ntunnel = \"vpn\"\n",
+    );
+    write(
+        fx.personal.path(),
+        "servers/mine.toml",
+        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\ntunnel = \"vpn\"\n",
+    );
+    let mine = || {
+        fx.config()
+            .resolve_with(&ConnectionKey::personal(ConnectionId::new("mine")), &|_| {
+                None
+            })
+            .unwrap_err()
+            .to_string()
+    };
+    fx.trust();
+    assert_eq!(
+        fx.resolve("prod/web").unwrap().route.hops[0].host,
+        "bastion.internal"
+    );
+
+    // Added by a pull: every part of it is shown.
+    profile(before);
+    let added = [
+        change(
+            "tunnels/vpn.toml: before.args",
+            None,
+            Some("[\"up\", \"--accept-routes\"]"),
+        ),
+        change(
+            "tunnels/vpn.toml: before.program",
+            None,
+            Some("\"tailscale\""),
+        ),
+        change("tunnels/vpn.toml: before.timeout", None, Some("60")),
+    ];
+    assert_eq!(review(fx.resolve("prod/web")), added);
+    // And in the review of the whole folder, where it is accepted.
+    match fx.config().folder_trust(&fx.root()) {
+        FolderTrust::Trusted { review } => {
+            assert_eq!(review.len(), 1, "{review:?}");
+            assert_eq!(review[0].item, ReviewItem::Profile("vpn".into()));
+            assert_eq!(review[0].changes, added);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        mine().contains("changed since it was trusted"),
+        "{}",
+        mine()
+    );
+
+    // Accepted, it still does not open: the program is not run here.
+    fx.accept("prod/web");
+    let refused = |what: &str| {
+        let message = fx.resolve("prod/web").unwrap_err().to_string();
+        for message in [message, mine()] {
+            assert!(
+                message.contains(&format!(
+                    "the program `{what}` to run before its route opens"
+                )),
+                "{message}"
+            );
+        }
+    };
+    refused("tailscale");
+
+    // Changed in any part: reviewed again.
+    for (field, from, to) in [
+        ("program", "\"tailscale\"", "\"curl\""),
+        ("args", "\"up\"", "\"down\""),
+        ("args", "\"up\", ", ""),
+        ("timeout", "60", "600"),
+    ] {
+        profile(&before.replace(from, to));
+        let changes = review(fx.resolve("prod/web"));
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!(
+            changes[0].field,
+            format!("tunnels/vpn.toml: before.{field}")
+        );
+        assert!(
+            mine().contains("changed since it was trusted"),
+            "{}",
+            mine()
+        );
+    }
+    profile(&before.replace("\"tailscale\"", "\"curl\""));
+    fx.accept("prod/web");
+    refused("curl");
+
+    // Taken away: a change too, since from then on the route opens.
+    profile("");
+    assert_eq!(review(fx.resolve("prod/web")).len(), 3);
+    fx.accept("prod/web");
+    assert!(fx.resolve("prod/web").is_ok());
 }
 
 /// A team folder's SOCKS4 proxy waits for trust as any profile does, and changing a trusted

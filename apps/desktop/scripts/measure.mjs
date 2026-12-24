@@ -14,7 +14,7 @@
 // says, and the machine left alone: the key presses are real and go to the window in front
 // (the app stops pressing when its page loses the focus). On Linux it needs tauri-driver and
 // WebKitWebDriver, as the smoke test does, and a display (a virtual one on a runner). About ten
-// minutes.
+// minutes, half of them PERF-4's.
 //
 // Options:
 //   --label <name>          Name of the result files. Default: the platform.
@@ -26,7 +26,8 @@
 //   --skip-build            Use the binary already built.
 //   --driver <cdp|webdriver> Default: cdp on Windows, webdriver elsewhere.
 //   --container <name>      The target's container. Default: spelaionssh-testing-target-1.
-//   --sessions <n>          Sessions for PERF-4. Default: 10; 0 leaves PERF-4 out.
+//   --sessions <n>          Sessions opened for PERF-4. Default: 40; 0 leaves PERF-4 out.
+//   --starts <n>            Starts of the app PERF-4 is the mean of. Default: 3.
 //   --highlight <on|off>    Floods with lines of a log, each its own, with words the highlighting
 //                           rules find (SSH-306), and the rules on or off: run both to compare.
 //                           `--out` says which, and `budgets.mjs report` shows them apart.
@@ -44,7 +45,12 @@
 //   where the driver can size it), each given more lines than its 2,000 of scrollback and more
 //   bytes than the core's 1 MiB of recent output, then left idle. The memory of the app and its
 //   webview's processes (`budgets.mjs`: private working set on Windows, proportional set size on
-//   Linux) with one such session and with all of them: what each one past the first adds.
+//   Linux) after every fifth session, and what one more adds: the slope over those readings, in
+//   the mean of a few starts of the app. Phase 0 and the releases up to 0.11.1 took the memory
+//   with ten sessions less the memory with one, which moved by 5 MB from run to run (SSH-393):
+//   the first sessions also bring what the app takes only once (some 50 MB, never the same), and
+//   the web engine's own memory settles somewhere else in each start. Their figures are higher,
+//   and do not compare.
 // - latency-idle (PERF-5): real key presses into a connected shell, timed from the press to
 //   the key's bytes arriving in `terminal_input`, with nothing else running in the window.
 // - flood (PERF-6): `cat` of the flood file in a session on screen, timed from Enter to the
@@ -60,7 +66,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cdp, webdriver } from '../smoke/drivers.mjs';
 import { measurementRefusal } from '../smoke/offscreen.mjs';
-import { memoryOf, summarize } from './budgets.mjs';
+import { memoryOf, perExtraSession } from './budgets.mjs';
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = path.resolve(desktop, '..', '..');
@@ -90,7 +96,8 @@ const label = options.label ?? system.toLowerCase();
 const binary = path.resolve(options.app ?? path.join(targetDir, 'release', windows ? 'spelaionssh-desktop.exe' : 'spelaionssh-desktop'));
 const driverKind = options.driver ?? (windows ? 'cdp' : 'webdriver');
 const container = options.container ?? 'spelaionssh-testing-target-1';
-const sessionCount = Number(options.sessions ?? 10);
+const sessionCount = Number(options.sessions ?? 40);
+const startCount = Number(options.starts ?? 3);
 const bytes = Number(options.bytes ?? 100 * 1024 * 1024);
 const repeat = Number(options.repeat ?? 3);
 const keyCount = Number(options.keys ?? 200);
@@ -103,10 +110,18 @@ const FLOOD_FILE = highlight === null ? '/tmp/spelaion-flood.txt' : '/tmp/spelai
  *  bytes than the core's 1 MiB of recent output (9,000 lines of 120 bytes). */
 const COLUMNS = 120;
 const LINES = 9000;
-/** How long the window settles before its memory is read, and how many readings, as
- *  `budgets.mjs launch` does. */
-const SETTLE_MS = 3000;
-const READINGS = 3;
+/** Its memory is read each time this many sessions more are open, the first time with this many:
+ *  by then the app has taken what it takes only once. */
+const SESSIONS_A_READING = 5;
+/** One saved server's sessions share a connection, and OpenSSH takes ten on one (`MaxSessions`):
+ *  past them the app asks before it opens another (ADR-021). */
+const SESSIONS_A_SERVER = 10;
+if (sessionCount !== 0 && !(sessionCount >= 2 * SESSIONS_A_READING && startCount >= 1)) {
+  throw new Error(`--sessions is 0, or at least ${2 * SESSIONS_A_READING}, and --starts at least 1`);
+}
+/** How long the window settles before its memory is read. Two seconds after the last output a
+ *  reading gives the same slope as the median of three over five seconds (SSH-393). */
+const SETTLE_MS = 2000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const log = (text) => console.log(`[${new Date().toISOString()}] ${String(text).trimEnd()}`);
@@ -143,7 +158,9 @@ async function until(what, ms, probe) {
 
 // ---------------------------------------------------------------- the personal folder
 
-const SERVERS = ['Typing', 'Flood', 'Lines'];
+/** The server PERF-4's session `index` (from 1) opens on. */
+const linesServer = (index) => `Lines ${String(Math.ceil(index / SESSIONS_A_SERVER)).padStart(2, '0')}`;
+const SERVERS = ['Typing', 'Flood', ...new Set(Array.from({ length: sessionCount }, (_, i) => linesServer(i + 1)))];
 
 function personalFolder() {
   const target = process.env.SPELAION_TEST_SSH_TARGET;
@@ -157,7 +174,7 @@ function personalFolder() {
   fs.mkdirSync(path.join(personal, 'servers'), { recursive: true });
   for (const name of SERVERS) {
     fs.writeFileSync(
-      path.join(personal, 'servers', `${name.toLowerCase()}.toml`),
+      path.join(personal, 'servers', `${name.toLowerCase().replaceAll(' ', '-')}.toml`),
       `schema_version = 1\nname = "${name}"\nhost = "${host}"\nport = ${portText}\nuser = "spelaion"\nauth = ["key"]\nidentity_file = '${identity}'\n`,
     );
   }
@@ -212,9 +229,9 @@ function machine() {
   };
 }
 
-/** The app's process: the one running `binary` (tauri-driver starts it on Linux, so it is
- *  not a child of this script). */
-function appPid() {
+/** The app's process, or null: the one running `binary` (tauri-driver starts it on Linux, so
+ *  it is not a child of this script). */
+function runningApp() {
   if (windows) {
     const literal = binary.replaceAll("'", "''");
     const found = output('powershell', [
@@ -234,18 +251,17 @@ function appPid() {
       }
     }
   }
-  throw new Error(`no running process of ${binary}`);
+  return null;
 }
 
-/** The memory of the app and its webview's processes: the median of a few readings. */
-async function appMemory(pid) {
-  const totals = [];
-  for (let i = 0; i < READINGS; i++) {
-    if (i) await sleep(1000);
-    totals.push(memoryOf(pid).reduce((sum, process) => sum + process.bytes, 0));
-  }
-  return summarize(totals).median;
+function appPid() {
+  const pid = runningApp();
+  if (pid === null) throw new Error(`no running process of ${binary}`);
+  return pid;
 }
+
+/** The memory of the app and its webview's processes. */
+const appMemory = (pid) => memoryOf(pid).reduce((sum, process) => sum + process.bytes, 0);
 
 // ---------------------------------------------------------------- the app
 
@@ -302,16 +318,16 @@ async function terminalSize(page) {
 
 /** Sizes the window until the terminal on screen is `COLUMNS` wide, where the driver can size
  *  it; the size it ends with either way. */
-async function toColumns(page, driver) {
+async function toColumns(page) {
   let size = await terminalSize(page);
   for (let attempt = 0; attempt < 4 && size.columns !== COLUMNS; attempt++) {
-    const window = await driver.windowSize();
+    const window = await page.windowSize();
     if (!window) break;
     const cellWidth = await page.evaluate(
       `document.querySelector('.tab-panel:not([hidden]) .xterm-screen').getBoundingClientRect().width / ${size.columns} * window.devicePixelRatio`,
     );
     const width = Math.round(window.width + (COLUMNS - size.columns) * cellWidth + cellWidth / 2);
-    await driver.resizeWindow(width, window.height);
+    await page.resizeWindow(width, window.height);
     log(`the terminal was ${size.columns} columns: the window is now ${width} pixels wide`);
     await sleep(1500);
     size = await terminalSize(page);
@@ -366,46 +382,74 @@ const frameStats = (gaps) => ({ ...summary(gaps), over100ms: gaps.filter((gap) =
 
 // ---------------------------------------------------------------- the runs
 
-/** PERF-4: what each idle session past the first adds, all at `COLUMNS` columns with their
- *  scrollback and the core's recent output full. */
-async function perSession(page, driver) {
+/** PERF-4, in one start of the app: its memory each time `SESSIONS_A_READING` more sessions are
+ *  open, all at `COLUMNS` columns with their scrollback and the core's recent output full. */
+async function sessionMemory(page) {
   const pid = appPid();
   const sessions = [];
-  const fill = async (index) => {
-    const session = await open(page, 'Lines');
-    sessions.push(session);
+  const readings = [];
+  let size;
+  for (let index = 1; index <= sessionCount; index++) {
+    sessions.push(await open(page, linesServer(index)));
     await sleep(1000);
     // `yes` of 119 characters and the line's end: each line one row of 120 columns.
     await runInTerminal(page, `yes "$(printf '%119s' '' | tr ' ' x)" | head -n ${LINES}`, `session ${index}'s lines`);
+    if (index === 1) {
+      size = await toColumns(page);
+      log(`the terminal is ${size.columns} columns by ${size.rows} rows`);
+    }
+    if (index % SESSIONS_A_READING !== 0) continue;
+    await sleep(SETTLE_MS);
+    readings.push({ sessions: index, bytes: appMemory(pid) });
+    log(`${index} sessions: ${(readings.at(-1).bytes / 1e6).toFixed(1)} MB`);
+  }
+  // With one still connected, the window asks before it closes (`closeQuestion`).
+  for (const session of sessions) await close(page, session);
+  return { ...size, readings };
+}
+
+/** PERF-4: what each idle session adds, over `startCount` starts of the app. */
+async function perSession() {
+  const starts = [];
+  for (let index = 1; index <= startCount; index++) {
+    log(`== per-session, start ${index}/${startCount}`);
+    starts.push(await withApp(sessionMemory));
+  }
+  const { perStart, bytes: perExtraBytes } = perExtraSession(starts.map((start) => start.readings));
+  log(`${(perExtraBytes / 1e6).toFixed(2)} MB each session (${perStart.map((each) => (each / 1e6).toFixed(2)).join(', ')} in each start)`);
+  // The widths are the same in every start, or the one that is not `COLUMNS` is the one to say.
+  const { columns, rows } = starts.find((start) => start.columns !== COLUMNS) ?? starts[0];
+  return {
+    from: starts[0].readings[0].sessions,
+    to: starts[0].readings.at(-1).sessions,
+    columns,
+    rows,
+    lines: LINES,
+    starts: starts.map((start, index) => ({ readings: start.readings, perExtraBytes: perStart[index] })),
+    perExtraBytes,
   };
+}
+
+/** Waits for the app to end once its driver has let it go, and ends it if it does not: 3 of 60
+ *  starts on the runner were still there after 10 s, their sessions closed (SSH-393). */
+async function endApp() {
+  const ended = () => (runningApp() === null ? true : undefined);
   try {
-    await fill(1);
-    const size = await toColumns(page, driver);
-    log(`the terminal is ${size.columns} columns by ${size.rows} rows`);
-    await sleep(SETTLE_MS);
-    const firstBytes = await appMemory(pid);
-    log(`one session: ${(firstBytes / 1e6).toFixed(1)} MB`);
-    for (let index = 2; index <= sessionCount; index++) await fill(index);
-    await sleep(SETTLE_MS);
-    const allBytes = await appMemory(pid);
-    const perExtraBytes = (allBytes - firstBytes) / (sessionCount - 1);
-    log(`${sessionCount} sessions: ${(allBytes / 1e6).toFixed(1)} MB, ${(perExtraBytes / 1e6).toFixed(2)} MB each past the first`);
-    return { sessions: sessionCount, columns: size.columns, rows: size.rows, lines: LINES, firstBytes, allBytes, perExtraBytes };
-  } finally {
-    for (const session of sessions) await close(page, session).catch(() => {});
-    await sleep(2000);
+    await until('the app to end', 10000, ended);
+  } catch {
+    log('the app was still running 10 s after its window was closed: ending it');
+    const left = runningApp();
+    if (left !== null) process.kill(left, 'SIGKILL');
+    await until('the app to end, killed', 10000, ended);
   }
 }
 
-async function measure() {
-  if (!options['skip-build']) {
-    run('npm', ['run', 'build'], desktop);
-    run('cargo', ['build', '--release', '-p', 'spelaionssh-desktop', '--features', 'measure,tauri/custom-protocol'], root);
-  }
-  if (!fs.existsSync(binary)) throw new Error(`no binary at ${binary}`);
-  floodFile();
+/** Starts the app over a personal folder of its own, gives `run` its page once the tree is there,
+ *  and ends it. */
+async function withApp(run) {
+  // The memory read is that of the only process of `binary`: never one still ending.
+  await until(`every process of ${binary} to end`, 30000, () => (runningApp() === null ? true : undefined));
   const dirs = personalFolder();
-  const host = machine();
   const env = {
     ...process.env,
     SPELAION_USER_DIR: dirs.personal,
@@ -428,10 +472,29 @@ async function measure() {
           // 200 key presses take about half a minute, and each lost one a second more.
           scriptTimeoutMs: 600000,
         });
-  const page = driver;
-  const report = { label, system, date: new Date().toISOString(), host, bytes, results: {} };
   try {
-    await waitFor(page, 'the tree', `document.querySelectorAll('[role=treeitem]').length >= ${SERVERS.length}`);
+    await waitFor(driver, 'the tree', `document.querySelectorAll('[role=treeitem]').length >= ${SERVERS.length}`);
+    return await run(driver);
+  } catch (error) {
+    await driver.screenshot(path.join(desktop, 'measurements', `${label}-failed.png`)).catch(() => {});
+    throw error;
+  } finally {
+    await driver.quit().catch(() => {});
+    await endApp();
+    fs.rmSync(dirs.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  }
+}
+
+async function measure() {
+  if (!options['skip-build']) {
+    run('npm', ['run', 'build'], desktop);
+    run('cargo', ['build', '--release', '-p', 'spelaionssh-desktop', '--features', 'measure,tauri/custom-protocol'], root);
+  }
+  if (!fs.existsSync(binary)) throw new Error(`no binary at ${binary}`);
+  floodFile();
+  const report = { label, system, date: new Date().toISOString(), host: machine(), bytes, results: {} };
+  if (sessionCount > 0) report.results.perSession = await perSession();
+  await withApp(async (page) => {
     // The page says when it gains and loses the focus: no key is pressed while it does not have it.
     await page.evaluate(`(() => {
       const say = (focused) => ${INVOKE}('measure_focus', { focused });
@@ -442,12 +505,7 @@ async function measure() {
     report.webview = await page.evaluate('navigator.userAgent');
     report.devicePixelRatio = await page.evaluate('window.devicePixelRatio');
     report.renderer = 'the settings default (WebGL while on screen)';
-    report.driver = driver.name;
-
-    if (sessionCount > 1) {
-      log('== per-session');
-      report.results.perSession = await perSession(page, driver);
-    }
+    report.driver = page.name;
 
     log('== latency-idle');
     const typing = await open(page, 'Typing');
@@ -495,18 +553,21 @@ async function measure() {
     log(`keys during the flood: ${JSON.stringify(report.results.latencyDuringFlood)}`);
     await close(page, flooding);
     await close(page, typing);
-  } catch (error) {
-    await driver.screenshot(path.join(desktop, 'measurements', `${label}-failed.png`)).catch(() => {});
-    throw error;
-  } finally {
-    await driver.quit().catch(() => {});
-    await sleep(1000);
-    fs.rmSync(dirs.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
-  }
+  });
   return report;
 }
 
 const fmt = (value, digits = 1) => (typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : 'n/a');
+
+/** Every start's memory at each number of sessions, and its slope. */
+function sessionTable(per) {
+  const counts = per.starts[0].readings.map((reading) => reading.sessions);
+  return [
+    `| Start | ${counts.map((count) => `MB with ${count}`).join(' | ')} | MB each |`,
+    `|---|${counts.map(() => '---|').join('')}---|`,
+    ...per.starts.map((start, i) => `| ${i + 1} | ${start.readings.map((reading) => fmt(reading.bytes / 1e6)).join(' | ')} | ${fmt(start.perExtraBytes / 1e6, 2)} |`),
+  ];
+}
 
 function markdown(report) {
   const r = report.results;
@@ -526,8 +587,9 @@ function markdown(report) {
     '## Memory per extra idle session (PERF-4)',
     '',
     per
-      ? `${per.sessions} sessions of ${per.columns} columns by ${per.rows} rows, each given ${per.lines} lines (its 2,000 of scrollback and the core's 1 MiB of recent output full): ${fmt(per.firstBytes / 1e6)} MB with one, ${fmt(per.allBytes / 1e6)} MB with all, **${fmt(per.perExtraBytes / 1e6, 2)} MB** each past the first.`
+      ? `From ${per.from} to ${per.to} sessions of ${per.columns} columns by ${per.rows} rows, each given ${per.lines} lines (its 2,000 of scrollback and the core's 1 MiB of recent output full): **${fmt(per.perExtraBytes / 1e6, 2)} MB** each, the mean of ${per.starts.length} starts of the app.`
       : 'Not measured.',
+    ...(per ? ['', ...sessionTable(per)] : []),
     '',
     '## Typing latency (real key press -> its bytes in `terminal_input`)',
     '',

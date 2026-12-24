@@ -14,6 +14,14 @@ it. A report is read by the maintainer, who answers in the report itself, says w
 accepted, and publishes a GitHub security advisory with the fixed release. If you want to be
 credited in it, say so.
 
+The code that opens the SSH connections (hops, proxies, logins, host keys), and the one that reads
+the files the products share and the passwords they name, is shared with the other Spelaion
+products and lives in
+[`spelaion-common`](https://github.com/spelaion-dev/spelaion-common). A weakness in it can be
+reported [there](https://github.com/spelaion-dev/spelaion-common/security/advisories/new), or
+here if you are not sure: the maintainers take it to the right place. Its fix becomes public a
+little before the SpelaionSSH release that has it.
+
 ## Supported versions
 
 SpelaionSSH is in early releases (0.x). Only the latest release gets security fixes; the app
