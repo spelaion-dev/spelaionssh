@@ -213,7 +213,7 @@ async fn make_folder(core: &Core, path: &str) {
 }
 
 /// Removes a folder a test made on the server when dropped, so a check that fails does not
-/// leave it there: the environment is shared, and each run's would stay in its home directory.
+/// leave it there: the environment is shared, and each run would leave one more.
 struct Removed<'a> {
     core: &'a Core,
     path: &'a str,
@@ -279,6 +279,10 @@ async fn the_shell_and_the_explorer_start_in_a_directory_with_spaces_and_a_quote
         &format!("start_directory = {}", toml_string(&directory)),
     );
     make_folder(&core, &parent).await;
+    let _removed = Removed {
+        core: &core,
+        path: &parent,
+    };
     make_folder(&core, &directory).await;
 
     let mut open = open_session(&core).await;
