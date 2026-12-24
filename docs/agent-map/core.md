@@ -1116,12 +1116,25 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   - `kubectl` on this machine, on Windows, lost none of 192. At the rate it has on a host that could
     still be chance, and on Linux and macOS it is the same client behind the same kind of
     terminal: it is told again too.
-  - `podman` 5.3.2, rootless on a host over SSH, lost none of 49 without it (`docker`, in the same
-    runs, 33 of 49), and takes the repeat well (28 of 28). It is told again too, as `docker` is:
-    that says nothing of its other versions, nor of a daemon behind it.
+  - **Podman is told once, when its shell runs, and nothing before** (SSH-396). `podman exec`
+    passes sizes on from a loop that ends at its first error, and a size is an error from its
+    first look at the terminal until its shell is started. That shell then takes no size at all:
+    not the repeat, nor the person's next change of the pane. Seldom at ease (0 of 81, one shell
+    at a time), more when the container is busy (9 of 405, eight at once; `podman` 5.3.2, rootless,
+    and the same code is in its `main` in December 2026). After its first text none was lost (0 of
+    840). So the core holds a size that changes meanwhile (`EarlySize::Held`), the one a pane says
+    before the server answers included, and the shell shows its opening size until then.
+    - Its first text took up to 13 s on a busy host, so nothing is sent by the clock before 30 s.
+      Text after something typed counts when the echo of what was typed does not account for it.
+      With 5 s, as for the others, the real test failed 11 of 24 times on a `dockerhost` held to
+      0.4 CPUs, eight at once.
+    - Not covered: a warning of Podman's own as it starts is text too. The size then goes 500 ms
+      after it, which is lost if the shell takes longer than that to start.
+    - This machine's Podman is held too. On Linux it is the same program. On Windows and macOS it
+      is the remote client, whose loop goes on after an error: read in its code, not tried.
   - `tests/container_first_size.rs` has an SSH server of its own that keeps every size it is
     sent; `tests/container_sessions.rs` and `tests/local_containers.rs` resize the real engine's
-    as it opens. All of them fail without it.
+    as it opens. All of them fail without it, the real Podman's only now and then.
 - **A container's shell is ended when its session is closed** (`src/container_shell.rs`, SSH-349).
   When the client of `docker exec -it`, `podman exec -it` or `kubectl exec -it` goes, what it
   started goes on in the container, holding a pseudo-terminal of the host. The shell is told from

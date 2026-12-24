@@ -339,7 +339,7 @@ async fn a_container_resized_as_it_opens_takes_the_size() {
     resized_as_it_opens(host(), target("app", ContainerSession::Shell)).await;
 }
 
-/// The same with the real Podman, rootless.
+/// The same with the real Podman, rootless. One that got a size too soon took no other (SSH-396).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_podman_container_resized_as_it_opens_takes_the_size() {
     let web = ContainerTarget {

@@ -650,7 +650,8 @@ Rules:
 - **Size**: a session has one size, that of the view the person last typed in or resized.
   Other views of the same session show it at that size. A container's or a pod's shell resized
   as it opens is told its size once more, one row less and then right: its engine's client may
-  have missed it. No view and no copy of the screen sees that step.
+  have missed it. No view and no copy of the screen sees that step. Podman's is told once, when
+  its shell runs: a size before that can leave it taking none.
 - **Input that cannot reach a program is dropped**: while connecting, disconnected or
   failed there is none, and nothing is kept to be sent when there is one.
 - **Input** is bytes in the order `write` was called, per session. The core repeats it to the
