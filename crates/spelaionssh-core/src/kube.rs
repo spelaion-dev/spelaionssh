@@ -39,6 +39,7 @@ use spelaionssh_config::{
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::container_shell::{self, END_BODY, SHELL_BODY, ShellMark};
+use crate::first_size::EarlySize;
 use crate::forwards::{Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget};
 
 /// How long one call of `kubectl` may take before it is stopped.
@@ -954,7 +955,10 @@ impl PodTarget {
                 ends.extend(self.args()?);
                 ends.push("--".to_owned());
                 ends.extend(container_shell::as_arguments(END_BODY));
-                crate::local::LocalContainer::Shell { ends }
+                crate::local::LocalContainer::Shell {
+                    ends,
+                    early_size: EarlySize::SentAgain,
+                }
             }
             crate::containers::ContainerSession::Logs => crate::local::LocalContainer::Logs,
         })

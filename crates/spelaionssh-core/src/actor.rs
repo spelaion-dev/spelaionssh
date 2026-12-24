@@ -24,10 +24,10 @@ use tokio::sync::mpsc;
 use crate::charset::Charset;
 use crate::connection_log::{self, Lines, Recorder};
 use crate::container_shell::{self, ShellMark};
-use crate::containers::{ContainerSession, InContainer};
+use crate::containers::InContainer;
 use crate::core::CoreRef;
 use crate::event::{CoreEvent, SessionNotice};
-use crate::first_size::FirstSize;
+use crate::first_size::{EarlySize, FirstSize};
 use crate::local::LocalContainer;
 use crate::login_commands::LoginCommands;
 use crate::output::RecentOutput;
@@ -360,8 +360,8 @@ struct Actor {
     /// Behind ConPTY, the program's last output: the first input after the start or an Enter
     /// waits a moment after it, as after an answer ConPTY gave itself (SSH-214).
     after_conpty: crate::settle::AfterConPtyOutput,
-    /// This life's size, sent once more when a container's shell was resized as it opened: its
-    /// engine's client may have missed it (SSH-347).
+    /// This life's size, sent once more, or only then, when a container's shell was resized as it
+    /// opened: its engine's client may miss it before (SSH-347, SSH-396).
     first_size: FirstSize,
     /// A container or pod session's container (SSH-94, SSH-104): asked about when its program
     /// ends.
@@ -674,15 +674,12 @@ impl Actor {
                 return None;
             }
         };
-        if self.size != requested {
+        self.first_size = first_size(self.container.as_ref().and_then(InContainer::early_size));
+        if self.size != requested && self.first_size.resized(Instant::now()) {
             let _ = channel
                 .resize(self.size.cols.into(), self.size.rows.into())
                 .await;
         }
-        self.first_size = first_size(
-            self.container.as_ref().map(InContainer::session),
-            self.size != requested,
-        );
         self.set_state(SessionState::Connected);
         // This login's commands, and only this one's: a view that attaches, a window that
         // moves or a reconnect nobody asked for (there is none) sends nothing.
@@ -1149,7 +1146,7 @@ impl Actor {
     ) -> Option<SessionState> {
         // A container's shell, marked for this life so that closing the session ends it (SSH-349).
         let shell = match container {
-            Some(LocalContainer::Shell { ends }) => {
+            Some(LocalContainer::Shell { ends, .. }) => {
                 let mark = ShellMark::new().to_string();
                 let with_mark = |args: &[String]| [args, std::slice::from_ref(&mark)].concat();
                 Some((with_mark(args), with_mark(ends)))
@@ -1184,13 +1181,10 @@ impl Actor {
         };
         self.set_state(SessionState::Connected);
         self.after_conpty = crate::settle::AfterConPtyOutput::local();
-        self.first_size = first_size(
-            container.map(|container| match container {
-                LocalContainer::Shell { .. } => ContainerSession::Shell,
-                LocalContainer::Logs => ContainerSession::Logs,
-            }),
-            false,
-        );
+        self.first_size = first_size(container.and_then(|container| match container {
+            LocalContainer::Shell { early_size, .. } => Some(*early_size),
+            LocalContainer::Logs => None,
+        }));
         let mut shell = shell.and_then(|(_, ends)| {
             let core = self.core.upgrade()?;
             Some((ends, core.container_shells().starts(self.session)))
@@ -1271,8 +1265,9 @@ impl Actor {
                     && size != self.size
                 {
                     self.set_size(size);
-                    pty.resize(size);
-                    self.first_size.resized(Instant::now());
+                    if self.first_size.resized(Instant::now()) {
+                        pty.resize(size);
+                    }
                 }
                 let Some(bytes) = self.past_the_group(bytes, origin) else {
                     return;
@@ -1289,8 +1284,9 @@ impl Actor {
             Command::Resize { view, size } => {
                 if self.views.set_size(view, size) && size != self.size {
                     self.set_size(size);
-                    pty.resize(size);
-                    self.first_size.resized(Instant::now());
+                    if self.first_size.resized(Instant::now()) {
+                        pty.resize(size);
+                    }
                 }
             }
             Command::Reconnect(_) | Command::Restart => {}
@@ -1464,8 +1460,9 @@ impl Actor {
     async fn take_size(&mut self, size: TerminalSize, channel: &SessionChannel) {
         if size != self.size {
             self.set_size(size);
-            let _ = channel.resize(size.cols.into(), size.rows.into()).await;
-            self.first_size.resized(Instant::now());
+            if self.first_size.resized(Instant::now()) {
+                let _ = channel.resize(size.cols.into(), size.rows.into()).await;
+            }
         }
     }
 
@@ -1696,12 +1693,13 @@ async fn next_stage(
     }
 }
 
-/// Whether the size of the program that starts now is to be sent once more: a container's or a
-/// pod's shell only. A server's own shell loses none, and nothing in followed logs has a size.
-fn first_size(container: Option<ContainerSession>, changed: bool) -> FirstSize {
+/// What is done with a size that changes as the program that starts now opens: something for a
+/// container's or a pod's shell only. A server's own shell loses none, and nothing in followed
+/// logs has a size.
+fn first_size(container: Option<EarlySize>) -> FirstSize {
     match container {
-        Some(ContainerSession::Shell) => FirstSize::opening(changed, Instant::now()),
-        Some(ContainerSession::Logs) | None => FirstSize::Settled,
+        Some(early) => FirstSize::opening(early, Instant::now()),
+        None => FirstSize::Settled,
     }
 }
 

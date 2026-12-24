@@ -16,6 +16,7 @@ use spelaionssh_config::ConnectionKey;
 
 use crate::container_shell::{self, END_BODY, SHELL_BODY, ShellMark};
 use crate::core::Core;
+use crate::first_size::EarlySize;
 use crate::routes::{Asker, Lease};
 use crate::session::{SavedContainerBy, SavedContainerProblem};
 
@@ -35,6 +36,14 @@ impl ContainerEngine {
         match self {
             ContainerEngine::Docker => "docker",
             ContainerEngine::Podman => "podman",
+        }
+    }
+
+    /// What is done with a size that changes while its client starts a shell.
+    fn early_size(self) -> EarlySize {
+        match self {
+            ContainerEngine::Docker => EarlySize::SentAgain,
+            ContainerEngine::Podman => EarlySize::Held,
         }
     }
 
@@ -197,6 +206,18 @@ impl InContainer {
         }
     }
 
+    /// What is done with a size that changes while its shell opens. None for followed logs:
+    /// nothing in them has a size.
+    pub(crate) fn early_size(&self) -> Option<EarlySize> {
+        match (self.session(), self) {
+            (ContainerSession::Logs, _) => None,
+            (ContainerSession::Shell, InContainer::Engine(target)) => {
+                Some(target.engine.early_size())
+            }
+            (ContainerSession::Shell, InContainer::Pod(_)) => Some(EarlySize::SentAgain),
+        }
+    }
+
     /// The session's name: the container's, or the pod's.
     pub(crate) fn name(&self) -> String {
         match self {
@@ -299,7 +320,10 @@ impl ContainerTarget {
             ContainerSession::Shell => {
                 let mut ends = vec!["exec".into(), name];
                 ends.extend(container_shell::as_arguments(END_BODY));
-                crate::local::LocalContainer::Shell { ends }
+                crate::local::LocalContainer::Shell {
+                    ends,
+                    early_size: self.engine.early_size(),
+                }
             }
             ContainerSession::Logs => crate::local::LocalContainer::Logs,
         })
@@ -1129,10 +1153,12 @@ mod tests {
             ["exec", "-it", "app", "sh", "-c", SHELL_BODY, "sh"]
         );
         // The shell's mark goes after each list, when a life of the session starts.
-        let crate::local::LocalContainer::Shell { ends } = shell.local().unwrap() else {
+        let crate::local::LocalContainer::Shell { ends, early_size } = shell.local().unwrap()
+        else {
             panic!("a shell has to be ended");
         };
         assert_eq!(ends, ["exec", "app", "sh", "-c", END_BODY, "sh"]);
+        assert_eq!(early_size, EarlySize::Held);
         let logs = ContainerTarget {
             session: ContainerSession::Logs,
             ..shell.clone()
