@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { budgetRows, descendants, formatBudgets, gather, KNOWN_MISSES_FILE, knownMisses, parentFromStat, pssBytes, summarize } from "./budgets.mjs";
+import { budgetRows, descendants, formatBudgets, gather, KNOWN_MISSES_FILE, knownMisses, parentFromStat, perExtraSession, pssBytes, summarize } from "./budgets.mjs";
 
 const launch = (system, ms, mb) => ({
   system,
@@ -23,7 +23,7 @@ const gaps = (max, over100ms = 0) => ({ n: 600, p50: 16.7, p95: 20, p99: 40, max
 /** What `measure.mjs --out` writes (SSH-181). */
 const measured = ({ perExtraMb = 4.2, columns = 120, idle = keys(2.8, 3.8, 11.7), longestGap = 18.2, during = keys(4, 8.5, 15) } = {}) => ({
   system: "Linux",
-  perSession: { sessions: 10, columns, rows: 24, firstBytes: 400e6, allBytes: 400e6 + 9 * perExtraMb * 1e6, perExtraBytes: perExtraMb * 1e6 },
+  perSession: { from: 5, to: 40, columns, rows: 24, lines: 9000, starts: [{}, {}, {}], perExtraBytes: perExtraMb * 1e6 },
   latencyIdle: { pressToInputMs: idle, lost: 0, stopped: null },
   flood: [{ seconds: 20, megabytesPerSecond: 5, frameGapMs: gaps(longestGap) }, { seconds: 21, megabytesPerSecond: 4.8, frameGapMs: gaps(17) }],
   latencyDuringFlood: { pressToInputMs: during, lost: 0, stopped: null, floodStillRunning: true, frameGapMs: gaps(30) },
@@ -34,6 +34,32 @@ test("a summary is the middle value and the range", () => {
   assert.deepEqual(summarize([5, 1, 3]), { n: 3, median: 3, min: 1, max: 5 });
   assert.deepEqual(summarize([4, 1, 3, 2]), { n: 4, median: 2.5, min: 1, max: 4 });
   assert.throws(() => summarize([]));
+});
+
+/** An app whose first sessions bring `warmUp` that no later one does, then `each` a session. */
+const start = (each, warmUp = 60e6, off = {}) =>
+  [5, 10, 15, 20].map((sessions) => ({ sessions, bytes: 590e6 + warmUp + each * sessions + (off[sessions] ?? 0) }));
+
+test("what a session adds is the slope over the readings of a start, and the mean of the starts", () => {
+  assert.deepEqual(perExtraSession([start(10e6)]), { perStart: [10e6], bytes: 10e6 });
+  assert.deepEqual(perExtraSession([start(10e6), start(12e6)]), { perStart: [10e6, 12e6], bytes: 11e6 });
+});
+
+test("what the app takes once, however much, is no session's", () => {
+  assert.equal(perExtraSession([start(10e6, 0)]).bytes, perExtraSession([start(10e6, 200e6)]).bytes);
+});
+
+test("a rise of 2 MB in every session is a rise of 2 MB in the figure, over readings that are off too", () => {
+  const off = { 5: 9e6, 15: -6e6 };
+  const [before, after] = [10e6, 12e6].map((each) => perExtraSession([start(each, 60e6, off)]).bytes);
+  assert.ok(Math.abs(after - before - 2e6) < 1, `${after - before}`);
+});
+
+test("readings that give no slope are an error, never a figure that meets the budget", () => {
+  assert.throws(() => perExtraSession([]), /no start/i);
+  assert.throws(() => perExtraSession([[{ sessions: 5, bytes: 1 }]]), /two numbers of sessions/);
+  assert.throws(() => perExtraSession([[{ sessions: 5, bytes: 1 }, { sessions: 5, bytes: 2 }]]), /two numbers of sessions/);
+  assert.throws(() => perExtraSession([[{ sessions: 5, bytes: 1 }, { sessions: 10, bytes: Number.NaN }]]), /not a reading/);
 });
 
 test("memory and parents are read from what Linux writes in /proc", () => {
@@ -85,7 +111,7 @@ test("PERF-8 measured by the release holds the median of the spreads, and shows 
 
 test("PERF-4, PERF-5 and PERF-6 measured by the release are this run's figures", () => {
   const rows = budgetRows({ app: measured() });
-  assert.equal(row(rows, "PERF-4").figure, "Linux 4.2 MB per extra session (10 sessions of 120 columns, each with its 2,000 lines kept)");
+  assert.equal(row(rows, "PERF-4").figure, "Linux 4.2 MB per extra session (from 5 to 40 sessions of 120 columns, each with its 2,000 lines kept, in 3 starts of the app)");
   assert.equal(row(rows, "PERF-4").verdict, "met");
   assert.equal(row(rows, "PERF-5").figure, "Linux median 2.80 ms, 95th 3.80 ms, 99th 11.70 ms (200 keys)");
   assert.equal(row(rows, "PERF-5").verdict, "within it on the runner; shown, not held");
