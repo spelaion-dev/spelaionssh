@@ -57,6 +57,30 @@ export function summarize(values) {
   return { n: sorted.length, median, min: sorted[0], max: sorted.at(-1) };
 }
 
+/** What each unit of `x` adds to `y`: the slope of the line nearest to the `[x, y]` points. */
+function slope(points) {
+  const middle = (at) => points.reduce((sum, point) => sum + point[at], 0) / points.length;
+  const [x, y] = [middle(0), middle(1)];
+  const spread = points.reduce((sum, point) => sum + (point[0] - x) ** 2, 0);
+  return points.reduce((sum, point) => sum + (point[0] - x) * (point[1] - y), 0) / spread;
+}
+
+/**
+ * PERF-4, from the readings `{ sessions, bytes }` of each start of the app: what one more session
+ * adds is the slope over a start's readings, and the figure is the mean of the starts. Not the
+ * last reading less the first (SSH-393): where the web engine's own memory ends up moves by some
+ * 15 MB from start to start, which two readings nine sessions apart turn into 1.7 MB a session.
+ */
+export function perExtraSession(starts) {
+  if (starts.length === 0) throw new Error("No start of the app to take PERF-4 from");
+  const perStart = starts.map((readings) => {
+    if (!readings.every(({ bytes }) => Number.isFinite(bytes) && bytes > 0)) throw new Error("One of PERF-4's is not a reading");
+    if (new Set(readings.map(({ sessions }) => sessions)).size < 2) throw new Error("PERF-4 needs readings at two numbers of sessions");
+    return slope(readings.map(({ sessions, bytes }) => [sessions, bytes]));
+  });
+  return { perStart, bytes: perStart.reduce((sum, bytes) => sum + bytes, 0) / perStart.length };
+}
+
 /** A process's proportional set size, from its `/proc/<pid>/smaps_rollup`, in bytes. */
 export function pssBytes(smapsRollup) {
   const match = /^Pss:\s+(\d+) kB$/m.exec(smapsRollup);
@@ -352,12 +376,12 @@ const shown = (within) => ({
 
 const ms = (value) => (typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)} ms` : "n/a");
 
-/** PERF-4 from `measure.mjs`: what each idle session past the first adds. */
+/** PERF-4 from `measure.mjs`: what each idle session adds. */
 function sessionMemoryRow(app, known) {
   const row = { id: "PERF-4", what: "Memory per extra idle session", budget: "under 18 MB at 2,000 lines and 120 columns" };
   const per = app?.perSession;
   if (!per) return { ...row, figure: `by hand: ${BY_HAND["PERF-4"]}`, ...notByThisRun };
-  const size = `${per.sessions} sessions of ${per.columns} columns, each with its 2,000 lines kept`;
+  const size = `from ${per.from} to ${per.to} sessions of ${per.columns} columns, each with its 2,000 lines kept, in ${per.starts.length} starts of the app`;
   return {
     ...row,
     figure: `${app.system} ${megabytes(per.perExtraBytes)} per extra session (${size})${per.columns === 120 ? "" : "; not at 120 columns"}`,
