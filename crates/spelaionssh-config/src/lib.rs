@@ -155,8 +155,9 @@ pub use open_folders::{
 };
 // The files the Spelaion products share: their formats, checks and errors (ADR-043).
 pub use profiles::{
-    ProfileError, ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind,
-    ProfileSsm, TUNNELS_DIR, parse_profile, save_personal_profile,
+    BeforeProblem, BeforeText, ProfileBefore, ProfileError, ProfileFile, ProfileHop,
+    ProfileKubernetes, ProfileProxy, ProfileProxyKind, ProfileSsm, ProfileWay, TUNNELS_DIR,
+    parse_profile, save_personal_profile,
 };
 pub use proposals::{
     DestinationProblem, Inherited, ItemProblem, ItemRefusal, MAX_DESCRIPTION, MAX_FOLDER_DEPTH,

@@ -329,6 +329,12 @@ pub enum TunnelProblem {
 /// Why a network profile that loads cannot be a server's route. `hop` counts from 1.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RouteProblem {
+    /// Its `[before]`: the program as written, never its arguments.
+    #[error(
+        "it needs the program `{program}` to run before its route opens (`[before]`), and this \
+         version of SpelaionSSH does not run it: a server cannot use it"
+    )]
+    ProgramBefore { program: String },
     #[error(
         "it goes through AWS SSM (`[ssm]`), which SpelaionSSH does not speak: a server cannot \
          use it"

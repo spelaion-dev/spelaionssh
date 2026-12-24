@@ -91,9 +91,10 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
     assert_eq!(import.profiles.len(), 3, "{:#?}", import.profiles);
     let jump = &import.profiles[0];
     assert_eq!(jump.name, "winsshterm/via-jump.example.test");
-    assert_eq!(jump.profile.hops[0].host, "jump.example.test");
-    assert_eq!(jump.profile.hops[0].user, "ops");
-    assert_eq!(jump.profile.hops[0].port, None);
+    let jump = jump.profile.way_to_open().unwrap();
+    assert_eq!(jump.hops[0].host, "jump.example.test");
+    assert_eq!(jump.hops[0].user, "ops");
+    assert_eq!(jump.hops[0].port, None);
 
     let db = server("winsshterm/Production/db");
     assert_eq!(db.user.as_deref(), Some("${user.name}"));
@@ -101,7 +102,8 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
         db.tunnel.as_deref(),
         Some("winsshterm/via-socks-socks.example.test")
     );
-    let socks = import.profiles[1].profile.proxy.as_ref().expect("proxy");
+    let way = import.profiles[1].profile.way_to_open().unwrap();
+    let socks = way.proxy.expect("proxy");
     assert_eq!(socks.kind, ProfileProxyKind::Socks5);
     assert_eq!(
         (socks.host.as_str(), socks.port),
@@ -113,7 +115,7 @@ fn a_connections_file_imports_to_the_expected_tree_and_report() {
         Some("winsshterm/via-socks4-socks4.example.test")
     );
     assert_eq!(
-        import.profiles[2].profile.proxy,
+        import.profiles[2].profile.way_to_open().unwrap().proxy,
         Some(ProfileProxy {
             kind: ProfileProxyKind::Socks4,
             host: "socks4.example.test".into(),

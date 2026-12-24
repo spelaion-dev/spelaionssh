@@ -417,3 +417,64 @@ async fn a_changed_host_key_fails_its_part_of_the_test_and_is_never_offered() {
         "nothing was learned"
     );
 }
+
+/// A profile that needs a program before its route (`[before]`, SSH-398), which nothing here runs:
+/// every way of opening a server through it, and its own test, end before a single connection is
+/// made. Alone in the file it leaves the direct route, so the target itself is what listens here.
+#[tokio::test]
+async fn nothing_connects_through_a_profile_that_needs_a_program_first() {
+    use spelaionssh_core::TerminalSize;
+    use spelaionssh_core::forwards::Forward;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let before =
+        "schema_version = 1\n[before]\nprogram = \"vpn\"\nargs = [\"--key\", \"hunter2\"]\n";
+    let hop = format!("[[hops]]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\n");
+    for profile in [before.to_owned(), format!("{before}{hop}")] {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "tunnels/route.toml", &profile);
+        write(
+            dir.path(),
+            "servers/target.toml",
+            &format!(
+                "schema_version = 1\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\ntunnel = \"route\"\n"
+            ),
+        );
+        let core = core_over(dir.path(), dir.path());
+        let key = ConnectionKey::personal(ConnectionId::new("target"));
+        let ui = || Arc::new(NonInteractive);
+        let forward = Forward::Local {
+            port: 0,
+            to_host: "127.0.0.1".into(),
+            to_port: 7777,
+        };
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let refused = [
+            core.open(&key, size, ui()).await.unwrap_err().to_string(),
+            core.check_connection(&key, ui())
+                .await
+                .unwrap_err()
+                .to_string(),
+            core.check_profile("route", ui())
+                .await
+                .unwrap_err()
+                .to_string(),
+            core.open_files(&key, ui()).await.err().unwrap().to_string(),
+            core.open_forward(&key, forward, ui())
+                .await
+                .unwrap_err()
+                .to_string(),
+        ];
+        for message in refused {
+            assert!(
+                message.contains("the program `vpn` to run before its route opens")
+                    && !message.contains("hunter2"),
+                "{message}"
+            );
+        }
+        assert!(core.sessions().is_empty());
+        let connected = tokio::time::timeout(Duration::from_millis(300), listener.accept()).await;
+        assert!(connected.is_err(), "something connected: {connected:?}");
+    }
+}

@@ -9,6 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use spelaion_files::FileOf;
+use spelaion_files::before::BeforeNotRun;
+pub use spelaion_files::before::{BeforeProblem, BeforeText, ProfileBefore};
 use spelaion_files::edit::SaveError;
 pub(crate) use spelaion_files::profiles::find_profiles;
 use spelaion_files::profiles::{
@@ -16,7 +18,7 @@ use spelaion_files::profiles::{
 };
 pub use spelaion_files::profiles::{
     ProfileFile, ProfileHop, ProfileKubernetes, ProfileProxy, ProfileProxyKind, ProfileSsm,
-    TUNNELS_DIR, parse_profile,
+    ProfileWay, TUNNELS_DIR, parse_profile,
 };
 
 use crate::invalid::{ProfileText, RouteProblem};
@@ -38,13 +40,22 @@ pub(crate) fn route_of(
 ) -> Result<(ResolvedRoute, NetworkOptions), Vec<RouteProblem>> {
     let mut problems = Vec::new();
     let mut problem = |found: RouteProblem| problems.push(found);
-    if profile.ssm.is_some() {
+    // Nothing here runs a program first, so its route is never opened as if it had none. What else
+    // is wrong with it is said too.
+    let way = match profile.way_to_open() {
+        Ok(way) => way,
+        Err(BeforeNotRun { program }) => {
+            problem(RouteProblem::ProgramBefore { program });
+            profile.way_as_written()
+        }
+    };
+    if way.ssm.is_some() {
         problem(RouteProblem::Ssm);
     }
-    if profile.kubernetes.is_some() {
+    if way.kubernetes.is_some() {
         problem(RouteProblem::Kubernetes);
     }
-    let proxy = profile.proxy.as_ref().map(|proxy| {
+    let proxy = way.proxy.as_ref().map(|proxy| {
         let password = proxy.password.as_ref().and_then(|reference| {
             let owner = SecretOwner::ProfileProxy {
                 layer: layer.cloned(),
@@ -66,8 +77,8 @@ pub(crate) fn route_of(
             password,
         }
     });
-    let mut hops = Vec::with_capacity(profile.hops.len());
-    for (index, hop) in profile.hops.iter().enumerate() {
+    let mut hops = Vec::with_capacity(way.hops.len());
+    for (index, hop) in way.hops.iter().enumerate() {
         let number = index + 1;
         if hop.host.trim().is_empty() {
             problem(RouteProblem::HopNoHost { hop: number });
@@ -153,18 +164,18 @@ fn resolve_path(value: &str, base: &Path) -> PathBuf {
     }
 }
 
-/// The text values of a profile a route uses, where variables are replaced, labelled as in the
-/// file. Not a password (a reference, read as written) nor a command (a program is never chosen
-/// by a variable).
-pub(crate) fn texts_mut(profile: &mut ProfileFile) -> Vec<(ProfileText, &mut String)> {
+/// The text values of a profile's way that a route uses, where variables are replaced, labelled as
+/// in the file. Not a password (a reference, read as written) nor a command (a program is never
+/// chosen by a variable).
+pub(crate) fn texts_mut(way: &mut ProfileWay) -> Vec<(ProfileText, &mut String)> {
     let mut texts: Vec<(ProfileText, &mut String)> = Vec::new();
-    if let Some(proxy) = &mut profile.proxy {
+    if let Some(proxy) = &mut way.proxy {
         texts.push((ProfileText::ProxyHost, &mut proxy.host));
         if let Some(user) = &mut proxy.user {
             texts.push((ProfileText::ProxyUser, user));
         }
     }
-    for (index, hop) in profile.hops.iter_mut().enumerate() {
+    for (index, hop) in way.hops.iter_mut().enumerate() {
         let number = index + 1;
         texts.push((ProfileText::HopHost { hop: number }, &mut hop.host));
         texts.push((ProfileText::HopUser { hop: number }, &mut hop.user));
@@ -275,6 +286,30 @@ fn problem_said(message: &str) -> Option<ProfileProblem> {
         ProfileValue::SsmProfile,
         ProfileValue::SsmAws,
     ];
+    let of_its_program = [BeforeText::Program, BeforeText::Args]
+        .into_iter()
+        .flat_map(|text| {
+            [
+                BeforeProblem::TooLong {
+                    text,
+                    max: ProfileBefore::MAX_TEXT,
+                },
+                BeforeProblem::HiddenCharacters { text },
+                BeforeProblem::OtherVariable { text },
+            ]
+        })
+        .chain([
+            BeforeProblem::NoProgram,
+            BeforeProblem::SpacesAround,
+            BeforeProblem::Relative,
+            BeforeProblem::TooManyArguments {
+                max: ProfileBefore::MAX_ARGS,
+            },
+            BeforeProblem::Timeout {
+                max: ProfileBefore::MAX_TIMEOUT,
+            },
+        ])
+        .map(ProfileProblem::Before);
     let of_a_value = values.into_iter().flat_map(|value| {
         [
             ProfileProblem::Empty { value },
@@ -306,5 +341,6 @@ fn problem_said(message: &str) -> Option<ProfileProblem> {
     ]
     .into_iter()
     .chain(of_a_value)
+    .chain(of_its_program)
     .find(|problem| problem.to_string() == message)
 }

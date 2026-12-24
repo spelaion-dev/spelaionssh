@@ -503,9 +503,10 @@ impl Check {
             )]));
         };
         let profile = profile.as_ref()?;
-        let mut stand_in = profile.clone();
+        let mut way = profile.way_as_written();
+        let hops = way.hops.clone();
         let text = fs::read_to_string(file).ok();
-        for (label, value) in profiles::texts_mut(&mut stand_in) {
+        for (label, value) in profiles::texts_mut(&mut way) {
             match vars::with_stand_ins(value) {
                 Ok((with_stand_ins, _)) => *value = with_stand_ins,
                 Err(error) => {
@@ -523,7 +524,7 @@ impl Check {
                 }
             }
         }
-        for (number, hop) in profile.hops.iter().enumerate() {
+        for (number, hop) in hops.iter().enumerate() {
             if let Some(path) = &hop.identity_file {
                 let span = text.as_deref().and_then(|text| {
                     text.find(path.as_str())
@@ -538,6 +539,8 @@ impl Check {
                 );
             }
         }
+        let mut stand_in = profile.clone();
+        stand_in.set_way(way);
         Some(
             route_of(&stand_in, &self.repository, Some(&self.layer), name).map_err(|problems| {
                 problems

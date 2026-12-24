@@ -12,7 +12,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `[vars]`, a reference's text and the shared entries' names, how snapshots are compared,
   `known_hosts` entries,
   `FileProblem`, atomic writes. Its guide is
-  [`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.2.0/docs/files.md).
+  [`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.3.0/docs/files.md).
   To change one: a pull request and a version there first (`transport.md`, "Trying a change of it
   here"). Here is what this product adds to each, and "What stays ours" below. **Never turn on its
   feature `secrets` in this crate**: CI builds it alone, where using it does not compile.
@@ -118,7 +118,9 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   layer's `tunnels/`; `find_profile` applies the lookup rules (several team folders is a
   refusal; a team folder's profile waits for trust, SSH-39); `route_of` makes the contract's
   route, refusing SSM, Kubernetes, password references (SSH-83) and a command after the first
-  hop. The server's variables and its profile's go through one `Replacer`, so every missing
+  hop. It begins with `way_to_open`, the only thing that gives a way to open: a profile with a
+  `[before]` (SSH-398), whose program nothing here runs, is `RouteProblem::ProgramBefore`, and
+  `way_as_written` is only for what shows, checks or edits a profile. The server's variables and its profile's go through one `Replacer`, so every missing
   one is asked together. `save_personal_profile` gives why a profile is refused as a
   `ProfileProblem`, found again from the shared crate's sentence (`problem_said`; its test goes
   through every reason); `delete_personal_profile`
@@ -465,8 +467,8 @@ fixed order and resolves nothing of an item before refusing it.
   problem shown beside the rest, which still loads.
 - **A route is a network profile**: `tunnel = "<name>"`. A team's server looks in its own
   folder's `tunnels/`, then the personal one; a personal server in the personal one, else in
-  the one open folder that has it; several is a refusal. A profile with `ssm` or `kubernetes`
-  is refused for a server, never used in part.
+  the one open folder that has it; several is a refusal. A profile with `ssm`, `kubernetes` or
+  `before` is refused for a server, never used in part.
 - **Trust is pinned to content** and is SpelaionSSH's own (`ssh/trusted-folders.toml`). A
   server is resolved only when it, every `_folder.toml` above it, its network profile and the
   environment types are as trusted. Before that: no variable replaced, no secret reference

@@ -9,5 +9,7 @@ and a field it does not use is still SpelaionDB's.
 `tunnels/`: network profiles as SpelaionDB's tests write them
 (`crates/spelaion-config/tests/config.rs` and `network_profiles.rs`, commit `5ad624b`): one
 hop, a hop with a variable, AWS SSM alone and before a hop, and a Kubernetes profile; and
-`socks4.toml`, a SOCKS4 proxy with its user id (`config.rs`, tag `v0.23.0`). They must all load
-here; a server refuses the SSM and Kubernetes ones by name.
+`socks4.toml`, a SOCKS4 proxy with its user id (`config.rs`, tag `v0.23.0`); `vpn.toml`, a program
+before a direct route (`before.rs`, commit `73dc4d56`), and `vpn-then-bastion.toml`, one before a
+hop, as `spelaion-common` has them. They must all load here; a server refuses the SSM and
+Kubernetes ones, and the ones with a program, by name.

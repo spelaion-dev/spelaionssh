@@ -354,12 +354,8 @@ fn described(found: &ConnectionImport, file: &str) -> String {
         ));
     }
     for profile in &found.profiles {
-        let hops: Vec<&str> = profile
-            .profile
-            .hops
-            .iter()
-            .map(|hop| hop.host.as_str())
-            .collect();
+        let way = profile.profile.way_as_written();
+        let hops: Vec<&str> = way.hops.iter().map(|hop| hop.host.as_str()).collect();
         text.push_str(&format!(
             "network profile {} ({})\n",
             profile.name,
