@@ -962,8 +962,8 @@ impl Config {
         {
             match self.find_profile(key.folder.as_ref(), name) {
                 Ok(found) => {
-                    let mut profile = found.profile.clone();
-                    for (field, text) in profiles::texts_mut(&mut profile) {
+                    let mut way = found.profile.way_as_written();
+                    for (field, text) in profiles::texts_mut(&mut way) {
                         let label = VariableLabel::Profile {
                             name: name.to_owned(),
                             text: field,
@@ -972,6 +972,8 @@ impl Config {
                             *text = value;
                         }
                     }
+                    let mut profile = found.profile.clone();
+                    profile.set_way(way);
                     route = Some(
                         profiles::route_of(
                             &profile,
@@ -1717,19 +1719,15 @@ impl Config {
         let Ok(found) = self.find_profile(key.folder.as_ref(), name) else {
             return;
         };
-        if let Some(reference) = found
-            .profile
-            .proxy
-            .as_ref()
-            .and_then(|p| p.password.as_ref())
-        {
+        let way = found.profile.way_as_written();
+        if let Some(reference) = way.proxy.as_ref().and_then(|p| p.password.as_ref()) {
             let owner = SecretOwner::ProfileProxy {
                 layer: found.layer.clone(),
                 profile: found.name.clone(),
             };
             push_named(into, &reference.secret, &owner);
         }
-        for (hop, entry) in found.profile.hops.iter().enumerate() {
+        for (hop, entry) in way.hops.iter().enumerate() {
             if let Some(reference) = &entry.password {
                 let owner = SecretOwner::ProfileHop {
                     layer: found.layer.clone(),
@@ -1991,7 +1989,8 @@ impl Config {
             missing: Vec::new(),
             problems: Vec::new(),
         };
-        for (field, text) in profiles::texts_mut(&mut profile) {
+        let mut way = profile.way_as_written();
+        for (field, text) in profiles::texts_mut(&mut way) {
             let label = VariableLabel::Profile {
                 name: name.to_owned(),
                 text: field,
@@ -2013,6 +2012,7 @@ impl Config {
                 },
             });
         }
+        profile.set_way(way);
         profiles::route_of(&profile, &self.personal, None, &entry.name).map_err(|problems| {
             ProfileResolveError::Invalid {
                 problem: InvalidProfile::Route {

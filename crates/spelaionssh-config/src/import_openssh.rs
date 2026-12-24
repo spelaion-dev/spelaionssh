@@ -23,8 +23,8 @@ use crate::import::{
     ConnectionImport, DEFAULT_USER, ImportNote, ImportedProfile, ImportedServer, JumpProblem,
     NoteReason, OpensshBlock, PathProblem, file_name, literal, literal_name, note, profile_name,
 };
-use crate::model::{SCHEMA_VERSION, ServerFile, SessionSection};
-use crate::profiles::{ProfileFile, ProfileHop};
+use crate::model::{ServerFile, SessionSection};
+use crate::profiles::{ProfileFile, ProfileHop, ProfileWay};
 use crate::{AuthMethod, ConnectionId};
 
 /// The keywords imported. Every other one is reported.
@@ -739,16 +739,10 @@ pub fn import_openssh(text: &str, folder: &str) -> ConnectionImport {
                 let mut seen = vec![alias.to_ascii_lowercase()];
                 match hops_of(&blocks, value, &mut seen, &mut notes) {
                     Ok(hops) => {
-                        let profile = ProfileFile {
-                            schema_version: SCHEMA_VERSION,
-                            keepalive_interval: None,
-                            keepalive_count: None,
-                            connect_timeout: None,
-                            proxy: None,
-                            ssm: None,
-                            kubernetes: None,
+                        let profile = ProfileFile::new(ProfileWay {
                             hops,
-                        };
+                            ..ProfileWay::default()
+                        });
                         server.tunnel = Some(profile_name(
                             &mut profiles,
                             &format!("{folder}/via-{}", file_name(value)),

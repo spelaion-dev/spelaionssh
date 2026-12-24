@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use spelaionssh_config::{
-    AuthMethod, Config, ConnectionId, ConnectionKey, FolderRoot, PasswordRef, ProfileError,
+    AuthMethod, BeforeProblem, BeforeText, Config, ConnectionId, ConnectionKey, ConnectionProblem,
+    FolderRoot, InvalidConnection, InvalidProfile, PasswordRef, ProfileBefore, ProfileError,
     ProfileProblem, ProfileProxyKind, ProfileResolveError, ProxyKind, ResolveError,
-    ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy, parse_profile,
-    save_personal_profile,
+    ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy, RouteProblem, ServerProblem,
+    parse_profile, save_personal_profile,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -168,6 +169,80 @@ fn spelaiondbs_own_profiles_load_and_a_server_refuses_what_it_does_not_speak() {
             "{id}: {message}"
         );
     }
+    // A program before the route: not run here, so nothing goes through it as if it had none. Its
+    // `${user.me}`, which nobody gave, is not asked for: it is no part of what is used.
+    for (id, program) in [
+        ("vpn", "tailscale"),
+        (
+            "vpn-then-bastion",
+            "C:/Program Files/Tailscale/tailscale.exe",
+        ),
+    ] {
+        match resolve(&config, id) {
+            Err(ResolveError::Invalid {
+                problem: InvalidConnection::Problems { problems, .. },
+                ..
+            }) => assert!(
+                matches!(
+                    problems.as_slice(),
+                    [ConnectionProblem {
+                        problem: ServerProblem::Route {
+                            problem: RouteProblem::ProgramBefore { program: said },
+                            ..
+                        },
+                        ..
+                    }] if said == program
+                ),
+                "{id}: {problems:?}"
+            ),
+            other => panic!("{id}: {other:?}"),
+        }
+        let message = invalid_message(resolve(&config, id).unwrap_err());
+        assert!(
+            message.contains(&format!(
+                "the program `{program}` to run before its route opens"
+            )) && message.contains("a server cannot use it")
+                && !message.contains("operator"),
+            "{id}: {message}"
+        );
+        // Nor is its own test, which opens the route.
+        match config.resolve_personal_profile_with(id, &|_| None) {
+            Err(ProfileResolveError::Invalid {
+                problem: InvalidProfile::Route { problems, .. },
+            }) => assert_eq!(
+                problems,
+                [RouteProblem::ProgramBefore {
+                    program: program.into()
+                }]
+            ),
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+}
+
+/// What else is wrong with the profile is said with it, and a value it needs is still asked: its
+/// `[before]` hides nothing, and nothing hides it.
+#[test]
+fn a_program_before_the_route_is_said_with_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "tunnels/vpn.toml",
+        "schema_version = 1\n[before]\nprogram = \"vpn\"\n[[hops]]\nhost = \"b\"\nport = 0\nuser = \"${user.name}\"\n",
+    );
+    server_through(dir.path(), "web", "vpn");
+    let config = Config::load(dir.path(), &[]);
+    assert!(matches!(
+        resolve(&config, "web"),
+        Err(ResolveError::MissingVariables { names }) if names == ["user.name"]
+    ));
+    write(dir.path(), "user.toml", "[vars]\nname = \"ana\"\n");
+    let config = Config::load(dir.path(), &[]);
+    let message = invalid_message(resolve(&config, "web").unwrap_err());
+    assert!(
+        message.contains("the program `vpn`") && message.contains("hop 1's port is 0"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -582,7 +657,21 @@ mod spelaiondb {
         #[serde(default)]
         pub kubernetes: Option<BTreeMap<String, String>>,
         #[serde(default)]
+        pub before: Option<BeforeConfig>,
+        #[serde(default)]
         pub hops: Vec<HopConfig>,
+    }
+
+    /// Its `BeforeConfig`, commit `73dc4d56`.
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    pub struct BeforeConfig {
+        pub program: String,
+        #[serde(default)]
+        pub args: Vec<String>,
+        #[serde(default)]
+        pub timeout: Option<u32>,
     }
 
     #[derive(Debug, Deserialize)]
@@ -639,7 +728,9 @@ fn an_edited_profile_changes_only_its_lines_and_still_loads_in_spelaiondb() {
 
     // A changed port on the second hop: that line is added, nothing else moves.
     let mut profile = parse_profile(&file, &original).unwrap();
-    profile.hops[1].port = Some(2222);
+    let mut way = profile.way_as_written();
+    way.hops[1].port = Some(2222);
+    profile.set_way(way);
     profile.connect_timeout = Some(30);
     save_personal_profile(dir.path(), "bastion-eu", &profile).unwrap();
     let after = fs::read_to_string(&file).unwrap();
@@ -660,8 +751,10 @@ fn an_edited_profile_changes_only_its_lines_and_still_loads_in_spelaiondb() {
 
     // A new profile is one SpelaionDB loads, with a password reference written inline.
     let mut new = parse_profile(&file, &after).unwrap();
-    new.hops[0].password = Some(spelaionssh_config::PasswordRef::new("keychain"));
-    new.hops[0].auth = vec![AuthMethod::Password];
+    let mut way = new.way_as_written();
+    way.hops[0].password = Some(spelaionssh_config::PasswordRef::new("keychain"));
+    way.hops[0].auth = vec![AuthMethod::Password];
+    new.set_way(way);
     let new_file = save_personal_profile(dir.path(), "eu/other", &new).unwrap();
     let text = fs::read_to_string(&new_file).unwrap();
     assert!(
@@ -674,9 +767,11 @@ fn an_edited_profile_changes_only_its_lines_and_still_loads_in_spelaiondb() {
 
     // Its proxy made SOCKS4: that line changes, the user id is added, and it still loads there.
     let mut socks4 = profile.clone();
-    let proxy = socks4.proxy.as_mut().unwrap();
+    let mut way = socks4.way_as_written();
+    let proxy = way.proxy.as_mut().unwrap();
     proxy.kind = ProfileProxyKind::Socks4;
     proxy.user = Some("ops".into());
+    socks4.set_way(way.clone());
     save_personal_profile(dir.path(), "bastion-eu", &socks4).unwrap();
     let text = fs::read_to_string(&file).unwrap();
     assert_eq!(
@@ -687,7 +782,8 @@ fn an_edited_profile_changes_only_its_lines_and_still_loads_in_spelaiondb() {
     );
     assert_eq!(spelaiondb::loads(&text).proxy.unwrap().kind, "socks4");
     // With a password it is refused, as SpelaionDB refuses it, and the file stays as it was.
-    socks4.proxy.as_mut().unwrap().password = Some(PasswordRef::new("keychain"));
+    way.proxy.as_mut().unwrap().password = Some(PasswordRef::new("keychain"));
+    socks4.set_way(way);
     assert!(matches!(
         save_personal_profile(dir.path(), "bastion-eu", &socks4),
         Err(ProfileError::Invalid(ProfileProblem::Socks4Password))
@@ -710,6 +806,73 @@ fn an_edited_profile_changes_only_its_lines_and_still_loads_in_spelaiondb() {
     );
 }
 
+/// The editor has no field for a profile's program: an edit of the rest keeps it, with its
+/// comments, and the file still loads in SpelaionDB.
+#[test]
+fn an_edited_profile_keeps_the_program_it_needs_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = include_str!("fixtures/spelaiondb/tunnels/vpn-then-bastion.toml");
+    let file = write(dir.path(), "tunnels/vpn.toml", original);
+    let mut profile = parse_profile(&file, original).unwrap();
+    let mut way = profile.way_as_written();
+    way.hops[0].host = "bastion2".into();
+    profile.set_way(way);
+    save_personal_profile(dir.path(), "vpn", &profile).unwrap();
+    let after = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        after,
+        original.replace("host = \"bastion\"", "host = \"bastion2\"") + "auth = [\"agent\"]\n"
+    );
+    let before = spelaiondb::loads(&after).before.unwrap();
+    assert_eq!(before.args, ["up", "--accept-routes"]);
+
+    // One that would not load is refused with its reason, which the window words.
+    for (wrong, why) in [
+        (
+            ProfileBefore {
+                program: "./vpn".into(),
+                ..ProfileBefore::default()
+            },
+            BeforeProblem::Relative,
+        ),
+        (
+            ProfileBefore {
+                program: "vpn".into(),
+                args: vec!["a\nb".into()],
+                timeout: None,
+            },
+            BeforeProblem::HiddenCharacters {
+                text: BeforeText::Args,
+            },
+        ),
+        (
+            ProfileBefore {
+                program: "vpn".into(),
+                args: vec!["${env:HOME}".into()],
+                timeout: None,
+            },
+            BeforeProblem::OtherVariable {
+                text: BeforeText::Args,
+            },
+        ),
+        (
+            ProfileBefore {
+                program: "vpn".into(),
+                args: Vec::new(),
+                timeout: Some(601),
+            },
+            BeforeProblem::Timeout { max: 600 },
+        ),
+    ] {
+        profile.before = Some(wrong);
+        match save_personal_profile(dir.path(), "vpn", &profile) {
+            Err(ProfileError::Invalid(ProfileProblem::Before(problem))) => assert_eq!(problem, why),
+            other => panic!("{why:?}: {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), after);
+    }
+}
+
 #[test]
 fn the_editor_lists_the_personal_profiles_and_tests_one_as_a_route_of_its_own() {
     let dir = tempfile::tempdir().unwrap();
@@ -729,7 +892,8 @@ fn the_editor_lists_the_personal_profiles_and_tests_one_as_a_route_of_its_own() 
         listed[1].state.is_err(),
         "a profile that does not load says so"
     );
-    assert_eq!(config.personal_profile("bastion-eu").unwrap().hops.len(), 2);
+    let bastion = config.personal_profile("bastion-eu").unwrap();
+    assert_eq!(bastion.way_to_open().unwrap().hops.len(), 2);
     assert!(config.personal_profile("eu/broken").is_none());
 
     // Every missing variable together, before anything else.

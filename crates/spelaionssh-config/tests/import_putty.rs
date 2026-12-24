@@ -11,7 +11,7 @@ mod passwords;
 
 use spelaionssh_config::{
     AuthMethod, Config, ConnectionId, ConnectionImport, ConnectionKey, ForwardKind, PasswordRef,
-    ProfileFile, ProfileProxy, ProfileProxyKind, Protocol, PuttySessionsError, ResolvedEndpoint,
+    ProfileProxy, ProfileProxyKind, ProfileWay, Protocol, PuttySessionsError, ResolvedEndpoint,
     USER_FILE, import_putty, putty_sessions_from_dir, putty_sessions_from_reg, save_import,
 };
 
@@ -151,11 +151,12 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
     assert_eq!(import.profiles.len(), 3, "{:#?}", import.profiles);
     let jump = &import.profiles[0];
     assert_eq!(jump.name, "putty/via-bastion");
-    assert_eq!(jump.profile.hops.len(), 1);
-    assert_eq!(jump.profile.hops[0].host, "bastion.example.test");
-    assert_eq!(jump.profile.hops[0].user, "ops");
+    let jump = jump.profile.way_to_open().unwrap();
+    assert_eq!(jump.hops.len(), 1);
+    assert_eq!(jump.hops[0].host, "bastion.example.test");
+    assert_eq!(jump.hops[0].user, "ops");
     assert_eq!(
-        jump.profile.hops[0].identity_file.as_deref(),
+        jump.hops[0].identity_file.as_deref(),
         Some(r"C:\Users\ana\keys\ops.ppk")
     );
 
@@ -166,7 +167,8 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
         app.tunnel.as_deref(),
         Some("putty/via-http-proxy.example.test")
     );
-    let proxy = import.profiles[1].profile.proxy.as_ref().expect("proxy");
+    let way = import.profiles[1].profile.way_to_open().unwrap();
+    let proxy = way.proxy.expect("proxy");
     assert_eq!(proxy.host, "proxy.example.test");
     assert_eq!(proxy.port, 3128);
     assert_eq!(proxy.user.as_deref(), Some("ana"));
@@ -181,7 +183,7 @@ fn a_registry_export_imports_to_the_expected_tree_and_report() {
         Some("putty/via-socks4-socks.example.test")
     );
     assert_eq!(
-        import.profiles[2].profile.proxy,
+        import.profiles[2].profile.way_to_open().unwrap().proxy,
         Some(ProfileProxy {
             kind: ProfileProxyKind::Socks4,
             host: "socks.example.test".into(),
@@ -336,7 +338,8 @@ fn an_old_puttys_socks_version_chooses_the_proxys_protocol() {
         )
         .unwrap();
         let import = import_putty(&putty_sessions_from_dir(dir.path()).unwrap(), "putty");
-        let proxy = import.profiles[0].profile.proxy.as_ref().unwrap();
+        let way = import.profiles[0].profile.way_to_open().unwrap();
+        let proxy = way.proxy.unwrap();
         assert_eq!((proxy.kind, proxy.port), (kind, 1081), "SOCKS {version}");
     }
 }
@@ -469,17 +472,17 @@ fn import_of(sessions: &[(&str, &str)]) -> (ConnectionImport, Vec<String>) {
 }
 
 /// The profile the server `id` is reached through.
-fn way_of<'a>(import: &'a ConnectionImport, id: &str) -> &'a ProfileFile {
+fn way_of(import: &ConnectionImport, id: &str) -> ProfileWay {
     let server = import.servers.iter().find(|s| s.id.as_str() == id);
     let tunnel = server.expect("imported").server.tunnel.as_ref();
     let tunnel = tunnel.expect("a network profile");
     let profile = import.profiles.iter().find(|p| p.name == *tunnel);
-    &profile.expect("its profile").profile
+    let profile = &profile.expect("its profile").profile;
+    profile.way_to_open().unwrap()
 }
 
-fn hops_of(profile: &ProfileFile) -> Vec<(&str, &str)> {
-    profile
-        .hops
+fn hops_of(way: &ProfileWay) -> Vec<(&str, &str)> {
+    way.hops
         .iter()
         .map(|hop| (hop.host.as_str(), hop.user.as_str()))
         .collect()
@@ -501,7 +504,7 @@ fn a_jump_through_a_session_with_its_own_jump_gives_the_whole_way() {
     let way = way_of(&import, "putty/web");
     assert_eq!(way.proxy, None);
     assert_eq!(
-        hops_of(way),
+        hops_of(&way),
         [
             ("outer.example.test", "jo"),
             ("inner.example.test", "u-inner")
@@ -510,7 +513,7 @@ fn a_jump_through_a_session_with_its_own_jump_gives_the_whole_way() {
     assert_eq!(way.hops[0].port, Some(2200));
     // The jump's own server goes through the outer one alone.
     let way = way_of(&import, "putty/inner");
-    assert_eq!(hops_of(way), [("outer.example.test", "jo")]);
+    assert_eq!(hops_of(&way), [("outer.example.test", "jo")]);
 }
 
 #[test]
@@ -538,7 +541,7 @@ fn a_jump_through_a_session_with_its_own_proxy_starts_with_that_proxy() {
                 password,
             })
         );
-        assert_eq!(hops_of(way), [("jump.example.test", "u-jump")]);
+        assert_eq!(hops_of(&way), [("jump.example.test", "u-jump")]);
         // What the way leaves out is said of the server that goes that way too.
         assert!(
             report
@@ -652,7 +655,7 @@ fn a_jump_that_is_no_session_is_ssh_whatever_the_default_settings_say() {
         ("Default%20Settings", "Protocol=telnet\n"),
     ]);
     let way = way_of(&import, "putty/web");
-    assert_eq!(hops_of(way), [("gw.example.test", "${user.name}")]);
+    assert_eq!(hops_of(&way), [("gw.example.test", "${user.name}")]);
 }
 
 #[test]
@@ -712,7 +715,7 @@ fn a_jump_that_is_no_session_goes_through_the_proxy_of_the_default_settings() {
     let way = way_of(&import, "putty/web");
     let proxy = way.proxy.as_ref().expect("proxy");
     assert_eq!(proxy.host, "corp.example.test");
-    assert_eq!(hops_of(way), [("gw.example.test", "${user.name}")]);
+    assert_eq!(hops_of(&way), [("gw.example.test", "${user.name}")]);
 
     let (import, report) = import_of(&[web, (defaults, "ProxyMethod=4\n")]);
     assert!(import.servers.is_empty(), "{:#?}", import.servers);

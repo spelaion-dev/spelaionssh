@@ -28,7 +28,7 @@ directory, login commands, files, forwards: SSH-120, SSH-121, SSH-123, SSH-73,
 SSH-67) are not there, and what the editor does not show is
 kept as the file says it. The network profiles (SSH-36): a list and an editor (`ProfilesDialog`),
 from the side panel's header or a server's Route section, writing SpelaionDB's file through the
-configuration (its SSM and Kubernetes tables kept). "Test connection" in either editor saves
+configuration (its SSM, Kubernetes and `[before]` tables kept). "Test connection" in either editor saves
 first, then shows each part of the route in order (`test_connection`, `test_profile`; the
 window's own test is cancelled with `cancel_test` or by closing the editor). Opening one opens a
 session in the core and a terminal in a tab (SSH-20): xterm.js, a view of the session over two

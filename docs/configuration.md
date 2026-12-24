@@ -184,6 +184,11 @@ A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
   waits for as long as the server tries to reach its target, as OpenSSH's does.
 - A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
   SpelaionDB only: a server that names one is refused, saying which.
+- A profile with `[before]` (`program`, `args`, `timeout`) needs a program to run before its route
+  opens, a VPN's for example. SpelaionDB runs it; this version of SpelaionSSH does not. The profile
+  loads and an edit keeps it, but a server that names it is refused, and so is the profile's own
+  test, saying which program is missing: the route is never opened as if the table were not there.
+  In a team folder, a `[before]` that a pull adds or changes is reviewed like any other field.
 - Variables are replaced in the profile's hosts, users and key paths, never in a `command`:
   a variable never chooses a program to run. A relative path hangs from the folder the
   profile is in (your personal folder, or the repository).
@@ -685,17 +690,17 @@ Importing it on the new machine reads the file only with its passphrase; a chang
 refused as a wrong passphrase is, and nothing is written. Every item is checked first and
 listed: new, already here (kept unless you choose to replace it), or not imported and why. An
 import never brings a server or profile whose password runs a program or is read from the
-environment (`cmd:`, `op://`, `env:`), a hop reached by a command, a `${env:…}` variable, or a
-local shell (a server with `protocol = "local"`, or one a `_folder.toml` would make local),
-since it would choose a program to run on the new machine; add those again by hand. The
-export carries them as they are written, like every chosen server, and the import lists each
-as not imported, with why. A named secret is imported only when the file carries it and this
-machine keeps no other under that name. A server is checked with the `_folder.toml` files
-that will be above it afterwards, the file's or the ones this machine keeps: one that would
-take a named secret, a program or an environment variable from a folder file of this machine
-is not imported. The list shows each server's host, and says when a server forwards your SSH
-agent to it. Each item's passwords go to the keychain first, read
-back, then its file; if a step fails, what it changed is put back.
+environment (`cmd:`, `op://`, `env:`), a hop reached by a command, a profile with a program to
+run before its route (`[before]`), a `${env:…}` variable, or a local shell (a server with
+`protocol = "local"`, or one a `_folder.toml` would make local), since it would choose a
+program to run on the new machine; add those again by hand. The export carries them as they
+are written, like every chosen server, and the import lists each as not imported, with why. A
+named secret is imported only when the file carries it and this machine keeps no other under
+that name. A server is checked with the `_folder.toml` files that will be above it afterwards,
+the file's or the ones this machine keeps: one that would take a named secret, a program or an
+environment variable from a folder file of this machine is not imported. The list shows each
+server's host, and says when a server forwards your SSH agent to it. Each item's passwords go
+to the keychain first, read back, then its file; if a step fails, what it changed is put back.
 
 The file is for moving passwords, not for keeping them: delete it once imported.
 

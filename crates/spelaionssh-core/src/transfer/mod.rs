@@ -247,8 +247,8 @@ pub fn export(
         if let Ok(CheckedItem::Profile(profile)) =
             check_item(config.personal_folder(), ItemKind::Profile, item)
         {
-            if let Some(text) =
-                reference_text(profile.proxy.as_ref().and_then(|p| p.password.as_ref()))
+            let way = profile.way_as_written();
+            if let Some(text) = reference_text(way.proxy.as_ref().and_then(|p| p.password.as_ref()))
             {
                 let owner = SecretOwner::ProfileProxy {
                     layer: None,
@@ -260,7 +260,7 @@ pub fn export(
                     secrets.insert("proxy".to_owned(), value);
                 }
             }
-            for (hop, entry_hop) in profile.hops.iter().enumerate() {
+            for (hop, entry_hop) in way.hops.iter().enumerate() {
                 if let Some(text) = reference_text(entry_hop.password.as_ref()) {
                     let owner = SecretOwner::ProfileHop {
                         layer: None,
@@ -400,7 +400,14 @@ fn plan(
             Err(error) => plan.refused = Some(error.to_string()),
             Ok(CheckedItem::Profile(profile)) if plan.refused.is_none() => {
                 let mut slots: Vec<(String, Option<String>, SecretOwner)> = Vec::new();
-                if let Some(proxy) = &profile.proxy {
+                let way = profile.way_as_written();
+                if profile.before.is_some() {
+                    plan.refused = Some(
+                        "it runs a program before its route opens: add it again on this machine"
+                            .into(),
+                    );
+                }
+                if let Some(proxy) = &way.proxy {
                     slots.push((
                         "proxy".into(),
                         reference_text(proxy.password.as_ref()),
@@ -410,7 +417,7 @@ fn plan(
                         },
                     ));
                 }
-                for (hop, entry) in profile.hops.iter().enumerate() {
+                for (hop, entry) in way.hops.iter().enumerate() {
                     if entry.command.is_some() {
                         plan.refused = Some(
                             "a hop is reached by running a program: add it again on this machine"

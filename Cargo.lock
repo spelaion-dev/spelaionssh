@@ -5066,8 +5066,8 @@ dependencies = [
 
 [[package]]
 name = "spelaion-files"
-version = "0.2.0"
-source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.2.0#dee36bf807951cfde61fcd51ccdad5436b0f571e"
+version = "0.3.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.3.0#b46e6d3b382e695cf7f4282e8cf78a42816d8e77"
 dependencies = [
  "apple-native-keyring-store",
  "dbus-secret-service-keyring-store",
@@ -5086,16 +5086,16 @@ dependencies = [
 
 [[package]]
 name = "spelaion-secret"
-version = "0.2.0"
-source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.2.0#dee36bf807951cfde61fcd51ccdad5436b0f571e"
+version = "0.3.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.3.0#b46e6d3b382e695cf7f4282e8cf78a42816d8e77"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "spelaion-transport"
-version = "0.2.0"
-source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.2.0#dee36bf807951cfde61fcd51ccdad5436b0f571e"
+version = "0.3.0"
+source = "git+https://github.com/spelaion-dev/spelaion-common?tag=v0.3.0#b46e6d3b382e695cf7f4282e8cf78a42816d8e77"
 dependencies = [
  "argon2",
  "async-trait",

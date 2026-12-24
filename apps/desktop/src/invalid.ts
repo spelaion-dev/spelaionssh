@@ -3,6 +3,7 @@
 // value as it came. A field is named as its file writes it; `detail` is the TOML reader's or
 // writer's words.
 import type {
+  BeforeProblemItem,
   ClusterProblemItem,
   ConnectionProblemItem,
   InvalidClusterItem,
@@ -84,6 +85,8 @@ function tunnelText(problem: TunnelProblemItem): StateText {
 export function routeProblemText(problem: RouteProblemItem): StateText {
   const key = `${I}.route.${problem.kind}`;
   switch (problem.kind) {
+    case "programBefore":
+      return { key, values: { program: problem.program } };
     case "ssm":
     case "kubernetes":
       return bare(key);
@@ -339,10 +342,39 @@ export function invalidProfileText(invalid: InvalidProfileItem): StateText {
   }
 }
 
+/** Why a profile's `[before]` is not one its file can hold. */
+function beforeProblemText(problem: BeforeProblemItem): StateText {
+  const key = `${I}.beforeProblem.${problem.kind}`;
+  switch (problem.kind) {
+    case "noProgram":
+    case "spacesAround":
+    case "relative":
+      return bare(key);
+    case "tooManyArguments":
+    case "timeout":
+      return { key, values: { max: String(problem.max) } };
+    case "tooLong":
+      return {
+        key,
+        values: { max: String(problem.max) },
+        lists: { text: [bare(`${I}.beforeText.${problem.text}`)] },
+      };
+    case "hiddenCharacters":
+    case "otherVariable":
+      return { key, values: {}, lists: { text: [bare(`${I}.beforeText.${problem.text}`)] } };
+    default: {
+      const unknown: never = problem;
+      return unknown;
+    }
+  }
+}
+
 /** Why a network profile is not one its file can hold. */
 export function profileProblemText(problem: ProfileProblemItem): StateText {
   const key = `${I}.profileProblem.${problem.kind}`;
   switch (problem.kind) {
+    case "before":
+      return beforeProblemText(problem.problem);
     case "kubernetesWithOthers":
     case "kubernetesSshSettings":
     case "kubernetesResource":

@@ -713,15 +713,17 @@ fn preview(file: &Path, folder: &str, found: &ConnectionImport) -> ImportPreview
         profiles: found
             .profiles
             .iter()
-            .map(|profile| ImportProfileItem {
-                name: profile.name.clone(),
-                hops: profile
-                    .profile
-                    .proxy
-                    .iter()
-                    .map(|proxy| proxy.host.clone())
-                    .chain(profile.profile.hops.iter().map(|hop| hop.host.clone()))
-                    .collect(),
+            .map(|profile| {
+                let way = profile.profile.way_as_written();
+                ImportProfileItem {
+                    name: profile.name.clone(),
+                    hops: way
+                        .proxy
+                        .iter()
+                        .map(|proxy| proxy.host.clone())
+                        .chain(way.hops.iter().map(|hop| hop.host.clone()))
+                        .collect(),
+                }
             })
             .collect(),
         notes: found

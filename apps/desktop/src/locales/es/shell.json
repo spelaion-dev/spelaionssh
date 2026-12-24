@@ -542,6 +542,7 @@
         "doesNotLoad": "{{problem}}; ese perfil de red es la ruta del servidor, que no se usa hasta que el archivo cargue"
       },
       "route": {
+        "programBefore": "necesita que se ejecute el programa {{program}} antes de abrir su ruta ([before]), y esta versión de SpelaionSSH no lo ejecuta: un servidor no lo puede usar",
         "ssm": "pasa por AWS SSM ([ssm]), que SpelaionSSH no habla: un servidor no lo puede usar",
         "kubernetes": "es un port-forward de Kubernetes ([kubernetes]), que SpelaionSSH no habla: un servidor no lo puede usar",
         "proxyPassword": "la contraseña del proxy: {{problem}}",
@@ -667,13 +668,27 @@
         "ssmProfile": "ssm.profile",
         "ssmAws": "ssm.aws"
       },
+      "beforeText": {
+        "program": "before.program",
+        "args": "before.args"
+      },
+      "beforeProblem": {
+        "noProgram": "before.program no puede estar vacío",
+        "spacesAround": "before.program no puede empezar ni acabar con espacios",
+        "relative": "before.program tiene que ser el nombre de un programa (se busca en el PATH), una ruta absoluta o una dentro de tu carpeta personal (~/…), no una ruta relativa a una carpeta",
+        "tooManyArguments": "before.args tiene como mucho {{max}} argumentos",
+        "tooLong": "cada texto de {{text}} tiene como mucho {{max}} caracteres",
+        "hiddenCharacters": "{{text}} no puede tener saltos de línea ni caracteres ocultos",
+        "otherVariable": "{{text}} solo admite variables ${user.…}",
+        "timeout": "before.timeout va en segundos, de 1 a {{max}}"
+      },
       "profileProblem": {
         "kubernetesWithOthers": "un perfil de Kubernetes llega a su destino con kubectl: no tiene [[hops]], [proxy] ni [ssm]",
         "kubernetesSshSettings": "keepalive_interval, keepalive_count y connect_timeout son ajustes de SSH: un perfil de Kubernetes no tiene ninguno",
         "kubernetesResource": "kubernetes.resource tiene que ser svc/…, pod/… o deployment/… y un nombre",
         "empty": "{{value}} está vacío: mejor quítalo",
         "hiddenCharacters": "{{value}} tiene caracteres ocultos",
-        "noWay": "un perfil de red necesita al menos un salto en [[hops]], un [proxy], [ssm] o [kubernetes]",
+        "noWay": "un perfil de red necesita al menos un salto en [[hops]], un [proxy], [ssm], [kubernetes] o [before]",
         "ssmAndProxy": "AWS SSM y un [proxy] no pueden llevar los dos al primer salto: deja uno",
         "commandAndSsm": "el comando del primer salto ya es el camino hasta él: no puede pasar además por AWS SSM",
         "ssmNoTarget": "ssm.target necesita el nodo administrado (i-…, mi-… o un destino de ECS)",

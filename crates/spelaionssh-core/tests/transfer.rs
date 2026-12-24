@@ -275,6 +275,16 @@ fn an_import_never_brings_what_runs_a_program_or_reads_a_secret_from_elsewhere()
         "tunnels/bycmd.toml",
         "schema_version = 1\n[[hops]]\nhost = \"j\"\nuser = \"u\"\ncommand = \"nc %h %p\"\n",
     );
+    write(
+        old.path(),
+        "servers/vpncmd.toml",
+        "schema_version = 1\nhost = \"h\"\nuser = \"u\"\ntunnel = \"vpn\"\n",
+    );
+    write(
+        old.path(),
+        "tunnels/vpn.toml",
+        "schema_version = 1\n[before]\nprogram = \"calc.exe\"\n[[hops]]\nhost = \"j\"\nuser = \"u\"\n",
+    );
     let config = Config::load(old.path(), &[team_folder_root(team.path()).unwrap()]);
     let (file, _) = export(
         &config,
@@ -294,7 +304,7 @@ fn an_import_never_brings_what_runs_a_program_or_reads_a_secret_from_elsewhere()
         .filter(|item| matches!(item.outcome, ImportOutcome::Refused(_)))
         .map(|item| item.name.as_str())
         .collect();
-    for name in ["cmd", "op", "envvar", "bycmd"] {
+    for name in ["cmd", "op", "envvar", "bycmd", "vpn"] {
         assert!(
             refused.contains(&name),
             "{name} was not refused: {report:?}"
@@ -305,6 +315,7 @@ fn an_import_never_brings_what_runs_a_program_or_reads_a_secret_from_elsewhere()
         "servers/op.toml",
         "servers/envvar.toml",
         "tunnels/bycmd.toml",
+        "tunnels/vpn.toml",
     ] {
         assert!(read(new.path(), file).is_none(), "{file} was written");
     }

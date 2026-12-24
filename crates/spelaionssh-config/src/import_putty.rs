@@ -31,10 +31,9 @@ use crate::import::{
 };
 use crate::import_openssh::MAX_JUMPS;
 use crate::model::{
-    ForwardEntry, ForwardKind, PasswordRef, Protocol, SCHEMA_VERSION, ServerFile, SessionSection,
-    TerminalSection,
+    ForwardEntry, ForwardKind, PasswordRef, Protocol, ServerFile, SessionSection, TerminalSection,
 };
-use crate::profiles::{ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind};
+use crate::profiles::{ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind, ProfileWay};
 use crate::{AuthMethod, ConnectionId};
 
 /// Where PuTTY keeps its saved sessions on Windows, under `HKEY_CURRENT_USER`.
@@ -826,16 +825,11 @@ fn way_of(session: &PuttySession, sessions: &[PuttySession]) -> Result<Option<Wa
     };
     hops.reverse();
     Ok(label.map(|label| Way {
-        profile: ProfileFile {
-            schema_version: SCHEMA_VERSION,
-            keepalive_interval: None,
-            keepalive_count: None,
-            connect_timeout: None,
+        profile: ProfileFile::new(ProfileWay {
             proxy,
-            ssm: None,
-            kubernetes: None,
             hops,
-        },
+            ..ProfileWay::default()
+        }),
         label,
         left_out,
     }))

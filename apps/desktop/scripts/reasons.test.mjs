@@ -239,12 +239,24 @@ const reasons = [
   [
     {
       kind: "invalidProfile",
-      problem: { kind: "route", file: "/p/ssh/networks/vpn.toml", problems: [{ kind: "hopNoHost", hop: 2 }, { kind: "hopPortZero", hop: 3 }] },
+      problem: {
+        kind: "route",
+        file: "/p/ssh/networks/vpn.toml",
+        problems: [
+          { kind: "programBefore", program: "tailscale" },
+          { kind: "hopNoHost", hop: 2 },
+          { kind: "hopPortZero", hop: 3 },
+        ],
+      },
     },
-    ["/p/ssh/networks/vpn.toml", "2", "3"],
+    ["/p/ssh/networks/vpn.toml", "tailscale", "[before]", "2", "3"],
   ],
   [{ kind: "profileNotValid", problem: { kind: "keepaliveCount", max: 100 } }, ["100"]],
   [{ kind: "profileNotValid", problem: { kind: "empty", value: "ssmTarget" } }, ["ssm.target"]],
+  [{ kind: "profileNotValid", problem: { kind: "before", problem: { kind: "noProgram" } } }, ["before.program"]],
+  [{ kind: "profileNotValid", problem: { kind: "before", problem: { kind: "timeout", max: 600 } } }, ["before.timeout", "600"]],
+  [{ kind: "profileNotValid", problem: { kind: "before", problem: { kind: "tooLong", text: "args", max: 4000 } } }, ["before.args", "4000"]],
+  [{ kind: "profileNotValid", problem: { kind: "before", problem: { kind: "otherVariable", text: "args" } } }, ["before.args", "${user.…}"]],
   [{ kind: "profileInUse", name: "bastion", servers: ["web", "db"] }, ["bastion", "web", "db"]],
   [{ kind: "profileExists", name: "bastion" }, ["bastion"]],
   [{ kind: "profileDoesNotLoad", name: "bastion" }, ["bastion"]],
@@ -447,7 +459,7 @@ const SHARED = new Set([
   // A registry export's own first line, and the formats' words (SSH-70).
   "registry", "version", "regedit", "dword", "winsshterm",
   // Words Spanish writes the same.
-  "control", "editor", "panel", "personal", "terminal", "variable",
+  "control", "editor", "panel", "personal", "terminal", "variable", "variables",
 ]);
 
 /** The words of a line, its values taken out first. */
@@ -554,7 +566,8 @@ test("every kind of a failure's or a file's typed problem has its text in each l
     ["InvalidClusterItem", "errors.invalid.clusterEntry", []],
     ["ClusterProblemItem", "errors.invalid.cluster", ["noSuchServer"]],
     ["InvalidProfileItem", "errors.invalid.profile", []],
-    ["ProfileProblemItem", "errors.invalid.profileProblem", []],
+    ["ProfileProblemItem", "errors.invalid.profileProblem", ["before"]],
+    ["BeforeProblemItem", "errors.invalid.beforeProblem", []],
     ["ToolArgumentItem", "errors.invalid.toolArgument", []],
     ["ToolsProblemItem", "errors.invalid.tools", []],
     ["SchemeProblemItem", "errors.invalid.scheme", []],
@@ -565,6 +578,7 @@ test("every kind of a failure's or a file's typed problem has its text in each l
     ["SecretProgramItem", "session.failure.secretProgram"],
     ["SecretReferenceProblemItem", "errors.invalid.secretReference"],
     ["ProfileValueItem", "errors.invalid.profileValue"],
+    ["BeforeTextItem", "errors.invalid.beforeText"],
     ["SectionItem", "errors.invalid.server.sectionNotForLocal"],
     ["LegacySwitchItem", "session.failure.connectProblem.noCommonAlgorithmLegacy"],
   ];

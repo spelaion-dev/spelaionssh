@@ -199,7 +199,7 @@ Rules:
 of the keychain entries both products read, how two snapshots of an item are compared, the
 entries of a `known_hosts`, atomic writes, and a file's problem (`FileProblem`). With `secrets`, the
 system keychain and the programs that give a password. Its guide is
-[`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.2.0/docs/files.md).
+[`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.3.0/docs/files.md).
 
 An adapter never depends on it: it takes those types from `spelaionssh_config`, and the keychain's
 from `spelaionssh_core::secrets`. What it does not decide, and stays here: how the layers add up,
@@ -216,7 +216,7 @@ ProxyFailure, KnownHosts, connect, Connection, SessionChannel, ChannelEvent, Byt
 ProgramEnd, KnockSequence, Knock, KnockProtocol, knock, Algorithms, connect_logged, LogEvent,
 Via, HostKeyVerdict, AuthOutcome, ChannelKind}`.
 The code is `spelaion-common`'s, and how it works inside is in its
-[`docs/transport.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.2.0/docs/transport.md).
+[`docs/transport.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.3.0/docs/transport.md).
 What follows is what the core asks of it: a version that does not keep it is not taken.
 
 `Secret` is `spelaion-secret`'s, under the transport's name. Port knocking (`RouteSpec::knock`

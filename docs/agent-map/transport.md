@@ -8,7 +8,7 @@ products share, `spelaion-files`, come from there by the same tag, and are chang
 file says: what our code adds to them is in `configuration.md` and `core.md`.
 
 - **How it works, its rules, what the experiments found and its tests:**
-  [`docs/transport.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.2.0/docs/transport.md)
+  [`docs/transport.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.3.0/docs/transport.md)
   there, at the version this repository takes. It is this file's old text, so the `ADR-n` and
   `SSH-n` in it are SpelaionSSH's.
 - **What the core asks of it:** `docs/contracts.md`, "Transport → core".
