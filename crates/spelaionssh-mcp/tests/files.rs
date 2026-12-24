@@ -85,6 +85,49 @@ async fn call(client: &Client, tool: &str, arguments: serde_json::Value) -> Call
         .expect("a tool result")
 }
 
+/// Removes the files a test wrote on the server when dropped, so a check that fails does not
+/// leave them there: the environment is shared, and each run would leave more.
+struct Removed<'a> {
+    client: &'a Client,
+    paths: [&'a str; 2],
+}
+
+impl Drop for Removed<'_> {
+    fn drop(&mut self) {
+        let mut params = CallToolRequestParams::new("run_command");
+        params.arguments = serde_json::json!({
+            "connection": "runner",
+            "command": format!("rm -f {}", self.paths.join(" ")),
+        })
+        .as_object()
+        .cloned();
+        let removed = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                tokio::time::timeout(Duration::from_secs(60), self.client.call_tool(params)).await
+            })
+        });
+        let said = match removed {
+            Ok(Ok(result)) => {
+                let said = text(&result);
+                let ran = serde_json::from_str::<serde_json::Value>(&said);
+                if ran.is_ok_and(|ran| ran["exit_status"] == 0) {
+                    return;
+                }
+                said
+            }
+            Ok(Err(error)) => error.to_string(),
+            Err(late) => late.to_string(),
+        };
+        let left = format!("{:?} stay on the server: {said}", self.paths);
+        // A panic during a failed check's own would end the whole run.
+        if std::thread::panicking() {
+            eprintln!("{left}");
+        } else {
+            panic!("{left}");
+        }
+    }
+}
+
 fn text(result: &CallToolResult) -> String {
     result
         .content
@@ -183,6 +226,10 @@ async fn text_and_bytes_are_written_listed_and_read_back_within_the_limits() {
     let folder = format!("/tmp/spelaion-agent-files-{}", std::process::id());
     let text_path = format!("{folder}.txt");
     let bin_path = format!("{folder}.bin");
+    let removed = Removed {
+        client: &client,
+        paths: [&text_path, &bin_path],
+    };
 
     let wrote = json(&call(&client, "write_file", serde_json::json!({ "connection": "writer", "path": text_path, "content": "hello, files\n" })).await);
     assert_eq!(wrote["written"], 13);
@@ -255,6 +302,7 @@ async fn text_and_bytes_are_written_listed_and_read_back_within_the_limits() {
         "{}",
         text(&read_big)
     );
+    drop(removed);
     client.cancel().await.ok();
 }
 
