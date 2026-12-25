@@ -98,6 +98,7 @@ import { rulesInUse } from "./highlight";
 import { chooseScheme, type SchemeChoice, SYSTEM_SCHEME, terminalColors } from "./schemes";
 import { applyLanguage } from "./i18n";
 import { clearedHere } from "./left";
+import { clearedTone, type Notice } from "./notice";
 import { connectedKeys, isTrouble, noticeText, openSessionCount, refusedKey, sayText, sessionDot, stateText } from "./sessionState";
 import {
   asksBeforeClosing,
@@ -781,7 +782,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
   /** The connection the tree shows next, after one was saved here: it reloads and selects it. */
   const [treeReload, setTreeReload] = useState<{ readonly key: Connection["key"]; readonly n: number } | null>(null);
   /** What was removed from the path of the connection just saved here (ADR-040), for the tree to say. */
-  const [treeSaid, setTreeSaid] = useState<string | null>(null);
+  const [treeSaid, setTreeSaid] = useState<Notice | null>(null);
   const showInTree = (key: Connection["key"]) => setTreeReload((current) => ({ key, n: (current?.n ?? 0) + 1 }));
 
   /** Opens the session of tab `id`, and gives the tab its session or the refusal. */
@@ -1977,7 +1978,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
           onChanged={showInTree}
           onCleared={(cleared) => {
             const said = clearedHere(cleared, "server").map((line) => sayText(t, line));
-            if (said.length > 0) setTreeSaid(said.join(" "));
+            if (said.length > 0) setTreeSaid({ tone: clearedTone(cleared), text: said.join(" ") });
           }}
           onSaved={(key) => {
             const saving = savingQuick;

@@ -169,7 +169,7 @@ export function SnippetsPage({
   return (
     <div className="agents">
       <p className="field-help">{t("snippets.intro", { folder: library.folder })}</p>
-      <p className="settings-banner agents-boundary" role="note">
+      <p className="settings-banner banner-info" role="status">
         <Icon name="info" />
         <span>{t("snippets.variables")}</span>
       </p>

@@ -99,7 +99,7 @@ export function ToolsPage() {
   return (
     <div className="agents">
       <p className="field-help">{t("tools.intro")}</p>
-      <p className="settings-banner agents-boundary" role="note">
+      <p className="settings-banner banner-info" role="status">
         <Icon name="info" />
         <span>{t("tools.boundary")}</span>
       </p>

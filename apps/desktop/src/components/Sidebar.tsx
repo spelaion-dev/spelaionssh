@@ -6,6 +6,7 @@ import { problemText } from "../problems";
 import { invalidClusterText } from "../invalid";
 import { idProblemSaid } from "../reasons";
 import { clearedAtPaths, clearedHere } from "../left";
+import { clearedTone, type Notice, notFollowedTone } from "../notice";
 import { showsFigures } from "../serverFigures";
 import { sayText, type StateText } from "../sessionState";
 import type {
@@ -170,7 +171,7 @@ export function Sidebar({
   /** A connection saved elsewhere (a quick connection's tab): the tree reloads and selects it. */
   reloadTo: { readonly key: ConnectionKey; readonly n: number } | null;
   /** What saving it has to say, which the panel shows once and then takes away (`onSaid`). */
-  said: string | null;
+  said: Notice | null;
   onSaid: () => void;
   /** A dialog a command asked for: New connection, Open a team folder, Network profiles, or the
    *  quick connect field. */
@@ -262,7 +263,9 @@ export function Sidebar({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- each request runs once, when it comes
   }, [request]);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const inform = (text: string) => setNotice({ tone: "info", text });
+  const fail = (text: string) => setNotice({ tone: "failure", text });
   const [drag, setDrag] = useState<Drag | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
   const hide = t("sidePanel.hide");
@@ -390,21 +393,22 @@ export function Sidebar({
     if (folder) toggle(folderKey(folder.team, folder.path), open);
   };
 
-  /** Says each of `texts`; nothing when there is none. */
-  const say = (texts: readonly StateText[]) => setNotice(texts.length > 0 ? texts.map((text) => sayText(t, text)).join(" ") : null);
+  /** Says each of `texts`, of what was removed (`cleared`); nothing when there is none. */
+  const say = (texts: readonly StateText[], cleared: readonly ClearedItem[]) =>
+    setNotice(texts.length > 0 ? { tone: clearedTone(cleared), text: texts.map((text) => sayText(t, text)).join(" ") } : null);
   const trust = async (team: Team) => {
     setNotice(null);
     const result = await commands.trustTeamFolder(team.item.root);
     if (result.status === "ok") {
-      say(clearedAtPaths(result.data));
+      say(clearedAtPaths(result.data), result.data);
       await reload();
-    } else setNotice(errorText(t, "trust", result.error));
+    } else fail(errorText(t, "trust", result.error));
   };
   const setReadOnly = async (team: Team, readOnly: boolean) => {
     setNotice(null);
     const result = await commands.setTeamFolderReadOnly(team.item.root, readOnly);
     if (result.status === "ok") await reload();
-    else setNotice(errorText(t, "readOnly", result.error));
+    else fail(errorText(t, "readOnly", result.error));
   };
   const view = async (connection: Connection) => {
     setNotice(null);
@@ -412,7 +416,7 @@ export function Sidebar({
     if (result.status === "ok") {
       setDialog({ kind: "view", key: connection.key, form: formOf(result.data), said: sectionsSaid(result.data) });
     } else {
-      setNotice(errorText(t, "read", result.error));
+      fail(errorText(t, "read", result.error));
     }
   };
   /** The team folder of a connection, `null` for a personal one. */
@@ -428,14 +432,14 @@ export function Sidebar({
   const openCluster = (cluster: Cluster) => {
     setNotice(null);
     void onOpenCluster(cluster).then((why) => {
-      if (why !== null) setNotice(why);
+      if (why !== null) fail(why);
     });
   };
   const editCluster = async (cluster: Cluster) => {
     setNotice(null);
     const result = await commands.clusterFields(cluster.key);
     if (result.status === "ok") setDialog({ kind: "cluster", mode: { kind: "edit", key: cluster.key, fields: result.data } });
-    else setNotice(errorText(t, "readCluster", result.error));
+    else fail(errorText(t, "readCluster", result.error));
   };
   /** Whether a connection's file may be changed from here: a personal one, or one of a team
    *  folder the app may save in (the configuration checks again). */
@@ -466,7 +470,7 @@ export function Sidebar({
     if (result.status === "ok") {
       setDialog({ kind: "folderDefaults", folder, form: formOf(result.data), said: sectionsSaid(result.data) });
     } else {
-      setNotice(errorText(t, "readFolder", result.error));
+      fail(errorText(t, "readFolder", result.error));
     }
   };
   const duplicateFolder = async (folder: Folder) => {
@@ -474,9 +478,9 @@ export function Sidebar({
     const name = folder.path.slice(folder.path.lastIndexOf("/") + 1);
     const result = await commands.duplicateFolder({ team: folder.team, path: folder.path }, t("connections.copyName", { name }));
     if (result.status === "ok") {
-      say(clearedAtPaths(result.data.cleared));
+      say(clearedAtPaths(result.data.cleared), result.data.cleared);
       await showFolder(result.data.folder);
-    } else setNotice(errorText(t, "duplicateFolder", result.error));
+    } else fail(errorText(t, "duplicateFolder", result.error));
   };
   /** Says what did not follow a server, or a folder's, that is somewhere else now. */
   const sayNotFollowed = (moved: Pick<FolderMovedItem_Serialize, "agentsOff" | "passwordsLost" | "passwordsLeft">) => {
@@ -485,7 +489,7 @@ export function Sidebar({
       ...(moved.passwordsLost.length > 0 ? [t("folders.passwordsLost", { servers: moved.passwordsLost.join(", ") })] : []),
       ...(moved.passwordsLeft.length > 0 ? [t("folders.passwordsLeft", { servers: moved.passwordsLeft.join(", ") })] : []),
     ];
-    setNotice(said.length > 0 ? said.join(" ") : null);
+    setNotice(said.length > 0 ? { tone: notFollowedTone(moved), text: said.join(" ") } : null);
   };
   const folderMoved = (from: Folder, moved: FolderMovedItem_Serialize) => {
     closeDialog();
@@ -500,7 +504,7 @@ export function Sidebar({
       setSelection(null);
       await reload();
     } else {
-      setNotice(errorText(t, "closeFolder", result.error));
+      fail(errorText(t, "closeFolder", result.error));
     }
   };
 
@@ -508,16 +512,16 @@ export function Sidebar({
   const forwardsOf = async (connection: Connection) => {
     setNotice(null);
     const result = await commands.forwardsStart(connection.key);
-    if (result.status === "error") setNotice(errorText(t, "startForwards", result.error));
-    else if (result.data.length === 0) setNotice(t("forwards.none", { name: displayName(connection) }));
-    else setNotice(t(countedKey("forwards.started", result.data.length), { name: displayName(connection), count: String(result.data.length) }));
+    if (result.status === "error") fail(errorText(t, "startForwards", result.error));
+    else if (result.data.length === 0) inform(t("forwards.none", { name: displayName(connection) }));
+    else inform(t(countedKey("forwards.started", result.data.length), { name: displayName(connection), count: String(result.data.length) }));
   };
   /** Opens a server in one of its tools (SSH-128, ADR-018): the core refuses what it must,
    *  saying why here; once started, the tool and its forward are in the Forwards view. */
   const startTool = async (key: ConnectionKeyItem_Serialize, tool: string) => {
     setNotice(null);
     const result = await commands.toolStart(key, tool);
-    if (result.status === "error") setNotice(errorText(t, "startTool", result.error));
+    if (result.status === "error") fail(errorText(t, "startTool", result.error));
   };
   /** Opens a server: in the tool that opens instead of a terminal, else in a terminal. */
   const open = (connection: Connection) => {
@@ -547,7 +551,7 @@ export function Sidebar({
   const setPinned = async (connection: Connection, pinned: boolean) => {
     setNotice(null);
     const result = pinned ? await commands.pinConnection(connection.key) : await commands.unpinConnection(connection.key);
-    if (result.status === "error") setNotice(errorText(t, pinned ? "pin" : "unpin", result.error));
+    if (result.status === "error") fail(errorText(t, pinned ? "pin" : "unpin", result.error));
   };
   /** Shows or hides the CPU, memory and disk of a server, or of every one in a folder (ADR-041):
    *  the person's own too, for a team folder's as well, never in a file of theirs. */
@@ -562,7 +566,7 @@ export function Sidebar({
   const setFigures = async (target: FiguresTargetItem, on: boolean) => {
     setNotice(null);
     const result = await commands.setServerFigures(target, on);
-    if (result.status === "error") setNotice(errorText(t, "showFigures", result.error));
+    if (result.status === "error") fail(errorText(t, "showFigures", result.error));
   };
   const edit = async (connection: Connection) => {
     setNotice(null);
@@ -570,16 +574,16 @@ export function Sidebar({
     if (result.status === "ok") {
       setDialog({ kind: "edit", key: connection.key, form: formOf(result.data), said: sectionsSaid(result.data) });
     } else {
-      setNotice(errorText(t, "read", result.error));
+      fail(errorText(t, "read", result.error));
     }
   };
   const duplicate = async (connection: Connection) => {
     setNotice(null);
     const result = await commands.duplicateConnection(connection.key, t("connections.copyName", { name: displayName(connection) }));
     if (result.status === "ok") {
-      say(clearedHere(result.data.cleared, "server"));
+      say(clearedHere(result.data.cleared, "server"), result.data.cleared);
       await showServer(result.data.key);
-    } else setNotice(errorText(t, "duplicate", result.error));
+    } else fail(errorText(t, "duplicate", result.error));
   };
   /** Moves a personal server by dragging it onto a personal folder. */
   const move = async (connection: Connection, folder: string) => {
@@ -589,7 +593,7 @@ export function Sidebar({
     if (result.status === "ok") {
       sayNotFollowed(result.data);
       await showServer(result.data.key);
-    } else setNotice(errorText(t, "move", result.error));
+    } else fail(errorText(t, "move", result.error));
   };
   const focusTree = () => treeRef.current?.focus();
   const closeDialog = () => {
@@ -601,7 +605,7 @@ export function Sidebar({
     void showServer(key);
   };
   /** What was removed from the path of a connection just added. */
-  const afterCleared = (cleared: readonly ClearedItem[]) => say(clearedHere(cleared, "server"));
+  const afterCleared = (cleared: readonly ClearedItem[]) => say(clearedHere(cleared, "server"), cleared);
   /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
   const afterChanged = (key: ConnectionKeyItem_Serialize) => void showServer(key);
 
@@ -1097,9 +1101,9 @@ export function Sidebar({
         </p>
       )}
       {notice !== null && (
-        <p className="sidebar-banner" role="alert">
-          <Icon name="error" />
-          <span>{notice}</span>
+        <p className={notice.tone === "info" ? "sidebar-banner banner-info" : "sidebar-banner"} role={notice.tone === "info" ? "status" : "alert"}>
+          <Icon name={notice.tone === "info" ? "info" : "error"} />
+          <span>{notice.text}</span>
         </p>
       )}
       {loaded && (
@@ -1270,7 +1274,7 @@ export function Sidebar({
           mode={dialog.mode}
           onCancel={closeDialog}
           onSaved={(key, cleared) => {
-            say(clearedHere(cleared, "cluster"));
+            say(clearedHere(cleared, "cluster"), cleared);
             closeDialog();
             void showChanged({ kind: "cluster", key }, (now) => new Set([...now, ...(key.folder === null ? [] : [folderKey(key.folder, "")])]));
           }}
