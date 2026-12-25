@@ -134,8 +134,10 @@ connection has a tick under the field for that session alone (`open_quick_sessio
 `legacyAlgorithms`, never read from what was typed), off again once a session opens, and its
 own `quick:legacy:` key, so it never shares a connection with one without.
 Scrollback search, links and color schemes (SSH-49): Ctrl+Shift+F (⌘F) or the terminal's menu
-opens a search bar over the terminal (`@xterm/addon-search`; Enter, Shift+Enter, Escape); a
-link opens on Ctrl+click (`@xterm/addon-web-links`) through `open_link`, which opens only http
+opens a search bar over the terminal (`@xterm/addon-search`; Enter, Shift+Enter, Escape), in one
+box with it (`.terminal-column`): `.tab-split` around them is a row, with the files or the
+containers beside the terminal, and a bar put straight into it is a column of that row (SSH-407).
+A link opens on Ctrl+click (`@xterm/addon-web-links`) through `open_link`, which opens only http
 and https URLs with a host (`links.rs`, the `open` crate's `that_detached`, the URL one
 argument: the page cannot open anything itself). Color schemes: `schemes.rs` lists, saves
 and deletes them, and `connection_scheme` gives the one a connection's files name; App keeps

@@ -183,6 +183,10 @@
   --files-col-size: 80px;
   --files-col-date: 132px;
   --files-col-mode: 92px;
+  /* A terminal's search bar (SSH-407): what its field keeps before the bar takes another row, and
+     the room of "No match". */
+  --search-field-min-w: 96px;
+  --search-result-min-w: 104px;
   /* The transfers panel (SSH-55): a progress bar's height. */
   --progress-h: 4px;
   --empty-max-w: 360px;
@@ -3737,10 +3741,12 @@ button {
   color: var(--muted);
   background: var(--panel);
 }
-/* Search in a terminal's scrollback (SSH-49): a bar over its terminal. */
+/* Search in a terminal's scrollback (SSH-49): a bar over its terminal, as wide as it. In a narrow
+   one its field gives way first, then the bar takes another row: nothing of it is out of reach. */
 .terminal-search {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm);
   padding: var(--space-xs) var(--space-md);
@@ -3748,7 +3754,9 @@ button {
   background: var(--panel);
 }
 .terminal-search-input {
-  width: var(--settings-field-w);
+  flex: 1 1 var(--search-field-min-w);
+  min-width: 0;
+  max-width: var(--settings-field-w);
   height: var(--control-sm);
 }
 .terminal-search-case {
@@ -3758,10 +3766,19 @@ button {
 .terminal-search-case .checkbox {
   margin: 0;
 }
+/* Its room is kept while it says nothing: the bar, and the terminal under it, stay as they are
+   while the person types. */
 .terminal-search-result {
-  flex: 1;
+  flex: none;
+  min-width: var(--search-result-min-w);
   color: var(--muted);
   font-size: var(--text-sm);
+}
+.terminal-search-buttons {
+  display: flex;
+  flex: none;
+  gap: var(--space-sm);
+  margin-left: auto;
 }
 
 /* The file explorer (SSH-53): a tab of its own, or a panel beside the terminal. Only the rows in
@@ -3772,8 +3789,13 @@ button {
   min-width: 0;
   min-height: 0;
 }
-.tab-split > .terminal-host {
+/* The terminal, and its search bar over it (SSH-407). */
+.terminal-column {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 /* Files from the system's file manager over a terminal (SSH-150): where they will go, over the
    terminal alone; and what the drop did, at the foot of the tab. */
