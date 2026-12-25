@@ -167,57 +167,63 @@ export function TerminalView({
 
   return (
     <>
-      {searching && visible && (
-        <search className="terminal-search">
-          <input
-            ref={searchField}
-            className="input terminal-search-input"
-            type="search"
-            aria-label={t("search.label")}
-            placeholder={t("search.label")}
-            value={term}
-            aria-invalid={found === false ? true : undefined}
-            onChange={(event) => {
-              setTerm(event.target.value);
-              find(true, event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                find(!event.shiftKey);
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                closeSearch();
-              }
-            }}
-          />
-          <label className="check-field terminal-search-case">
+      {/* One box for the terminal and its search bar: what holds them is a row, with the files
+          beside them, and the bar goes over the terminal alone (SSH-407). */}
+      <div className="terminal-column">
+        {searching && visible && (
+          <search className="terminal-search">
             <input
-              type="checkbox"
-              className="checkbox"
-              checked={caseSensitive}
+              ref={searchField}
+              className="input terminal-search-input"
+              type="search"
+              aria-label={t("search.label")}
+              placeholder={t("search.label")}
+              value={term}
+              aria-invalid={found === false ? true : undefined}
               onChange={(event) => {
-                setCaseSensitive(event.target.checked);
-                find(true, term, event.target.checked);
+                setTerm(event.target.value);
+                find(true, event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  find(!event.shiftKey);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  closeSearch();
+                }
               }}
             />
-            <span>{t("search.matchCase")}</span>
-          </label>
-          <span className="terminal-search-result" role="status">
-            {found === false ? t("search.none") : ""}
-          </span>
-          <button type="button" className="icon-button" aria-label={t("search.previous")} title={t("search.previous")} onClick={() => find(true)}>
-            <Icon name="moveUp" />
-          </button>
-          <button type="button" className="icon-button" aria-label={t("search.next")} title={t("search.next")} onClick={() => find(false)}>
-            <Icon name="moveDown" />
-          </button>
-          <button type="button" className="icon-button" aria-label={t("search.close")} title={t("search.close")} onClick={closeSearch}>
-            <Icon name="close" />
-          </button>
-        </search>
-      )}
-      <div ref={host} className="terminal-host" role="group" aria-label={label} hidden={!visible} />
+            <label className="check-field terminal-search-case">
+              <input
+                type="checkbox"
+                className="checkbox"
+                checked={caseSensitive}
+                onChange={(event) => {
+                  setCaseSensitive(event.target.checked);
+                  find(true, term, event.target.checked);
+                }}
+              />
+              <span>{t("search.matchCase")}</span>
+            </label>
+            <span className="terminal-search-result" role="status">
+              {found === false ? t("search.none") : ""}
+            </span>
+            <div className="terminal-search-buttons">
+              <button type="button" className="icon-button" aria-label={t("search.previous")} title={t("search.previous")} onClick={() => find(true)}>
+                <Icon name="moveUp" />
+              </button>
+              <button type="button" className="icon-button" aria-label={t("search.next")} title={t("search.next")} onClick={() => find(false)}>
+                <Icon name="moveDown" />
+              </button>
+              <button type="button" className="icon-button" aria-label={t("search.close")} title={t("search.close")} onClick={closeSearch}>
+                <Icon name="close" />
+              </button>
+            </div>
+          </search>
+        )}
+        <div ref={host} className="terminal-host" role="group" aria-label={label} hidden={!visible} />
+      </div>
       {menu && (
         <Menu
           x={menu.x}

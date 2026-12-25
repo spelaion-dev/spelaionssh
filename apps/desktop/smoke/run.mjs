@@ -1379,6 +1379,122 @@ async function filesPanelClose(page) {
   await page.waitFor("the explorer hidden", `!${explorer()}`);
 }
 
+/** SSH-407 (SSH-49): opens the search bar of the terminal in `pane` (an expression) and checks that it
+ *  is over the terminal: as wide as it, with every control inside, and the terminal keeps its place
+ *  and its width and loses the bar's height alone, its rows fitted to what is left. `meanwhile` runs
+ *  while it is open, given the check and the bar's field. Escape closes it: the terminal has its
+ *  height back, and the focus. `what` says when. */
+async function searchOverTerminal(page, what, { pane = `document.querySelector('.tab-panel:not([hidden])')`, menu = false, meanwhile = async () => {} } = {}) {
+  const HOST = `${pane}.querySelector('.terminal-host')`;
+  const BAR = `${pane}.querySelector('.terminal-search')`;
+  const box = "((e) => { const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; })";
+  const before = await driver.evaluate(`${box}(${HOST})`);
+  if (menu) {
+    await page.openMenu("the terminal", HOST);
+    await page.act("the terminal's menu's Search…", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'Search…')`, "(e) => e.click()");
+  } else {
+    await page.act(
+      "the terminal's input",
+      `${HOST}.querySelector('.xterm-helper-textarea')`,
+      "(e) => { e.focus(); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', code: 'KeyF', keyCode: 70, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })); }",
+    );
+  }
+  const field = await page.mark(`the search's field ${what}`, `${BAR}?.querySelector('input[type=search]')`);
+  await page.waitFor(`the focus in the search's field ${what}`, `document.activeElement === document.querySelector(${JSON.stringify(field)})`);
+  /** That the bar is over the terminal, both in the `room` the terminal had alone. */
+  const over = async (room = before) => {
+    const now = `(() => { const bar = ${BAR}; const at = ${box}(bar); const terminal = ${box}(${HOST}); const rows = ${box}(${HOST}.querySelector('.xterm-screen'));
+      // The addon that fits the rows counts the terminal's own padding as room (SSH-410).
+      const pad = parseFloat(getComputedStyle(${HOST}).paddingTop);
+      const room = ${JSON.stringify(room)}; const same = (a, b) => Math.abs(a - b) < 1.5;
+      const out = [...bar.querySelectorAll('input, label, button, [role=status]')].filter((e) => { const b = e.getBoundingClientRect();
+        return b.left < at.left - 1 || b.right > at.right + 1 || b.top < at.top - 1 || b.bottom > at.bottom + 1 || e.scrollWidth > e.clientWidth + 1 && !e.matches('input'); }).map((e) => e.getAttribute('aria-label') ?? e.textContent);
+      return { right: same(at.left, room.left) && same(at.right, room.right) && same(at.top, room.top) && same(terminal.top, at.bottom)
+          && same(terminal.left, room.left) && same(terminal.right, room.right) && same(terminal.bottom, room.bottom)
+          && rows.bottom <= terminal.bottom + pad + 1 && rows.right <= terminal.right + 1 && out.length === 0,
+        bar: at, terminal, rows, room, out }; })()`;
+    try {
+      return await page.waitFor("the search bar over its terminal", `((now) => now.right && now)(${now})`, 5_000);
+    } catch {
+      throw new Error(`the search bar is not over its terminal, as wide as it, ${what}: ${JSON.stringify(await driver.evaluate(now))}`);
+    }
+  };
+  const { bar, terminal } = await over();
+  await meanwhile(over, field);
+  await driver.pressKey(field, "Escape");
+  await page.waitFor(`the search closed ${what}, and the focus back in its terminal`, `!${BAR} && document.activeElement === ${HOST}.querySelector('.xterm-helper-textarea')`);
+  await page.waitFor("the terminal's height again", `Math.abs(${HOST}.getBoundingClientRect().top - ${before.top}) < 1.5`);
+  log(`the search bar is over its terminal ${what}: ${Math.round(bar.right - bar.left)} × ${Math.round(bar.bottom - bar.top)} px over ${Math.round(terminal.right - terminal.left)} px`);
+}
+
+/** SSH-407: the search bar is over its terminal, and as wide as it, in a session alone, with its
+ *  files beside it, and in each pane of a split with a local shell, where the narrowest window's bar
+ *  still holds its controls, in both languages. With the files beside it, the splitter still moves
+ *  and files over the terminal are still told where they go. The containers' step checks it beside
+ *  them. */
+async function searchBar(page) {
+  const tab = `document.querySelector('.tab-panel:not([hidden])')`;
+  await searchOverTerminal(page, "in a session alone, from its menu", { menu: true, meanwhile: () => page.shot("05hf-search-bar") });
+
+  await tabMenu(page, "Smoke password", "Show files");
+  await page.waitFor("the explorer beside the terminal", `${explorer()}?.querySelector('.files-status')?.textContent.includes('Entries: ')`);
+  await searchOverTerminal(page, "with its files beside it", {
+    meanwhile: async (over) => {
+      await page.shot("05hg-search-bar-files");
+      const wide = () => driver.evaluate(`(({ left, right, bottom }) => ({ left, right, bottom, top: ${tab}.querySelector('.terminal-search').getBoundingClientRect().top }))(${tab}.querySelector('.terminal-host').getBoundingClientRect().toJSON())`);
+      const usual = await wide();
+      const splitter = await page.mark("the files panel's splitter", `${tab}.querySelector('.files-splitter[role=separator]')`);
+      await driver.pressKey(splitter, "ArrowRight");
+      await page.waitFor("the terminal a step wider", `${tab}.querySelector('.terminal-host').getBoundingClientRect().right > ${usual.right} + 10`);
+      await over(await wide());
+      await driver.evaluate(`(document.querySelector(${JSON.stringify(splitter)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)`);
+      await page.waitFor("the terminal at its usual width", `Math.abs(${tab}.querySelector('.terminal-host').getBoundingClientRect().right - ${usual.right}) < 2`);
+      if ((await dragOntoTerminal([join(here, "run.mjs")], { drop: false })) === "") throw new Error("files over the terminal under its search bar are not told where they go");
+    },
+  });
+  await tabMenu(page, "Smoke password", "Hide files");
+  await page.waitFor("the explorer hidden", `!${explorer()}`);
+
+  await fromPalette(page, "Local shell beside the pane");
+  await page.waitFor("the local shell's pane beside the remote one", terminalsThere(2));
+  const panes = [["the server's pane", 0], ["the local shell's pane", 1]];
+  const each = async (when) => {
+    for (const [name, n] of panes) {
+      await searchOverTerminal(page, `in ${name}${when}`, {
+        pane: `document.querySelectorAll('.tab-panel:not([hidden]) .pane')[${n}]`,
+        // Saying that nothing matches takes no more room: the terminal is not resized as one types.
+        meanwhile: async (over, field) => {
+          const { bar } = await over();
+          await driver.typeInto(field, "no-such-text");
+          await page.waitFor("nothing matches", `document.querySelector('.terminal-search [role=status]').textContent !== ''`);
+          const said = await over();
+          if (said.bar.bottom !== bar.bottom) throw new Error(`the search bar in ${name}${when} is ${said.bar.bottom - bar.bottom} px taller once nothing matches`);
+          await page.shot(`05hh-search-bar-pane-${n + 1}${when.replace(/\W+/g, "-")}`);
+        },
+      });
+    }
+  };
+  const before = await driver.windowSize();
+  try {
+    await each("");
+    if (!(await driver.viewport({ width: 900, height: 600 }))) await driver.resizeWindow(900, 600);
+    await page.waitFor("a page 900 px wide", "Math.abs(innerWidth - 900) < 20");
+    for (const language of ["en", "es"]) {
+      await saveSettings({ language });
+      await page.waitFor(`the window in "${language}"`, `document.documentElement.lang.startsWith(${JSON.stringify(language)})`);
+      await each(` at 900 × 600 in "${language}"`);
+    }
+  } finally {
+    await saveSettings({ language: "en" });
+    if (!(await driver.viewport(null)) && before) await driver.resizeWindow(before.width, before.height);
+  }
+  await page.waitFor("the window's own size again", "innerWidth !== 900");
+  await pressCtrlShift("W");
+  await page.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  await page.act("the confirmation's action", `document.querySelector('dialog[open] .button-danger, dialog[open] .button-primary')`, "(e) => e.click()");
+  await page.waitFor("the remote pane alone again", terminalsThere(1));
+}
+
 /** That every files panel's bar of the tab in front holds its controls: each in sight, under the
  *  pointer and with room for its text, and no box around the bars slid. `what` says when. */
 async function filesBarsRight(page, what) {
@@ -3432,6 +3548,8 @@ async function containersPanel(page) {
   await driver.evaluate(`document.querySelector('.tab-panel:not([hidden]) .containers-panel').dataset.smokePanel = 'first'`);
   const opened = await focusElsewhere(".tab-panel:not([hidden]) .containers-list");
   if (opened !== null) throw new Error(`the containers' list did not take the focus as the panel opened: ${opened} has it`);
+  await searchOverTerminal(page, "with its host's containers beside it (SSH-407)", { meanwhile: () => page.shot("17a-search-bar-containers") });
+  await driver.evaluate(`(document.querySelector('.tab-panel:not([hidden]) .containers-list').focus(), true)`);
   // The list has the focus: "app" is the first, Enter opens its shell beside.
   const list = await page.mark("the containers' list", `document.querySelector('.containers-list')`);
   await driver.pressEnter(list);
@@ -6360,6 +6478,13 @@ function steps() {
       needs: ["answer the password, type a command, read its output"],
       run: async (page) => {
         await filesPanelResize(page);
+      },
+    },
+    {
+      name: "a terminal's search bar is over it, as wide as it, alone, beside its files and in split panes (SSH-407)",
+      needs: ["answer the password, type a command, read its output"],
+      run: async (page) => {
+        await searchBar(page);
       },
     },
     {
