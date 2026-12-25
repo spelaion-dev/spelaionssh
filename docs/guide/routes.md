@@ -98,11 +98,6 @@ An encrypted key asks for its passphrase in **Unlock private key**, naming the k
 **Lock keys**, in **Settings → Keys and agents**, locks every unlocked key at once; the next
 connection that needs one asks again.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/routes-host-key-prompt-dark.png">
-  <img src="images/routes-host-key-prompt-light.png" alt="The question for an unknown server's key" width="1280">
-</picture>
-
 ### The keys page
 
 **Settings → Keys and agents** (also **Keys and agents** in the palette) lists your key files:
@@ -164,6 +159,11 @@ installs none: start the system's OpenSSH Authentication Agent or Pageant on Win
 server's key?**, naming the connection, the host, the port and the hop. Compare it with the one
 its administrator gives you, then **Trust and connect**. The key goes to the app's own
 `known_hosts`, in your personal folder.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/routes-host-key-prompt-dark.png">
+  <img src="images/routes-host-key-prompt-light.png" alt="The question for an unknown server's key" width="1280">
+</picture>
 
 A new server that has a post-quantum hybrid key (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 and
 later make) is confirmed with that key, shown as **post-quantum hybrid**. From then on it is the
