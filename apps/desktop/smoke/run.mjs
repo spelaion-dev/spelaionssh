@@ -2430,6 +2430,51 @@ async function manyPinned(page) {
   await page.waitFor("the step's folder gone from the tree", `!(${folderRow("many-pinned")})`);
 }
 
+/** SSH-406, SSH-408: that the notice `banner` (an expression) is drawn, and announced, as what it is:
+ *  `info` in the colors and with the icon of information, as a status; `failure` in those of an
+ *  error, as an alert. */
+async function drawnAs(page, what, banner, tone) {
+  const wanted = tone === "info" ? { role: "status", icon: "info", token: "info" } : { role: "alert", icon: "circle-alert", token: "danger" };
+  const now = `((e) => { if (!e) return null;
+    const token = (name) => { const p = document.createElement('span'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue(name); document.body.append(p);
+      const color = getComputedStyle(p).color; p.remove(); return color; };
+    const s = getComputedStyle(e);
+    return { role: e.getAttribute('role'), icon: e.querySelector('svg')?.getAttribute('class') ?? '', text: e.innerText,
+      colored: s.color === token('--${wanted.token}-fg') && s.backgroundColor === token('--${wanted.token}-soft') }; })(${banner})`;
+  const seen = await page.waitFor(what, now);
+  if (seen.role !== wanted.role || !seen.colored || !seen.icon.split(" ").includes(`lucide-${wanted.icon}`)) {
+    throw new Error(`${what} is not drawn as ${tone === "info" ? "information" : "what failed"}: ${JSON.stringify(seen)}`);
+  }
+  log(`${what}: ${tone}, role=${seen.role}`);
+}
+
+/** The side panel's notice that says `text`. */
+function treeNotice(text) {
+  return `[...document.querySelectorAll('aside.sidebar .sidebar-banner')].find((e) => e.innerText.includes(${JSON.stringify(text)}))`;
+}
+
+/** "Start forwards" in the menu of the server `name` of the tree. */
+async function startForwards(page, name) {
+  await page.openMenu(`the server "${name}"`, `[...document.querySelectorAll('[role=treeitem]')].find((e) => e.textContent.startsWith(${JSON.stringify(name)}))`);
+  await page.act("Start forwards", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'Start forwards')`, "(e) => e.click()");
+}
+
+/** SSH-408: that a server's forwards are starting, or that it has none, is information, not what
+ *  failed. The one that starts goes to a port where nothing answers: only its start is of interest. */
+async function forwardsNotices(page) {
+  const files = ["none", "one"].map((name) => join(dirs.personal, "servers", `smoke-forwards-${name}.toml`));
+  const server = (name) => `schema_version = 1\nname = "${name}"\nhost = "127.0.0.1"\nport = 9\nuser = "nobody"\nauth = ["password"]\n`;
+  writeFileSync(files[0], server("Smoke forwards none"));
+  writeFileSync(files[1], `${server("Smoke forwards one")}\n[[forwards]]\ntype = "dynamic"\nport = 0\n`);
+  await startForwards(page, "Smoke forwards none");
+  await drawnAs(page, "the notice that a server has no forwards", treeNotice("Smoke forwards none has no forwards"), "info");
+  await startForwards(page, "Smoke forwards one");
+  await drawnAs(page, "the notice that a forward is starting", treeNotice("1 forward of Smoke forwards one is starting"), "info");
+  await page.shot("60-forward-starting");
+  for (const file of files) rmSync(file);
+  await page.waitFor("the servers gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke forwards'))`);
+}
+
 /** SSH-73 (WORK-9): a snippet written in Settings' Snippets, pinned as a button, goes to the
  *  session in front with its button; from the palette, its dialog shows the line the session
  *  will get (its `$$` made a `$`) before Send. Then its keys send it, but not with a dialog open
@@ -2446,6 +2491,7 @@ async function snippets(page) {
   await page.clickButton("Settings", { label: true });
   await page.clickButton("Snippets");
   await page.waitForDialog("Saved lines");
+  await drawnAs(page, "the note of Settings' Snippets", "document.querySelector('dialog[open] .settings-banner')", "info");
   await page.clickButton("Add a snippet");
   await setValue("Name", "Smoke snip");
   await setValue("Line", SHELL.snip);
@@ -4298,6 +4344,7 @@ async function leftAtPaths(page) {
     "the tree says the access left at its path was removed",
     `[...document.querySelectorAll('aside.sidebar .sidebar-banner')].some((e) => e.innerText.includes('Agent access left by an earlier server at this path was removed.'))`,
   );
+  await drawnAs(page, "the notice that the access left was removed", treeNotice("Agent access left by an earlier server"), "info");
   await page.shot("59-left-access-removed");
   if (!existsSync(join(dirs.personal, "servers", "smoke-left-new.toml"))) throw new Error("the server was not saved at the path where access was left");
   if (agents().includes("smoke-left-new")) throw new Error(`a new server started with the access left at its path: ${agents()}`);
@@ -5087,6 +5134,7 @@ async function externalTool(page) {
   await page.clickButton("Settings", { label: true });
   await page.clickButton("Tools");
   await page.waitForDialog("Only you choose a program");
+  await drawnAs(page, "the note of Settings' Tools", "document.querySelector('dialog[open] .settings-banner')", "info");
   await page.clickButton("Add a tool");
   await setValue("Name", "stand-in");
   await setValue("Program", process.execPath);
@@ -6635,6 +6683,9 @@ function steps() {
         await page.open("Team web");
         await page.waitForStatus("is not trusted yet");
         await page.closeTab("Team web");
+        // Nor do its forwards start: what failed is in the colors of an error, and an alert (SSH-408).
+        await startForwards(page, "Team web");
+        await drawnAs(page, "the notice that the forwards did not start", treeNotice("is not trusted yet"), "failure");
       },
     },
     {
@@ -7314,6 +7365,12 @@ function steps() {
       name: "a server added where access was left starts without it, and what is left elsewhere is removed from Security (SSH-319)",
       run: async (page) => {
         await leftAtPaths(page);
+      },
+    },
+    {
+      name: "a server's forwards starting, or none to start, is said as information and not as an error (SSH-408)",
+      run: async (page) => {
+        await forwardsNotices(page);
       },
     },
     {

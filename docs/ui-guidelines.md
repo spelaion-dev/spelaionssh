@@ -511,6 +511,9 @@ in. A new action is added to this table in the same change.
   and no dialog only to say something worked.
 - **A banner** (`role="status"` or `alert`) holds a state of a whole region until it is resolved
   or dismissed.
+- **A red banner is only for what failed.** A note or a notice that only informs has
+  `banner-info`: `--info-fg` on `--info-soft`, the `info` icon and `role="status"` (SSH-406,
+  SSH-408).
 
 A confirmation reads:
 

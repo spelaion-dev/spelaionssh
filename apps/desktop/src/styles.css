@@ -2150,6 +2150,12 @@ button {
   background: var(--danger-soft);
   overflow-wrap: anywhere;
 }
+/* One that only informs: red is for what failed (SSH-406, SSH-408). */
+.settings-banner.banner-info,
+.sidebar-banner.banner-info {
+  color: var(--info-fg);
+  background: var(--info-soft);
+}
 .settings-heading {
   margin: 0 0 var(--space-xs);
   font-size: var(--text-lg);
