@@ -113,6 +113,7 @@ import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { proposeAsAnAgent, startAgent } from "./agent.mjs";
 import { cdp, webdriver } from "./drivers.mjs";
+import { removeFolder } from "./folders.mjs";
 import { appEnv, refusal } from "./offscreen.mjs";
 import { Page } from "./page.mjs";
 import { StepError, listText, numberSteps, parseStepArguments, planText, selectSteps, usage } from "./steps.mjs";
@@ -397,13 +398,8 @@ try {
   if (page) log(`page text: ${await page.text().catch(() => "(unreadable)")}`);
 } finally {
   if (driver) await driver.quit().catch(() => {});
+  await removeFolder(dirs.top, log);
   writeFileSync(join(config.artifacts, "smoke.log"), `${logLines.join("\n")}\n`);
-  try {
-    rmSync(dirs.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
-  } catch (error) {
-    // WebView2's processes may still hold its profile for a moment: leave it to the system.
-    log(`left ${dirs.top}: ${error.code}`);
-  }
 }
 process.exit(failed ? 1 : 0);
 
@@ -1926,7 +1922,7 @@ async function transfersDone(page, remote) {
  *  asks where it goes, from the home folder (the explorer is hidden), with the snippet that
  *  would make the shell say it; the folder typed gets it, through the queue. */
 async function dropAsksWhere(page) {
-  const local = mkdtempSync(join(tmpdir(), "spelaion-drop-"));
+  const local = mkdtempSync(join(dirs.top, "drop-"));
   writeFileSync(join(local, "asked.txt"), "asked-here\n");
   const remote = `/tmp/spelaion-drop-asked-${process.pid}`;
   await page.typeInTerminal(`mkdir -p ${remote} && echo drop-made-$((6*7))`);
@@ -1959,7 +1955,7 @@ async function dropAsksWhere(page) {
  *  while they are over it; and not one byte reaches the shell: a `cat` reading the terminal
  *  meanwhile gets nothing. "Show transfers" opens the queue. */
 async function dropWhereTheShellIs(page) {
-  const local = mkdtempSync(join(tmpdir(), "spelaion-drop-"));
+  const local = mkdtempSync(join(dirs.top, "drop-"));
   for (const name of ["a.txt", "b.txt", "c.txt"]) writeFileSync(join(local, name), `${name}\n`);
   mkdirSync(join(local, "sub dir"));
   writeFileSync(join(local, "sub dir", "inner.txt"), "inner\n");

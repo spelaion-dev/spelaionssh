@@ -1285,6 +1285,12 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
   turns text that looks like a date into a `DateTime` (5.1 leaves it a string): `build.json`
   records the exe's write time as UTC ticks, a number, and `-NoBuild` refuses an exe written
   again since, as it refuses another commit or working tree.
+- **A run and a build leave nothing in `%TEMP%`** (SSH-411): `run.mjs` makes one folder there, with
+  everything inside, and removes it by its name when it ends, failed or not (`removeFolder`,
+  `smoke/folders.mjs`); `build.mjs` writes its configuration in `target`. WebView2's processes hold
+  their profile a while after the app ends, and Node 24's `maxRetries` does not wait for them on
+  Windows: `rmSync` fails at once with EPERM, and `rm` can go on for minutes. A run that is killed
+  leaves its folder; no run removes it, since it cannot tell it from one in use.
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and WebView2's per-app policy (seen in CI: neither
