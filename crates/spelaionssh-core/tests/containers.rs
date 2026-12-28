@@ -3,14 +3,17 @@
 //! (created) and `cycler` (running, stopped and started by this file alone), an account the engine refuses, one with no engine, one whose `podman` is a
 //! stand-in that answers with Podman's JSON and records every call's arguments in
 //! `/tmp/podman-calls`, and one with the real Podman, rootless, and no `docker`, whose
-//! containers are `web` (running) and `batch` (created) (SSH-177). Without
-//! `SPELAION_TEST_SSH_DOCKER` the tests say they were skipped.
+//! containers are `web` (running) and `batch` (created) (SSH-177), and one whose `docker` is that
+//! Podman, with a `web` of its own (SSH-400). Without `SPELAION_TEST_SSH_DOCKER` the tests say
+//! they were skipped.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use spelaionssh_config::ConnectionId;
+use spelaionssh_core::agents::CommandLimits;
+use spelaionssh_core::approval::Withdrawal;
 use spelaionssh_core::containers::{
     ContainerAction, ContainerEngine, ContainerError, ContainerState, HostContainers,
 };
@@ -30,7 +33,7 @@ const HOSTILE: [&str; 6] = [
 
 struct Fixture {
     core: Core,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 /// A core whose personal folder holds a server per account of `dockerhost`.
@@ -47,6 +50,7 @@ fn fixture() -> Option<Fixture> {
         ("noengine", "spelaion-noengine"),
         ("podman", "spelaion-podman"),
         ("rootless", "spelaion-rootless"),
+        ("podman-docker", "spelaion-podman-docker"),
     ] {
         std::fs::write(
             root.join("servers").join(format!("{id}.toml")),
@@ -58,6 +62,13 @@ fn fixture() -> Option<Fixture> {
         )
         .expect("a server file");
     }
+    std::fs::create_dir_all(root.join("ssh")).expect("ssh/");
+    std::fs::write(
+        root.join("ssh").join("agents.toml"),
+        "schema_version = 1\n\n[[access]]\nserver = \"podman-docker\"\nrun_commands = true\n\n\
+         [[access]]\nserver = \"podman-docker\"\ncontainers = true\nrun_commands = true\n",
+    )
+    .expect("agents.toml");
     let hostkey = std::fs::read_to_string(
         keys.join("hostkeys")
             .join("dockerhost")
@@ -83,7 +94,7 @@ fn fixture() -> Option<Fixture> {
             app_file: known_hosts,
         },
     );
-    Some(Fixture { core, _dir: dir })
+    Some(Fixture { core, dir })
 }
 
 fn key(id: &str) -> ConnectionKey {
@@ -474,5 +485,68 @@ async fn a_real_rootless_podman_lists_starts_stops_and_restarts_its_containers()
     assert!(
         matches!(&refused, Err(ContainerError::Failed { message, .. }) if message.contains("no container")),
         "{refused:?}"
+    );
+}
+
+/// SSH-400: an account whose `docker` is Podman, as the `podman-docker` package leaves it. Its
+/// containers are listed as `podman`'s, to the person and to an agent, and an action is Podman's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_docker_that_is_podman_is_listed_as_podman() {
+    let Some(fixture) = fixture() else { return };
+    let core = &fixture.core;
+    let store = spelaionssh_store::Store::open(fixture.dir.path().join("audit.db"))
+        .await
+        .expect("the audit opens");
+    // The account has a `docker`, and it is Podman: with none, this would test nothing. Asked as
+    // the listing is, on a channel of its own: a login shell has another `PATH`.
+    let version = core
+        .agent_run_command(
+            &store,
+            "test",
+            key("podman-docker"),
+            "docker --version",
+            CommandLimits::default(),
+            Withdrawal::never(),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (said, noted) = (
+        String::from_utf8_lossy(&version.stdout),
+        String::from_utf8_lossy(&version.stderr),
+    );
+    assert!(said.starts_with("podman version"), "{said:?}, {noted:?}");
+    assert!(noted.contains("Emulate Docker CLI"), "{noted:?}");
+
+    let to_an_agent = core
+        .agent_containers(&store, "test", key("podman-docker"))
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    for (who, listed) in [
+        ("the person", listed(core, "podman-docker").await),
+        ("an agent", to_an_agent),
+    ] {
+        let HostContainers::Listed { engine, containers } = listed else {
+            panic!("to {who}: {listed:?}");
+        };
+        assert_eq!(engine, ContainerEngine::Podman, "to {who}");
+        assert_eq!(containers.len(), 1, "to {who}: {containers:?}");
+        assert_eq!(containers[0].name, "web");
+        assert_eq!(
+            containers[0].labels.get("tier").map(String::as_str),
+            Some("web")
+        );
+    }
+    core.container_action(
+        &key("podman-docker"),
+        ContainerEngine::Podman,
+        "web",
+        ContainerAction::Start,
+        Arc::new(NonInteractive),
+    )
+    .await
+    .expect("it runs already, which Podman takes as started");
+    assert_eq!(
+        state_on(core, "podman-docker", "web").await,
+        ContainerState::Running
     );
 }

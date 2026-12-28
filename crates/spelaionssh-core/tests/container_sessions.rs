@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use spelaionssh_config::ConnectionId;
 use spelaionssh_core::containers::{
-    ContainerAction, ContainerEngine, ContainerSession, ContainerTarget,
+    ContainerAction, ContainerEngine, ContainerSession, ContainerTarget, HostContainers,
 };
 use spelaionssh_core::{
     Config, ConnectionKey, Core, DisconnectReason, InputOrigin, KnownHosts, NonInteractive,
@@ -202,10 +202,11 @@ fn fixture() -> Option<(Core, tempfile::TempDir)> {
             key = key.display(),
         ),
     );
-    // The second is the account of its rootless Podman.
+    // The second is the account of its rootless Podman, the third the one whose `docker` is it.
     for (id, user) in [
         ("dockerhost", env::SSH_USER),
         ("rootless", "spelaion-rootless"),
+        ("podman-docker", "spelaion-podman-docker"),
     ] {
         write(
             &format!("servers/{id}.toml"),
@@ -348,6 +349,42 @@ async fn a_podman_container_resized_as_it_opens_takes_the_size() {
     };
     let rootless = ConnectionKey::personal(ConnectionId::new("rootless"));
     resized_as_it_opens(rootless, web).await;
+}
+
+/// SSH-400: where `docker` is Podman, as the `podman-docker` package leaves it, what is listed
+/// opens as Podman's: its logs, and a shell that holds a size changed as it opens (SSH-396).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_of_a_docker_that_is_podman_opens_as_podman_s() {
+    let Some((core, _dir)) = fixture() else {
+        return;
+    };
+    let host = ConnectionKey::personal(ConnectionId::new("podman-docker"));
+    let listed = core.host_containers(&host, Arc::new(NonInteractive)).await;
+    let Ok(HostContainers::Listed { engine, .. }) = listed else {
+        panic!("{listed:?}");
+    };
+    let web = |session| ContainerTarget {
+        engine,
+        name: "web".into(),
+        session,
+    };
+    let logs = core
+        .open_container(
+            &host,
+            web(ContainerSession::Logs),
+            SIZE,
+            Arc::new(NonInteractive),
+        )
+        .expect("opens");
+    let logs_view = View::attach(&core, logs);
+    logs_view.until_text("line-").await;
+    assert!(
+        !logs_view.text().contains("Emulate Docker"),
+        "{}",
+        logs_view.text()
+    );
+    core.close(logs);
+    resized_as_it_opens(host, web(ContainerSession::Shell)).await;
 }
 
 async fn resized_as_it_opens(host: ConnectionKey, container: ContainerTarget) {

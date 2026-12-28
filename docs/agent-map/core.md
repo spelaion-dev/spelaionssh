@@ -874,6 +874,9 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
 ## A host's containers (`src/containers.rs`, SSH-93)
 - `Core::host_containers` tries `docker`, then `podman`: exit status 127 is "not on this
   account's `PATH`"; another failure whose message says `permission denied` is `NotAllowed`.
+  A `docker` that is Podman (the `podman-docker` package) answers the listing in Podman's
+  format: `read_listing` says so, and `podman` is asked next (SSH-400), so its containers are
+  Podman's in everything that depends on the engine, the size its shells hold as they open too.
   `container_action` checks the name with `container_name` before building `<engine> <verb>
   <name>`. Both run on a channel of the host's connection (`shell_connection_and_route`, which
   is the files' `connection_and_route` without the files' own port).
@@ -882,7 +885,9 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   engine; a stand-in Podman that answers with Podman's JSON and records its arguments, so
   the test sees exactly what reached it and that a hostile name never did; and the real
   Podman, rootless, on an account with no `docker` (SSH-177): listing, every action, its own
-  error for a missing container, and hostile names refused.
+  error for a missing container, and hostile names refused; and an account whose `docker` is that
+  Podman (SSH-400): its listing to the person and to an agent, its logs, a shell resized as it
+  opens (`tests/container_sessions.rs`) and a saved container (`tests/saved_containers.rs`).
 - Container sessions (SSH-94): `Core::open_container` resolves the host and `in_container` makes
   it the session's (`session.command` the engine's command, the host's session options
   dropped, the name the container's). The directory's `Entry` keeps the `ContainerTarget` so

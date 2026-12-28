@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts the host of containers (SSH-93): its own Docker daemon, two containers made from
 # nothing but this image's busybox (no image is pulled, so it works offline), the same two
-# under rootless Podman (SSH-177), and sshd.
+# under rootless Podman (SSH-177), one of the account whose `docker` is Podman (SSH-400), and sshd.
 set -eu
 
 # The host key from ./keys, copied: sshd refuses the mount's permissions on Windows.
@@ -102,6 +102,16 @@ su -s /bin/sh spelaion-rootless -c '
   podman run -d --name web --stop-timeout 1 --label tier=web --label team=ops spelaion/app:test /bin/sleep 2147483647 >/dev/null
   podman create --name batch --label tier=batch spelaion/app:test /bin/sleep 1 >/dev/null
 ' || { echo "rootless Podman did not start its containers" >&2; exit 1; }
+
+# And for the account whose `docker` is Podman (SSH-400): "web", running and printing a numbered
+# line every second, for its shell and its logs.
+install -d -o spelaion-podman-docker -g spelaion-podman-docker -m 700 /run/user/1101
+su -s /bin/sh spelaion-podman-docker -c '
+  export XDG_RUNTIME_DIR=/run/user/1101
+  podman import /tmp/app.tar spelaion/app:test >/dev/null
+  podman rm -f web >/dev/null 2>&1 || true
+  podman run -d --name web --stop-timeout 1 --label tier=web spelaion/app:test /bin/talk >/dev/null
+' || { echo "the Podman of podman-docker did not start its container" >&2; exit 1; }
 rm -f /tmp/app.tar
 touch /run/containers-ready
 

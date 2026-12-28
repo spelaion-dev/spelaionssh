@@ -937,7 +937,8 @@ ContainerEngine, ContainerAction, ContainerError, container_name}` (SSH-93, ADR-
 
 ```rust
 impl Core {
-    /// The host's `docker`, else its `podman`, asked on channels of its connection.
+    /// The host's `docker`, else its `podman`, asked on channels of its connection. A `docker`
+    /// that is Podman is `podman` (SSH-400).
     pub async fn host_containers(&self, key: &ConnectionKey, interaction: Arc<dyn Interaction>)
         -> Result<HostContainers, ContainerError>;
     /// Start, stop or restart a container; the window has asked the person first.
@@ -1015,6 +1016,10 @@ impl Core {
   name it refuses is `InvalidName`, and nothing is sent. No probe of the shell is needed.
 - What the engine says is read from its JSON: Docker's `--format '{{json .}}'`, one value per
   line; Podman's `--format json`, one array. Never its table.
+- **A `docker` that is Podman** (Fedora's and RHEL's `podman-docker`, SSH-400) is known by its
+  listing, whose lines have `Id` where Docker's have `ID`: `podman` is asked next, and `engine`
+  is `Podman`. The same goes for this machine's, an agent's listing and a saved container, also
+  one that names `docker`. With no `podman` on the `PATH` it is an error that says so.
 - The channels are on the host's shared connection (ADR-021), its shell's port, asking as a
   session would in the window that called.
 

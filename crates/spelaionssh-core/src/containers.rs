@@ -454,13 +454,14 @@ const NOT_FOUND: u32 = 127;
 impl Core {
     /// The containers of `key`'s host (CONT-1): its `docker`, else its `podman`, asked on
     /// channels of the connection (asking as a session would, in `interaction`'s window, when
-    /// there is none). A host with neither, or an account not allowed to use it, is an answer,
-    /// not an error.
+    /// there is none). A `docker` that is Podman is listed as `podman` (SSH-400). A host with
+    /// neither, or an account not allowed to use it, is an answer, not an error.
     pub async fn host_containers(
         &self,
         key: &ConnectionKey,
         interaction: std::sync::Arc<dyn Interaction>,
     ) -> Result<HostContainers, ContainerError> {
+        let mut docker_is_podman = false;
         for engine in ContainerEngine::ALL {
             let ran = self
                 .run_on_host(
@@ -471,12 +472,12 @@ impl Core {
                 )
                 .await?;
             match ran.status {
-                Some(0) => {
-                    return Ok(HostContainers::Listed {
-                        engine,
-                        containers: parse_list(engine, &ran.stdout)?,
-                    });
-                }
+                Some(0) => match read_listing(engine, &ran.stdout)? {
+                    Listing::Containers(containers) => {
+                        return Ok(HostContainers::Listed { engine, containers });
+                    }
+                    Listing::DockerIsPodman => docker_is_podman = true,
+                },
                 Some(NOT_FOUND) => continue,
                 Some(_) | None => {
                     let message = first_line(&ran.stderr);
@@ -487,7 +488,7 @@ impl Core {
                 }
             }
         }
-        Ok(HostContainers::NoEngine)
+        none_listed(docker_is_podman)
     }
 
     /// Starts, stops or restarts the container `name` of `key`'s host with `engine` (CONT-4).
@@ -742,16 +743,18 @@ pub(crate) async fn exec_within(
 
 /// The container a saved container names (SSH-96, CONT-6), found among its host's with the
 /// fixed listing (no name or label ever reaches a command line: they are compared here). None,
-/// or more than one, is a problem that says so and names what there is.
+/// or more than one, is a problem that says so and names what there is. Where the `docker` it
+/// names is Podman, it is looked for in `podman` (SSH-400).
 pub(crate) async fn find_saved(
     connection: &crate::routes::OwnConnection,
     saved: &spelaionssh_config::SavedContainer,
 ) -> Result<ContainerTarget, SavedContainerProblem> {
-    let engines: Vec<ContainerEngine> = match saved.engine {
-        Some(engine) => vec![engine.into()],
-        None => ContainerEngine::ALL.to_vec(),
-    };
-    for engine in engines {
+    let named = saved.engine.map(ContainerEngine::from);
+    let mut docker_is_podman = false;
+    for engine in ContainerEngine::ALL {
+        if !docker_is_podman && named.is_some_and(|named| named != engine) {
+            continue;
+        }
         let program = engine.program().to_owned();
         let ran = exec_to_end(connection, engine.list_command())
             .await
@@ -760,15 +763,18 @@ pub(crate) async fn find_saved(
             })?;
         match ran.status {
             Some(0) => {
-                let containers = parse_list(engine, &ran.stdout).map_err(|error| {
+                let listing = read_listing(engine, &ran.stdout).map_err(|error| {
                     SavedContainerProblem::EngineSaid {
-                        engine: program.clone(),
+                        engine: program,
                         detail: error.to_string(),
                     }
                 })?;
-                return pick(engine, &containers, saved);
+                match listing {
+                    Listing::Containers(containers) => return pick(engine, &containers, saved),
+                    Listing::DockerIsPodman => docker_is_podman = true,
+                }
             }
-            Some(NOT_FOUND) if saved.engine.is_none() => continue,
+            Some(NOT_FOUND) if named.is_none() || docker_is_podman => continue,
             Some(NOT_FOUND) => return Err(SavedContainerProblem::NoEngine { engine: program }),
             Some(_) | None => {
                 return Err(SavedContainerProblem::EngineSaid {
@@ -778,7 +784,14 @@ pub(crate) async fn find_saved(
             }
         }
     }
-    Err(SavedContainerProblem::NoEngines)
+    Err(if docker_is_podman {
+        SavedContainerProblem::EngineSaid {
+            engine: ContainerEngine::Docker.program().to_owned(),
+            detail: NO_PODMAN_BESIDE.to_owned(),
+        }
+    } else {
+        SavedContainerProblem::NoEngines
+    })
 }
 
 /// The one container of `containers` that `saved` names, as a session's target.
@@ -833,18 +846,19 @@ async fn list_locally(
     engines: &LocalEngines,
     limit: std::time::Duration,
 ) -> Result<HostContainers, ContainerError> {
+    let mut docker_is_podman = false;
     for engine in ContainerEngine::ALL {
         let Some(ran) = run_locally(engines, engine, engine.list_arguments(), Some(limit)).await?
         else {
             continue;
         };
         match ran.status {
-            Some(0) => {
-                return Ok(HostContainers::Listed {
-                    engine,
-                    containers: parse_list(engine, &ran.stdout)?,
-                });
-            }
+            Some(0) => match read_listing(engine, &ran.stdout)? {
+                Listing::Containers(containers) => {
+                    return Ok(HostContainers::Listed { engine, containers });
+                }
+                Listing::DockerIsPodman => docker_is_podman = true,
+            },
             Some(_) | None => {
                 let message = first_line(&ran.stderr);
                 if message.to_ascii_lowercase().contains("permission denied") {
@@ -854,8 +868,23 @@ async fn list_locally(
             }
         }
     }
-    Ok(HostContainers::NoEngine)
+    none_listed(docker_is_podman)
 }
+
+/// What a host is told to have when neither engine listed its containers.
+pub(crate) fn none_listed(docker_is_podman: bool) -> Result<HostContainers, ContainerError> {
+    if docker_is_podman {
+        Err(ContainerError::Failed {
+            engine: ContainerEngine::Docker,
+            message: NO_PODMAN_BESIDE.to_owned(),
+        })
+    } else {
+        Ok(HostContainers::NoEngine)
+    }
+}
+
+/// Why nothing is listed where `docker` is Podman and `podman` is not found.
+const NO_PODMAN_BESIDE: &str = "it is Podman here, and `podman` is not on the PATH";
 
 /// The engine is not on this machine.
 fn not_here(engine: ContainerEngine) -> ContainerError {
@@ -953,11 +982,50 @@ struct PodmanEntry {
     labels: Option<BTreeMap<String, String>>,
 }
 
-/// The containers in an engine's listing, sorted by name.
-pub(crate) fn parse_list(
+/// What an engine's listing says.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Listing {
+    /// Its containers, sorted by name.
+    Containers(Vec<Container>),
+    /// The listing was asked of `docker`, and Podman wrote it: the `podman-docker` package of
+    /// Fedora and RHEL gives Podman that name (SSH-400). `podman` is asked next, so that all
+    /// that is done with these containers is Podman's: its name, its listing and what its
+    /// shells need as they open (SSH-396).
+    DockerIsPodman,
+}
+
+/// Reads an engine's listing, whoever wrote it. One with no container says nothing of who did.
+pub(crate) fn read_listing(
     engine: ContainerEngine,
     output: &[u8],
-) -> Result<Vec<Container>, ContainerError> {
+) -> Result<Listing, ContainerError> {
+    match engine {
+        ContainerEngine::Docker if written_by_podman(output) => Ok(Listing::DockerIsPodman),
+        ContainerEngine::Docker | ContainerEngine::Podman => {
+            parse_list(engine, output).map(Listing::Containers)
+        }
+    }
+}
+
+/// Whether the first line of what `docker` listed is a container as Podman writes it, whose id is
+/// `Id`: Docker's is `ID`.
+fn written_by_podman(output: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Line {
+        #[serde(rename = "ID")]
+        docker: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "Id")]
+        podman: Option<serde::de::IgnoredAny>,
+    }
+    String::from_utf8_lossy(output)
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .and_then(|line| serde_json::from_str::<Line>(line).ok())
+        .is_some_and(|line| line.docker.is_none() && line.podman.is_some())
+}
+
+/// The containers in an engine's listing, sorted by name.
+fn parse_list(engine: ContainerEngine, output: &[u8]) -> Result<Vec<Container>, ContainerError> {
     let text = String::from_utf8_lossy(output);
     let unreadable = |error: serde_json::Error| ContainerError::Failed {
         engine,
@@ -1109,6 +1177,69 @@ mod tests {
             "{listed:?}"
         );
         assert!(dir.path().join("docker.late").exists());
+    }
+
+    /// A `PATH` whose `docker` runs Podman, as the `podman-docker` package leaves it: its line on
+    /// the error output, and Podman's words for what is asked; and `podman` itself, if asked for.
+    fn podman_as_docker(dir: &std::path::Path, with_podman: bool) -> LocalEngines {
+        let line = r#"{"Id":"c3d4","Image":"localhost/app:1","Labels":{"tier":"web"},"Names":["web"],"State":"running","Status":"Up 5 seconds"}"#;
+        let (docker, podman) = if cfg!(windows) {
+            (
+                format!("@echo Emulate Docker CLI using podman. 1>&2\r\n@echo {line}\r\n"),
+                format!("@echo [{line}]\r\n"),
+            )
+        } else {
+            (
+                format!("#!/bin/sh\necho 'Emulate Docker CLI using podman.' >&2\necho '{line}'\n"),
+                format!("#!/bin/sh\necho '[{line}]'\n"),
+            )
+        };
+        let name = |program: &str| {
+            if cfg!(windows) {
+                format!("{program}.cmd")
+            } else {
+                program.to_owned()
+            }
+        };
+        crate::stand_in::write_program(&dir.join(name("docker")), &docker);
+        if with_podman {
+            crate::stand_in::write_program(&dir.join(name("podman")), &podman);
+        }
+        LocalEngines {
+            path: Some(dir.as_os_str().to_owned()),
+            env: Vec::new(),
+        }
+    }
+
+    /// SSH-400: what is listed is `podman`'s, so its shells are Podman's too, and get no size
+    /// while they open (SSH-396).
+    #[tokio::test]
+    async fn a_docker_that_is_podman_counts_as_podman() {
+        let dir = tempfile::tempdir().unwrap();
+        let engines = podman_as_docker(dir.path(), true);
+        let listed = list_locally(&engines, LOCAL_LIMIT).await;
+        let Ok(HostContainers::Listed { engine, containers }) = &listed else {
+            panic!("{listed:?}");
+        };
+        assert_eq!(*engine, ContainerEngine::Podman);
+        assert_eq!(containers.len(), 1);
+        assert_eq!(containers[0].name, "web");
+        assert_eq!(
+            containers[0].labels.get("tier").map(String::as_str),
+            Some("web")
+        );
+        assert_eq!(engine.early_size(), EarlySize::Held);
+    }
+
+    #[tokio::test]
+    async fn a_docker_that_is_podman_with_no_podman_beside_it_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let engines = podman_as_docker(dir.path(), false);
+        let listed = list_locally(&engines, LOCAL_LIMIT).await;
+        assert_eq!(
+            listed.unwrap_err().to_string(),
+            "docker said: it is Podman here, and `podman` is not on the PATH"
+        );
     }
 
     #[test]

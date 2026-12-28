@@ -28,3 +28,6 @@ Match User spelaion-podman
 # The real Podman, rootless; its runtime folder made by the entrypoint (no logind here).
 Match User spelaion-rootless
   SetEnv PATH=/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1100
+# The same, with a `docker` that is Podman.
+Match User spelaion-podman-docker
+  SetEnv PATH=/opt/podman-docker:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1101
