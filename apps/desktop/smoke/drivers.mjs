@@ -26,7 +26,7 @@
 // - `viewport(size)`: gives the page `{ width, height }`, smaller than the window may be, as a zoom
 //   does, and `null` its own again; `false` where the driver cannot (WebDriver, SSH-375).
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isOffScreen } from "./offscreen.mjs";
@@ -132,6 +132,22 @@ async function until(what, ms, probe) {
     await sleep(250);
   }
   throw new Error(`timed out waiting for ${what}${last ? `: ${last.message}` : ""}`);
+}
+
+/** The processes that run the program `app`, on Linux, where WebKitWebDriver starts the app and the
+ *  tests know only its path. One that has ended and waits for its parent to notice does not count. */
+export function processesOf(app) {
+  const program = realpathSync(app);
+  return readdirSync("/proc")
+    .filter((entry) => /^\d+$/.test(entry))
+    .filter((pid) => {
+      try {
+        return readlinkSync(`/proc/${pid}/exe`) === program;
+      } catch {
+        return false; // Not ours to read, or gone.
+      }
+    })
+    .map(Number);
 }
 
 /** What the system shows when WebView2's debugging port never answers: its processes, the
@@ -485,15 +501,9 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
       }
     },
     alive: () => server.exitCode === null,
-    // tauri-driver outlives the app: the app has ended when it has no window left.
-    async ended() {
-      try {
-        const handles = await request("GET", `${base}/window/handles`);
-        return handles.length === 0;
-      } catch {
-        return true;
-      }
-    },
+    // Its process, not its windows: with none left, WebDriver would say the same of an app that
+    // never ends (SSH-402).
+    ended: async () => processesOf(app).length === 0,
     async killApp() {
       // SIGKILL by the app's own path: nothing of it runs its exit, as in a crash.
       try {
@@ -503,8 +513,15 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
       }
       await sleep(1000);
     },
+    // Deleting the session closes the page and not the window, so the app goes on: it is
+    // WebKitWebDriver that kills it, just after it answers. tauri-driver, told to end, kills
+    // WebKitWebDriver at once: too soon, and the app is left open with its window (SSH-402).
     async quit() {
       await request("DELETE", base).catch(() => {});
+      await until("the app to end", 10_000, () => (processesOf(app).length === 0 ? true : undefined)).catch(() => {
+        log("the app was still running 10 s after its WebDriver session: ending it");
+        for (const pid of processesOf(app)) process.kill(pid, "SIGKILL");
+      });
       server.kill();
     },
   };

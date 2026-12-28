@@ -64,7 +64,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cdp, webdriver } from '../smoke/drivers.mjs';
+import { cdp, processesOf, webdriver } from '../smoke/drivers.mjs';
 import { measurementRefusal } from '../smoke/offscreen.mjs';
 import { memoryOf, perExtraSession } from './budgets.mjs';
 
@@ -241,15 +241,7 @@ function runningApp() {
     ]);
     if (found) return Number(found);
   } else {
-    const real = fs.realpathSync(binary);
-    for (const entry of fs.readdirSync('/proc')) {
-      if (!/^\d+$/.test(entry)) continue;
-      try {
-        if (fs.readlinkSync(`/proc/${entry}/exe`) === real) return Number(entry);
-      } catch {
-        // Not ours to read, or gone.
-      }
-    }
+    return processesOf(binary)[0] ?? null;
   }
   return null;
 }
@@ -430,20 +422,6 @@ async function perSession() {
   };
 }
 
-/** Waits for the app to end once its driver has let it go, and ends it if it does not: 3 of 60
- *  starts on the runner were still there after 10 s, their sessions closed (SSH-393). */
-async function endApp() {
-  const ended = () => (runningApp() === null ? true : undefined);
-  try {
-    await until('the app to end', 10000, ended);
-  } catch {
-    log('the app was still running 10 s after its window was closed: ending it');
-    const left = runningApp();
-    if (left !== null) process.kill(left, 'SIGKILL');
-    await until('the app to end, killed', 10000, ended);
-  }
-}
-
 /** Starts the app over a personal folder of its own, gives `run` its page once the tree is there,
  *  and ends it. */
 async function withApp(run) {
@@ -480,7 +458,6 @@ async function withApp(run) {
     throw error;
   } finally {
     await driver.quit().catch(() => {});
-    await endApp();
     fs.rmSync(dirs.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }
 }
