@@ -355,8 +355,8 @@ function Read-Kept {
 # --- temporary folders ------------------------------------------------------------------------
 
 # A run's own temporary folder, target/full-smoke/tmp-<time>, given to the build and the smoke as
-# TEMP and TMP: node's os.tmpdir() reads TEMP first, so run.mjs's spelaion-smoke-* folders (the
-# app's personal folder, WebView2's profile) and smoke/build.mjs's are made there, and the app
+# TEMP and TMP: node's os.tmpdir() reads TEMP first, so run.mjs's spelaion-smoke-* folder (the
+# app's personal folder, WebView2's profile) is made there, and the app
 # inherits it. Removing that folder removes them and nothing of another session's.
 function Remove-RunTempFolder([string]$dir) {
     if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return }

@@ -242,6 +242,9 @@ export async function cdp({ app, env, port, log }) {
     page = await until("the app's page over CDP", 120_000, async () => (await pages())[0]);
   } catch (error) {
     diagnose(port, env, log);
+    // Nobody else ends it: whoever asked for a driver got none.
+    child.kill();
+    await Promise.race([exited, sleep(5000)]);
     throw error;
   }
   const { listen, call: callOn } = cdpCalls();

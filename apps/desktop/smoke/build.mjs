@@ -9,8 +9,7 @@
 //
 //   node smoke/build.mjs        (SMOKE_CDP_PORT, default 9555, as smoke/run.mjs reads it)
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const desktop = resolve(import.meta.dirname, "..");
@@ -27,7 +26,10 @@ if (process.platform === "win32") {
     ...window,
     additionalBrowserArgs: `${window.additionalBrowserArgs ?? defaults}${drawing} --remote-debugging-port=${port}`,
   }));
-  const file = join(mkdtempSync(join(tmpdir(), "spelaion-smoke-build-")), "smoke.conf.json");
+  // Beside what the build makes, never in the temporary folder: nothing would remove it there.
+  const target = resolve(desktop, process.env.CARGO_TARGET_DIR ?? "../../target");
+  mkdirSync(target, { recursive: true });
+  const file = join(target, "smoke.conf.json");
   writeFileSync(file, JSON.stringify({ app: { windows } }));
   args.push("--config", file);
   console.log(`the smoke build's windows open WebView2's debugging port ${port}`);
