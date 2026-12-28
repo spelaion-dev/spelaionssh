@@ -106,15 +106,19 @@ impl View {
 /// A core whose personal folder has dockerhost itself (`host`) and one saved container per
 /// `(id, [container] table)`.
 fn fixture(containers: &[(&str, &str)]) -> Option<(Core, tempfile::TempDir)> {
+    fixture_as(env::SSH_USER, containers)
+}
+
+/// The same, each server logging in as `user`.
+fn fixture_as(user: &str, containers: &[(&str, &str)]) -> Option<(Core, tempfile::TempDir)> {
     let address = env::address(env::SSH_DOCKER)?;
     let keys = env::keys()?;
     let dir = tempfile::tempdir().expect("a temporary folder");
     let root = dir.path();
     let (host, port) = address.rsplit_once(':').expect("host:port");
     let server = format!(
-        "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{}\"\nauth = [\"key\"]\n\
+        "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{user}\"\nauth = [\"key\"]\n\
          identity_file = '{}'\n",
-        env::SSH_USER,
         keys.join("id_ed25519").display()
     );
     std::fs::create_dir_all(root.join("servers")).unwrap();
@@ -309,4 +313,43 @@ async fn more_than_one_match_or_none_fails_and_names_what_there_is() {
         }
         other => panic!("not a saved container's failure: {other:?}"),
     }
+}
+
+/// SSH-400: on an account whose `docker` is Podman, a container saved with `docker` as its
+/// engine, or with none, is found in `podman`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_container_is_found_where_docker_is_podman() {
+    let Some((core, _dir)) = fixture_as(
+        "spelaion-podman-docker",
+        &[
+            ("named", "engine = \"docker\"\nname = \"web\"\n"),
+            ("labelled", "label = \"tier=web\"\n"),
+            ("gone", "name = \"spelaion-no-such-container\"\n"),
+        ],
+    ) else {
+        return;
+    };
+    for id in ["named", "labelled"] {
+        let (session, view) = open(&core, id).await;
+        view.until("the container's prompt", |view| view.text().contains("# "))
+            .await;
+        core.write(
+            session,
+            b"echo in-$((6*7))\r".to_vec(),
+            InputOrigin::View(view.id),
+        );
+        view.until("the container's answer", |view| {
+            view.text().contains("in-42")
+        })
+        .await;
+        core.close(session);
+    }
+    let (_, view) = open(&core, "gone").await;
+    match view.failed().await.kind {
+        FailureKind::SavedContainer {
+            problem: SavedContainerProblem::NotFound { engine, .. },
+        } => assert_eq!(engine, "podman"),
+        other => panic!("not a saved container's failure: {other:?}"),
+    }
+    core.end_container_shells(LIMIT).await;
 }

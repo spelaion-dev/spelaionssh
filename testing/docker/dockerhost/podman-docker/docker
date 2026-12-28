@@ -1,0 +1,6 @@
+#!/bin/sh
+# The `docker` that Fedora's and RHEL's `podman-docker` package installs (SSH-400): it says so on
+# the error output, and runs Podman with the same arguments.
+[ -e /etc/containers/nodocker ] || \
+echo "Emulate Docker CLI using podman. Create /etc/containers/nodocker to quiet msg." >&2
+exec /usr/bin/podman "$@"

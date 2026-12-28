@@ -39,7 +39,9 @@ use crate::agents::{
     same_server,
 };
 use crate::approval::{ApprovalCall, ApprovalTarget, Asking, NotApproved, Withdrawal};
-use crate::containers::{ContainerEngine, HostContainers, container_name, parse_list};
+use crate::containers::{
+    ContainerEngine, HostContainers, Listing, container_name, none_listed, read_listing,
+};
 use crate::files::{RemotePath, SHELL_PROBE, quote, reads_quotes_as_posix};
 use crate::kube::{Kubectl, Pod, PodTarget};
 
@@ -471,6 +473,9 @@ impl Core {
             request: String::new(),
         };
         self.agent_audited(audit, record, checked, |connection| async move {
+            let in_words =
+                |error: crate::containers::ContainerError| Failure::from(error.to_string());
+            let mut docker_is_podman = false;
             for engine in ContainerEngine::ALL {
                 let ran = self
                     .agent_ran(
@@ -483,9 +488,12 @@ impl Core {
                     .map_err(Failure::from)?;
                 match ran.exit {
                     CommandExit::Status(0) => {
-                        let containers = parse_list(engine, &ran.stdout)
-                            .map_err(|error| Failure::from(error.to_string()))?;
-                        return Ok(HostContainers::Listed { engine, containers });
+                        match read_listing(engine, &ran.stdout).map_err(in_words)? {
+                            Listing::Containers(containers) => {
+                                return Ok(HostContainers::Listed { engine, containers });
+                            }
+                            Listing::DockerIsPodman => docker_is_podman = true,
+                        }
                     }
                     CommandExit::Status(NOT_FOUND) => {}
                     CommandExit::Status(_) | CommandExit::Signal(_) | CommandExit::Unknown => {
@@ -500,7 +508,7 @@ impl Core {
                     }
                 }
             }
-            Ok(HostContainers::NoEngine)
+            none_listed(docker_is_podman).map_err(in_words)
         })
         .await
     }

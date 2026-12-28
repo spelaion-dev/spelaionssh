@@ -195,8 +195,9 @@ services:
   # A host of containers (SSH-93, ADR-015): its own Docker daemon (privileged: Docker in
   # Docker, so the machine's Docker is never reached) with the containers "app" (running) and
   # "idle" (created), and accounts for the real engine, its "permission denied", no engine,
-  # a stand-in Podman and the real Podman, rootless, with "web" (running) and "batch" (created)
-  # (dockerhost/Dockerfile). Also behind bastion2 as "dockerhost".
+  # a stand-in Podman, the real Podman, rootless, with "web" (running) and "batch" (created), and
+  # a `docker` that is Podman, with a "web" of its own (dockerhost/Dockerfile). Also behind
+  # bastion2 as "dockerhost".
   dockerhost:
     build: ./dockerhost
     privileged: true

@@ -7,6 +7,7 @@
 #   spelaion-noengine  a PATH with neither engine
 #   spelaion-podman    a PATH with no `docker` and the stand-in `podman` (stand-in/podman)
 #   spelaion-rootless  a PATH with no `docker` and the real Podman, rootless
+#   spelaion-podman-docker  the same, and a `docker` that runs it (podman-docker/docker, SSH-400)
 FROM docker:27-dind
 
 RUN apk add --no-cache --upgrade openssh-client-common openssh-server openssh-sftp-server \
@@ -16,16 +17,18 @@ RUN apk add --no-cache --upgrade openssh-client-common openssh-server openssh-sf
       adduser -D -s /bin/sh "$user" && echo "$user:*" | chpasswd -e; \
     done \
  && adduser -D -s /bin/sh -u 1100 spelaion-rootless \
- && echo "spelaion-rootless:*" | chpasswd -e \
- && echo "spelaion-rootless:200000:65536" > /etc/subuid \
- && echo "spelaion-rootless:200000:65536" > /etc/subgid \
+ && adduser -D -s /bin/sh -u 1101 spelaion-podman-docker \
+ && printf '%s:*\n' spelaion-rootless spelaion-podman-docker | chpasswd -e \
+ && printf '%s:65536\n' spelaion-rootless:200000 spelaion-podman-docker:300000 > /etc/subuid \
+ && cp /etc/subuid /etc/subgid \
  && adduser spelaion docker \
  && rm -f /etc/ssh/ssh_host_*
 
 COPY sshd_config /etc/ssh/sshd_config
 COPY entrypoint.sh /etc/spelaion/entrypoint.sh
 COPY stand-in/podman /opt/stand-in/podman
-RUN chmod 755 /opt/stand-in/podman
+COPY podman-docker/docker /opt/podman-docker/docker
+RUN chmod 755 /opt/stand-in/podman /opt/podman-docker/docker
 # Rootless Podman inside a container: no systemd, no cgroups to delegate, no network needed.
 COPY containers.conf /etc/containers/containers.conf
 COPY storage.conf /etc/containers/storage.conf
