@@ -25,8 +25,8 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, Pty};
 use spelaionssh_config::{
-    AGENTS_FILE, ClusterKey, ConnectionId, KubernetesSettings, close_team_folder, open_team_folder,
-    open_team_folders,
+    AGENTS_FILE, APPROVAL_WAIT_SECONDS, ClusterKey, ConnectionId, KubernetesSettings,
+    close_team_folder, open_team_folder, open_team_folders,
 };
 use spelaionssh_core::agent_shells::WaitFor;
 use spelaionssh_core::agents::{AgentError, CommandLimits, FileLimits};
@@ -287,6 +287,25 @@ enum Whose {
     Teams,
 }
 
+/// How long a card waits in a call whose files do not change meanwhile.
+const ANSWERED_AT_ONCE: Duration = Duration::from_secs(20);
+
+/// How long it waits in one that changes them ([`Fixture::call_while`]): the longest the person's
+/// own file may say. They are written and flushed while the card waits, and trusting a folder waits
+/// for every other case that is trusting its own, since a process does it one at a time: a slow
+/// disk takes all that from the card, which must still be there to be approved, or the check
+/// after an approval is never tried.
+fn while_files_change() -> Duration {
+    Duration::from_secs((*APPROVAL_WAIT_SECONDS.end()).into())
+}
+
+fn answered_within(answer_within: Duration) -> ApprovalLimits {
+    ApprovalLimits {
+        answer_within,
+        connect_within: Duration::from_secs(5),
+    }
+}
+
 struct Fixture {
     personal: tempfile::TempDir,
     team: tempfile::TempDir,
@@ -364,10 +383,7 @@ impl Fixture {
                 app_file: known,
             },
         );
-        core.set_approval_limits(ApprovalLimits {
-            answer_within: Duration::from_secs(20),
-            connect_within: Duration::from_secs(5),
-        });
+        core.set_approval_limits(answered_within(ANSWERED_AT_ONCE));
         let fixture = Self {
             personal,
             team,
@@ -631,6 +647,8 @@ impl Fixture {
     ) -> Result<(), AgentError> {
         self.heard.clear();
         self.other.clear();
+        self.core
+            .set_approval_limits(answered_within(while_files_change()));
         let mut made = self.make(call, shell);
         let question = tokio::select! {
             question = self.asked() => question,
@@ -638,7 +656,10 @@ impl Fixture {
         };
         meanwhile(self);
         self.endpoint.answer(&question, answer).unwrap();
-        made.await.unwrap()
+        let result = made.await.unwrap();
+        self.core
+            .set_approval_limits(answered_within(ANSWERED_AT_ONCE));
+        result
     }
 
     /// Everything either server heard since the call was made, after a moment for it to land.
@@ -1287,6 +1308,23 @@ impl Fixture {
         close_team_folder(self.personal.path(), &roots[0]).unwrap();
     }
 
+    /// Types into `shell`, which must end before anyone is asked: a question fails the test at
+    /// once. The call has no time to end in, since its audit entry is written to the disk.
+    // As `call_while`.
+    #[allow(clippy::result_large_err)]
+    async fn type_unasked(&mut self, shell: &str) -> Result<(), AgentError> {
+        let mut made = self.make(Call::Type, shell);
+        loop {
+            tokio::select! {
+                ended = &mut made => return ended.unwrap(),
+                notice = self.notices.recv() => match notice.expect("the endpoint is open") {
+                    ApprovalNotice::Asked(_) => panic!("refused, not asked about"),
+                    ApprovalNotice::Ended { .. } => {}
+                },
+            }
+        }
+    }
+
     // As `call_while`.
     #[allow(clippy::result_large_err)]
     async fn read_screen(&self, shell: &str) -> Result<(), AgentError> {
@@ -1349,11 +1387,7 @@ async fn another_server_ends_the_shell(mut fx: Fixture, how: How, case: UnderASh
     let made = if how.reads_first {
         fx.read_screen(&shell).await
     } else {
-        // Refused before anyone is asked: with a card, this would wait for its answer.
-        tokio::time::timeout(Duration::from_secs(10), fx.make(Call::Type, &shell))
-            .await
-            .expect("refused, not asked about")
-            .unwrap()
+        fx.type_unasked(&shell).await
     };
     let refused = made.expect_err("the server is another one");
     assert!(matches!(refused, AgentError::ShellEnded { .. }));
@@ -1476,7 +1510,7 @@ fn a_shell_whose_team_server_was_changed_and_trusted_again_is_closed() {
                 .unwrap();
         },
     }];
-    under_a_shell(Whose::Teams, &cases, |fx, how, case| async move {
+    under_a_shell(Whose::Teams, &cases, |mut fx, how, case| async move {
         // Undone, a team's file is a change to trust again: only the refusal is looked at here.
         let shell = fx.shell(Call::Type).await;
         (case.change)(&fx);
@@ -1486,10 +1520,7 @@ fn a_shell_whose_team_server_was_changed_and_trusted_again_is_closed() {
         let made = if how.reads_first {
             fx.read_screen(&shell).await
         } else {
-            tokio::time::timeout(Duration::from_secs(10), fx.make(Call::Type, &shell))
-                .await
-                .expect("refused, not asked about")
-                .unwrap()
+            fx.type_unasked(&shell).await
         };
         assert_eq!(made.unwrap_err().to_string(), ANOTHER_SERVER);
         assert_eq!(fx.heard().await, Vec::<String>::new());

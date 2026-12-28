@@ -387,6 +387,9 @@ shell is closed, so a second card never names the changed server for a shell on 
 `tests/approval_recheck.rs` tries it for each call, on the server, in a container and in a pod,
 on an SSH server of its own; the pods are a cluster entry's with `server =`, so its `kubectl` is
 a command that server hears.
+Its cards wait the longest a person's file may say while the test changes files (`call_while`):
+`trust_folder` holds a lock of the process while it flushes, so on a slow disk a case waits for the
+flushes of all the others, and with 20 s its card was gone before it was approved (SSH-401).
 `ask.rs` is the MCP side:
 no key file is no app; it connects (`connect_within`), proves (`wire::prove_as_mcp`, before any
 byte of the call; an endpoint that is held and does not let it in or prove the key in time is
