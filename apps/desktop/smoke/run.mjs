@@ -1404,14 +1404,12 @@ async function searchOverTerminal(page, what, { pane = `document.querySelector('
   /** That the bar is over the terminal, both in the `room` the terminal had alone. */
   const over = async (room = before) => {
     const now = `(() => { const bar = ${BAR}; const at = ${box}(bar); const terminal = ${box}(${HOST}); const rows = ${box}(${HOST}.querySelector('.xterm-screen'));
-      // The addon that fits the rows counts the terminal's own padding as room (SSH-410).
-      const pad = parseFloat(getComputedStyle(${HOST}).paddingTop);
       const room = ${JSON.stringify(room)}; const same = (a, b) => Math.abs(a - b) < 1.5;
       const out = [...bar.querySelectorAll('input, label, button, [role=status]')].filter((e) => { const b = e.getBoundingClientRect();
         return b.left < at.left - 1 || b.right > at.right + 1 || b.top < at.top - 1 || b.bottom > at.bottom + 1 || e.scrollWidth > e.clientWidth + 1 && !e.matches('input'); }).map((e) => e.getAttribute('aria-label') ?? e.textContent);
       return { right: same(at.left, room.left) && same(at.right, room.right) && same(at.top, room.top) && same(terminal.top, at.bottom)
           && same(terminal.left, room.left) && same(terminal.right, room.right) && same(terminal.bottom, room.bottom)
-          && rows.bottom <= terminal.bottom + pad + 1 && rows.right <= terminal.right + 1 && out.length === 0,
+          && rows.bottom <= terminal.bottom + 1 && rows.right <= terminal.right + 1 && out.length === 0,
         bar: at, terminal, rows, room, out }; })()`;
     try {
       return await page.waitFor("the search bar over its terminal", `((now) => now.right && now)(${now})`, 5_000);
@@ -2018,6 +2016,40 @@ function boxes() {
   })()`);
 }
 
+/** SSH-410: whatever its height, the terminal of the tab in front has its last row whole, and no room
+ *  for one more. Its tab is made shorter a pixel at a time, a row's height in all. */
+async function rowsWhole() {
+  const { row, tried, wrong } = await driver.evaluate(`(async () => {
+    const panel = document.querySelector('.tab-panel:not([hidden])');
+    const host = panel.querySelector('.terminal-host');
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    const look = () => {
+      const screen = host.querySelector('.xterm-screen').getBoundingClientRect();
+      const row = screen.height / host.querySelectorAll('.xterm-rows > div').length;
+      const spare = host.getBoundingClientRect().bottom - screen.bottom;
+      return { row, spare, right: spare >= -1 && spare < row + 1 };
+    };
+    const { row } = look();
+    let tried = 0;
+    try {
+      for (let less = 0; less <= Math.ceil(row); less++) {
+        panel.style.paddingBottom = less + 'px';
+        await frame();
+        // The rows are fitted once the page knows the terminal's new size: at most 2 s for it.
+        for (const until = performance.now() + 2000; !look().right && performance.now() < until; ) await frame();
+        await frame();
+        tried++;
+        if (!look().right) return { row, tried, wrong: { less, height: host.getBoundingClientRect().height, ...look() } };
+      }
+      return { row, tried, wrong: null };
+    } finally {
+      panel.style.paddingBottom = '';
+    }
+  })()`);
+  if (wrong) throw new Error(`the terminal's last row is cut, or one more would fit: ${JSON.stringify(wrong)}`);
+  log(`the terminal's last row is whole at ${tried} heights, one pixel apart (a row is ${row} px)`);
+}
+
 /** SSH-173 (SSH-40): a single terminal fills its whole tab; a split tab shows both panes,
  *  each filling its half, with a divider between them. */
 async function panesFill(page) {
@@ -2026,6 +2058,7 @@ async function panesFill(page) {
   if (!(terminal && terminal.h >= panel.h * 0.85 && terminal.w >= panel.w * 0.95)) {
     throw new Error(`the terminal does not fill its tab: ${JSON.stringify({ panel, terminal })}`);
   }
+  await rowsWhole();
   await markViews();
   // Alt+Shift+Plus splits to the right, Alt+Shift+Minus down: each time a second session of
   // the same server, in a pane of its own; then Ctrl+Shift+W closes it, asking first.

@@ -822,7 +822,10 @@ only for the personal folder and hides host, route, session, files and forwards 
   for `strokeWidth` in a component fails `check-ui-tokens.mjs`. Found while measuring: xterm.js's
   viewport is black in its stylesheet and shows under the last row whenever the pane's height
   is not a whole number of rows, so it is transparent and `terminal.ts` paints the host with the
-  terminal's own background (a scheme's or a tint's too). At the default 1280×800 window and
+  terminal's own background (a scheme's or a tint's too). The host has the terminal's margin and is
+  `content-box`: the fit add-on takes its computed height and width for the room of the rows, and
+  with the page's `border-box` those hold the margin, so at some heights the last row was cut
+  (SSH-410; the smoke's `rowsWhole` tries each pixel of a row). At the default 1280×800 window and
   13px font a terminal beside the connections is 121 columns (123 before the panels).
 - The connections as one compact tree (SSH-196, SpelaionDB's ADR-099 point 7, ADR-106 point 1):
   `App` keeps, beside each session's state, the connection the core says it was opened on

@@ -1863,8 +1863,11 @@ button {
   min-width: 0;
   min-height: 0;
 }
-/* A terminal fills its pane; xterm.js draws inside, at the size it fits. */
+/* A terminal fills its pane; xterm.js draws inside, at the size it fits. Its fit add-on takes
+   the computed height and width of this element for the room of the rows, and takes no padding
+   of it away: with `border-box` they hold the padding, and at some heights the last row was cut. */
 .terminal-host {
+  box-sizing: content-box;
   flex: 1;
   min-width: 0;
   min-height: 0;
