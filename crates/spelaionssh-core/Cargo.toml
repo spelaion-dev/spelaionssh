@@ -51,6 +51,11 @@ vt100.workspace = true
 # as the server's bytes: a name that is not UTF-8 is used again as it came (phase 0, SSH-2).
 russh-sftp = { version = "4", features = ["raw-string"] }
 
+# The end of a local program known without collecting it, which would give its number to others
+# (local.rs). The version the shared code uses, so it stays one copy.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [dev-dependencies]
 async-trait.workspace = true
 # A proposal's item written into the state file by hand, to see it checked again (SSH-275).
