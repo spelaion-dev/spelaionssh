@@ -64,6 +64,8 @@
 /apps/desktop/scripts/signing-workflows.test.mjs  @petilolz @frglez
 # That an update closes no other open copy of the app.
 /crates/spelaionssh-core/src/running.rs     @petilolz @frglez
+# That it cuts nothing of an agent's with nobody asked.
+/crates/spelaionssh-core/src/agents_work.rs @petilolz @frglez
 
 # What may get into the binaries: licenses, advisories, sources.
 /deny.toml                                  @petilolz @frglez

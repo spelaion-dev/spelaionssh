@@ -95,6 +95,10 @@ serde_json = "1"
 [dev-dependencies]
 spelaionssh-testing.workspace = true
 tauri = { version = "2", features = ["test"] }
+# A real client against this binary started with `mcp` (tests/agents_work.rs, SSH-428).
+rmcp = { version = "3.17", default-features = false, features = ["client", "transport-io"] }
+spelaionssh-store.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "net", "time"] }
 
 [lints]
 workspace = true

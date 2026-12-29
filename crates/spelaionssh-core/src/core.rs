@@ -221,6 +221,8 @@ pub(crate) struct Shared {
     typing: Arc<crate::pacing::Typing>,
     /// How long a connection an agent used stays open once idle, in milliseconds (ADR-011).
     agent_idle_ms: AtomicU64,
+    /// Where agents' calls are told to the app, in the server whose program an update closes.
+    agents_work: std::sync::OnceLock<crate::agents_work::AgentsWork>,
     /// Agents' shells of their own (ADR-028): never in `directory`, so never a session of the
     /// person's, never viewed, never in an input group.
     agent_shells: crate::agent_shells::AgentShells,
@@ -390,6 +392,7 @@ impl Core {
                 next_view: AtomicU64::new(1),
                 typing: Arc::new(crate::pacing::Typing::new()),
                 agent_idle_ms: AtomicU64::new(AGENT_IDLE_DEFAULT.as_millis() as u64),
+                agents_work: std::sync::OnceLock::new(),
                 agent_shells: crate::agent_shells::AgentShells::default(),
                 approvals: crate::approval::Approvals::default(),
                 agent_session: crate::agents::new_agent_session(),
@@ -403,6 +406,31 @@ impl Core {
     /// Agents' shells of their own (ADR-028), apart from the person's sessions.
     pub(crate) fn agent_shells(&self) -> &crate::agent_shells::AgentShells {
         &self.shared.agent_shells
+    }
+
+    /// From now on agents' calls and shells are told to the app in the personal folder
+    /// `personal`, and none starts while it installs an update (SSH-428): for a process that an
+    /// installer closes.
+    pub fn tell_agents_work(&self, personal: &std::path::Path) {
+        let _ = self
+            .shared
+            .agents_work
+            .set(crate::agents_work::AgentsWork::new(personal));
+    }
+
+    /// Something of an agent starts: it is under way until what this gives is dropped. `None`
+    /// when no update would cut it.
+    pub(crate) async fn agent_starts(
+        &self,
+    ) -> Result<Option<crate::agents_work::AtWork>, crate::agents::AgentError> {
+        match self.shared.agents_work.get() {
+            None => Ok(None),
+            Some(work) => work
+                .start()
+                .await
+                .map(Some)
+                .map_err(|_| crate::agents::AgentError::UpdateInstalling),
+        }
     }
 
     /// What the audit calls this run of the MCP server.

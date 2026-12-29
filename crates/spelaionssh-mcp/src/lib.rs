@@ -1648,6 +1648,13 @@ impl McpServer {
         })
     }
 
+    /// Its calls and shells are told to the app, which asks the person before an update cuts
+    /// them, and none starts while one is installed (SSH-428): for a server whose program the
+    /// update's installer closes.
+    pub fn tell_the_app(&self) {
+        self.core.tell_agents_work(&self.personal);
+    }
+
     /// How long a call waits for the person's approval in the app (tests set short ones).
     pub fn set_approval_limits(&self, limits: spelaionssh_core::approval::ApprovalLimits) {
         self.core.set_approval_limits(limits);
@@ -1756,10 +1763,19 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for WatchedInput<R> {
     }
 }
 
-/// `spelaionssh mcp`, and the app's own executable started with `mcp` (SSH-300): this process
+/// Whose program serves MCP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    /// The command line's, which an update of the app leaves alone.
+    CommandLine,
+    /// The app's own, started with `mcp` (SSH-300): on Windows the installer of an update closes it.
+    App,
+}
+
+/// `spelaionssh mcp`, and the app's own executable started with `mcp`: this process
 /// serves MCP on standard input and output until the client goes away, and nothing else. Notes go
 /// to standard error: standard output is the MCP stream.
-pub fn run_stdio() -> std::process::ExitCode {
+pub fn run_stdio(program: Program) -> std::process::ExitCode {
     use std::process::ExitCode;
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -1768,7 +1784,7 @@ pub fn run_stdio() -> std::process::ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(serve_stdio()) {
+    match runtime.block_on(serve_stdio(program)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("spelaionssh mcp: {error}");
@@ -1778,11 +1794,13 @@ pub fn run_stdio() -> std::process::ExitCode {
 }
 
 /// `spelaionssh mcp`: serves on standard input and output, over the person's own folder.
-pub async fn serve_stdio() -> Result<(), McpError> {
+async fn serve_stdio(program: Program) -> Result<(), McpError> {
     let personal = spelaionssh_config::personal_folder().ok_or(McpError::NoPersonalFolder)?;
     let (input, output) = rmcp::transport::stdio();
-    McpServer::open(&personal, CommandLimits::default())
-        .await?
-        .serve_io(input, output)
-        .await
+    let server = McpServer::open(&personal, CommandLimits::default()).await?;
+    match program {
+        Program::App => server.tell_the_app(),
+        Program::CommandLine => {}
+    }
+    server.serve_io(input, output).await
 }

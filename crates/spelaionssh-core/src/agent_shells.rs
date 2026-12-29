@@ -602,12 +602,13 @@ struct Reservation {
 
 impl Reservation {
     /// The shell is open on `channel`, of the server `opened_on`: its driver starts, holding
-    /// `lease` until it ends.
+    /// `lease` and `at_work` until it ends.
     fn open(
         mut self,
         opened_on: ResolvedConnection,
         channel: SessionChannel,
         lease: crate::routes::Lease,
+        at_work: Option<crate::agents_work::AtWork>,
     ) -> ShellId {
         let state = Arc::new(ShellState::new());
         let (commands, received) = mpsc::unbounded_channel();
@@ -625,7 +626,7 @@ impl Reservation {
             self.shells.clone(),
             self.id,
             channel,
-            lease,
+            (lease, at_work),
             state,
             received,
             idle,
@@ -660,7 +661,7 @@ async fn drive(
     shells: AgentShells,
     id: ShellId,
     mut channel: SessionChannel,
-    lease: crate::routes::Lease,
+    (lease, at_work): (crate::routes::Lease, Option<crate::agents_work::AtWork>),
     state: Arc<ShellState>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     idle: Duration,
@@ -716,6 +717,7 @@ async fn drive(
     // its shells has closed.
     channel.close().await;
     drop(lease);
+    drop(at_work);
 }
 
 /// A shell opened.
@@ -945,9 +947,17 @@ impl Core {
         };
         let started = std::time::Instant::now();
         let shells = self.agent_shells().clone();
-        let checked = self
+        let checked = match self
             .agent_check(&call)
-            .and_then(|admitted| Ok((admitted.on, shells.reserve(&connection)?)));
+            .and_then(|admitted| Ok((admitted.on, shells.reserve(&connection)?)))
+        {
+            // The shell's own, for as long as it is open: this call's ends with it.
+            Ok((resolved, reservation)) => self
+                .agent_starts()
+                .await
+                .map(|at_work| (resolved, reservation, at_work)),
+            Err(refused) => Err(refused),
+        };
         let record = Record {
             started,
             client: call.client,
@@ -961,11 +971,11 @@ impl Core {
             audit,
             record,
             checked,
-            |(resolved, reservation)| async move {
+            |(resolved, reservation, at_work)| async move {
                 let (channel, lease) = self.agent_channel(&resolved).await?;
                 match open(channel).await {
                     Ok(channel) => Ok(ShellOpened {
-                        shell: reservation.open(resolved, channel, lease),
+                        shell: reservation.open(resolved, channel, lease, at_work),
                     }),
                     Err(failure) => {
                         drop(lease);
@@ -1241,7 +1251,7 @@ impl Core {
             request: String::new(),
         };
         let record = self.shell_record(&call, shell, "close".to_owned());
-        // Closing needs no capability: a shell can always be closed.
+        // Closing needs no capability: a shell can be closed whatever agents may do now.
         let checked = self.agent_shells().find(shell);
         self.agent_audited(audit, record, checked, |(id, handle)| async move {
             let mut changes = handle.state.changed.subscribe();

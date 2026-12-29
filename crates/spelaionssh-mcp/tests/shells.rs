@@ -10,6 +10,7 @@ use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use spelaionssh_config::AGENTS_FILE;
 use spelaionssh_core::agents::CommandLimits;
+use spelaionssh_core::agents_work::AgentsWork;
 use spelaionssh_mcp::{McpServer, SCREEN_NOTE};
 use spelaionssh_store::{AuditAction, AuditOutcome, FILE_NAME, Store};
 use spelaionssh_testing as env;
@@ -66,6 +67,10 @@ async fn connect(personal: &Path) -> Client {
     let server = McpServer::open(personal, CommandLimits::default())
         .await
         .unwrap();
+    served(server).await
+}
+
+async fn served(server: McpServer) -> Client {
     let (server_io, client_io) = tokio::io::duplex(1 << 16);
     tokio::spawn(server.serve(tokio::io::split(server_io)));
     ().serve(tokio::io::split(client_io)).await.unwrap()
@@ -248,4 +253,75 @@ async fn a_client_opens_types_into_reads_and_closes_a_shell_of_its_own() {
         })
         .count();
     assert_eq!(refused, 4);
+}
+
+/// A shell may stay open for hours with no call: an update would cut it, so it is told to the app
+/// for as long as it is open. While one is installed nothing more is typed into it, and it goes
+/// on if in the end none was (SSH-428).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_is_under_way_for_the_app_until_it_closes() {
+    let Some(dir) = personal() else {
+        return;
+    };
+    let server = McpServer::open(dir.path(), CommandLimits::default())
+        .await
+        .unwrap();
+    server.tell_the_app();
+    let client = served(server).await;
+    let app = AgentsWork::new(dir.path());
+
+    let opened = json(
+        &call(
+            &client,
+            "open_shell",
+            serde_json::json!({ "connection": "target" }),
+        )
+        .await,
+    );
+    let shell = opened["shell"].clone();
+    assert!(app.under_way());
+
+    let held = app.hold().await.unwrap();
+    assert!(held.under_way());
+    for (tool, arguments) in [
+        ("open_shell", serde_json::json!({ "connection": "target" })),
+        (
+            "send_input",
+            serde_json::json!({ "shell": shell, "text": "exit\n" }),
+        ),
+        ("read_screen", serde_json::json!({ "shell": shell })),
+        ("close_shell", serde_json::json!({ "shell": shell })),
+    ] {
+        let refused = call(&client, tool, arguments).await;
+        assert_eq!(refused.is_error, Some(true), "{tool}: {}", text(&refused));
+        assert!(
+            text(&refused).contains("is being installed"),
+            "{tool}: {}",
+            text(&refused)
+        );
+    }
+    drop(held);
+
+    json(
+        &call(
+            &client,
+            "read_screen",
+            serde_json::json!({ "shell": shell }),
+        )
+        .await,
+    );
+    assert!(app.under_way());
+    json(
+        &call(
+            &client,
+            "close_shell",
+            serde_json::json!({ "shell": shell }),
+        )
+        .await,
+    );
+    let asked = std::time::Instant::now();
+    while app.under_way() {
+        assert!(asked.elapsed() < Duration::from_secs(30), "still under way");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

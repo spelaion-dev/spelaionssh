@@ -204,7 +204,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Request::Check { strict, root }) => check(&root, strict),
-        Ok(Request::Mcp) => spelaionssh_mcp::run_stdio(),
+        Ok(Request::Mcp) => spelaionssh_mcp::run_stdio(spelaionssh_mcp::Program::CommandLine),
         Ok(Request::Import {
             source,
             write,

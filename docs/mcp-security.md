@@ -612,6 +612,28 @@ to get around it, against testing/docker's target or an SSH server of the test's
   - `crates/spelaionssh-store/tests/audit.rs: entries_are_filtered_by_connection_tool_and_outcome`
   - `crates/spelaionssh-core/tests/agents_access.rs: the_audit_is_read_by_connection_tool_and_outcome`
 
+## While an update of the app is installed, no call starts (SSH-428)
+
+On Windows the installer closes the agents' server that the app set up, which is the app's own
+program. The app and that server tell each other by the locks of two empty files in the personal
+folder, which say that agents are doing something and nothing else: not what, nor on which server.
+
+- From the app's last look to the end every tool is refused, with the reason and its audit entry,
+  and what was under way goes on until the installer closes it. If the update is not installed,
+  calls start again.
+  - `apps/desktop/src-tauri/tests/agents_work.rs: the_app_sees_what_an_agent_runs_and_lets_nothing_start_while_it_updates`
+  - `crates/spelaionssh-core/src/agents_work.rs: no_call_starts_unseen_however_they_cross`
+  - `crates/spelaionssh-core/src/agents_work.rs: the_app_waits_for_a_start_that_is_half_way`
+- The person is not asked to approve a call that arrives meanwhile, and one they were being asked
+  about does not run if they say yes then.
+  - `crates/spelaionssh-mcp/tests/approval.rs: while_an_update_is_installed_nobody_is_asked_and_what_was_approved_does_not_run`
+- A shell of an agent counts for as long as it is open, with no call under way too, and nothing is
+  typed into it meanwhile.
+  - `crates/spelaionssh-mcp/tests/shells.rs: a_shell_is_under_way_for_the_app_until_it_closes`
+- The command line's `spelaionssh mcp` is another program, which the installer leaves alone: its
+  calls are neither told nor refused.
+  - `apps/cli/tests/agents_work.rs: an_update_of_the_app_does_not_stop_the_agents_of_the_command_line`
+
 ## Setting up an AI client gives no access (SSH-300)
 
 The app writes its own entry in an AI client's configuration, a file of another program that may
