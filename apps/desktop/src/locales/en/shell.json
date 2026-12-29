@@ -276,6 +276,7 @@
     "liveSessionsMany": "{{count}} sessions are live now. Confirm again to close them.",
     "updateGone": "the update offered is no longer the one to install. Look for updates again.",
     "updateNotAlone": "another SpelaionSSH is open, and installing the update would close it without asking. Close it and try again. Nothing was installed.",
+    "updateUnderWay": "another window is installing it already.",
     "updateRefused": "the update to {{version}} was refused: it is not what SpelaionSSH's signing key signed for that version, so it may have been tampered with. Nothing was installed and no session was closed. ({{detail}})",
     "updateFailed": "{{detail}}. Nothing was installed; the version you have keeps running.",
     "invalidSetting": "{{field}}: {{why}}",
@@ -1094,6 +1095,7 @@
       "connect": "Could not connect to hop {{hop}} ({{host}}): {{problem}}",
       "secrets": "Not connected: a password of the route could not be read: {{problem}}",
       "coreClosing": "Not connected: the app is closing.",
+      "updateInstalling": "Not connected: an update of the app is being installed, which would close this session. If the update is not installed in the end, connect again.",
       "programMissing": {
         "noFile": "{{program}} is not on this machine",
         "notOnPath": "{{program}} is not on this machine (it is in no folder of the PATH)"
@@ -2036,6 +2038,7 @@
     "counting": "Counting the live sessions…",
     "liveOne": "1 session is live. Installing closes it, and it does not reconnect afterwards: nothing you typed or ran in it is sent again.",
     "liveMany": "{{count}} sessions are live. Installing closes them, and none reconnects afterwards: nothing you typed or ran in them is sent again.",
+    "openedMeanwhile": "A session was opened or connected again after you were asked, so nothing was closed or installed.",
     "noLive": "No session is live. The app closes and starts again as the new version.",
     "verifyNote": "The update is checked against SpelaionSSH's signing key before anything is closed or installed.",
     "install": "Install and restart",

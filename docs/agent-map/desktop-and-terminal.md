@@ -1417,13 +1417,22 @@ installer is and what people see while they are not signed by the operating syst
 The app updates itself from the project's GitHub releases; `docs/releasing.md`, "Updates" and
 "Signing updates", says what it does and how the key is set.
 - `src-tauri/src/update.rs` (a security file: `.github/CODEOWNERS` covers `*update*`):
-  `check_for_update`, `live_session_count`, `install_update`, and `UpdateProgress`. Tauri's
+  `check_for_update`, `live_sessions`, `install_update`, and `UpdateProgress`. Tauri's
   updater plugin downloads and verifies (signature and signed version) before anything closes;
-  `install_update` refuses with `LiveSessions` when more sessions are live than the person was
-  told would close, or when, once it is downloaded, one is live that was not when it started
-  (SSH-421: `fetch`, tested with a real core); then nothing closes and the page asks again. Else
-  it closes every session through the core, installs and restarts. A failure
-  is `UpdateRefused` (the signature) or `UpdateFailed`; the check's, `UpdateCheckFailed`.
+  `install_update` is given the live sessions the person was told would close, each by its life
+  (`LifeItem`, the core's `LifeId`: the same session connected again is another), and refuses with
+  `LiveSessions` when another one is live, before the download or after it (SSH-421, SSH-423:
+  `fetch`, tested with a real core); then nothing closes and the page asks again, saying that one
+  was opened meanwhile. What was downloaded is kept for that answer, and verified again both
+  before anything closes and by the plugin as it installs. Else it closes every session through
+  the core, installs and restarts. A failure is `UpdateRefused` (the signature) or
+  `UpdateFailed`; the check's, `UpdateCheckFailed`.
+- From that last look to the end no session connects (`Core::hold_new_lives`): the plugin installs
+  a deb or an rpm through `pkexec`, which waits for the administrator's password for as long as it
+  takes, and every window goes on working meanwhile. A session opened then fails with
+  `FailureKind::UpdateInstalling`, and can be connected again if the update is not installed.
+- One window at a time: another that asks while the update is downloaded or installed is answered
+  `UpdateUnderWay`.
 - One copy at a time (SSH-416): every copy, able to update itself or not, holds a shared lock on
   `ssh/running.lock` in the personal folder (`running.rs` in the core, a security file).
   `install_update` needs it for itself alone, asked before the download and kept from before the

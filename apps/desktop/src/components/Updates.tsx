@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, events } from "../bindings";
+import { commands, events, type LifeItem } from "../bindings";
 import { errorText } from "../errorText";
-import { closable, type InstallStep, megabytes, type Offer, offered, percent, type UpdateState } from "../updates";
+import { closable, type InstallStep, megabytes, notInstalled, type Offer, offered, percent, type UpdateState } from "../updates";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -24,15 +24,15 @@ export function UpdateNotice({ offer, onUpdate, onLater }: { offer: Offer; onUpd
 }
 
 /** Installing an update: how many live sessions it closes, asked first (nothing reconnects
- *  afterwards); then its download, which the core verifies against SpelaionSSH's signing key
+ *  afterwards), and again, saying so, when another one is live by then; then its download, which the core verifies against SpelaionSSH's signing key
  *  before anything closes or is installed. A refused update says so and changes nothing. */
 export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => void }) {
   const { t } = useTranslation("shell");
   const [step, setStep] = useState<InstallStep>({ kind: "counting" });
 
   useEffect(() => {
-    void commands.liveSessionCount().then((result) => {
-      setStep(result.status === "ok" ? { kind: "confirm", live: result.data } : { kind: "failed", text: errorText(t, "installUpdate", result.error) });
+    void commands.liveSessions().then((result) => {
+      setStep(result.status === "ok" ? { kind: "confirm", live: result.data, again: false } : { kind: "failed", text: errorText(t, "installUpdate", result.error) });
     });
   }, [t]);
 
@@ -47,25 +47,15 @@ export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => 
     };
   }, []);
 
-  const install = async (live: number) => {
+  const install = async (live: readonly LifeItem[]) => {
     setStep({ kind: "downloading", received: 0, total: null });
-    const result = await commands.installUpdate(offer.version, live);
+    const result = await commands.installUpdate(offer.version, [...live]);
     // On success the app ends and starts again as the new version: nothing comes back here.
     if (result.status === "ok") {
       setStep({ kind: "installing" });
       return;
     }
-    const error = result.error;
-    switch (error.kind) {
-      case "liveSessions":
-        setStep({ kind: "confirm", live: error.count });
-        return;
-      case "updateRefused":
-        setStep({ kind: "refused", text: errorText(t, "installUpdate", error) });
-        return;
-      default:
-        setStep({ kind: "failed", text: errorText(t, "installUpdate", error) });
-    }
+    setStep(notInstalled(result.error, errorText(t, "installUpdate", result.error)));
   };
 
   const cancel = () => {
@@ -79,10 +69,13 @@ export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => 
       case "confirm":
         return (
           <>
-            {step.live > 0 ? (
+            {step.live.length > 0 ? (
               <p className="dialog-warning" role="alert">
                 <Icon name="unencrypted" />
-                <span>{step.live === 1 ? t("updates.liveOne") : t("updates.liveMany", { count: String(step.live) })}</span>
+                <span>
+                  {step.again && `${t("updates.openedMeanwhile")} `}
+                  {step.live.length === 1 ? t("updates.liveOne") : t("updates.liveMany", { count: String(step.live.length) })}
+                </span>
               </p>
             ) : (
               <p className="dialog-note">{t("updates.noLive")}</p>

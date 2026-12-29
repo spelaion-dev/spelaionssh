@@ -283,7 +283,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             x_server::stop_x_server,
             settings::system_fonts,
             update::check_for_update,
-            update::live_session_count,
+            update::live_sessions,
             update::install_update,
             startup::page_ready,
             notifications::set_interface_language,

@@ -126,6 +126,12 @@ these: their `serde` names are the wire format.
 - `open` takes a `ConnectionKey` and resolves it itself. Failing to connect is the state
   `Failed`, not an error of `open`.
 - A session belongs to no window. Closing a window detaches its views.
+- **Lives** (`LifeId`, SSH-423): each time a session goes from stopped to live, or opens, it takes a
+  new number, under the directory's lock (`Directory::new_life`; `Shared::changed` gives it to one
+  that connects again). While `Core::hold_new_lives` is held, a life that starts fails before its
+  log file, its tool before connecting, its network or its program: `Actor::life_refused`, the
+  first thing `live` and `live_local` do. Another kind of life has to ask it too.
+  `tests/held_lives.rs`, with no testing/docker.
 
 ## Telnet (ADR-012)
 - The negotiation is `telnet::Negotiation`: bytes in, bytes out, no waiting. RFC 1143 without

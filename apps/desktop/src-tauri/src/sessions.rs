@@ -306,6 +306,8 @@ pub enum FailureKindItem {
     },
     /// The core is closing.
     CoreClosing,
+    /// An update of the app is being installed (SSH-423).
+    UpdateInstalling,
     Other {
         /// What failed, in the system's or another program's words.
         detail: String,
@@ -589,6 +591,7 @@ impl From<FailureKind> for FailureKindItem {
                 problem: problem.into(),
             },
             FailureKind::CoreClosing => Self::CoreClosing,
+            FailureKind::UpdateInstalling => Self::UpdateInstalling,
             FailureKind::Other { detail } => Self::Other { detail },
         }
     }

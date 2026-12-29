@@ -359,6 +359,7 @@ const FAILURES = [
   },
   { kind: "secrets", problem: { kind: "keychain", whose: { kind: "proxy", host: "proxy.corp" }, problem: { kind: "unavailable" } } },
   { kind: "coreClosing" },
+  { kind: "updateInstalling" },
   { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "programMissing", missing: { kind: "notOnPath", program: "openvpn" } } },
   { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "didNotStart", program: "openvpn", detail: "Access is denied. (os error 5)" } },
   { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "arguments", problem: { kind: "becomesOption", argument: "-x" } } },

@@ -47,7 +47,8 @@ The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
   starts**, on by default), and **Check now** looks again. A failed check interrupts nothing.
 - **Installing** happens only when the person chooses **Install and restart**. The dialog says
   first how many sessions are live: installing closes every session, and nothing reconnects
-  or is sent again afterwards (the app always starts with no sessions).
+  or is sent again afterwards (the app always starts with no sessions). If a session is opened, or
+  connected again, before the update is installed, nothing closes and it asks again, saying so.
 - **Verified first.** The update is downloaded and its signature checked against the public
   key built into the app, together with the version it was signed for, before any session
   closes or anything is installed. A tampered update, or one signed by any other key, is
@@ -55,8 +56,9 @@ The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
 - **Not while another copy of the app is open** with the same personal folder: the installer
   would close it, sessions and all, without asking. The app says so before it downloads anything,
   and looks again before it installs. A copy with another personal folder is not noticed.
-- **While it installs** no window closes, so the app does not end with half a program written. If
-  the installer cannot start, the windows come back.
+- **While it installs** no window closes, so the app does not end with half a program written, and
+  no session connects, as it would end with the app: its tab says why, and can connect again if
+  the update is not installed. If the installer cannot start, the windows come back.
 - On Windows the installer runs on its own, showing only its progress, and starts the new
   version; on macOS and with the AppImage the app is replaced in place and starts again. An
   installation from the deb or the rpm is updated with the same package, which asks for the

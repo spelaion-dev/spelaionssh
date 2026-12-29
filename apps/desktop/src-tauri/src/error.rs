@@ -120,10 +120,11 @@ pub enum CommandError {
     /// changed.
     #[error("could not look for an update: {detail}")]
     UpdateCheckFailed { detail: String },
-    /// More sessions are live than the person was told installing would close: how many now.
-    /// Nothing was closed or installed; the page asks again.
-    #[error("{count} sessions are live")]
-    LiveSessions { count: u32 },
+    /// A session is live that the person was not told installing would close: opened, or
+    /// connected again, since they were. Every one that is live now. Nothing was closed or
+    /// installed; the page asks again.
+    #[error("{} sessions are live", live.len())]
+    LiveSessions { live: Vec<crate::update::LifeItem> },
     /// The update to install is not the one the last check offered: check again. Nothing
     /// changed.
     #[error("that update is no longer the one offered")]
@@ -132,6 +133,9 @@ pub enum CommandError {
     /// Nothing was installed or closed.
     #[error("another SpelaionSSH is open")]
     UpdateNotAlone,
+    /// Another window is installing the update already. Nothing changed.
+    #[error("the update is being installed already")]
+    UpdateUnderWay,
     /// The update arrived but is not what SpelaionSSH's key signed for that version: tampered
     /// with, or signed by someone else. It was refused; nothing was installed or closed.
     #[error("the update to {version} was refused: {detail}")]

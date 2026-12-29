@@ -276,6 +276,7 @@
     "liveSessionsMany": "ahora hay {{count}} sesiones activas. Confirma otra vez para cerrarlas.",
     "updateGone": "la actualización ofrecida ya no es la que hay que instalar. Vuelve a buscar actualizaciones.",
     "updateNotAlone": "hay otro SpelaionSSH abierto, y al instalar la actualización se cerraría sin preguntar. Ciérralo y vuelve a intentarlo. No se ha instalado nada.",
+    "updateUnderWay": "ya la está instalando otra ventana.",
     "updateRefused": "se rechazó la actualización a {{version}}: no es lo que la clave de firma de SpelaionSSH firmó para esa versión, así que puede haber sido manipulada. No se instaló nada ni se cerró ninguna sesión. ({{detail}})",
     "updateFailed": "{{detail}}. No se instaló nada; sigue funcionando la versión que tienes.",
     "invalidSetting": "{{field}}: {{why}}",
@@ -1094,6 +1095,7 @@
       "connect": "No se pudo conectar con el salto {{hop}} ({{host}}): {{problem}}",
       "secrets": "No conectada: no se pudo leer una contraseña de la ruta: {{problem}}",
       "coreClosing": "No conectada: la app se está cerrando.",
+      "updateInstalling": "No conectada: se está instalando una actualización de la aplicación, que cerraría esta sesión. Si al final no se instala, vuelve a conectar.",
       "programMissing": {
         "noFile": "{{program}} no está en este equipo",
         "notOnPath": "{{program}} no está en este equipo (no está en ninguna carpeta del PATH)"
@@ -2036,6 +2038,7 @@
     "counting": "Contando las sesiones activas…",
     "liveOne": "Hay 1 sesión activa. Instalar la cierra y no vuelve a conectarse después: no se envía de nuevo nada de lo que escribiste o ejecutaste en ella.",
     "liveMany": "Hay {{count}} sesiones activas. Instalar las cierra y ninguna vuelve a conectarse después: no se envía de nuevo nada de lo que escribiste o ejecutaste en ellas.",
+    "openedMeanwhile": "Se abrió o se volvió a conectar una sesión después de preguntarte, así que no se ha cerrado ni instalado nada.",
     "noLive": "No hay ninguna sesión activa. La aplicación se cierra y vuelve a abrirse con la nueva versión.",
     "verifyNote": "La actualización se comprueba con la clave de firma de SpelaionSSH antes de cerrar o instalar nada.",
     "install": "Instalar y reiniciar",

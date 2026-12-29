@@ -131,6 +131,7 @@ impl Recorder {
                 | FailureKind::Route { .. }
                 | FailureKind::Connect { .. }
                 | FailureKind::CoreClosing
+                | FailureKind::UpdateInstalling
                 | FailureKind::Other { .. } => format!("not connected: {}", failure.message),
             },
             SessionState::Disconnected {

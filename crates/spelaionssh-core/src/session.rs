@@ -12,6 +12,13 @@ use spelaionssh_config::ConnectionKey;
 #[serde(transparent)]
 pub struct SessionId(pub u64);
 
+/// One life of a session: from when it starts to connect until it stops. Another session's, or
+/// the same one's after the person connects it again, is another. Never reused in this run of the
+/// core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LifeId(pub u64);
+
 /// A view attached to a session: one terminal on screen, in some window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -145,6 +152,9 @@ pub enum FailureKind {
     Secrets { problem: SecretFailure },
     /// The core is closing: nothing more connects.
     CoreClosing,
+    /// An update of the app is being installed, which would end the session: nothing connects
+    /// until it is over ([`crate::Core::hold_new_lives`]).
+    UpdateInstalling,
     /// Anything else: what failed, in the system's or another program's words.
     Other { detail: String },
 }
