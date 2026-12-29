@@ -1354,6 +1354,14 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
   - `scripts/measure.mjs` (real keys, the window in front) and `scripts/budgets.mjs launch` (the
     window as people see it) cannot do this: on Windows they refuse without `--take-focus` and
     `--show-window`, which the release workflow passes.
+- The debugging port may list the app's page and the connection to drive it fail, though both are
+  well (SSH-419). The list comes over a connection that was open already, and the page needs a new
+  one: when another program on the computer has just opened and closed thousands (Windows has 16,384
+  ports for it, and keeps each two minutes), Windows refuses it. So `cdp` tries again while the app
+  starts, and Node saying nothing of why, `openPage` asks with a plain connection and names the
+  reason. With no driver to give, `cdp` ends the app: one left open held the run's folder. The
+  browser of the app before was not the cause: starting the next 0 to 0.7 s after the last one
+  ended, some 100 times, never found it.
 - A window's page may still be listed by the debugging port as the window closes: it takes a call
   and closes its connection with no answer. `cdpCalls` fails the calls of a closed connection at
   once; waiting out their 20 s held the steps that close a window.
