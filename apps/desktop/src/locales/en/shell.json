@@ -1211,6 +1211,7 @@
         "notRun": "{{program}} could not be run: {{detail}}",
         "exited": "{{program}} exited with {{status}}",
         "timedOut": "{{program}} did not finish within {{seconds}} seconds and was stopped",
+        "partlyStopped": "{{program}} did not finish within {{seconds}} seconds, and it or something it started may still be running",
         "notText": "{{program}} printed something that is not text",
         "noPassword": "it printed no password"
       },

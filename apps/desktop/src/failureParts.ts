@@ -274,6 +274,7 @@ function howText(how: ProgramHowItem): StateText {
     case "exited":
       return { key, values: { program: how.program, status: how.status } };
     case "timedOut":
+    case "partlyStopped":
       return { key, values: { program: how.program, seconds: String(how.seconds) } };
     case "notText":
       return { key, values: { program: how.program } };

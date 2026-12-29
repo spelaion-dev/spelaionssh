@@ -12,7 +12,7 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   `[vars]`, a reference's text and the shared entries' names, how snapshots are compared,
   `known_hosts` entries,
   `FileProblem`, atomic writes. Its guide is
-  [`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.3.0/docs/files.md).
+  [`docs/files.md`](https://github.com/spelaion-dev/spelaion-common/blob/v0.4.0/docs/files.md).
   To change one: a pull request and a version there first (`transport.md`, "Trying a change of it
   here"). Here is what this product adds to each, and "What stays ours" below. **Never turn on its
   feature `secrets` in this crate**: CI builds it alone, where using it does not compile.

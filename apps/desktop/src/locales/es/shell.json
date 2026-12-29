@@ -1211,6 +1211,7 @@
         "notRun": "no se pudo ejecutar {{program}}: {{detail}}",
         "exited": "{{program}} terminó con {{status}}",
         "timedOut": "{{program}} no terminó en {{seconds}} segundos y se detuvo",
+        "partlyStopped": "{{program}} no terminó en {{seconds}} segundos, y ese programa o algo que arrancó puede seguir en marcha",
         "notText": "{{program}} escribió algo que no es texto",
         "noPassword": "no escribió ninguna contraseña"
       },
