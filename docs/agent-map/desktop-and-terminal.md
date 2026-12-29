@@ -911,7 +911,15 @@ only for the personal folder and hides host, route, session, files and forwards 
   a split tab moves its panes, which arrive as tabs (its layout is not carried). A window asked
   to close tells its page (`WindowCloseRequested`, once the page listens and said `page_closes_window`):
   the page closes its tabs, asking first as the settings say, then calls `close_window`; a page
-  that never started never holds its window open. Questions already go to the window that
+  that never started never holds its window open. Nor does one that has died (SSH-414): the page
+  answers each request at once with `close_request_heard`, before the person answers anything, and
+  a window whose page says nothing for 5 s (`PAGE_HEARS_WITHIN`) is closed without it. It is asked
+  this way because only the page's silence is the same everywhere: wry tells of a page's end on
+  macOS alone, and WebView2's own event needs `unsafe`. A tab moved to a window that goes before
+  its page takes it goes on to another open window (`pass_on`).
+  **An event sent with `emit_to` still reaches every `listen` with no target**: the page listens to
+  what is only its window's with `events.x(getCurrentWebviewWindow())`. Closing one window from the
+  system closed them all until it did. Questions already go to the window that
   asked (`prompts::interaction`). The smoke test moves a running program (`top` on sh,
   `ping -t` on cmd) to a new window and back, checks a mark set in the shell is still there,
   and that a question opens in the window that asked (its drivers' `switchTo` and
@@ -1304,6 +1312,14 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
   in it. So `quit` waits for the app's process to end before it ends tauri-driver, and `ended` looks
   at the process, never at the windows WebDriver lists. To see the app end on its own, close its
   window (`close_window`), not the session.
+- **A dead page and the system's Close** (SSH-414): `driver.killPage(label)` silences the page of
+  the window opened last and leaves its window: `Page.crash` over CDP, `SIGKILL` to its
+  `WebKitWebProcess` on Linux. There WebKitGTK ends the whole WebDriver session when any page's
+  process dies ("invalid session id" in every window), so with other windows open the process is
+  only stopped (`SIGSTOP`), and the one that dies is the last window's. `driver.askToClose(title)` asks a window to close as the system does, found
+  by its title and not through its page (`smoke/system-close.mjs`: `WM_CLOSE`, or
+  `WM_DELETE_WINDOW` with `python3` and libX11). Nothing drives a window whose page has died: CDP
+  still lists it, and it never answers.
 - **The tests never take the focus or show a window on the computer they run on** (SSH-326):
   its owner uses it meanwhile, and what they type would fail a step. `smoke/offscreen.mjs` says
   how the app is started, and whatever starts it for a test takes its environment from there

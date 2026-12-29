@@ -19,6 +19,12 @@
 // - `alive()`: whether what drives the app still runs (it may outlive the app on WebDriver).
 // - `ended()`: whether the app itself has ended (SSH-46).
 // - `killApp()`: ends the app at once, as a crash would: nothing of it runs its exit.
+// - `killPage(label)`: the page of the window `label`, the one opened last, never answers again;
+//   the window and the app stay (SSH-414). Nothing drives that window afterwards. Its process ends.
+//   Over WebDriver, where that would end the whole session, it does only with the last window's
+//   page: with others open it is stopped, which to the app is the same silence.
+// - `askToClose(title)`: the system's own request to close the window titled `title`, which does
+//   not go through its page (`system-close.mjs`).
 // - `quit()`: ends the session and the app.
 // - `windowSize()` and `resizeWindow(width, height)`: the outer size of the window driven, in
 //   pixels, and setting it; `null` and `false` where the driver cannot (CDP: WebView2 has no
@@ -30,6 +36,7 @@ import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, writ
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isOffScreen } from "./offscreen.mjs";
+import { askToClose } from "./system-close.mjs";
 
 /** The keys `pressKey` presses: the CDP virtual key code and the WebDriver code of each. */
 const KEYS = {
@@ -148,6 +155,25 @@ export function processesOf(app) {
       }
     })
     .map(Number);
+}
+
+/** The processes that draw the pages of the processes `apps`, on Linux, in the order they started:
+ *  one per window, each a child of the app (WebKitGTK). Not one that `killPage` stopped. */
+function pagesOf(apps) {
+  return readdirSync("/proc")
+    .filter((entry) => /^\d+$/.test(entry))
+    .flatMap((pid) => {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        // After the name, in brackets, which may hold a space: the state, the parent, and the start 20th.
+        const [state, parent, ...rest] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        return stat.includes("(WebKitWebProces") && state !== "T" && apps.includes(Number(parent)) ? [{ pid: Number(pid), started: Number(rest[17]) }] : [];
+      } catch {
+        return []; // Gone.
+      }
+    })
+    .sort((a, b) => a.started - b.started)
+    .map(({ pid }) => pid);
 }
 
 /** What the system shows when WebView2's debugging port never answers: its processes, the
@@ -280,9 +306,12 @@ export async function cdp({ app, env, port, log }) {
     return socket;
   };
   let ws = await drive(await connect(page));
+  /** The pages `killPage` ended: still listed while their window is there, and never answering. */
+  const killed = new Set();
   /** The page of the window `label`, on a connection of its own, or `undefined`. */
   const windowPage = async (label) => {
     for (const target of await pages()) {
+      if (killed.has(target.id)) continue;
       const socket = await connect(target);
       const found = await callOn(socket, "Runtime.evaluate", { expression: LABEL, returnByValue: true }).catch(() => null);
       if (found?.result?.value === label) return { target, socket };
@@ -378,6 +407,23 @@ export async function cdp({ app, env, port, log }) {
         found.socket.close();
       }
     },
+    async killPage(label) {
+      const { target, socket } = await until(`the window "${label}" over CDP`, 30_000, () => windowPage(label));
+      const crashed = new Promise((resolve) =>
+        socket.addEventListener("message", (event) => {
+          if (JSON.parse(event.data).method === "Inspector.targetCrashed") resolve(true);
+        }),
+      );
+      await callOn(socket, "Inspector.enable");
+      killed.add(target.id);
+      // Its answer never comes: the process that would give it is the one that ends.
+      callOn(socket, "Page.crash").catch(() => {});
+      const told = await Promise.race([crashed, sleep(10_000, false)]);
+      socket.close();
+      if (!told) throw new Error(`the page of the window "${label}" did not crash`);
+      log(`ended the page of the window "${label}"`);
+    },
+    askToClose: async (title) => askToClose(title, { pid: child.pid }),
     alive: () => child.exitCode === null,
     // A child killed by a signal keeps `exitCode` null and has a `signalCode` instead.
     ended: async () => child.exitCode !== null || child.signalCode !== null,
@@ -425,6 +471,8 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
     }),
   );
   const base = `/session/${session.sessionId}`;
+  /** The pages `killPage` stopped, ended with the app: a stopped process never ends by itself. */
+  const stopped = [];
   log(`WebDriver session ${session.sessionId}`);
   if (scriptTimeoutMs) await request("POST", `${base}/timeouts`, { script: scriptTimeoutMs });
   const element = async (selector) => {
@@ -500,6 +548,22 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
         await request("POST", `${base}/window`, { handle: current });
       }
     },
+    async killPage(label) {
+      const pages = pagesOf(processesOf(app));
+      const last = pages.at(-1);
+      if (last === undefined) throw new Error("the app has no page's process");
+      if (pages.length > 1) {
+        // WebKitGTK ends the automation of every window when one's page process dies.
+        process.kill(last, "SIGSTOP");
+        stopped.push(last);
+        log(`stopped the page of the window "${label}", the last of ${pages.length} (process ${last})`);
+        return;
+      }
+      process.kill(last, "SIGKILL");
+      await until(`the end of the page of the window "${label}"`, 10_000, () => (existsSync(`/proc/${last}/exe`) ? undefined : true));
+      log(`ended the page of the window "${label}", the only one (process ${last})`);
+    },
+    askToClose: async (title) => askToClose(title),
     alive: () => server.exitCode === null,
     // Its process, not its windows: with none left, WebDriver would say the same of an app that
     // never ends (SSH-402).
@@ -522,6 +586,13 @@ export async function webdriver({ app, env, port, tauriDriver, nativeDriver, log
         log("the app was still running 10 s after its WebDriver session: ending it");
         for (const pid of processesOf(app)) process.kill(pid, "SIGKILL");
       });
+      for (const pid of stopped.splice(0)) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // The webview ended it.
+        }
+      }
       server.kill();
     },
   };

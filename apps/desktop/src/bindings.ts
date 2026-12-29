@@ -827,6 +827,11 @@ export const commands = {
 	 *  waits for it (`WindowCloseRequested`, then `close_window`).
 	 */
 	pageClosesWindow: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("page_closes_window")),
+	/**
+	 *  The calling window's page heard `WindowCloseRequested`: the window stays until the page calls
+	 *  `close_window`, however long the person takes to answer its question.
+	 */
+	closeRequestHeard: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("close_request_heard")),
 	/**  Closes the calling window: its page has closed its tabs, or moved them. */
 	closeWindow: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("close_window")),
 	/**  The calling window's layout changed: it is saved, with every other window's. */

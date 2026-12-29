@@ -1390,7 +1390,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     // From then on the core leaves closing this window to the page: said before the page hears
     // it, a click on Close would be lost.
     // Only this window's: a listener of any window hears the requests to close the others too.
-    const closing = events.windowCloseRequested(getCurrentWebviewWindow()).listen(() => closeWindowRef.current());
+    // A page that does not say it heard is taken for dead, and its window closed (SSH-414): said
+    // last, so that one that fails here does not hold its window open.
+    const closing = events.windowCloseRequested(getCurrentWebviewWindow()).listen(() => {
+      closeWindowRef.current();
+      void commands.closeRequestHeard();
+    });
     void closing.then(() => commands.pageClosesWindow());
     return () => {
       for (const stop of following) stop();
