@@ -1389,7 +1389,8 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     ];
     // From then on the core leaves closing this window to the page: said before the page hears
     // it, a click on Close would be lost.
-    const closing = events.windowCloseRequested.listen(() => closeWindowRef.current());
+    // Only this window's: a listener of any window hears the requests to close the others too.
+    const closing = events.windowCloseRequested(getCurrentWebviewWindow()).listen(() => closeWindowRef.current());
     void closing.then(() => commands.pageClosesWindow());
     return () => {
       for (const stop of following) stop();
