@@ -119,7 +119,7 @@ impl Interaction for Nobody {
 
 struct Fixture {
     core: Core,
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
     reached: mpsc::UnboundedReceiver<Silent>,
 }
 
@@ -158,7 +158,7 @@ async fn fixture(silent: Silent) -> Fixture {
         }
     });
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let identity = root.join("id_ed25519");
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));

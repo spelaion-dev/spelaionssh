@@ -149,7 +149,7 @@ struct Fixture {
     core: Core,
     store: Store,
     seen: Arc<Seen>,
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
     port: u16,
 }
 
@@ -199,7 +199,7 @@ async fn fixture(preferred: russh::Preferred, extra: &str) -> Fixture {
         }
     });
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let identity = root.join("id_ed25519");
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));

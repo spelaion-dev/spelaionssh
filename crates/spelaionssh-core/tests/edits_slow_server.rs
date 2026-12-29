@@ -241,7 +241,7 @@ struct Edited {
     local: PathBuf,
     remote: Arc<Remote>,
     _core: Core,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 /// Opens the file, `one two three`, for editing; `after_reading` is what someone makes of it as
@@ -277,7 +277,7 @@ async fn edit(after_reading: Option<(&str, u32)>) -> Edited {
         }
     });
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let identity = dir.path().join("id_ed25519");
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));
     std::fs::write(

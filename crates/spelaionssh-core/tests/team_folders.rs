@@ -34,8 +34,8 @@ fn server(port: u16) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_team_server_is_not_reconnected_or_opened_until_accepted() {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     write(team.path(), ".spelaion/servers/web.toml", &server(1));
     let root: FolderRoot = team_folder_root(team.path()).unwrap();
     let load = || Config::load(personal.path(), std::slice::from_ref(&root));
@@ -99,8 +99,8 @@ async fn a_changed_team_server_is_not_reconnected_or_opened_until_accepted() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_server_of_an_untrusted_folder_is_never_opened() {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     write(team.path(), ".spelaion/servers/web.toml", &server(1));
     let root = team_folder_root(team.path()).unwrap();
     let core = Core::new(

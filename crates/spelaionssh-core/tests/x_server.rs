@@ -148,7 +148,7 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
         return;
     };
     let starts = STARTS.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (display, port, reserved) = free_display(140);
     let marker = root.join("started.txt");
@@ -242,7 +242,7 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
 /// An X server the app did not start is used and never stopped, and nothing else is started.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_already_running_is_left_alone() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let (display, port, reserved) = free_display(200);
     // The X server that was there before: the port the test chose, never let go of.
     let listener = reserved.listen(16).unwrap();
@@ -266,7 +266,7 @@ async fn one_already_running_is_left_alone() {
 /// One that never answers is stopped at the limit, and says so.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_that_does_not_answer_in_time_is_stopped() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     // Held to the end: nothing answers at the display, whatever runs meanwhile.
     let (display, port, _reserved) = free_display(260);
     let marker = dir.path().join("started.txt");
@@ -296,7 +296,7 @@ async fn one_that_does_not_answer_in_time_is_stopped() {
 /// stops what it started.
 #[tokio::test(flavor = "multi_thread")]
 async fn with_the_app_starts_it_and_dropping_the_core_stops_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let starts = STARTS.lock().await;
     let (display, port, reserved) = free_display(320);
     let marker = dir.path().join("started.txt");

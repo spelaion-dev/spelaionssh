@@ -145,8 +145,8 @@ impl View {
     }
 }
 
-fn core() -> (Core, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("a temporary folder");
+fn core() -> (Core, spelaionssh_testing::Folder) {
+    let dir = spelaionssh_testing::folder();
     let core = Core::new(
         Config::load(dir.path(), &[]),
         KnownHosts {

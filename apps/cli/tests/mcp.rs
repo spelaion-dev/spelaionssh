@@ -61,11 +61,11 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// `right` and `wrong` log in with a password from the environment; `stranger` is a server
 /// whose key nobody accepted.
-fn personal() -> Option<tempfile::TempDir> {
+fn personal() -> Option<spelaionssh_testing::Folder> {
     let target = env::address(env::SSH_TARGET)?;
     let stranger = env::address(env::SSH_NOSFTP)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let server = |address: &str, auth: &str| {
         let (host, port) = address.rsplit_once(':').unwrap();
         format!(

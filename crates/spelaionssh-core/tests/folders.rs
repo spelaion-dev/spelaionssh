@@ -67,7 +67,7 @@ fn write(root: &Path, relative: &str, text: &str) {
 }
 
 struct Fixture {
-    personal: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
     keychain: Arc<MemoryKeychain>,
     core: Core,
 }
@@ -75,7 +75,7 @@ struct Fixture {
 impl Fixture {
     /// `lab/web` and `lab/deep/db`, with the keychain holding `entries`.
     fn new(entries: &[(&str, &str)], refuses: bool) -> Self {
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         // Nothing listens there: a session to it is open all the same.
         let server = "schema_version = 1\nhost = \"127.0.0.1\"\nport = 1\nuser = \"u\"\n";
         write(personal.path(), "servers/lab/web.toml", server);

@@ -117,7 +117,7 @@ impl russh::server::Handler for Ssh {
 struct Server {
     core: Core,
     replies: Replies,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 fn web() -> ConnectionKey {
@@ -149,7 +149,7 @@ async fn server() -> Server {
             });
         }
     });
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let identity = dir.path().join("id_ed25519");
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));
     std::fs::write(

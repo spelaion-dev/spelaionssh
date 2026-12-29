@@ -90,10 +90,10 @@ impl Terminal {
     }
 }
 
-fn fixture() -> Option<(Core, tempfile::TempDir)> {
+fn fixture() -> Option<(Core, spelaionssh_testing::Folder)> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (host, port) = target.rsplit_once(':').expect("host:port");
     std::fs::create_dir_all(root.join("servers")).unwrap();

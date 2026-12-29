@@ -50,7 +50,7 @@ async fn run_on_target(keys: &Path, command: &str) {
         }],
         ..Default::default()
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let known = KnownHosts {
         team_files: Vec::new(),
         user_file: Some(keys.join("known_hosts")),
@@ -95,7 +95,7 @@ struct Setup {
     files: Arc<Files>,
     keys: PathBuf,
     base: String,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 async fn settled(events: &mut Subscription<CoreEvent>, session: SessionId) -> SessionState {
@@ -138,7 +138,7 @@ async fn setup(name: &str) -> Option<Setup> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/target.toml",
@@ -292,7 +292,7 @@ async fn a_tree_of_ten_thousand_files_goes_up_and_comes_back() {
     let Some(setup) = setup("tree").await else {
         return;
     };
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let tree = local.path().join("tree");
     for folder in 0..10 {
         let dir = tree.join(format!("folder-{folder}")).join("inner");
@@ -404,7 +404,7 @@ async fn a_big_file_is_paused_resumed_and_cancelled() {
         return;
     };
     let megabytes = big_megabytes();
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let source = local.path().join("big.bin");
     big_file(&source, megabytes);
     let total = megabytes * 1024 * 1024;
@@ -579,7 +579,7 @@ fn finished(state: &TransferState) -> bool {
 
 /// The text of every file of the folder `name` on the server, by name.
 async fn remote_texts(setup: &Setup, name: &str) -> Vec<(String, String)> {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = spelaionssh_testing::folder();
     let mut texts = Vec::new();
     for entry in setup.files.list_all(&setup.remote(name)).await.unwrap() {
         let file = String::from_utf8(entry.name).unwrap();
@@ -621,7 +621,7 @@ async fn a_file_that_exists_is_kept_and_the_new_one_renamed() {
     let Some(setup) = setup("rename").await else {
         return;
     };
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let source = local.path().join("folder");
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("a.txt"), "first").unwrap();
@@ -683,7 +683,7 @@ async fn only_a_newer_file_replaces_the_one_there() {
         ),
     )
     .await;
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let source = local.path().join("f");
     std::fs::create_dir(&source).unwrap();
     for (name, seconds) in [
@@ -758,7 +758,7 @@ async fn a_resumed_transfer_still_skips_what_was_there() {
     let Some(setup) = setup("skip").await else {
         return;
     };
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let big = local.path().join("big.bin");
     big_file(&big, 16);
     let source = local.path().join("a.txt");

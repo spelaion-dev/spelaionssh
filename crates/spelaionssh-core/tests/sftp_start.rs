@@ -226,7 +226,7 @@ struct Setup {
     key: ConnectionKey,
     asked: Arc<Mutex<Asked>>,
     seen: Arc<Seen>,
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
 }
 
 async fn setup(first: Asked) -> Setup {
@@ -276,7 +276,7 @@ async fn setup_with(first: Asked, more: &str) -> Setup {
             });
         }
     });
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let identity = dir.path().join("id_ed25519");
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));
     std::fs::write(

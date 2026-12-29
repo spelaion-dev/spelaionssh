@@ -19,7 +19,7 @@ fn fixture(name: &str) -> PathBuf {
 /// Runs the binary with a personal folder whose every file is broken: `check` never reads it,
 /// so nothing of it may change the result.
 fn run(arguments: &[&str]) -> Output {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     for file in ["user.toml", "connection-types.toml"] {
         std::fs::write(personal.path().join(file), "this is = = not toml").unwrap();
     }

@@ -73,7 +73,7 @@ async fn a_quick_ssh_connection_opens_saves_nothing_and_reconnects_from_its_targ
     let (Some(target), Some(keys)) = (env::address(env::SSH_TARGET), env::keys()) else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), Some(&keys));
     let quick = QuickTarget::parse(&format!("{}@{target}", env::SSH_USER)).unwrap();
     let mut events = core.subscribe();
@@ -126,7 +126,7 @@ async fn a_quick_telnet_connection_opens_a_telnet_session() {
     let Some(address) = env::address(env::TELNET) else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), None);
     let quick = QuickTarget::parse(&format!("telnet://{address}")).unwrap();
     let mut events = core.subscribe();

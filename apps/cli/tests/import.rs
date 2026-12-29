@@ -36,7 +36,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[test]
 fn import_openssh_says_what_it_finds_and_writes_nothing() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let config = fixture();
     let config = config.to_str().unwrap();
 
@@ -68,7 +68,7 @@ fn import_openssh_says_what_it_finds_and_writes_nothing() {
 
 #[test]
 fn import_writes_into_the_personal_folder_when_asked_and_keeps_what_is_there() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     // The temporary folder's name is of this run alone, and so is the server's path.
     let unique = personal.path().file_name().unwrap().to_string_lossy();
     let unique: String = unique.chars().filter(char::is_ascii_alphanumeric).collect();
@@ -91,7 +91,7 @@ fn import_writes_into_the_personal_folder_when_asked_and_keeps_what_is_there() {
 
 #[test]
 fn import_putty_and_winsshterm_say_what_they_find_and_write_nothing() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let reg = fixture_of("putty", "sessions.reg");
     let reg = reg.to_str().unwrap();
     let dry = run(personal.path(), &["import", "putty", reg]);

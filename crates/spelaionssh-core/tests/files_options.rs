@@ -185,7 +185,7 @@ fn setup() -> Option<Setup> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forced_protocol_is_the_one_used() {
     let Some(setup) = setup() else { return };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let identity = setup.keys.join("id_ed25519");
     write(
         dir.path(),
@@ -222,7 +222,7 @@ async fn a_forced_protocol_is_the_one_used() {
     let base_path = RemotePath::from(base.as_str());
     let _ = files.remove_tree(&base_path).await;
     files.make_folder(&base_path).await.expect("mkdir");
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let content: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
     let source = local.path().join("source.bin");
     std::fs::write(&source, &content).unwrap();
@@ -261,7 +261,7 @@ async fn a_forced_protocol_is_the_one_used() {
 #[tokio::test(flavor = "multi_thread")]
 async fn files_on_another_port_ask_nothing_again() {
     let Some(setup) = setup() else { return };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/split.toml",
@@ -305,7 +305,7 @@ async fn files_on_another_port_ask_nothing_again() {
         .expect("the home folder");
     files.list_all(&home).await.expect("listed");
     // A transfer's channel goes on the files' connection too.
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let source = local.path().join("small.txt");
     std::fs::write(&source, b"split").unwrap();
     let remote = home.join(format!("spelaion-split-{}.txt", std::process::id()).as_bytes());
@@ -321,7 +321,7 @@ async fn files_on_another_port_ask_nothing_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_encoding_of_names_shows_them_and_never_changes_which_file_it_is() {
     let Some(setup) = setup() else { return };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let identity = setup.keys.join("id_ed25519");
     write(
         dir.path(),
@@ -353,7 +353,7 @@ async fn the_encoding_of_names_shows_them_and_never_changes_which_file_it_is() {
     // "café.txt" as Latin-1 typed in the encoding the file says: é is the byte 0xE9.
     let typed = latin1.name_bytes("café.txt").expect("it has é");
     assert_eq!(typed, b"caf\xe9.txt");
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let source = local.path().join("source.txt");
     std::fs::write(&source, b"latin").unwrap();
     latin1

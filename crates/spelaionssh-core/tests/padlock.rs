@@ -143,7 +143,7 @@ async fn a_hybrid_host_key_is_said_post_quantum_beside_a_classical_login() {
         return;
     };
     let (host, port) = split(&addr);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let identity = keys.join("id_ed25519");
     write(
         dir.path(),
@@ -182,7 +182,7 @@ async fn a_hybrid_host_certificate_from_a_classical_authority_is_said_not_post_q
         return;
     };
     let (host, port) = split(&addr);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let identity = keys.join("id_ed25519");
     write(
         dir.path(),
@@ -214,7 +214,7 @@ async fn a_classical_host_key_and_a_password_are_said_so() {
         return;
     };
     let (host, port) = split(&addr);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/target.toml",
@@ -248,7 +248,7 @@ async fn each_hop_of_a_route_is_said() {
     let (host, port) = split(&bastion);
     let (inner, inner_port) = split(env::inside::BASTION2);
     let key = keys.join("id_ed25519");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "tunnels/route.toml",

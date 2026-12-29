@@ -43,7 +43,7 @@ impl Interaction for Person {
 }
 
 struct Fixture {
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
     core: Core,
     person: Arc<Person>,
     /// Every session a window shows.
@@ -56,7 +56,7 @@ impl Fixture {
         let address = env::address(variable)?;
         let keys = env::keys()?;
         let (host, port) = address.rsplit_once(':').unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         std::fs::create_dir_all(dir.path().join("servers")).unwrap();
         let server = format!(
             "schema_version = 1\nhost = \"{host}\"\nport = {port}\nuser = \"{}\"\nauth = [\"key\"]\n\

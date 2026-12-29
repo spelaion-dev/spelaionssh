@@ -66,14 +66,14 @@ fn person() -> Asking {
 
 struct Fixture {
     core: Core,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 /// A personal folder with `nowhere` (a port nothing listens on), `prod-nowhere` (the same, in
 /// production) and `telnet`; with the target, also `s01` to `s10`, `fails` and `prod` (a
 /// production server), all of them the target.
 fn fixture(target: Option<(&str, &Path)>) -> Fixture {
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     write(
         root,
@@ -199,9 +199,14 @@ fn team_server(name: &str, host: &str, user: &str, tag: &str) -> String {
 /// [`FIELDS`] (`name-3`, `tag-3`, …), and `renamed`, renamed to `x; id` once the folder was
 /// trusted (a name is not pinned by trust); and a personal folder with `mine`, whose name has
 /// a space and a slash. Every server is on a port nothing listens on.
-fn team_folder() -> (Config, FolderRoot, tempfile::TempDir, tempfile::TempDir) {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+fn team_folder() -> (
+    Config,
+    FolderRoot,
+    spelaionssh_testing::Folder,
+    spelaionssh_testing::Folder,
+) {
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     write(
         personal.path(),
         "servers/mine.toml",

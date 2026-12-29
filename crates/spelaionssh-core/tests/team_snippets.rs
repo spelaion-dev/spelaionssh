@@ -44,15 +44,15 @@ fn snippet(line: &str) -> String {
 }
 
 struct Team {
-    personal: tempfile::TempDir,
-    team: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
+    team: spelaionssh_testing::Folder,
     root: FolderRoot,
 }
 
 impl Team {
     fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
-        let team = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
+        let team = spelaionssh_testing::folder();
         write(
             team.path(),
             ".spelaion/snippets/where.toml",

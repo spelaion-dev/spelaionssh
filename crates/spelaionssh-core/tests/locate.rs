@@ -167,7 +167,7 @@ async fn a_path_from_a_terminal_is_found_through_sftp() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let files = files(dir.path(), &keys, "target", &address).await;
     assert!(!files.without_sftp_subsystem());
     finds_what_a_terminal_names(&files).await;
@@ -181,7 +181,7 @@ async fn a_path_from_a_terminal_is_found_without_sftp() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let files = files(dir.path(), &keys, "target-nosftp", &address).await;
     assert!(files.without_sftp_subsystem());
     finds_what_a_terminal_names(&files).await;

@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn output_lands_in_the_file_only_once_there_is_some() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = spelaionssh_testing::folder();
         let log = SessionLog {
             directory: folder.path().join("logs"),
             file_name: "{name}.log".into(),

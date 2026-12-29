@@ -22,7 +22,7 @@ const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 /// key, its host key stored.
 struct Fixture {
     core: Core,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 fn fixture() -> Option<Fixture> {
@@ -30,7 +30,7 @@ fn fixture() -> Option<Fixture> {
     let keys = env::keys()?;
     let (host, port) = addr.rsplit_once(':').expect("host:port");
     let port: u16 = port.parse().expect("port");
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let server = |terminal: &str| {
         format!(

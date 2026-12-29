@@ -105,7 +105,7 @@ async fn put(files: &Files, path: &RemotePath, content: &[u8], mode: u32) {
 
 /// What `path` holds.
 async fn read(files: &Files, path: &RemotePath) -> Vec<u8> {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let local = dir.path().join("read");
     files.download(path, &local).await.expect("read");
     std::fs::read(&local).unwrap()
@@ -130,7 +130,7 @@ const MINE: &[u8] = b"# my own\nalias ll='ls -l'\r\nexport NAME='\xe9t\xe9'\nexp
 /// per login: two at once would write the same file).
 async fn keeps_an_existing_bashrc(name: &str, address: &str, shell: bool) {
     let keys = env::keys().unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, name, address, login("bash"));
     let files = files(&core, name).await;
     let bashrc = in_home(&files, ".bashrc").await;
@@ -279,7 +279,7 @@ async fn a_missing_zshrc_is_created_and_a_new_zsh_reports_its_directory() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let user = login("zsh");
     let core = core(dir.path(), &keys, "target", &address, user);
     let files = files(&core, "target").await;
@@ -316,7 +316,7 @@ async fn a_read_only_profile_is_refused_then_a_new_ash_reports_its_directory() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let user = login("ash");
     let core = core(dir.path(), &keys, "target", &address, user);
     let files = files(&core, "target").await;
@@ -361,7 +361,7 @@ async fn files_of_another_account_are_refused() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, "target", &address, env::SSH_USER);
     let files = core
         .open_files_as(&key("target"), "root", Arc::new(NonInteractive))

@@ -1018,14 +1018,14 @@ mod tests {
     struct Server {
         routes: Routes,
         connection: ResolvedConnection,
-        _dir: tempfile::TempDir,
+        _dir: spelaionssh_testing::Folder,
     }
 
     fn server(variable: &str) -> Option<Server> {
         let address = env::address(variable)?;
         let keys = env::keys()?;
         let (host, port) = address.rsplit_once(':').expect("host:port");
-        let dir = tempfile::tempdir().expect("a temporary folder");
+        let dir = spelaionssh_testing::folder();
         let servers = dir.path().join("servers");
         std::fs::create_dir_all(&servers).expect("a folder");
         let identity = keys.join("id_ed25519");
@@ -1766,7 +1766,7 @@ mod tests {
         let quick_server = Server {
             routes: server.routes.clone(),
             connection: quick.clone(),
-            _dir: tempfile::tempdir().unwrap(),
+            _dir: spelaionssh_testing::folder(),
         };
         let typist = Typist::typing(env::SSH_PASSWORD);
         let opened = quick_server

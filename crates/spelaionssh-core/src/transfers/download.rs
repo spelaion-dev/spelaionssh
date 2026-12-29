@@ -297,7 +297,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_destination_directory_link_is_refused() {
-        let temporary = tempfile::tempdir().unwrap();
+        let temporary = spelaionssh_testing::folder();
         let root = temporary.path().join("download");
         let elsewhere = temporary.path().join("existing");
         std::fs::create_dir(&root).unwrap();
@@ -310,7 +310,7 @@ mod tests {
 
     #[tokio::test]
     async fn replacing_a_local_name_preserves_its_other_hard_links() {
-        let temporary = tempfile::tempdir().unwrap();
+        let temporary = spelaionssh_testing::folder();
         let original = temporary.path().join("original.txt");
         let root = temporary.path().join("download");
         let destination = Destination::open(root.clone(), vec![PathBuf::new()])
@@ -337,7 +337,7 @@ mod tests {
     /// takes the next one, and a new one is given up, leaving nothing.
     #[tokio::test]
     async fn a_name_taken_meanwhile_is_never_replaced() {
-        let temporary = tempfile::tempdir().unwrap();
+        let temporary = spelaionssh_testing::folder();
         let root = temporary.path().join("download");
         let destination = Destination::open(root.clone(), vec![PathBuf::new()])
             .await

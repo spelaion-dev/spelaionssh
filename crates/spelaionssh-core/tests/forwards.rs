@@ -75,7 +75,7 @@ async fn each_kind_of_forward_reaches_a_service_behind_the_bastions() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let key = keys.join("id_ed25519");
     let (host, port) = bastion.rsplit_once(':').unwrap();
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
@@ -191,7 +191,7 @@ async fn each_kind_of_forward_reaches_a_service_behind_the_bastions() {
 /// before anything is read or listed. It needs no server.
 #[tokio::test]
 async fn a_kubernetes_forward_is_not_opened_on_a_server() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/target.toml",

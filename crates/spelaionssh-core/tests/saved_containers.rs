@@ -105,15 +105,18 @@ impl View {
 
 /// A core whose personal folder has dockerhost itself (`host`) and one saved container per
 /// `(id, [container] table)`.
-fn fixture(containers: &[(&str, &str)]) -> Option<(Core, tempfile::TempDir)> {
+fn fixture(containers: &[(&str, &str)]) -> Option<(Core, spelaionssh_testing::Folder)> {
     fixture_as(env::SSH_USER, containers)
 }
 
 /// The same, each server logging in as `user`.
-fn fixture_as(user: &str, containers: &[(&str, &str)]) -> Option<(Core, tempfile::TempDir)> {
+fn fixture_as(
+    user: &str,
+    containers: &[(&str, &str)],
+) -> Option<(Core, spelaionssh_testing::Folder)> {
     let address = env::address(env::SSH_DOCKER)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (host, port) = address.rsplit_once(':').expect("host:port");
     let server = format!(

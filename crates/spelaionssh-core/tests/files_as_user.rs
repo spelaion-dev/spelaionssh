@@ -23,11 +23,11 @@ fn write(root: &Path, relative: &str, text: &str) {
 }
 
 /// A core with the target as `user`, logging in with the test's key.
-fn core(user: &str) -> Option<(Core, ConnectionKey, tempfile::TempDir)> {
+fn core(user: &str) -> Option<(Core, ConnectionKey, spelaionssh_testing::Folder)> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/target.toml",
@@ -78,7 +78,7 @@ impl Interaction for SudoPassword {
 }
 
 async fn read_secret(files: &spelaionssh_core::files::Files) -> Result<Vec<u8>, FilesError> {
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let saved = local.path().join("secret.txt");
     files
         .download(&RemotePath::from("/root/secret.txt"), &saved)

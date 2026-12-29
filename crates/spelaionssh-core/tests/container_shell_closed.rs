@@ -134,7 +134,7 @@ impl russh::server::Handler for Ssh {
 struct Fixture {
     core: Core,
     kept: Arc<Kept>,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 async fn fixture(host: Host) -> Fixture {
@@ -163,7 +163,7 @@ async fn fixture(host: Host) -> Fixture {
         }
     });
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let identity = root.join("id_ed25519");
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));

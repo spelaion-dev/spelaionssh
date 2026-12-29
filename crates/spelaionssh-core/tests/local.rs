@@ -108,8 +108,8 @@ fn stand_in_program(mode: &[&str]) -> LocalProgram {
     }
 }
 
-fn core() -> (Core, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
+fn core() -> (Core, spelaionssh_testing::Folder) {
+    let dir = spelaionssh_testing::folder();
     let core = Core::new(
         Config::load(dir.path(), &[]),
         KnownHosts {

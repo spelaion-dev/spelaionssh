@@ -68,7 +68,7 @@ fn split(addr: &str) -> (String, u16) {
 /// `unreachable` (a port nothing listens on).
 struct Fixture {
     core: Core,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 fn fixture(servers: &Servers) -> Fixture {
@@ -84,7 +84,7 @@ enum HostKey {
 }
 
 fn fixture_with(servers: &Servers, host_key_as: HostKey) -> Fixture {
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let identity = servers.keys.join("id_ed25519");
     let (host, port) = &servers.target;
@@ -1791,7 +1791,7 @@ async fn a_revoked_host_key_is_refused_never_offered_and_never_retried() {
 
 #[tokio::test]
 async fn a_connection_the_configuration_refuses_opens_no_session() {
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let core = Core::new(
         Config::load(dir.path(), &[]),
         KnownHosts {
@@ -1823,7 +1823,7 @@ async fn a_connection_the_configuration_refuses_opens_no_session() {
 
 #[tokio::test]
 async fn a_server_added_after_the_core_started_opens_once_the_files_are_reloaded() {
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let core = Core::new(
         Config::load(dir.path(), &[]),
         KnownHosts {
@@ -1991,7 +1991,7 @@ async fn through_bastion1(bastion: &(String, u16), keys: &Path, port: u16) -> u1
 async fn legacy_fixture() -> Option<Fixture> {
     let bastion = split(&env::address(env::SSH_BASTION)?);
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let identity = keys.join("id_ed25519");
     let bastion2 = host_key(&keys, "bastion2");
@@ -2198,7 +2198,7 @@ async fn the_notice_says_post_quantum_for_sntrup761_and_not_for_curve25519_alone
     ) else {
         return;
     };
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let identity = keys.join("id_ed25519");
     let target = host_key(&keys, "target");
@@ -2279,7 +2279,7 @@ const TYPED_SECRET: &str = "typed-secret-8e2d71";
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_log_holds_the_output_and_never_what_was_typed() {
     let Some(servers) = servers() else { return };
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let logs = root.join("logs");
     let identity = servers.keys.join("id_ed25519");

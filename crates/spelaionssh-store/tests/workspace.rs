@@ -83,7 +83,7 @@ fn two_windows() -> Workspace {
 
 #[tokio::test]
 async fn a_saved_workspace_comes_back_as_it_was_after_reopening_the_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join("state.db");
     let store = Store::open(&path).await.unwrap();
     assert_eq!(store.workspace().await.unwrap(), Workspace::default());
@@ -95,7 +95,7 @@ async fn a_saved_workspace_comes_back_as_it_was_after_reopening_the_file() {
 
 #[tokio::test]
 async fn a_new_save_replaces_the_old_one_whole() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join("state.db")).await.unwrap();
     store.save_workspace(two_windows()).await.unwrap();
     let one = Workspace {
@@ -117,7 +117,7 @@ async fn a_new_save_replaces_the_old_one_whole() {
 
 #[tokio::test]
 async fn a_focus_past_the_panes_and_an_active_tab_past_the_strip_are_brought_back_in() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join("state.db")).await.unwrap();
     store
         .save_workspace(Workspace {
@@ -140,7 +140,7 @@ async fn a_focus_past_the_panes_and_an_active_tab_past_the_strip_are_brought_bac
 
 #[tokio::test]
 async fn the_next_start_knows_whether_the_last_run_ended_or_was_cut_short() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join("state.db");
     let store = Store::open(&path).await.unwrap();
     assert_eq!(store.begin_run().await.unwrap(), PreviousRun::None);
@@ -160,7 +160,7 @@ async fn the_next_start_knows_whether_the_last_run_ended_or_was_cut_short() {
 
 #[tokio::test]
 async fn a_files_panel_size_that_is_not_one_is_saved_as_the_default() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join("state.db")).await.unwrap();
     for (width, local_share) in [
         (f64::NAN, 1.0),

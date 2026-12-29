@@ -52,13 +52,13 @@ fn kubectl_program() -> String {
 /// One person: their personal folder, with their own context's name in `user.toml`, and their
 /// own kubeconfig, which names it.
 struct Person {
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
     settings: KubernetesSettings,
 }
 
 impl Person {
     fn new(address: &str, context: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         write(
             dir.path(),
             "user.toml",
@@ -108,7 +108,7 @@ async fn two_people_with_different_context_names_open_the_same_shared_entry() {
     let Some(address) = env::address(env::KUBE) else {
         return;
     };
-    let team_dir = tempfile::tempdir().unwrap();
+    let team_dir = spelaionssh_testing::folder();
     let team = FolderRoot::new(team_dir.path());
     let entry = write(
         team_dir.path(),
@@ -174,7 +174,7 @@ async fn a_workload_the_namespace_does_not_have_is_said_so() {
         "schema_version = 1\ncontext = \"${user.kube_context}\"\nnamespace = \"spelaion-apps\"\n\
          [workload]\nkind = \"daemonset\"\nname = \"not-there\"\n",
     );
-    let empty = tempfile::tempdir().unwrap();
+    let empty = spelaionssh_testing::folder();
     std::fs::create_dir_all(empty.path().join(".spelaion")).unwrap();
     let team = FolderRoot::new(empty.path());
     let result = person.pods(&team, &ClusterKey::personal("gone")).await;

@@ -44,7 +44,7 @@ async fn propose(client: &Client, connections: serde_json::Value) -> CallToolRes
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_proposes_connections_and_only_the_person_can_add_them() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     write(
         personal.path(),
         "servers/prod/web-1.toml",

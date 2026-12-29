@@ -106,7 +106,7 @@ async fn the_hosts_kubectl_browses_the_cluster_through_both_bastions() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, &bastion);
     let admin = on(&core, "admin");
 
@@ -167,7 +167,7 @@ async fn a_cluster_entry_that_names_a_server_uses_that_servers_kubectl() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "user.toml",
@@ -215,7 +215,7 @@ async fn a_name_that_tries_to_become_a_command_never_reaches_the_host() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, &bastion);
     let admin = on(&core, "admin");
     for name in HOSTILE {
@@ -371,7 +371,7 @@ async fn a_pods_shell_and_logs_open_through_the_hosts_kubectl() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, &bastion);
     let admin = ConnectionKey::personal(ConnectionId::new("admin"));
     let workloads = on(&core, "admin").workloads("test", APPS).await.unwrap();
@@ -489,7 +489,7 @@ async fn a_pod_name_that_tries_to_become_a_command_opens_no_session() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, &bastion);
     let admin = ConnectionKey::personal(ConnectionId::new("admin"));
     for name in HOSTILE {
@@ -547,7 +547,7 @@ async fn a_workloads_pods_open_together_in_one_input_group() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, &bastion);
     let admin = ConnectionKey::personal(ConnectionId::new("admin"));
     let kubectl = on(&core, "admin");
@@ -685,7 +685,7 @@ async fn a_pods_files_are_listed_and_transferred_through_the_hosts_kubectl() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(dir.path(), &keys, &bastion);
     let admin = ConnectionKey::personal(ConnectionId::new("admin"));
     let workloads = on(&core, "admin").workloads("test", APPS).await.unwrap();
@@ -713,7 +713,7 @@ async fn a_pods_files_are_listed_and_transferred_through_the_hosts_kubectl() {
         .await
         .unwrap();
 
-    let here = tempfile::tempdir().unwrap();
+    let here = spelaionssh_testing::folder();
     let blob: Vec<u8> = (0..3 * 1024 * 1024u32)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
         .collect();

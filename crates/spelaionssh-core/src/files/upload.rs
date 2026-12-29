@@ -610,7 +610,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let known = spelaion_transport::KnownHosts {
             team_files: Vec::new(),
             user_file: Some(keys.join("known_hosts")),

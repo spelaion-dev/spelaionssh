@@ -50,7 +50,7 @@ async fn logs_in_through_asking(profile: &str, ui: Arc<dyn Interaction>) -> Vec<
     let Some(keys) = env::keys() else {
         return Vec::new();
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let key = keys.join("id_ed25519");
     write(dir.path(), "tunnels/route.toml", profile);
     write(
@@ -225,7 +225,7 @@ async fn a_profile_of_a_proxy_and_two_hops_is_tested_part_by_part() {
     let Some((keys, host, port)) = check_fixture() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "tunnels/route.toml",
@@ -255,7 +255,7 @@ async fn a_servers_test_names_the_hop_that_failed_and_tries_nothing_after_it() {
     let Some((keys, host, port)) = check_fixture() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     // The second hop's name does not exist inside the network: bastion2 cannot reach it.
     write(
         dir.path(),
@@ -309,7 +309,7 @@ async fn a_telnet_device_behind_a_profile_is_the_last_part_of_its_test() {
     let Some((keys, host, port)) = check_fixture() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let key = keys.join("id_ed25519");
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
     write(
@@ -372,7 +372,7 @@ async fn a_changed_host_key_fails_its_part_of_the_test_and_is_never_offered() {
     let Some((keys, host, port)) = check_fixture() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "tunnels/route.toml",
@@ -432,7 +432,7 @@ async fn nothing_connects_through_a_profile_that_needs_a_program_first() {
         "schema_version = 1\n[before]\nprogram = \"vpn\"\nargs = [\"--key\", \"hunter2\"]\n";
     let hop = format!("[[hops]]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\n");
     for profile in [before.to_owned(), format!("{before}{hop}")] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         write(dir.path(), "tunnels/route.toml", &profile);
         write(
             dir.path(),

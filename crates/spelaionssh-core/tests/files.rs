@@ -42,7 +42,7 @@ async fn run_on_target(keys: &Path, command: &str) {
         }],
         ..Default::default()
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let known = KnownHosts {
         team_files: Vec::new(),
         user_file: Some(keys.join("known_hosts")),
@@ -127,7 +127,7 @@ async fn every_file_operation_through_two_hops_beside_a_shell() {
     .await;
 
     // A server through both bastions, by its name inside.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let key = keys.join("id_ed25519");
     let (host, port) = bastion.rsplit_once(':').unwrap();
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
@@ -209,7 +209,7 @@ async fn every_file_operation_through_two_hops_beside_a_shell() {
     assert_eq!(kind_of(b"link"), Some(EntryKind::Link));
     assert_eq!(kind_of(b"plain.txt"), Some(EntryKind::File));
     assert_eq!(kind_of(b"many"), Some(EntryKind::Folder));
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let started = Instant::now();
     assert!(matches!(
         files

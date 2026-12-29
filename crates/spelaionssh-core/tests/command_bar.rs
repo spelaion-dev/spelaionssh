@@ -77,8 +77,8 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// A core over a personal folder with `nowhere` and `prod-nowhere` (a production server, which
 /// asks first), both on a port nothing listens on.
-fn core() -> (Core, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
+fn core() -> (Core, spelaionssh_testing::Folder) {
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     write(
         root,
@@ -156,9 +156,14 @@ fn team_server(name: &str, host: &str, user: &str, tag: &str) -> String {
 /// [`FIELDS`] (`name-3`, `tag-3`, …), and `renamed`, renamed to `x; id` once the folder was
 /// trusted (a name is not pinned by trust); and a personal folder with `mine`, whose name has
 /// a space and a slash. Every server is on a port nothing listens on.
-fn team_folder() -> (Config, FolderRoot, tempfile::TempDir, tempfile::TempDir) {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+fn team_folder() -> (
+    Config,
+    FolderRoot,
+    spelaionssh_testing::Folder,
+    spelaionssh_testing::Folder,
+) {
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     write(
         personal.path(),
         "servers/mine.toml",

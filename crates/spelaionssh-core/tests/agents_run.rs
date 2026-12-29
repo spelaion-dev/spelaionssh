@@ -22,10 +22,10 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// A personal folder whose `target` is reached through two bastions, agents allowed to run
 /// commands on it; and `stranger`, whose key nobody accepted.
-async fn fixture() -> Option<(tempfile::TempDir, Core, Store)> {
+async fn fixture() -> Option<(spelaionssh_testing::Folder, Core, Store)> {
     let bastion = env::address(env::SSH_BASTION)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let (host, port) = bastion.rsplit_once(':').unwrap();
     let key = keys.join("id_ed25519");
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();

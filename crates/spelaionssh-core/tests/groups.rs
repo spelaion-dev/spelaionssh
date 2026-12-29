@@ -71,11 +71,11 @@ fn write(root: &Path, relative: &str, text: &str) {
 /// server, which asks first) on a port nothing listens on, and, with testing/docker, `target`.
 struct Fixture {
     core: Core,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 fn fixture(target: Option<(&str, &Path)>) -> Fixture {
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     write(
         root,

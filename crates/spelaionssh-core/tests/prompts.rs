@@ -55,11 +55,11 @@ fn split(addr: &str) -> (String, u16) {
 struct Fixture {
     core: Core,
     known_hosts: PathBuf,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 fn fixture(servers: &Servers, changed: bool) -> Fixture {
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (host, port) = &servers.target;
     let (unknown_host, unknown_port) = &servers.unknown;

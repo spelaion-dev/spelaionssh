@@ -50,7 +50,7 @@ const EVERY_SESSION_SETTING: &str = "\n[session]\nagent_forwarding = true\nx11 =
     [[forwards]]\ntype = \"dynamic\"\nport = 0\nwith_session = true\n";
 
 struct Fixture {
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
     core: Core,
     store: Store,
     keys: std::path::PathBuf,
@@ -63,7 +63,7 @@ struct Fixture {
 async fn fixture_with(agents: &str) -> Option<Fixture> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let (host, port) = target.rsplit_once(':').unwrap();
     let port: u16 = port.parse().unwrap();
     for id in ["web", "db", "cache", "runs", "hidden"] {

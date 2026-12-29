@@ -61,8 +61,8 @@ fn write(root: &Path, relative: &str, text: &str) {
 /// A newcomer: a personal folder with nothing in it, and a team folder whose servers name a
 /// user variable and a named password, and a profile whose hop names another.
 struct Newcomer {
-    personal: tempfile::TempDir,
-    _team: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
+    _team: spelaionssh_testing::Folder,
     root: FolderRoot,
     keychain: Arc<MemoryKeychain>,
     core: Core,
@@ -73,8 +73,8 @@ const SERVER: &str = "schema_version = 1\nhost = \"web.internal\"\nuser = \"${us
 
 impl Newcomer {
     fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
-        let team = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
+        let team = spelaionssh_testing::folder();
         write(team.path(), ".spelaion/servers/web.toml", SERVER);
         write(
             team.path(),
@@ -274,7 +274,7 @@ fn an_untrusted_or_changed_team_folder_is_asked_nothing() {
         Err(OnboardingError::Resolve(ResolveError::NeedsReview { .. }))
     ));
     // And a folder that was never trusted.
-    let other = tempfile::tempdir().unwrap();
+    let other = spelaionssh_testing::folder();
     write(other.path(), ".spelaion/servers/x.toml", SERVER);
     let root = team_folder_root(other.path()).unwrap();
     fx.core.reload(Config::load(
@@ -363,7 +363,7 @@ fn a_variable_is_removed_from_user_toml_keeping_the_rest() {
 
 #[test]
 fn with_no_keychain_only_variables_are_asked() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     write(
         personal.path(),
         "servers/web.toml",
@@ -392,8 +392,8 @@ fn with_no_keychain_only_variables_are_asked() {
 /// saved to `user.toml`, and nothing it did not ask for is taken.
 #[test]
 fn a_cluster_entry_asks_its_variable_by_name_and_takes_nothing_else() {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     write(
         team.path(),
         ".spelaion/clusters/panes.toml",

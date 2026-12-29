@@ -22,11 +22,11 @@ use spelaionssh_testing as env;
 const LIMIT: Duration = Duration::from_secs(60);
 
 /// A core whose personal folder has the Docker host behind both bastions.
-fn fixture() -> Option<(Core, tempfile::TempDir)> {
+fn fixture() -> Option<(Core, spelaionssh_testing::Folder)> {
     let bastion = env::address(env::SSH_BASTION)?;
     let _docker = env::address(env::SSH_DOCKER)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let key = keys.join("id_ed25519");
     let (host, port) = bastion.rsplit_once(':').expect("host:port");
@@ -292,7 +292,7 @@ async fn a_container_s_files_through_two_hops_are_listed_and_copied_both_ways_ch
     }
 
     // Uploaded and downloaded directly: the container's own checksum, and the copy's.
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let blob = bytes(97, 3 * 1024 * 1024 + 17);
     let sent = local.path().join("blob.bin");
     std::fs::write(&sent, &blob).unwrap();
@@ -446,7 +446,7 @@ async fn a_file_name_made_to_run_a_command_runs_nothing_in_the_container_or_on_i
     let folder = RemotePath::from("/tmp/hostile");
     let _ = files.remove_tree(&folder).await;
     files.make_folder(&folder).await.unwrap();
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let sent = local.path().join("x");
     std::fs::write(&sent, b"hostile\n").unwrap();
 
@@ -550,7 +550,7 @@ async fn what_a_container_cannot_do_is_refused_saying_why_before_anything_is_sen
             (FileAction::Permissions, "chmod"),
         ]
     );
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let got = local.path().join("hello.txt");
     lean.download(&RemotePath::from("/data/hello.txt"), &got)
         .await
@@ -599,7 +599,7 @@ async fn an_upload_whose_command_ends_early_fails_saying_why_and_does_not_wait()
             .await
             .expect("the container's files open"),
     );
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let big = local.path().join("big.bin");
     std::fs::write(&big, bytes(228, 8 * 1024 * 1024)).unwrap();
     let nowhere = RemotePath::from("/no-such-folder-228/big.bin");

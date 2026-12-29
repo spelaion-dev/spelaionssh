@@ -123,7 +123,7 @@ async fn read_until(core: &Core, session: SessionId, wanted: &str, line: Option<
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_default_shell_opens_and_answers_a_command() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core_over(dir.path(), &[]);
     let session = core.open_local_shell(SIZE).unwrap();
     let summary = core
@@ -148,7 +148,7 @@ async fn the_default_shell_opens_and_answers_a_command() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_saved_local_shell_runs_its_program_in_the_home_folder() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let exe = std::env::current_exe().unwrap();
     write(
         dir.path(),
@@ -193,8 +193,8 @@ async fn a_saved_local_shell_runs_its_program_in_the_home_folder() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_folders_local_shell_never_runs() {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     write(
         team.path(),
         ".spelaion/servers/shell.toml",
@@ -223,7 +223,7 @@ async fn a_team_folders_local_shell_never_runs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_saved_shell_whose_program_is_not_here_says_so() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/gone.toml",

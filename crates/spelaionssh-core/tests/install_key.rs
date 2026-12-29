@@ -71,7 +71,7 @@ async fn logs_in_with(keys: &Path, key: &Path, passphrase: &'static str) -> bool
         }],
         ..Default::default()
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let known = KnownHosts {
         team_files: Vec::new(),
         user_file: Some(keys.join("known_hosts")),
@@ -101,7 +101,7 @@ async fn a_new_key_is_installed_once_and_logs_in() {
         return;
     };
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/target.toml",
@@ -131,7 +131,7 @@ async fn a_new_key_is_installed_once_and_logs_in() {
     // From nothing: the folder and the file are made, owner-only.
     let _ = files.remove_tree(&ssh_dir).await;
 
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let new_key: PathBuf = local.path().join("id_new");
     let line = generate_key(&new_key, Some(&Secret::new("new-pass")), "installed@test").unwrap();
     assert!(
@@ -260,7 +260,7 @@ async fn a_key_is_not_installed_through_a_login_shell_that_is_not_posix() {
     };
     let (host, port) = target.rsplit_once(':').unwrap();
     for user in env::SSH_USERS_NOT_POSIX {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         write(
             dir.path(),
             "servers/target.toml",
@@ -279,7 +279,7 @@ async fn a_key_is_not_installed_through_a_login_shell_that_is_not_posix() {
             },
         );
         let server = ConnectionKey::personal(ConnectionId::new("target"));
-        let local = tempfile::tempdir().unwrap();
+        let local = spelaionssh_testing::folder();
         let line = generate_key(
             &local.path().join("id_refused"),
             Some(&Secret::new("new-pass")),

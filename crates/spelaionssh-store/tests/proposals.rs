@@ -50,7 +50,7 @@ fn proposal(count: usize) -> NewProposal {
 
 #[tokio::test]
 async fn a_proposal_is_recorded_with_its_call_and_the_501st_waiting_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     for _ in 0..5 {
         let (added, _) = store
@@ -109,7 +109,7 @@ async fn a_proposal_is_recorded_with_its_call_and_the_501st_waiting_is_refused()
 
 #[tokio::test]
 async fn a_proposal_is_answered_once_and_no_program_changes_it_after() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = Store::open(&path).await.unwrap();
     let (ProposalAdded::Added(id), _) = store
@@ -183,7 +183,7 @@ async fn a_proposal_is_answered_once_and_no_program_changes_it_after() {
 /// `REPLACE` deletes the row that is in the way without asking the delete rule.
 #[tokio::test]
 async fn no_program_replaces_a_proposal_or_one_of_its_items() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = Store::open(&path).await.unwrap();
     let mut ids = Vec::new();
@@ -255,7 +255,7 @@ async fn no_program_replaces_a_proposal_or_one_of_its_items() {
 
 #[tokio::test]
 async fn the_mark_of_a_proposal_follows_a_move_and_goes_with_the_connection() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let (ProposalAdded::Added(id), _) = store
         .add_proposal(proposal(2), 500, call_entry)

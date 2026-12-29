@@ -153,7 +153,7 @@ async fn env_command_and_terminal_type_and_no_agent_by_default() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let print = PRINT.replace('$', "$$");
     let core = core(
         dir.path(),
@@ -194,7 +194,7 @@ async fn agent_forwarding_reaches_the_agent_and_says_so() {
         eprintln!("SPELAION_TEST_SSH_AGENT not set: test skipped");
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let print = PRINT.replace('$', "$$");
     let core = core(
         dir.path(),
