@@ -277,6 +277,8 @@ spelaion/
     ├── settings.toml           your preferences
     ├── schemes/                your own color schemes, one file each
     ├── running.lock            empty: how the app knows whether another copy is open
+    ├── agents-work.lock        empty: how the app knows that an agent is doing something
+    ├── agents-gate.lock        empty: no agent's call starts while an update is installed
     └── state.db                the audit, the windows to restore, recent and pinned servers
 ```
 

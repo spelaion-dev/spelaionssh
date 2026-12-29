@@ -208,6 +208,12 @@ pub enum AgentError {
          or pod. Nothing ran; reading files and listing work where they are turned on"
     )]
     ReadOnly,
+    /// The app is installing an update, whose installer closes this server (SSH-428).
+    #[error(
+        "an update of SpelaionSSH is being installed, which ends all that agents run through it, \
+         so no call starts now. Nothing ran; call again once SpelaionSSH is open again"
+    )]
+    UpdateInstalling,
     /// Agents see the server, and not this capability.
     #[error(
         "{capability} is not turned on for agents on {id}: the person turns it on in SpelaionSSH"
@@ -456,6 +462,33 @@ impl Core {
             .map_err(|message| AgentError::NotAudited { message })
     }
 
+    /// A listing of `client` that came at `started` is under way ([`Core::agent_starts`]), or is
+    /// refused, with its entry.
+    async fn agent_lists(
+        &self,
+        audit: &dyn AuditLog,
+        client: &str,
+        started: Instant,
+    ) -> Result<Option<crate::agents_work::AtWork>, AgentError> {
+        let refusal = match self.agent_starts().await {
+            Ok(at_work) => return Ok(at_work),
+            Err(refusal) => refusal,
+        };
+        audit
+            .append(AuditEntry {
+                message: refusal.to_string(),
+                ..self.audit_entry(
+                    started,
+                    client,
+                    AuditAction::ListConnections,
+                    AuditOutcome::Refused,
+                )
+            })
+            .await
+            .map_err(|message| AgentError::NotAudited { message })?;
+        Err(refusal)
+    }
+
     /// The connections agents may see, with what each allows, audited as a call of `client`.
     /// The rest are not listed.
     pub async fn agent_connections(
@@ -464,6 +497,7 @@ impl Core {
         client: &str,
     ) -> Result<Vec<(ConnectionKey, AgentAccess)>, AgentError> {
         let started = Instant::now();
+        let _at_work = self.agent_lists(audit, client, started).await?;
         let visible = self.agent_access_list();
         let entry = AuditEntry {
             message: format!("{} connections", visible.len()),
@@ -491,6 +525,7 @@ impl Core {
         client: &str,
     ) -> Result<AgentVisible, AgentError> {
         let started = Instant::now();
+        let _at_work = self.agent_lists(audit, client, started).await?;
         let visible = self.with_config(|config| {
             let containers = config.agent_container_hosts();
             let mut servers: Vec<VisibleServer> = config
@@ -676,8 +711,9 @@ impl Core {
     }
 
     /// Runs one checked call and audits it before returning (MCP-5): `checked` is the gate's
-    /// answer; `run` runs only when it let the call through. The entry says how it ended in the
-    /// core's words ([`Failure::audited`]), never what a server printed.
+    /// answer; `run` runs only when it let the call through, and no update is being installed that
+    /// would cut it ([`Core::agent_starts`]). The entry says how it ended in the core's words
+    /// ([`Failure::audited`]), never what a server printed.
     pub(crate) async fn agent_audited<C, T, Fut>(
         &self,
         audit: &dyn AuditLog,
@@ -689,6 +725,14 @@ impl Core {
         T: Audited,
         Fut: Future<Output = Result<T, Failure>>,
     {
+        // Under way until its entry is written.
+        let (checked, _at_work) = match checked {
+            Ok(checked) => match self.agent_starts().await {
+                Ok(at_work) => (Ok(checked), at_work),
+                Err(refusal) => (Err(refusal), None),
+            },
+            Err(refusal) => (Err(refusal), None),
+        };
         let outcome = match checked {
             Err(refusal) => Err((AuditOutcome::Refused, refusal.to_string(), refusal)),
             Ok(checked) => match run(checked).await {
@@ -758,7 +802,8 @@ impl Core {
     /// [`AgentError::ChangedSinceAsked`], and nothing runs; every agent made read-only meanwhile
     /// says so ([`AgentError::ReadOnly`]). It never asks again.
     ///
-    /// Every approved call passes here right before it runs, whatever its gate is about.
+    /// Every approved call passes here right before it runs, whatever its gate is about: between
+    /// the two it only makes itself known to the app ([`Core::agent_starts`]).
     pub(crate) fn agent_check_again<C>(
         &self,
         asked: &C,

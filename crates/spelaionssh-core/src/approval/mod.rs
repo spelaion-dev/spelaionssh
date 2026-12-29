@@ -438,7 +438,8 @@ impl Core {
     /// them, and audits the request and its answer before returning. `Ok` only for the person's
     /// approval of this call, while it is still open; every other end is
     /// [`AgentError::NotApproved`]. One call at a time per server and per cluster entry: a second
-    /// one is refused at once.
+    /// one is refused at once. While an update of the app is installed they are not asked: the call
+    /// could not run afterwards ([`Core::agent_starts`]).
     pub(crate) async fn agent_approval(
         &self,
         audit: &dyn AuditLog,
@@ -446,6 +447,8 @@ impl Core {
         wait: Duration,
         withdrawal: &mut Withdrawal,
     ) -> Result<(), AgentError> {
+        // Only a look: the call is not under way until it runs, and asks again then.
+        drop(self.agent_starts().await?);
         let started = Instant::now();
         let limits = self.approvals().limits(wait);
         let personal = self.with_config(|config| config.personal_folder().to_path_buf());

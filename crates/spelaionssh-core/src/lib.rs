@@ -25,6 +25,7 @@ mod actor;
 pub mod agent_shells;
 pub mod agents;
 mod agents_inside;
+pub mod agents_work;
 mod answers;
 pub mod approval;
 pub mod at_hand;

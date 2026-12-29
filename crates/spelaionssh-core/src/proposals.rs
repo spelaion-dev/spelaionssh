@@ -220,12 +220,20 @@ impl Core {
             message,
             ..self.audit_entry(started, client, AuditAction::ProposeConnections, outcome)
         };
+        // Under way until it is stored.
+        let mut _at_work = None;
         let refused_whole = if !self.agents_may_propose() {
             Some(AgentError::ProposingOff)
         } else if items.len() > MAX_PROPOSED_PER_CALL {
             Some(AgentError::TooManyProposed { count: items.len() })
         } else {
-            None
+            match self.agent_starts().await {
+                Ok(at_work) => {
+                    _at_work = at_work;
+                    None
+                }
+                Err(refusal) => Some(refusal),
+            }
         };
         if let Some(refusal) = refused_whole {
             store

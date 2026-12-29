@@ -14,6 +14,7 @@ use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, Client
 use rmcp::service::PeerRequestOptions;
 use spelaionssh_config::AGENTS_FILE;
 use spelaionssh_core::agents::CommandLimits;
+use spelaionssh_core::agents_work::AgentsWork;
 use spelaionssh_core::approval::{
     ApprovalAnswer, ApprovalCall, ApprovalEnded, ApprovalEndpoint, ApprovalLimits, ApprovalNotice,
     ApprovalNotices, ApprovalRequest, NotWaiting,
@@ -78,6 +79,7 @@ impl Fixture {
             answer_within: Duration::from_secs(20),
             connect_within: Duration::from_secs(5),
         });
+        server.tell_the_app();
         let (server_io, client_io) = tokio::io::duplex(1 << 16);
         let (input, output) = tokio::io::split(server_io);
         tokio::spawn(server.serve_io(input, output));
@@ -496,4 +498,49 @@ async fn with_every_agent_read_only_every_tool_that_does_not_read_is_refused() {
         (AuditAction::ProposeConnections, AuditOutcome::Done),
         "{message}"
     );
+}
+
+/// The person would be asked in an app that is closing, for a call that could not run (SSH-428).
+#[tokio::test(flavor = "multi_thread")]
+async fn while_an_update_is_installed_nobody_is_asked_and_what_was_approved_does_not_run() {
+    let mut fx = Fixture::new().await;
+    let app = AgentsWork::new(fx.personal.path());
+
+    let call = tokio::spawn({
+        let peer = fx.client.peer().clone();
+        async move { peer.call_tool(run_params("echo waiting")).await }
+    });
+    let request = fx.asked().await;
+    // Nothing of a call that waits for the person runs yet.
+    assert!(!app.under_way());
+
+    let held = app.hold().await.unwrap();
+    let refused = fx.client.call_tool(run_params("echo late")).await.unwrap();
+    assert_eq!(refused.is_error, Some(true), "{}", text(&refused));
+    assert!(
+        text(&refused).contains("is being installed"),
+        "{}",
+        text(&refused)
+    );
+
+    // The person says yes to the first meanwhile.
+    fx.endpoint
+        .answer(&request.id, ApprovalAnswer::Approve)
+        .unwrap();
+    let approved = call.await.unwrap().unwrap();
+    assert!(
+        text(&approved).contains("is being installed"),
+        "{}",
+        text(&approved)
+    );
+    assert!(!fx.reached().await, "it ran while the update was installed");
+    drop(held);
+
+    let asked = fx
+        .audit()
+        .await
+        .iter()
+        .filter(|(action, _, _)| *action == AuditAction::ApproveInApp)
+        .count();
+    assert_eq!(asked, 1, "the second call asked the person");
 }
