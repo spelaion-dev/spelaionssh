@@ -353,7 +353,7 @@ pub fn run() {
     let typed = builder.invoke_handler();
     let context = tauri::generate_context!();
     // Only a release build can update itself (`update`).
-    let updates = update::Updates::new(&context);
+    let updates = update::Updates::new(&context, spelaionssh_config::personal_folder().as_deref());
     let mut app = tauri::Builder::default();
     if updates.configured() {
         app = app.plugin(update::plugin());

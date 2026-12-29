@@ -128,6 +128,10 @@ pub enum CommandError {
     /// changed.
     #[error("that update is no longer the one offered")]
     UpdateGone,
+    /// Another copy of the app is open, and installing the update would close it without asking.
+    /// Nothing was installed or closed.
+    #[error("another SpelaionSSH is open")]
+    UpdateNotAlone,
     /// The update arrived but is not what SpelaionSSH's key signed for that version: tampered
     /// with, or signed by someone else. It was refused; nothing was installed or closed.
     #[error("the update to {version} was refused: {detail}")]

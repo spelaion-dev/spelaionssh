@@ -5199,6 +5199,7 @@ dependencies = [
  "spelaionssh-core",
  "spelaionssh-desktop-macros",
  "spelaionssh-mcp",
+ "spelaionssh-testing",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

@@ -1414,6 +1414,14 @@ The app updates itself from the project's GitHub releases; `docs/releasing.md`, 
   `install_update` refuses with `LiveSessions` when more sessions are live than the person was
   told would close, closes every session through the core, installs and restarts. A failure
   is `UpdateRefused` (the signature) or `UpdateFailed`; the check's, `UpdateCheckFailed`.
+- One copy at a time (SSH-416): every copy, able to update itself or not, holds a shared lock on
+  `ssh/running.lock` in the personal folder (`running.rs` in the core, a security file).
+  `install_update` needs it for itself alone, asked before the download and kept from before the
+  sessions close to the end; with another copy open it answers `UpdateNotAlone`, and the update
+  can still be installed later.
+- While it installs, `Windows::hold` keeps every window open (`windows.rs`). On Windows the
+  plugin hides the windows before it starts the installer, and does not show them again if that
+  fails: `install` does, those that were in sight.
 - The plugin is registered only when the build's configuration has `plugins.updater`, which only
   `tauri.update.conf.json` gives (merged by the release workflow): `npm
   run tauri build` and the smoke build have no updater (`UpdateCheckItem::NotConfigured`). The

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -173,6 +173,78 @@ test("the release validator binds the requested tag to an exact commit on the di
   run("mismatched tag and SHA", { tag: release.tag, inputSha: dispatch });
   run("tag outside main", { tag: "v1.2.5", inputSha: offMain });
   run("tag on main after the dispatch", { tag: "v1.2.6", inputSha: later });
+});
+
+/** The shell script of the step `name` in a job, as the runner would write it. */
+function script(job, name) {
+  const step = job.split(`      - name: ${name}\n`)[1]?.split(/\n      - /)[0];
+  const body = step?.split("        run: |\n")[1];
+  assert.ok(body, `Missing step ${name}`);
+  return body.replaceAll(/^ {10}/gm, "");
+}
+
+test("a run that finds its release still a draft uploads the installers and ends in red", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "spelaionssh-publish-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const name of ["dist", "budgets", "notes", "bin"]) mkdirSync(join(folder, name));
+  writeFileSync(join(folder, "dist/latest.json"), "{}");
+  writeFileSync(join(folder, "budgets/budgets.md"), "## Performance budgets\n");
+  writeFileSync(join(folder, "notes/notes.md"), "Notes\n");
+  writeFileSync(join(folder, "publish.sh"), script(job(workflow("release"), "release"), "Make or complete the release"));
+  // GitHub's program, over the state of one release in the file `release`: none, `true` (a
+  // draft) or `false`. `gh` calls are functions of the script, so no program is written.
+  writeFileSync(
+    join(folder, "gh.sh"),
+    `gh() {
+  echo "$*" >> calls
+  case "$1 $2" in
+    "api "*) echo tag-object ;;
+    "release view")
+      [ -e release ] || { echo "release not found" >&2; return 1; }
+      case "$*" in *isDraft*) cat release ;; *body*) echo "## Performance budgets" ;; esac ;;
+    "release upload") [ -e release ] ;;
+    "release create") echo true > release; [ -z "\${CREATE_FAILS:-}" ] ;;
+    "release edit") case "$*" in *--draft=false*) echo false > release ;; esac ;;
+    *) return 2 ;;
+  esac
+}
+export -f gh
+bash publish.sh
+`,
+  );
+  const bash = process.platform === "win32" ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe") : "bash";
+  const run = (env = {}) => {
+    writeFileSync(join(folder, "calls"), "");
+    const result = spawnSync(bash, ["gh.sh"], {
+      cwd: folder,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, RELEASE_TAG: "v1.2.3", EXPECTED_TAG_OBJECT: "tag-object", GH_REPO: "a/b", VERSION: "1.2.3", PRERELEASE: "false", ...env },
+    });
+    assert.ifError(result.error);
+    return { status: result.status, said: result.stdout + result.stderr, calls: readFileSync(join(folder, "calls"), "utf8") };
+  };
+  const state = () => (existsSync(join(folder, "release")) ? readFileSync(join(folder, "release"), "utf8").trim() : "none");
+
+  // The run that makes the draft and fails before publishing it.
+  assert.notEqual(run({ CREATE_FAILS: "1" }).status, 0);
+  assert.equal(state(), "true");
+  // Run again: the installers go to it, it is left as it is, and the run says that nobody sees it.
+  const again = run();
+  assert.equal(again.status, 1, again.said);
+  assert.match(again.calls, /^release upload v1\.2\.3 dist\/latest\.json --clobber$/m);
+  assert.match(again.said, /::error::.*still a draft/);
+  assert.equal(state(), "true");
+  // Published, a run that completes it ends well.
+  writeFileSync(join(folder, "release"), "false");
+  const complete = run();
+  assert.equal(complete.status, 0, complete.said);
+  // And with no release the run makes it and publishes it.
+  rmSync(join(folder, "release"));
+  const first = run();
+  assert.equal(first.status, 0, first.said);
+  assert.match(first.calls, /^release create v1\.2\.3 --draft /m);
+  assert.equal(state(), "false");
 });
 
 test("a release waits on the update signatures, not on an update installed end to end", () => {

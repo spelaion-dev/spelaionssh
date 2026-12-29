@@ -726,13 +726,19 @@ jobs:
             echo "::error::The tag changed during the build. Its assets will not be published."
             exit 1
           fi
-          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+          draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2> /dev/null || true)
+          if [ -n "$draft" ]; then
             echo "The release $RELEASE_TAG exists: its installers are added, its notes get the performance budgets, and its state stays as it is."
             gh release upload "$RELEASE_TAG" dist/* --clobber
             gh release view "$RELEASE_TAG" --json body -q .body > notes/existing.md
             if ! grep -q '^## Performance budgets' notes/existing.md; then
               { cat notes/existing.md; echo; cat budgets/budgets.md; } > notes/with-budgets.md
               gh release edit "$RELEASE_TAG" --notes-file notes/with-budgets.md
+            fi
+            # A run that failed halfway leaves one, and so does a person who is preparing it.
+            if [ "$draft" = true ]; then
+              echo "::error::The release $RELEASE_TAG has its installers and is still a draft, which nobody sees: read it on GitHub and publish it there."
+              exit 1
             fi
           else
             { cat notes/notes.md; echo; cat budgets/budgets.md; } > notes/release.md

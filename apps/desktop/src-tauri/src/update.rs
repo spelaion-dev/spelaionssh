@@ -10,24 +10,28 @@
 //!
 //! An update is installed only when the person asks, after being told how many sessions are
 //! live: installing closes every session, and nothing reconnects or is replayed afterwards
-//! (the app starts with no sessions, as it always does).
+//! (the app starts with no sessions, as it always does). Not while another copy of the app is
+//! open, which the installer would close without asking (SSH-416).
 //!
 //! Releases only, unless the settings opt into pre-releases (`[updates] prereleases`): the
 //! stable manifest is the one GitHub serves from the latest release, which skips pre-releases;
 //! with pre-releases, the newest release of the project's list that has a manifest, pre-release
 //! or not. Either way the plugin installs only a version newer than the running one.
 
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_specta::Event;
 
 use crate::error::{CmdResult, CommandError};
 use crate::sessions::{Sessions, core};
 use crate::settings;
+use crate::windows::Windows;
+use spelaionssh_core::running::{Alone, Running};
 use spelaionssh_desktop_macros::command;
 
 /// The project's releases, newest first, pre-releases included (GitHub's REST API).
@@ -41,21 +45,37 @@ pub const MANIFEST: &str = "latest.json";
 /// person's answer.
 pub struct Updates {
     configured: bool,
+    /// This copy among those that are open. `None` without a personal folder to say it in.
+    running: Option<Running>,
     pending: Mutex<Option<Update>>,
 }
 
 impl Updates {
     /// A build made with `tauri.update.conf.json` has the updater's section in its
-    /// configuration; any other build has none.
-    pub fn new<R: tauri::Runtime>(context: &tauri::Context<R>) -> Self {
+    /// configuration; any other build has none. It counts among the open copies all the same: an
+    /// installer closes it too.
+    pub fn new<R: tauri::Runtime>(context: &tauri::Context<R>, personal: Option<&Path>) -> Self {
         Self {
             configured: context.config().plugins.0.contains_key("updater"),
+            running: personal.and_then(|personal| Running::new(personal).ok()),
             pending: Mutex::new(None),
         }
     }
 
     pub fn configured(&self) -> bool {
         self.configured
+    }
+
+    /// Refused while another copy is open (SSH-416). What it gives keeps this one alone until it
+    /// is dropped; `None` when there is no telling.
+    fn alone(&self) -> CmdResult<Option<Alone<'_>>> {
+        match &self.running {
+            Some(running) => running
+                .alone()
+                .map(Some)
+                .ok_or(CommandError::UpdateNotAlone),
+            None => Ok(None),
+        }
     }
 
     fn keep(&self, update: Option<Update>) {
@@ -264,12 +284,22 @@ pub fn live_sessions(sessions: &State<'_, Option<Sessions>>) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
+/// The windows in sight, which the updater hides on Windows before it starts the installer.
+fn in_sight(app: &AppHandle) -> Vec<WebviewWindow> {
+    app.webview_windows()
+        .into_values()
+        .filter(|window| window.is_visible().unwrap_or(true))
+        .collect()
+}
+
 /// Downloads `version`, the update the last check offered, verifies it, closes every session
 /// and installs it. `closing_sessions` is how many live sessions the person was told would
-/// close: with more live now, nothing happens and the page asks again.
+/// close: with more live now, nothing happens and the page asks again. With another copy of the
+/// app open nothing happens either.
 pub async fn install(
     app: &AppHandle,
     updates: &Updates,
+    windows: &Windows,
     sessions: &State<'_, Option<Sessions>>,
     version: &str,
     closing_sessions: u32,
@@ -278,6 +308,8 @@ pub async fn install(
     if live > closing_sessions {
         return Err(CommandError::LiveSessions { count: live });
     }
+    // Asked again once it is here: this is only to say it before the download.
+    drop(updates.alone()?);
     let update = updates.take(version).ok_or(CommandError::UpdateGone)?;
     let mut received: u64 = 0;
     let bytes = update
@@ -294,6 +326,16 @@ pub async fn install(
         )
         .await
         .map_err(|error| not_installed(version, error))?;
+    let alone = match updates.alone() {
+        Ok(alone) => alone,
+        Err(error) => {
+            // The person closes the other copy and tries again.
+            updates.keep(Some(update));
+            return Err(error);
+        }
+    };
+    // From here on, a window that closed could end the app with half a program written.
+    let _held = windows.hold();
     // Verified (by `download`, and again by `install`): only now does anything close. Every
     // session ends, and none is reopened by the new version.
     if let Ok(core) = core(sessions) {
@@ -305,11 +347,17 @@ pub async fn install(
         core.end_container_shells(crate::sessions::END_SHELLS_WITHIN)
             .await;
     }
-    update
-        .install(&bytes)
-        .map_err(|error| not_installed(version, error))?;
+    let in_sight = in_sight(app);
+    if let Err(error) = update.install(&bytes) {
+        for window in in_sight {
+            let _ = window.show();
+        }
+        return Err(not_installed(version, error));
+    }
     // Windows has ended the app already: its installer starts the new version. Elsewhere the
-    // new version is in place, and starts now.
+    // new version is in place, and starts now, finding the lock shared again. The windows are
+    // still held: closing the last would end the app without starting it.
+    drop(alone);
     app.restart();
 }
 
@@ -336,9 +384,18 @@ pub async fn install_update(
     closing_sessions: u32,
     app: AppHandle,
     updates: State<'_, Updates>,
+    windows: State<'_, Windows>,
     sessions: State<'_, Option<Sessions>>,
 ) -> CmdResult<()> {
-    install(&app, &updates, &sessions, &version, closing_sessions).await
+    install(
+        &app,
+        &updates,
+        &windows,
+        &sessions,
+        &version,
+        closing_sessions,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -443,6 +500,28 @@ mod tests {
             ),
             CommandError::UpdateFailed { .. }
         ));
+    }
+
+    #[test]
+    fn nothing_is_installed_while_another_copy_is_open() {
+        let personal = spelaionssh_testing::folder();
+        let context = || tauri::test::mock_context(tauri::test::noop_assets());
+        let (here, there) = (context(), context());
+        let one = Updates::new::<tauri::test::MockRuntime>(&here, Some(personal.path()));
+        assert!(one.alone().unwrap().is_some());
+        // A build that cannot update itself counts: the installer closes it as any other.
+        let other = Updates::new::<tauri::test::MockRuntime>(&there, Some(personal.path()));
+        assert!(!other.configured());
+        assert!(matches!(one.alone(), Err(CommandError::UpdateNotAlone)));
+        drop(other);
+        assert!(one.alone().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_copy_that_cannot_tell_is_updated() {
+        let context = tauri::test::mock_context(tauri::test::noop_assets());
+        let updates = Updates::new::<tauri::test::MockRuntime>(&context, None);
+        assert!(updates.alone().unwrap().is_none());
     }
 
     // ── The update's signature (SSH-76, SSH-259) ─────────────────────────────────────────────

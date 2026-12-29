@@ -22,7 +22,9 @@ macOS and Linux, checks that each installer installs and starts on a clean syste
 the artifacts to the tag's GitHub release:
 
 - If a release for the tag already exists (made by hand, with its notes), the installers are
-  added to it, and its notes and its state (draft, pre-release) are kept.
+  added to it, and its notes and its state (draft, pre-release) are kept. If that state is a
+  draft, the run ends in red saying so: nobody sees it until it is published by hand on GitHub.
+  A run that failed after making its draft leaves one, and running it again finds it.
 - Otherwise it makes one: titled "SpelaionSSH 0.2.0", its notes being the annotated tag's
   message followed by the subject of every commit since the previous tag (commit subjects go
   into the release notes as they are, `AGENTS.md`). A version with a suffix (`0.2.0-rc.1`) is
@@ -50,6 +52,11 @@ The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
   key built into the app, together with the version it was signed for, before any session
   closes or anything is installed. A tampered update, or one signed by any other key, is
   refused with a message saying so, and the running version stays as it was.
+- **Not while another copy of the app is open** with the same personal folder: the installer
+  would close it, sessions and all, without asking. The app says so before it downloads anything,
+  and looks again before it installs. A copy with another personal folder is not noticed.
+- **While it installs** no window closes, so the app does not end with half a program written. If
+  the installer cannot start, the windows come back.
 - On Windows the installer runs on its own, showing only its progress, and starts the new
   version; on macOS and with the AppImage the app is replaced in place and starts again. An
   installation from the deb or the rpm is updated with the same package, which asks for the
