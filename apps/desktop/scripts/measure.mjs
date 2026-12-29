@@ -65,6 +65,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cdp, processesOf, webdriver } from '../smoke/drivers.mjs';
+import { removeFolder } from '../smoke/folders.mjs';
 import { measurementRefusal } from '../smoke/offscreen.mjs';
 import { memoryOf, perExtraSession } from './budgets.mjs';
 
@@ -162,14 +163,13 @@ async function until(what, ms, probe) {
 const linesServer = (index) => `Lines ${String(Math.ceil(index / SESSIONS_A_SERVER)).padStart(2, '0')}`;
 const SERVERS = ['Typing', 'Flood', ...new Set(Array.from({ length: sessionCount }, (_, i) => linesServer(i + 1)))];
 
-function personalFolder() {
+function personalFolder(top) {
   const target = process.env.SPELAION_TEST_SSH_TARGET;
   const keysEnv = process.env.SPELAION_TEST_KEYS;
   if (!target || !keysEnv) throw new Error('SPELAION_TEST_SSH_TARGET and SPELAION_TEST_KEYS are needed: load testing/docker/test.env');
   const keys = path.resolve(root, keysEnv);
   const [host, portText] = [target.slice(0, target.lastIndexOf(':')), target.slice(target.lastIndexOf(':') + 1)];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spelaionssh-measure-'));
-  const personal = path.join(dir, 'personal');
+  const personal = path.join(top, 'personal');
   const identity = path.join(keys, 'id_ed25519').replaceAll('\\', '/');
   fs.mkdirSync(path.join(personal, 'servers'), { recursive: true });
   for (const name of SERVERS) {
@@ -192,7 +192,7 @@ function personalFolder() {
     fs.mkdirSync(path.join(personal, 'ssh'), { recursive: true });
     fs.writeFileSync(path.join(personal, 'ssh', 'settings.toml'), `schema_version = 1\n${rules.join('')}`);
   }
-  return { top: dir, personal, data: path.join(dir, 'data') };
+  return { personal, data: path.join(top, 'data') };
 }
 
 /** The flood file in the target's container: lines of 79 printable characters. */
@@ -427,7 +427,17 @@ async function perSession() {
 async function withApp(run) {
   // The memory read is that of the only process of `binary`: never one still ending.
   await until(`every process of ${binary} to end`, 30000, () => (runningApp() === null ? true : undefined));
-  const dirs = personalFolder();
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'spelaionssh-measure-'));
+  try {
+    return await withAppIn(top, run);
+  } finally {
+    await removeFolder(top, log);
+  }
+}
+
+/** The part of `withApp` that keeps everything in the folder `top`, which is removed however this ends. */
+async function withAppIn(top, run) {
+  const dirs = personalFolder(top);
   const env = {
     ...process.env,
     SPELAION_USER_DIR: dirs.personal,
@@ -458,7 +468,6 @@ async function withApp(run) {
     throw error;
   } finally {
     await driver.quit().catch(() => {});
-    fs.rmSync(dirs.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }
 }
 
