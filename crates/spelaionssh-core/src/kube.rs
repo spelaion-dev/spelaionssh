@@ -40,7 +40,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::container_shell::{self, END_BODY, SHELL_BODY, ShellMark};
 use crate::first_size::EarlySize;
-use crate::forwards::{Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget};
+use crate::forwards::{
+    Forward, ForwardId, ForwardOwner, ForwardState, Forwards, KubeTarget, StartedBy,
+};
 
 /// How long one call of `kubectl` may take before it is stopped.
 pub const LIMIT: Duration = Duration::from_secs(30);
@@ -106,6 +108,8 @@ pub enum KubeError {
     /// host's loopback.
     #[error("a port-forward runs this machine's kubectl, not a host's")]
     PortForwardOnHost,
+    #[error(transparent)]
+    UpdateInstalling(#[from] crate::under_way::UpdateInstalling),
     /// `kubectl` answered something that is not the JSON it gives.
     #[error("kubectl's answer could not be read: {why}")]
     Unreadable { why: String },
@@ -534,7 +538,8 @@ impl Kubectl {
                 target,
                 to_port,
             },
-        );
+            StartedBy::Itself,
+        )?;
         let mut command = local_command(program, kubeconfig.as_deref(), &args);
         let (task_forwards, program) = (forwards.clone(), program.clone());
         let task = tokio::spawn(async move {

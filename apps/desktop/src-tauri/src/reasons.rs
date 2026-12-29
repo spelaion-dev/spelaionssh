@@ -644,6 +644,9 @@ pub enum ReasonItem {
     NoPods,
     PortForwardOnHost,
 
+    /// It would end with the app, which an update being installed closes (SSH-424).
+    UpdateInstalling,
+
     // Input groups.
     SessionGone {
         session: u32,
@@ -1559,6 +1562,7 @@ pub fn kube(error: KubeError) -> Reasoned {
         KubeError::Container(error) => container(*error),
         KubeError::Failed { message } => ReasonItem::KubectlFailed { detail: message }.into(),
         KubeError::PortForwardOnHost => ReasonItem::PortForwardOnHost.into(),
+        KubeError::UpdateInstalling(_) => ReasonItem::UpdateInstalling.into(),
         KubeError::Unreadable { why } => ReasonItem::KubectlUnreadable { detail: why }.into(),
         KubeError::NoWorkload {
             kind,
@@ -1619,6 +1623,7 @@ pub fn files(error: FilesError) -> Reasoned {
             })
         }
         FilesError::NotSsh => ReasonItem::NotSsh.into(),
+        FilesError::UpdateInstalling(_) => ReasonItem::UpdateInstalling.into(),
         FilesError::Unavailable(unreached) => ReasonItem::FilesUnavailable {
             failure: Box::new(unreached.kind().clone().into()),
             said: unreached.said().map(str::to_owned),
@@ -1770,6 +1775,7 @@ pub fn open_forward(error: OpenForwardError) -> Reasoned {
         .into(),
         OpenForwardError::SecretsStopped => ReasonItem::SecretsStopped.into(),
         OpenForwardError::Telnet => ReasonItem::NotSsh.into(),
+        OpenForwardError::UpdateInstalling(_) => ReasonItem::UpdateInstalling.into(),
     }
 }
 
@@ -1792,6 +1798,7 @@ mod tests {
 
     use spelaionssh_config::{ConnectionId, ConnectionKey, IdProblem};
     use spelaionssh_core::containers::ContainerEngine;
+    use spelaionssh_core::under_way::UpdateInstalling;
 
     use super::*;
 
@@ -2895,6 +2902,10 @@ mod tests {
         let cases = [
             (FilesError::NotSsh, ReasonItem::NotSsh),
             (
+                FilesError::UpdateInstalling(UpdateInstalling),
+                ReasonItem::UpdateInstalling,
+            ),
+            (
                 FilesError::MayHaveRun {
                     path: "/srv/app.conf".into(),
                 },
@@ -3061,6 +3072,10 @@ mod tests {
         assert_eq!(
             reason(open_forward(OpenForwardError::Kubernetes)),
             ReasonItem::KubernetesForward
+        );
+        assert_eq!(
+            reason(open_forward(UpdateInstalling.into())),
+            ReasonItem::UpdateInstalling
         );
         assert_eq!(
             own(open_forward(OpenForwardError::Resolve(

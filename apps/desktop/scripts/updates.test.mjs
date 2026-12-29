@@ -1,7 +1,7 @@
 // The page's logic of the app's updates that needs no window (src/updates.ts, SSH-76).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOnStart, closable, megabytes, notInstalled, offered, percent } from "../src/updates.ts";
+import { byKind, checksOnStart, closable, megabytes, notInstalled, offered, percent, progressed } from "../src/updates.ts";
 
 const available = { kind: "available", current: "0.2.0", version: "0.2.1", notes: "Fixes", date: null };
 
@@ -16,22 +16,40 @@ test("an update is offered only when the last check found one", () => {
 
 test("the update dialog cannot be closed while downloading or installing", () => {
   assert.equal(closable({ kind: "counting" }), true);
-  assert.equal(closable({ kind: "confirm", live: [1, 2], again: false }), true);
+  assert.equal(closable({ kind: "confirm", work: [{ kind: "session", id: 1 }], again: false }), true);
   assert.equal(closable({ kind: "downloading", received: 1, total: 2 }), false);
   assert.equal(closable({ kind: "installing" }), false);
   assert.equal(closable({ kind: "refused", text: "bad signature" }), true);
   assert.equal(closable({ kind: "failed", text: "offline" }), true);
 });
 
-test("a session the person was not told of is asked about again, saying so", () => {
-  const step = notInstalled({ kind: "liveSessions", live: [3, 7] }, "unused");
-  assert.deepEqual(step, { kind: "confirm", live: [3, 7], again: true });
+test("the dialog says that it downloads, and then that it installs, only where it was asked for", () => {
+  const start = { kind: "downloading", received: 0, total: null };
+  const half = progressed(start, { kind: "downloading", received: 1, total: 2 });
+  assert.deepEqual(half, { kind: "downloading", received: 1, total: 2 });
+  assert.deepEqual(progressed(half, { kind: "installing" }), { kind: "installing" });
+  // Another window's dialog, still asking.
+  const asking = { kind: "confirm", work: [], again: false };
+  assert.equal(progressed(asking, { kind: "installing" }), asking);
+});
+
+test("what it would cut is counted by kind, in one order, without the kinds that have none", () => {
+  const work = [{ kind: "edit", id: 1 }, { kind: "session", id: 1 }, { kind: "transfer", id: 9 }, { kind: "session", id: 2 }];
+  assert.deepEqual(byKind(work), [{ kind: "session", count: 2 }, { kind: "transfer", count: 1 }, { kind: "edit", count: 1 }]);
+  assert.deepEqual(byKind([{ kind: "run", id: 1 }, { kind: "forward", id: 1 }]), [{ kind: "forward", count: 1 }, { kind: "run", count: 1 }]);
+  assert.deepEqual(byKind([]), []);
+});
+
+test("something the person was not told of is asked about again, saying so", () => {
+  const work = [{ kind: "session", id: 3 }, { kind: "forward", id: 7 }];
+  const step = notInstalled({ kind: "moreUnderWay", work }, "unused");
+  assert.deepEqual(step, { kind: "confirm", work, again: true });
   assert.equal(closable(step), true);
 });
 
 test("an update that was not installed says why, a bad signature apart from the rest", () => {
   assert.deepEqual(notInstalled({ kind: "updateRefused", version: "0.2.1", detail: "x" }, "signature"), { kind: "refused", text: "signature" });
-  for (const error of [{ kind: "updateUnderWay" }, { kind: "updateNotAlone" }, { kind: "updateGone" }, { kind: "updateFailed", detail: "x" }]) {
+  for (const error of [{ kind: "updateUnderWay" }, { kind: "updateNotAlone" }, { kind: "updateGone" }, { kind: "updateFailed", detail: "x", closed: false }]) {
     assert.deepEqual(notInstalled(error, "why"), { kind: "failed", text: "why" });
   }
 });

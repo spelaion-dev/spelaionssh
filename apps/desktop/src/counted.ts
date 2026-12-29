@@ -4,7 +4,6 @@
 
 /** The texts that are a pair, by what their two keys start with. */
 export const COUNTED = [
-  "errors.liveSessions",
   "pasteQuestion.more",
   "import.confirm",
   "forwards.started",
@@ -12,6 +11,11 @@ export const COUNTED = [
   "pods.ask.body",
   "pods.ask.guarded",
   "pods.ask.confirm",
+  "updates.work.session",
+  "updates.work.transfer",
+  "updates.work.forward",
+  "updates.work.run",
+  "updates.work.edit",
 ] as const;
 
 /** The key of `text` that says `count`: `…One` for one, `…Many` for any other, none included. */

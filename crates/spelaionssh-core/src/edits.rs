@@ -115,6 +115,8 @@ struct Inner {
     next: u64,
     entries: HashMap<EditId, Entry>,
     listeners: Vec<mpsc::UnboundedSender<EditEvent>>,
+    /// None more opens ([`Edits::hold`]).
+    held: bool,
 }
 
 /// The core's edits, for every window. Cloning it shares them.
@@ -239,6 +241,11 @@ impl Edits {
         list
     }
 
+    /// From now until `held` is `false` again, no other file opens for editing. Those open go on.
+    pub(crate) fn hold(&self, held: bool) {
+        self.lock().held = held;
+    }
+
     pub fn state(&self, id: EditId) -> Option<EditState> {
         self.lock()
             .entries
@@ -297,6 +304,9 @@ impl Edits {
             .map_err(|error| local_error(&local, &error))?;
         let (id, stop) = {
             let mut inner = self.lock();
+            if inner.held {
+                return Err(crate::under_way::UpdateInstalling.into());
+            }
             inner.next += 1;
             let id = EditId(inner.next);
             let stop = Arc::new(AtomicBool::new(false));

@@ -37,6 +37,7 @@ use crate::files::{
     local_error,
 };
 use crate::held::child_name;
+use crate::under_way::{StartId, UpdateInstalling};
 
 mod download;
 mod landing;
@@ -154,6 +155,9 @@ pub enum TransferFailure {
     /// ([`Transfers::sync_problems`] names them). Trying again tries only those, and the
     /// deletions, which wait for every copy.
     SyncInPart { failed: u32 },
+    /// It was to start while an update of the app was being installed, which would have cut it
+    /// (SSH-424). It can be tried again if the update is not installed.
+    UpdateInstalling,
     /// Anything else, in the person's terms.
     Other { message: String },
 }
@@ -199,6 +203,7 @@ impl From<FilesError> for TransferFailure {
             FilesError::ChannelClosed { path, server } => {
                 TransferFailure::ChannelClosed { path, server }
             }
+            FilesError::UpdateInstalling(_) => TransferFailure::UpdateInstalling,
             other @ (FilesError::NotSsh
             | FilesError::Unavailable(_)
             | FilesError::Unresolved(_)
@@ -244,6 +249,7 @@ impl std::fmt::Display for TransferFailure {
             TransferFailure::SyncInPart { failed } => {
                 write!(f, "{failed} files or folders could not be synchronised")
             }
+            TransferFailure::UpdateInstalling => UpdateInstalling.fmt(f),
             TransferFailure::Other { message } => f.write_str(message),
         }
     }
@@ -287,6 +293,8 @@ struct Entry {
     /// Set while running: asks the running task to stop (pause or cancel).
     stop: Option<Arc<Stop>>,
     memory: Memory,
+    /// The last time it was added or tried again; a pause is none.
+    start: StartId,
 }
 
 /// What a transfer did so far, for it to go on after a pause or a failure.
@@ -364,6 +372,10 @@ struct Queue {
     /// The staging of failed uploads cleared from the list while nothing held their server's
     /// files: removed once a transfer opens those files again.
     left: Vec<LeftStage>,
+    /// The last start of any transfer.
+    last_start: u64,
+    /// Nothing more starts ([`Transfers::hold`]).
+    held: bool,
 }
 
 struct LeftStage {
@@ -373,6 +385,25 @@ struct LeftStage {
 }
 
 impl Queue {
+    fn new_start(&mut self) -> StartId {
+        self.last_start += 1;
+        StartId(self.last_start)
+    }
+
+    /// Where a transfer that starts, or is tried again, is now: queued, or refused while an
+    /// update of the app is installed. The caller settles it and announces it.
+    fn starts(&mut self, id: TransferId) -> TransferState {
+        if self.held {
+            return TransferState::Failed {
+                failure: TransferFailure::UpdateInstalling,
+            };
+        }
+        self.order.push_back(id);
+        TransferState::Queued {
+            waiting: Waiting::InLine,
+        }
+    }
+
     /// Removes, in the background, the staging left on `files`' server for them.
     fn remove_left(&mut self, connection: &ConnectionKey, files: &Arc<Files>) {
         let whose = files.whose();
@@ -433,6 +464,23 @@ impl Transfers {
         list
     }
 
+    /// The transfers with work left, a paused one included.
+    pub(crate) fn unfinished(&self) -> Vec<(TransferId, StartId)> {
+        let queue = self.lock();
+        queue
+            .entries
+            .iter()
+            .filter(|(_, entry)| !entry.state.is_finished())
+            .map(|(id, entry)| (*id, entry.start))
+            .collect()
+    }
+
+    /// From now until `held` is `false` again, one that is added or tried again fails at once
+    /// ([`TransferFailure::UpdateInstalling`]). Those with work left go on.
+    pub(crate) fn hold(&self, held: bool) {
+        self.lock().held = held;
+    }
+
     pub fn state(&self, id: TransferId) -> Option<TransferState> {
         self.lock()
             .entries
@@ -467,23 +515,20 @@ impl Transfers {
             let mut queue = self.lock();
             queue.next += 1;
             let id = TransferId(queue.next);
-            let state = TransferState::Queued {
-                waiting: Waiting::InLine,
-            };
+            let state = queue.starts(id);
             queue.remove_left(&connection, &files);
-            queue.entries.insert(
-                id,
-                Entry {
-                    connection,
-                    link: Link::Held(files),
-                    job,
-                    exists,
-                    state: state.clone(),
-                    stop: None,
-                    memory: Memory::default(),
-                },
-            );
-            queue.order.push_back(id);
+            let mut entry = Entry {
+                connection,
+                link: Link::Held(files),
+                job,
+                exists,
+                state: state.clone(),
+                stop: None,
+                memory: Memory::default(),
+                start: queue.new_start(),
+            };
+            entry.settle(state.clone());
+            queue.entries.insert(id, entry);
             announce(&mut queue, id, state);
             id
         };
@@ -608,27 +653,28 @@ impl Transfers {
     pub(crate) fn retry_on(&self, id: TransferId, files: Arc<Files>) {
         {
             let mut queue = self.lock();
+            match queue.entries.get(&id).map(|entry| &entry.state) {
+                Some(TransferState::Failed { .. }) => {}
+                Some(
+                    TransferState::Queued { .. }
+                    | TransferState::Running { .. }
+                    | TransferState::Paused { .. }
+                    | TransferState::Done { .. }
+                    | TransferState::Cancelled,
+                )
+                | None => return,
+            }
+            let state = queue.starts(id);
+            let start = queue.new_start();
             let Some(entry) = queue.entries.get_mut(&id) else {
                 return;
             };
-            match entry.state {
-                TransferState::Failed { .. } => {
-                    entry.link = Link::Held(files.clone());
-                    let state = TransferState::Queued {
-                        waiting: Waiting::InLine,
-                    };
-                    entry.settle(state.clone());
-                    let connection = entry.connection.clone();
-                    queue.remove_left(&connection, &files);
-                    queue.order.push_back(id);
-                    announce(&mut queue, id, state);
-                }
-                TransferState::Queued { .. }
-                | TransferState::Running { .. }
-                | TransferState::Paused { .. }
-                | TransferState::Done { .. }
-                | TransferState::Cancelled => return,
-            }
+            entry.start = start;
+            entry.link = Link::Held(files.clone());
+            entry.settle(state.clone());
+            let connection = entry.connection.clone();
+            queue.remove_left(&connection, &files);
+            announce(&mut queue, id, state);
         }
         self.schedule();
     }

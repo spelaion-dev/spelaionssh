@@ -204,6 +204,8 @@ pub enum StartOutcome {
     },
     /// The run is gone, still runs, or has no such server: the window reads it again.
     NotNow,
+    /// An update of the app is being installed, which would cut it.
+    UpdateInstalling,
 }
 
 fn start_outcome(result: Result<RunId, StartError>) -> StartOutcome {
@@ -219,6 +221,7 @@ fn start_outcome(result: Result<RunId, StartError>) -> StartOutcome {
         Err(StartError::NoRun | StartError::StillRunning | StartError::NoServer(_)) => {
             StartOutcome::NotNow
         }
+        Err(StartError::UpdateInstalling(_)) => StartOutcome::UpdateInstalling,
     }
 }
 

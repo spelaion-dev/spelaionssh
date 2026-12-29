@@ -128,10 +128,14 @@ these: their `serde` names are the wire format.
 - A session belongs to no window. Closing a window detaches its views.
 - **Lives** (`LifeId`, SSH-423): each time a session goes from stopped to live, or opens, it takes a
   new number, under the directory's lock (`Directory::new_life`; `Shared::changed` gives it to one
-  that connects again). While `Core::hold_new_lives` is held, a life that starts fails before its
+  that connects again). While `Core::hold_new_work` is held, a life that starts fails before its
   log file, its tool before connecting, its network or its program: `Actor::life_refused`, the
   first thing `live` and `live_local` do. Another kind of life has to ask it too.
-  `tests/held_lives.rs`, with no testing/docker.
+- **Work an update cuts** (`under_way.rs`, SSH-424): the registries of transfers, forwards, runs and
+  edits each keep a `held` of their own, set and read under their own lock, and refuse what is new
+  while it is set. `hold_new_work` sets all of them before it reads any list: whatever is not
+  refused is listed. Something new that runs on its own and would be cut needs a `Work`, a list and
+  that refusal. `tests/held_work.rs` and `tests/edits_slow_server.rs`, with no testing/docker.
 
 ## Telnet (ADR-012)
 - The negotiation is `telnet::Negotiation`: bytes in, bytes out, no waiting. RFC 1143 without

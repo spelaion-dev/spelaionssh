@@ -43,6 +43,7 @@ use crate::session::{
 };
 use crate::session_log::LogFile;
 use crate::telnet::Negotiation;
+use crate::under_way::UpdateInstalling;
 use crate::view::{InputOrigin, ViewSink};
 use crate::views::Views;
 
@@ -93,9 +94,6 @@ pub(crate) enum Command {
     Restart,
     Close,
 }
-
-/// Why nothing connects while an update is being installed.
-const UPDATE_INSTALLING: &str = "an update of the app is being installed";
 
 /// What a session reconnects with: its connection resolved again, and whoever asked.
 pub(crate) struct Again {
@@ -1681,7 +1679,7 @@ impl Actor {
         self.core
             .upgrade()?
             .refuses_life(self.session)
-            .then(|| self.failure(FailureKind::UpdateInstalling, UPDATE_INSTALLING.into()))
+            .then(|| self.failure(FailureKind::UpdateInstalling, UpdateInstalling.to_string()))
     }
 
     /// The session's channel is on connection `number` of its route: the core is told.

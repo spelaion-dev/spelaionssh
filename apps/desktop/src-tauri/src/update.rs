@@ -8,13 +8,14 @@
 //! gives the updater its key and where to look (the release workflow). A build from source or
 //! the smoke test's has no updater, and says so (`UpdateCheckItem::NotConfigured`).
 //!
-//! An update is installed only when the person asks, after being told how many sessions are
-//! live: installing closes every session, and nothing reconnects or is replayed afterwards
-//! (the app starts with no sessions, as it always does). A session opened, or connected again,
-//! after they were told is one they were not told of: they are asked again (SSH-421). From the
-//! last look at them to the end no session connects: on Linux a package waits for the
-//! administrator's password meanwhile, for as long as it takes (SSH-423). Not while another copy
-//! of the app is open, which the installer would close without asking (SSH-416).
+//! An update is installed only when the person asks, after being told what is under way:
+//! installing cuts the sessions, transfers, forwards, runs and files open for editing, and
+//! nothing reconnects or is replayed afterwards (the app starts with none, as it always does).
+//! What started, or connected again, after they were told is something they were not told of:
+//! they are asked again (SSH-421, SSH-424). From the last look at it to the end nothing more
+//! starts: on Linux a package waits for the administrator's password meanwhile, for as long as
+//! it takes (SSH-423), and all of it goes on until the new version is in place. Not while another
+//! copy of the app is open, which the installer would close without asking (SSH-416).
 //!
 //! Releases only, unless the settings opt into pre-releases (`[updates] prereleases`): the
 //! stable manifest is the one GitHub serves from the latest release, which skips pre-releases;
@@ -22,12 +23,13 @@
 //! or not. Either way the plugin installs only a version newer than the running one.
 
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_specta::Event;
 
@@ -36,7 +38,8 @@ use crate::sessions::{Sessions, core};
 use crate::settings;
 use crate::windows::Windows;
 use spelaionssh_core::running::{Alone, Running};
-use spelaionssh_core::{Core, HeldLives, LifeId};
+use spelaionssh_core::under_way::Work;
+use spelaionssh_core::{Core, HeldWork};
 use spelaionssh_desktop_macros::command;
 
 /// The project's releases, newest first, pre-releases included (GitHub's REST API).
@@ -45,6 +48,10 @@ const RELEASES_API: &str =
 
 /// The update manifest each release carries, written by the release workflow.
 pub const MANIFEST: &str = "latest.json";
+
+/// How long a download may go with nothing more arriving before it is given up: its dialog cannot
+/// be closed meanwhile.
+const STALLED: Duration = Duration::from_secs(60);
 
 /// Whether this build can update itself, and the update found by the last check, kept for the
 /// person's answer.
@@ -55,6 +62,10 @@ pub struct Updates {
     pending: Mutex<Option<Offered>>,
     /// A window is downloading or installing it ([`UnderWay`]).
     under_way: AtomicBool,
+    /// What quitting closes ([`crate::as_it_ends`]) was closed for an installer that is to start.
+    closed: AtomicBool,
+    /// [`STALLED`], or less in a test.
+    stalled: Duration,
 }
 
 /// An update kept for the person's answer.
@@ -62,7 +73,15 @@ struct Offered {
     update: Update,
     /// Downloaded already, for an answer that had to be asked again: never installed without
     /// being verified once more.
-    bytes: Option<Vec<u8>>,
+    bytes: Option<Arc<Vec<u8>>>,
+}
+
+impl Offered {
+    /// Whether `other` is the same package, so that what was downloaded of one serves the other.
+    fn is(&self, other: &Self) -> bool {
+        self.update.version == other.update.version
+            && self.update.signature == other.update.signature
+    }
 }
 
 /// One update at a time, for every window: the next can start once this is dropped.
@@ -84,6 +103,8 @@ impl Updates {
             running: personal.and_then(|personal| Running::new(personal).ok()),
             pending: Mutex::new(None),
             under_way: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            stalled: STALLED,
         }
     }
 
@@ -112,13 +133,38 @@ impl Updates {
         }
     }
 
-    fn keep(&self, offered: Option<Offered>) {
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = offered;
+    fn pending(&self) -> MutexGuard<'_, Option<Offered>> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Keeps what a check found, with what was downloaded of it already.
+    fn keep(&self, found: Option<Update>) {
+        let mut pending = self.pending();
+        let before = pending.take();
+        *pending = found.map(|update| {
+            let mut offered = Offered {
+                update,
+                bytes: None,
+            };
+            offered.bytes = before
+                .filter(|before| before.is(&offered))
+                .and_then(|before| before.bytes);
+            offered
+        });
+    }
+
+    /// Offers again one that was taken and not installed, for the person to try again; unless a
+    /// check found another meanwhile.
+    fn give_back(&self, offered: Offered) {
+        let mut pending = self.pending();
+        if pending.as_ref().is_none_or(|other| other.is(&offered)) {
+            *pending = Some(offered);
+        }
     }
 
     /// The update last offered, if it is still `version`; taken, so it is installed once.
     fn take(&self, version: &str) -> Option<Offered> {
-        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending();
         if pending
             .as_ref()
             .is_some_and(|offered| offered.update.version == version)
@@ -155,14 +201,19 @@ pub enum UpdateCheckItem {
     },
 }
 
-/// How much of the update has arrived, for its progress bar.
+/// Where the update being installed is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateProgress {
-    /// Bytes received so far.
-    pub received: u32,
-    /// The update's size, when the server says it.
-    pub total: Option<u32>,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum UpdateProgress {
+    Downloading {
+        /// Bytes received so far.
+        received: u32,
+        /// The update's size, when the server says it.
+        total: Option<u32>,
+    },
+    /// It is here and verified, and is being installed. On Linux a package waits for the
+    /// administrator's password.
+    Installing,
 }
 
 /// One release of the project's list, as much of it as choosing one needs.
@@ -245,7 +296,10 @@ pub async fn check(app: &AppHandle, updates: &Updates) -> CmdResult<UpdateCheckI
         return Ok(UpdateCheckItem::NotConfigured { current });
     }
     let failed = |detail: String| CommandError::UpdateCheckFailed { detail };
-    let mut builder = app.updater_builder();
+    let quitting = app.clone();
+    let mut builder = app
+        .updater_builder()
+        .on_before_exit(move || quit_for_the_installer(&quitting));
     if settings::current().updates.prereleases {
         let releases = list_releases().await.map_err(failed)?;
         match newest_manifest(&releases, &app.package_info().version) {
@@ -281,10 +335,7 @@ pub async fn check(app: &AppHandle, updates: &Updates) -> CmdResult<UpdateCheckI
         },
         None => UpdateCheckItem::UpToDate { current },
     };
-    updates.keep(found.map(|update| Offered {
-        update,
-        bytes: None,
-    }));
+    updates.keep(found);
     Ok(item)
 }
 
@@ -307,33 +358,52 @@ fn not_installed(version: &str, error: tauri_plugin_updater::Error) -> CommandEr
     } else {
         CommandError::UpdateFailed {
             detail: error.to_string(),
+            closed: false,
         }
     }
 }
 
-/// A live session as the person was told of it: the same one, connected again, is another. Exact
-/// on the page up to 2^53, far past any run of the app.
+/// Something under way as the person was told of it: a session connected again, or a transfer or a
+/// run started again, is another. The numbers are exact on the page up to 2^53, far past any run of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(transparent)]
-pub struct LifeItem(#[specta(type = u32)] u64);
-
-/// `lives`, as the page is told of them.
-fn items(lives: &[LifeId]) -> Vec<LifeItem> {
-    lives.iter().map(|life| LifeItem(life.0)).collect()
+#[serde(tag = "kind", content = "id", rename_all = "camelCase")]
+pub enum WorkItem {
+    Session(#[specta(type = u32)] u64),
+    Transfer(#[specta(type = u32)] u64),
+    Forward(#[specta(type = u32)] u64),
+    Run(#[specta(type = u32)] u64),
+    Edit(#[specta(type = u32)] u64),
 }
 
-/// Refused when one of `live` is not among those the person was told would close: which one, not
-/// how many, as one may have ended and another opened.
-fn agreed(told: &[LifeItem], live: &[LifeId]) -> CmdResult<()> {
-    let live = items(live);
-    if live.iter().any(|life| !told.contains(life)) {
-        return Err(CommandError::LiveSessions { live });
+impl From<Work> for WorkItem {
+    fn from(work: Work) -> Self {
+        match work {
+            Work::Session(life) => Self::Session(life.0),
+            Work::Transfer(_, start) => Self::Transfer(start.0),
+            Work::Forward(id) => Self::Forward(id.0),
+            Work::Run(_, start) => Self::Run(start.0),
+            Work::Edit(id) => Self::Edit(id.0),
+        }
+    }
+}
+
+/// `work`, as the page is told of it.
+fn items(work: &[Work]) -> Vec<WorkItem> {
+    work.iter().copied().map(WorkItem::from).collect()
+}
+
+/// Refused when something of `under_way` is not among what the person was told would be cut:
+/// which one, not how many, as one may have ended and another started.
+fn agreed(told: &[WorkItem], under_way: &[Work]) -> CmdResult<()> {
+    let work = items(under_way);
+    if work.iter().any(|item| !told.contains(item)) {
+        return Err(CommandError::MoreUnderWay { work });
     }
     Ok(())
 }
 
 /// The windows in sight, which the updater hides on Windows before it starts the installer.
-fn in_sight(app: &AppHandle) -> Vec<WebviewWindow> {
+fn in_sight<R: Runtime>(app: &AppHandle<R>) -> Vec<WebviewWindow<R>> {
     app.webview_windows()
         .into_values()
         .filter(|window| window.is_visible().unwrap_or(true))
@@ -343,134 +413,202 @@ fn in_sight(app: &AppHandle) -> Vec<WebviewWindow> {
 /// An update that is here, verified, with nothing left to ask before it is installed.
 struct Ready<'a> {
     update: Update,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     /// The three are kept to the end, whether it is installed or not: no other copy of the app
-    /// counts, no session connects and no other window installs an update. That one is the last
-    /// let go: a window that asked before the others were would be told of another copy.
+    /// counts, nothing that would be cut starts and no other window installs an update. That one
+    /// is the last let go: a window that asked before the others were would be told of another
+    /// copy.
     alone: Option<Alone<'a>>,
-    _lives: Option<HeldLives>,
+    _work: Option<HeldWork>,
     _under_way: UnderWay<'a>,
 }
 
-/// Downloads `version`, the update the last check offered, and verifies it. `told` is every live
-/// session the person was told would close: with another one live now, or once the update is here,
+/// Says to every window where the update is.
+fn announce<R: Runtime>(app: &AppHandle<R>, progress: &UpdateProgress) {
+    let _ = progress.emit(app);
+}
+
+fn downloading(received: u64, total: Option<u64>) -> UpdateProgress {
+    let small = |bytes| u32::try_from(bytes).unwrap_or(u32::MAX);
+    UpdateProgress::Downloading {
+        received: small(received),
+        total: total.map(small),
+    }
+}
+
+/// Downloads `update` and verifies it; given up once nothing more arrives for `stalled`.
+async fn download<R: Runtime>(
+    app: &AppHandle<R>,
+    update: &Update,
+    stalled: Duration,
+) -> CmdResult<Vec<u8>> {
+    let arrived = tokio::sync::Notify::new();
+    let mut received = 0;
+    let download = update.download(
+        |chunk, total| {
+            arrived.notify_one();
+            received += chunk as u64;
+            announce(app, &downloading(received, total));
+        },
+        || {},
+    );
+    tokio::pin!(download);
+    loop {
+        tokio::select! {
+            result = &mut download => {
+                return result.map_err(|error| not_installed(&update.version, error));
+            }
+            () = arrived.notified() => {}
+            () = tokio::time::sleep(stalled) => {
+                return Err(CommandError::UpdateFailed {
+                    detail: format!(
+                        "the download stopped: nothing more arrived in {} s",
+                        stalled.as_secs()
+                    ),
+                    closed: false,
+                });
+            }
+        }
+    }
+}
+
+/// Downloads `version`, the update the last check offered, and verifies it. `told` is all that the
+/// person was told would be cut: with something else under way now, or once the update is here,
 /// the page asks again. With another copy of the app open it is refused. Either way nothing
-/// closes, and the update can still be installed later, with no second download.
-async fn fetch<'a, R: tauri::Runtime>(
+/// closes, and the update can still be installed later, with no second download. One that did not
+/// arrive can be asked for again; one that was refused only after another check.
+async fn fetch<'a, R: Runtime>(
     app: &AppHandle<R>,
     updates: &'a Updates,
     core: Option<&Core>,
     version: &str,
-    told: &[LifeItem],
+    told: &[WorkItem],
 ) -> CmdResult<Ready<'a>> {
     let under_way = updates.start()?;
     // Asked again once it is here: these two are only to say it before the download.
-    agreed(told, &core.map(Core::live).unwrap_or_default())?;
+    agreed(told, &core.map(Core::under_way).unwrap_or_default())?;
     drop(updates.alone()?);
     let Offered { update, bytes } = updates.take(version).ok_or(CommandError::UpdateGone)?;
-    let progress = |received: u64, total: Option<u64>| {
-        let small = |bytes| u32::try_from(bytes).unwrap_or(u32::MAX);
-        let _ = UpdateProgress {
-            received: small(received),
-            total: total.map(small),
-        }
-        .emit(app);
-    };
     let bytes = match bytes {
         Some(bytes) => {
             update
                 .verify(&bytes)
                 .map_err(|error| not_installed(version, error))?;
-            progress(bytes.len() as u64, Some(bytes.len() as u64));
+            announce(
+                app,
+                &downloading(bytes.len() as u64, Some(bytes.len() as u64)),
+            );
             bytes
         }
-        None => {
-            let mut received = 0;
-            update
-                .download(
-                    |chunk, total| {
-                        received += chunk as u64;
-                        progress(received, total);
-                    },
-                    || {},
-                )
-                .await
-                .map_err(|error| not_installed(version, error))?
-        }
+        None => match download(app, &update, updates.stalled).await {
+            Ok(bytes) => Arc::new(bytes),
+            Err(error) => {
+                if !matches!(error, CommandError::UpdateRefused { .. }) {
+                    updates.give_back(Offered {
+                        update,
+                        bytes: None,
+                    });
+                }
+                return Err(error);
+            }
+        },
     };
     match hold(updates, core, told) {
-        Ok((alone, lives)) => Ok(Ready {
+        Ok((alone, work)) => Ok(Ready {
             update,
             bytes,
             alone,
-            _lives: lives,
+            _work: work,
             _under_way: under_way,
         }),
         Err(error) => {
             // The person closes the other copy, or answers again, and it is here.
-            updates.keep(Some(Offered {
+            updates.give_back(Offered {
                 update,
                 bytes: Some(bytes),
-            }));
+            });
             Err(error)
         }
     }
 }
 
-/// The last look before anything closes: no other copy of the app is open, nor a session the
-/// person was not told of, and none of either from here on.
+/// The last look before anything closes: no other copy of the app is open, nor is anything under
+/// way that the person was not told of, and none of either from here on.
 fn hold<'a>(
     updates: &'a Updates,
     core: Option<&Core>,
-    told: &[LifeItem],
-) -> CmdResult<(Option<Alone<'a>>, Option<HeldLives>)> {
+    told: &[WorkItem],
+) -> CmdResult<(Option<Alone<'a>>, Option<HeldWork>)> {
     let alone = updates.alone()?;
-    let lives = core.map(Core::hold_new_lives);
-    if let Some(lives) = &lives {
-        agreed(told, lives.live())?;
+    let work = core.map(Core::hold_new_work);
+    if let Some(work) = &work {
+        agreed(told, work.under_way())?;
     }
-    Ok((alone, lives))
+    Ok((alone, work))
 }
 
-/// Downloads and verifies `version` ([`fetch`]), closes every session and installs it.
-pub async fn install(
-    app: &AppHandle,
+/// On Windows the updater calls this once the installer is ready to start, and then ends the app
+/// without its exit: what quitting does is done here.
+fn quit_for_the_installer(app: &AppHandle) {
+    app.state::<Updates>().closed.store(true, Ordering::SeqCst);
+    crate::as_it_ends(app);
+    app.cleanup_before_exit();
+}
+
+/// Downloads and verifies `version` ([`fetch`]) and installs it, which ends all that is under
+/// way. If it is not installed all of that goes on, and the update can be installed again with no
+/// second download. On Windows alone, an installer that does not start finds closed already
+/// what quitting closes ([`quit_for_the_installer`]).
+pub async fn install<R: Runtime>(
+    app: &AppHandle<R>,
     updates: &Updates,
     windows: &Windows,
-    sessions: &State<'_, Option<Sessions>>,
+    core: Option<&Core>,
     version: &str,
-    told: &[LifeItem],
+    told: &[WorkItem],
 ) -> CmdResult<()> {
-    let core = core(sessions).ok();
     // Kept whole: what it holds is let go in its order, whatever happens below.
-    let ready = fetch(app, updates, core.as_ref(), version, told).await?;
+    let ready = fetch(app, updates, core, version, told).await?;
+    announce(app, &UpdateProgress::Installing);
     // From here on, a window that closed could end the app with half a program written.
     let _held = windows.hold();
-    // Verified (by `download`, and again by `install`): only now does anything close. Every
-    // session ends, and none is reopened by the new version.
-    if let Some(core) = &core {
-        for session in core.sessions() {
-            core.close(session.session);
-        }
-        // On Windows the installer ends the app without its exit: waited for here, as quitting
-        // does. A server that does not answer never stops the update.
-        core.end_container_shells(crate::sessions::END_SHELLS_WITHIN)
-            .await;
-    }
     let in_sight = in_sight(app);
-    // A deb or an rpm waits here for the administrator's password, with every window in use.
-    if let Err(error) = ready.update.install(&ready.bytes) {
-        for window in in_sight {
-            let _ = window.show();
+    // A deb or an rpm waits here for the administrator's password, with every window in use: on a
+    // thread of its own, for the sessions to go on meanwhile.
+    let (update, bytes) = (ready.update.clone(), Arc::clone(&ready.bytes));
+    let installed =
+        tauri::async_runtime::spawn_blocking(move || update.install(bytes.as_slice())).await;
+    let error = match installed {
+        Ok(Ok(())) => {
+            // Windows has ended the app already: its installer starts the new version. Elsewhere
+            // the new version is in place, and starts now, finding the lock shared again. The
+            // windows are still held: closing the last would end the app without starting it. So
+            // is what would be cut: a session that connected now would end with it.
+            drop(ready.alone);
+            app.restart();
         }
-        return Err(not_installed(version, error));
+        Ok(Err(error)) => not_installed(version, error),
+        Err(stopped) => CommandError::UpdateFailed {
+            detail: stopped.to_string(),
+            closed: false,
+        },
+    };
+    for window in in_sight {
+        let _ = window.show();
     }
-    // Windows has ended the app already: its installer starts the new version. Elsewhere the
-    // new version is in place, and starts now, finding the lock shared again. The windows are
-    // still held: closing the last would end the app without starting it. So are the sessions:
-    // one that connected now would end with it.
-    drop(ready.alone);
-    app.restart();
+    Err(match error {
+        CommandError::UpdateFailed { detail, .. } => {
+            updates.give_back(Offered {
+                update: ready.update.clone(),
+                bytes: Some(Arc::clone(&ready.bytes)),
+            });
+            CommandError::UpdateFailed {
+                detail,
+                closed: updates.closed.swap(false, Ordering::SeqCst),
+            }
+        }
+        refused => refused,
+    })
 }
 
 /// Looks for a newer version of the app.
@@ -482,24 +620,25 @@ pub async fn check_for_update(
     check(&app, &updates).await
 }
 
-/// The sessions installing an update would close.
+/// What installing an update would cut.
 #[command]
-pub async fn live_sessions(sessions: State<'_, Option<Sessions>>) -> CmdResult<Vec<LifeItem>> {
-    Ok(core(&sessions).map_or_else(|_| Vec::new(), |core| items(&core.live())))
+pub async fn work_under_way(sessions: State<'_, Option<Sessions>>) -> CmdResult<Vec<WorkItem>> {
+    Ok(core(&sessions).map_or_else(|_| Vec::new(), |core| items(&core.under_way())))
 }
 
-/// Installs the update the last check offered, closing the live sessions the person was `told`
-/// of; the app then starts again as the new version.
+/// Installs the update the last check offered, cutting what the person was `told` of; the app
+/// then starts again as the new version.
 #[command]
 pub async fn install_update(
     version: String,
-    told: Vec<LifeItem>,
+    told: Vec<WorkItem>,
     app: AppHandle,
     updates: State<'_, Updates>,
     windows: State<'_, Windows>,
     sessions: State<'_, Option<Sessions>>,
 ) -> CmdResult<()> {
-    install(&app, &updates, &windows, &sessions, &version, &told).await
+    let core = core(&sessions).ok();
+    install(&app, &updates, &windows, core.as_ref(), &version, &told).await
 }
 
 #[cfg(test)]
@@ -781,15 +920,15 @@ mod tests {
         })
     }
 
-    /// Waits until `core` has as many live sessions as `count`.
+    /// Waits until `core` has as many things under way as `count`.
     fn until_live(core: &Core, count: usize) {
         for _ in 0..4000 {
-            if core.live().len() == count {
+            if core.under_way().len() == count {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        panic!("{} sessions are live, not {count}", core.live().len());
+        panic!("{:?} is under way, not {count}", core.under_way());
     }
 
     /// The page's side: an update offered to the person, kept in `updates`.
@@ -807,10 +946,7 @@ mod tests {
             let (app, update) = offered_at(&url, "0.2.0", PROBE_SIGNATURE);
             let context = tauri::test::mock_context(tauri::test::noop_assets());
             let updates = Updates::new::<tauri::test::MockRuntime>(&context, personal);
-            updates.keep(Some(Offered {
-                update,
-                bytes: None,
-            }));
+            updates.keep(Some(update));
             // The progress is announced, as in the app.
             tauri_specta::Builder::<tauri::test::MockRuntime>::new()
                 .events(tauri_specta::collect_events![UpdateProgress])
@@ -824,7 +960,13 @@ mod tests {
             }
         }
 
-        fn fetched(&self, core: &Core, told: &[LifeItem]) -> CmdResult<Ready<'_>> {
+        /// What was downloaded of the update already.
+        fn has(&self, bytes: Vec<u8>) {
+            let mut pending = self.updates.pending();
+            pending.as_mut().expect("it is offered").bytes = Some(Arc::new(bytes));
+        }
+
+        fn fetched(&self, core: &Core, told: &[WorkItem]) -> CmdResult<Ready<'_>> {
             tauri::async_runtime::block_on(fetch(
                 self.app.handle(),
                 &self.updates,
@@ -836,7 +978,7 @@ mod tests {
 
         /// The person agrees to close `told`. A download would fail: whoever asks for it is hung
         /// up on.
-        fn accept(&self, core: &Core, told: &[LifeItem]) -> CmdResult<Ready<'_>> {
+        fn accept(&self, core: &Core, told: &[WorkItem]) -> CmdResult<Ready<'_>> {
             let (releases, over) = (&self.releases, AtomicBool::new(false));
             std::thread::scope(|scope| {
                 scope.spawn(|| {
@@ -856,7 +998,7 @@ mod tests {
         fn download(
             &self,
             core: &Core,
-            told: &[LifeItem],
+            told: &[WorkItem],
             meanwhile: impl FnOnce() + Send,
         ) -> CmdResult<Ready<'_>> {
             let releases = &self.releases;
@@ -906,8 +1048,8 @@ mod tests {
     }
 
     /// What the page is told now.
-    fn told(core: &Core) -> Vec<LifeItem> {
-        items(&core.live())
+    fn told(core: &Core) -> Vec<WorkItem> {
+        items(&core.under_way())
     }
 
     /// A core, a device for its sessions, and the folder of both.
@@ -927,7 +1069,7 @@ mod tests {
         }));
         let live = told(&core);
         assert_eq!(live.len(), 1, "it stays");
-        assert_eq!(error, CommandError::LiveSessions { live: live.clone() });
+        assert_eq!(error, CommandError::MoreUnderWay { work: live.clone() });
 
         // Told of that one, it goes on, with what it downloaded: nothing serves it again.
         assert_eq!(downloaded(&offer.accept(&core, &live)), Ok(PROBE));
@@ -949,13 +1091,13 @@ mod tests {
         let live = told(&core);
         assert_eq!(
             refusal(offer.accept(&core, &agreed)),
-            CommandError::LiveSessions { live: live.clone() }
+            CommandError::MoreUnderWay { work: live.clone() }
         );
         // And during the download.
         let error = refusal(offer.download(&core, &live, || {
             replace(second);
         }));
-        assert_eq!(error, CommandError::LiveSessions { live: told(&core) });
+        assert_eq!(error, CommandError::MoreUnderWay { work: told(&core) });
     }
 
     #[test]
@@ -983,7 +1125,7 @@ mod tests {
             .unwrap();
             until_live(&core, 1);
         }));
-        assert_eq!(error, CommandError::LiveSessions { live: told(&core) });
+        assert_eq!(error, CommandError::MoreUnderWay { work: told(&core) });
     }
 
     #[test]
@@ -1024,19 +1166,15 @@ mod tests {
     fn what_was_kept_is_verified_again_before_anything_closes() {
         let (_folder, core, _device) = a_computer();
         let offer = Offer::new(None);
-        let Some(Offered { update, .. }) = offer.updates.take("0.2.0") else {
-            panic!("it is offered");
-        };
         let mut tampered = PROBE.to_vec();
         tampered[0] ^= 0x01;
-        offer.updates.keep(Some(Offered {
-            update,
-            bytes: Some(tampered),
-        }));
+        offer.has(tampered);
         assert!(matches!(
             refusal(offer.accept(&core, &[])),
             CommandError::UpdateRefused { .. }
         ));
+        // It is not offered again: only another check can.
+        assert_eq!(refusal(offer.accept(&core, &[])), CommandError::UpdateGone);
     }
 
     #[test]
@@ -1056,5 +1194,173 @@ mod tests {
         // It was not installed: another window can.
         drop(ready);
         assert!(offer.updates.start().is_ok());
+    }
+
+    // ── What else is cut, and what is kept when it is not installed (SSH-424) ────────────────
+
+    #[test]
+    fn a_forward_started_during_the_download_is_asked_about_and_stays() {
+        let folder = spelaionssh_testing::folder();
+        let device = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::fs::create_dir_all(folder.path().join("servers")).unwrap();
+        std::fs::write(
+            folder.path().join("servers/web.toml"),
+            format!(
+                "schema_version = 1\nhost = \"127.0.0.1\"\nport = {}\nuser = \"u\"\n",
+                device.local_addr().unwrap().port()
+            ),
+        )
+        .unwrap();
+        let core = tauri::async_runtime::block_on(async { a_core(folder.path()) });
+        let offer = Offer::new(None);
+        let error = refusal(offer.download(&core, &[], || {
+            let opening = core.clone();
+            tauri::async_runtime::spawn(async move {
+                let web = spelaionssh_config::ConnectionKey::personal(
+                    spelaionssh_config::ConnectionId::new("web"),
+                );
+                opening
+                    .open_forward(
+                        &web,
+                        spelaionssh_core::forwards::Forward::Dynamic { port: 0 },
+                        Arc::new(spelaionssh_core::NonInteractive),
+                    )
+                    .await
+            });
+            until_live(&core, 1);
+        }));
+        let work = told(&core);
+        assert!(matches!(work[..], [WorkItem::Forward(_)]), "{work:?}");
+        assert_eq!(error, CommandError::MoreUnderWay { work: work.clone() });
+        assert_eq!(downloaded(&offer.accept(&core, &work)), Ok(PROBE));
+    }
+
+    #[test]
+    fn one_of_each_kind_is_told_apart_from_another_with_its_number() {
+        use spelaionssh_core::LifeId;
+        use spelaionssh_core::edits::EditId;
+        use spelaionssh_core::forwards::ForwardId;
+        use spelaionssh_core::runner::RunId;
+        use spelaionssh_core::transfers::TransferId;
+        use spelaionssh_core::under_way::StartId;
+        let work = [
+            Work::Session(LifeId(1)),
+            Work::Transfer(TransferId(1), StartId(1)),
+            Work::Forward(ForwardId(1)),
+            Work::Run(RunId(1), StartId(1)),
+            Work::Edit(EditId(1)),
+        ];
+        assert_eq!(agreed(&items(&work), &work), Ok(()));
+        for missing in 0..work.len() {
+            let mut told = items(&work);
+            told.remove(missing);
+            assert_eq!(
+                agreed(&told, &work),
+                Err(CommandError::MoreUnderWay { work: items(&work) }),
+                "without {:?}",
+                work[missing]
+            );
+        }
+    }
+
+    #[test]
+    fn a_download_that_was_cut_can_be_asked_for_again() {
+        let (_folder, core, _device) = a_computer();
+        let offer = Offer::new(None);
+        assert!(matches!(
+            refusal(offer.accept(&core, &[])),
+            CommandError::UpdateFailed { .. }
+        ));
+        assert_eq!(downloaded(&offer.download(&core, &[], || {})), Ok(PROBE));
+    }
+
+    #[test]
+    fn a_download_where_nothing_arrives_is_given_up() {
+        let (_folder, core, _device) = a_computer();
+        let mut offer = Offer::new(None);
+        offer.updates.stalled = Duration::from_millis(100);
+        // Whoever asks is left waiting: the connection is taken by the system, and nobody answers.
+        let error = refusal(offer.fetched(&core, &[]));
+        assert!(
+            matches!(&error, CommandError::UpdateFailed { detail, .. } if detail.contains("nothing more arrived")),
+            "{error:?}"
+        );
+        assert!(offer.updates.start().is_ok(), "another window can");
+        // The one given up is still in the queue of the listener: it is taken and hung up on.
+        drop(offer.releases.accept());
+        offer.updates.stalled = STALLED;
+        assert_eq!(downloaded(&offer.download(&core, &[], || {})), Ok(PROBE));
+    }
+
+    #[test]
+    fn another_check_keeps_what_was_downloaded_of_the_same_package_only() {
+        let kept = |signature: &str| {
+            let offer = Offer::new(None);
+            offer.has(PROBE.to_vec());
+            offer.updates.keep(Some(offered("0.2.0", signature)));
+            let pending = offer.updates.pending();
+            pending.as_ref().unwrap().bytes.is_some()
+        };
+        assert!(kept(PROBE_SIGNATURE));
+        assert!(!kept(OTHER_KEY_SIGNATURE));
+    }
+
+    #[test]
+    fn one_given_back_never_takes_the_place_of_a_newer_one() {
+        let offer = Offer::new(None);
+        let taken = offer.updates.take("0.2.0").unwrap();
+        offer.updates.keep(Some(offered("0.3.0", PROBE_SIGNATURE)));
+        offer.updates.give_back(taken);
+        let pending = offer.updates.pending();
+        assert_eq!(pending.as_ref().unwrap().update.version, "0.3.0");
+    }
+
+    /// The probe is signed and no installer: the updater refuses it before it runs anything, or
+    /// touches the program.
+    #[test]
+    fn what_was_not_installed_cuts_nothing_and_can_be_installed_again() {
+        use tauri::Listener;
+        let (_folder, core, device) = a_computer();
+        open_session(&core, &device);
+        until_live(&core, 1);
+        let agreed = told(&core);
+        let offer = Offer::new(None);
+        offer.has(PROBE.to_vec());
+        let said = Arc::new(Mutex::new(Vec::<UpdateProgress>::new()));
+        offer.app.listen_any(UpdateProgress::NAME, {
+            let said = said.clone();
+            move |event| {
+                let progress = serde_json::from_str(event.payload()).unwrap();
+                said.lock().unwrap().push(progress);
+            }
+        });
+        let windows = Windows::default();
+        let install = || {
+            tauri::async_runtime::block_on(install(
+                offer.app.handle(),
+                &offer.updates,
+                &windows,
+                Some(&core),
+                "0.2.0",
+                &agreed,
+            ))
+        };
+        for _ in 0..2 {
+            let error = install().unwrap_err();
+            assert!(
+                matches!(error, CommandError::UpdateFailed { closed: false, .. }),
+                "{error:?}"
+            );
+            // The same session, never closed; and it all goes on as before.
+            assert_eq!(told(&core), agreed);
+            assert!(offer.updates.start().is_ok());
+            let all = downloading(PROBE.len() as u64, Some(PROBE.len() as u64));
+            assert_eq!(
+                std::mem::take(&mut *said.lock().unwrap()),
+                [all, UpdateProgress::Installing]
+            );
+        }
+        open_session(&core, &device);
+        until_live(&core, 2);
     }
 }

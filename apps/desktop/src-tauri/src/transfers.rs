@@ -143,6 +143,8 @@ pub enum TransferFailureItem {
     SyncInPart {
         failed: u32,
     },
+    /// An update of the app was being installed, which would have cut it.
+    UpdateInstalling,
     Other {
         message: String,
     },
@@ -158,6 +160,7 @@ impl From<TransferFailure> for TransferFailureItem {
                 TransferFailureItem::ChannelClosed { path, server }
             }
             TransferFailure::SyncInPart { failed } => TransferFailureItem::SyncInPart { failed },
+            TransferFailure::UpdateInstalling => TransferFailureItem::UpdateInstalling,
             TransferFailure::Other { message } => TransferFailureItem::Other { message },
         }
     }

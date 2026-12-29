@@ -25,6 +25,7 @@ use crate::agents::{
     ChannelFailed, CommandExit, CommandLimits, CommandOutput, Ran, run_on_channel,
 };
 use crate::core::Core;
+use crate::under_way::{StartId, UpdateInstalling};
 use spelaion_transport::Interaction;
 
 /// What asks the person about one server of a run (an unknown host key, a password not
@@ -149,6 +150,8 @@ pub enum StartError {
     StillRunning,
     #[error("the run has no server {0}")]
     NoServer(usize),
+    #[error(transparent)]
+    UpdateInstalling(#[from] UpdateInstalling),
 }
 
 /// Why a server's command never started (SSH-246): values the window words in the person's
@@ -266,13 +269,26 @@ struct Entry {
     summary: RunSummary,
     outputs: Vec<Option<RunOutput>>,
     stop: watch::Sender<bool>,
+    /// The last time it started, or a server of it again.
+    start: StartId,
 }
 
 #[derive(Default)]
 struct Inner {
     next: u64,
+    /// The last start of any run.
+    last_start: u64,
     runs: BTreeMap<RunId, Entry>,
     listeners: Vec<mpsc::UnboundedSender<RunId>>,
+    /// None more starts ([`Runs::hold`]).
+    held: bool,
+}
+
+impl Inner {
+    fn new_start(&mut self) -> StartId {
+        self.last_start += 1;
+        StartId(self.last_start)
+    }
 }
 
 /// The core's runs, for every window. Cloning it shares them.
@@ -293,6 +309,23 @@ impl Runs {
         let (sender, receiver) = mpsc::unbounded_channel();
         self.lock().listeners.push(sender);
         receiver
+    }
+
+    /// The runs that have not ended.
+    pub(crate) fn unfinished(&self) -> Vec<(RunId, StartId)> {
+        let inner = self.lock();
+        inner
+            .runs
+            .iter()
+            .filter(|(_, entry)| entry.summary.state != RunState::Ended)
+            .map(|(id, entry)| (*id, entry.start))
+            .collect()
+    }
+
+    /// From now until `held` is `false` again, no run starts, nor a server's again. Those that
+    /// have not ended go on.
+    pub(crate) fn hold(&self, held: bool) {
+        self.lock().held = held;
     }
 
     pub fn get(&self, id: RunId) -> Option<RunSummary> {
@@ -366,10 +399,14 @@ impl Runs {
         line: String,
         options: RunOptions,
         servers: Vec<PlannedServer>,
-    ) -> (RunId, watch::Receiver<bool>) {
+    ) -> Result<(RunId, watch::Receiver<bool>), UpdateInstalling> {
         let mut inner = self.lock();
+        if inner.held {
+            return Err(UpdateInstalling);
+        }
         inner.next += 1;
         let id = RunId(inner.next);
+        let start = inner.new_start();
         let (stop, stopped) = watch::channel(false);
         let outputs = vec![None; servers.len()];
         let rows = servers
@@ -391,10 +428,11 @@ impl Runs {
                 },
                 outputs,
                 stop,
+                start,
             },
         );
         announce(&mut inner, id);
-        (id, stopped)
+        Ok((id, stopped))
     }
 
     /// Moves `row` to `state`: the one place a row changes. A run whose rows are all done has
@@ -563,7 +601,7 @@ impl Core {
             .iter()
             .map(|server| (server.key.clone(), server.line.clone()))
             .collect();
-        let (id, stop) = self.runs().add(line.to_owned(), options, planned);
+        let (id, stop) = self.runs().add(line.to_owned(), options, planned)?;
         tokio::spawn(drive(self.clone(), id, rows, lines, options, stop, asking));
         Ok(id)
     }
@@ -598,7 +636,12 @@ impl Core {
         let stop = {
             let runs = self.runs();
             let mut inner = runs.lock();
+            if inner.held {
+                return Err(UpdateInstalling.into());
+            }
+            let start = inner.new_start();
             let entry = inner.runs.get_mut(&id).ok_or(StartError::NoRun)?;
+            entry.start = start;
             let (stop, stopped) = watch::channel(false);
             entry.stop = stop;
             entry.outputs[row] = None;
@@ -905,11 +948,13 @@ mod tests {
     #[test]
     fn a_run_ends_when_every_row_is_done_and_a_stop_is_never_undone() {
         let runs = Runs::default();
-        let (id, _stop) = runs.add(
-            "true".into(),
-            RunOptions::default(),
-            vec![planned("a", false), planned("b", false)],
-        );
+        let (id, _stop) = runs
+            .add(
+                "true".into(),
+                RunOptions::default(),
+                vec![planned("a", false), planned("b", false)],
+            )
+            .unwrap();
         runs.set(id, 0, ServerState::NotRun, None);
         assert_eq!(runs.get(id).unwrap().state, RunState::Connecting);
         runs.stop(id);

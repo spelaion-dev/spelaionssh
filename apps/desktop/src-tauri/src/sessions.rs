@@ -32,7 +32,14 @@ use crate::windows::Windows;
 
 /// How long the app, as it ends, waits for the shells open in containers to end: all at once,
 /// and only when there are some (SSH-349).
-pub(crate) const END_SHELLS_WITHIN: std::time::Duration = std::time::Duration::from_millis(1500);
+const END_SHELLS_WITHIN: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// What the app ends itself as it quits, blocking its thread: the files open for editing, whose
+/// copies go, and the shells open in containers, which would go on there (SSH-349).
+pub(crate) fn end_with_the_app(core: &Core) {
+    core.edits().close_all();
+    tauri::async_runtime::block_on(core.end_container_shells(END_SHELLS_WITHIN));
+}
 
 /// The app's core, made once at start over the personal folder, and the questions its sessions
 /// wait on.

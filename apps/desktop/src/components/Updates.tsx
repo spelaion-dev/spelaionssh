@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, events, type LifeItem } from "../bindings";
+import { commands, events, type WorkItem } from "../bindings";
+import { countedKey } from "../counted";
 import { errorText } from "../errorText";
-import { closable, type InstallStep, megabytes, notInstalled, type Offer, offered, percent, type UpdateState } from "../updates";
+import { platformOf } from "../paste";
+import { byKind, closable, type InstallStep, megabytes, notInstalled, type Offer, offered, percent, progressed, type UpdateState } from "../updates";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
+
+const PLATFORM = platformOf(navigator.userAgent);
 
 /** The line over the tabs when a newer version is available (SSH-76): it names the version and
  *  opens the update dialog; "Later" hides it until the app starts again. */
@@ -23,33 +27,32 @@ export function UpdateNotice({ offer, onUpdate, onLater }: { offer: Offer; onUpd
   );
 }
 
-/** Installing an update: how many live sessions it closes, asked first (nothing reconnects
- *  afterwards), and again, saying so, when another one is live by then; then its download, which the core verifies against SpelaionSSH's signing key
- *  before anything closes or is installed. A refused update says so and changes nothing. */
+/** Installing an update: what it cuts, asked first (nothing reconnects or starts again
+ *  afterwards), and again, saying so, when something else is under way by then; then its download,
+ *  which the core verifies against SpelaionSSH's signing key before anything closes or is
+ *  installed. A refused update says so and changes nothing. */
 export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => void }) {
-  const { t } = useTranslation("shell");
+  const { t, i18n } = useTranslation("shell");
   const [step, setStep] = useState<InstallStep>({ kind: "counting" });
 
   useEffect(() => {
-    void commands.liveSessions().then((result) => {
-      setStep(result.status === "ok" ? { kind: "confirm", live: result.data, again: false } : { kind: "failed", text: errorText(t, "installUpdate", result.error) });
+    void commands.workUnderWay().then((result) => {
+      setStep(result.status === "ok" ? { kind: "confirm", work: result.data, again: false } : { kind: "failed", text: errorText(t, "installUpdate", result.error) });
     });
   }, [t]);
 
   useEffect(() => {
     const listening = events.updateProgress.listen(({ payload }) => {
-      setStep((current) =>
-        current.kind === "downloading" ? { kind: "downloading", received: payload.received, total: payload.total ?? null } : current,
-      );
+      setStep((current) => progressed(current, payload));
     });
     return () => {
       void listening.then((unlisten) => unlisten());
     };
   }, []);
 
-  const install = async (live: readonly LifeItem[]) => {
+  const install = async (work: readonly WorkItem[]) => {
     setStep({ kind: "downloading", received: 0, total: null });
-    const result = await commands.installUpdate(offer.version, [...live]);
+    const result = await commands.installUpdate(offer.version, [...work]);
     // On success the app ends and starts again as the new version: nothing comes back here.
     if (result.status === "ok") {
       setStep({ kind: "installing" });
@@ -62,6 +65,15 @@ export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => 
     if (closable(step)) onClose();
   };
 
+  /** What installing cuts: sessions alone in the words they have, anything else as a list. */
+  const cut = (work: readonly WorkItem[]): string => {
+    if (work.every((item) => item.kind === "session")) {
+      return work.length === 1 ? t("updates.liveOne") : t("updates.liveMany", { count: String(work.length) });
+    }
+    const each = byKind(work).map(({ kind, count }) => t(countedKey(`updates.work.${kind}`, count), { count: String(count) }));
+    return t("updates.underWay", { list: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(each) });
+  };
+
   const body = () => {
     switch (step.kind) {
       case "counting":
@@ -69,23 +81,23 @@ export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => 
       case "confirm":
         return (
           <>
-            {step.live.length > 0 ? (
+            {step.work.length > 0 ? (
               <p className="dialog-warning" role="alert">
                 <Icon name="unencrypted" />
                 <span>
-                  {step.again && `${t("updates.openedMeanwhile")} `}
-                  {step.live.length === 1 ? t("updates.liveOne") : t("updates.liveMany", { count: String(step.live.length) })}
+                  {step.again && `${t("updates.startedMeanwhile")} `}
+                  {cut(step.work)}
                 </span>
               </p>
             ) : (
-              <p className="dialog-note">{t("updates.noLive")}</p>
+              <p className="dialog-note">{t("updates.nothingUnderWay")}</p>
             )}
             <p className="dialog-note">{t("updates.verifyNote")}</p>
             <div className="dialog-actions">
               <button type="button" className="button" data-autofocus onClick={onClose}>
                 {t("updates.notNow")}
               </button>
-              <button type="button" className="button button-primary" onClick={() => void install(step.live)}>
+              <button type="button" className="button button-primary" onClick={() => void install(step.work)}>
                 {t("updates.install")}
               </button>
             </div>
@@ -107,7 +119,7 @@ export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => 
       case "installing":
         return (
           <p className="dialog-note" role="status">
-            {t("updates.installing")}
+            {PLATFORM === "linux" ? t("updates.installingLinux") : t("updates.installing")}
           </p>
         );
       case "refused":

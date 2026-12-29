@@ -73,6 +73,8 @@ export function stateText(state: TransferState, locale: string): Text {
           return { key: "transfers.state.channelClosed", values: { path: state.failure.path, server: state.failure.server } };
         case "syncInPart":
           return { key: "transfers.state.syncInPart", values: { failed: state.failure.failed.toLocaleString(locale) } };
+        case "updateInstalling":
+          return { key: "transfers.state.updateInstalling", values: {} };
         case "other":
           return { key: "transfers.state.failed", values: { message: state.failure.message } };
         default: {

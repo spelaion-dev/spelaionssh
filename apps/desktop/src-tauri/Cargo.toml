@@ -75,6 +75,8 @@ tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
 # commands (src/keys.rs). The page is given no permission on the plugin's own commands.
 tauri-plugin-dialog = "2"
 thiserror = { workspace = true }
+# A download that stops arriving is given up (src/update.rs).
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
 # Signed updates (SSH-76, src/update.rs): checks, downloads, verifies against the public key of
 # tauri.update.conf.json and installs. Only a release build has that file's configuration.
 tauri-plugin-updater = "2"
