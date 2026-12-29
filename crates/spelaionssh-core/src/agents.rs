@@ -1148,6 +1148,7 @@ pub(crate) fn files_say(error: crate::files::FilesError) -> String {
         | FilesError::Unresolved(_)
         | FilesError::NoFreeSession(_)
         | FilesError::NoSftp(_)
+        | FilesError::UpdateInstalling(_)
         | FilesError::NoSuchFile { .. }
         | FilesError::PermissionDenied { .. }
         | FilesError::Failed { .. }

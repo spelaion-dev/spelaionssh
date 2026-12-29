@@ -1417,26 +1417,44 @@ installer is and what people see while they are not signed by the operating syst
 The app updates itself from the project's GitHub releases; `docs/releasing.md`, "Updates" and
 "Signing updates", says what it does and how the key is set.
 - `src-tauri/src/update.rs` (a security file: `.github/CODEOWNERS` covers `*update*`):
-  `check_for_update`, `live_sessions`, `install_update`, and `UpdateProgress`. Tauri's
+  `check_for_update`, `work_under_way`, `install_update`, and `UpdateProgress`. Tauri's
   updater plugin downloads and verifies (signature and signed version) before anything closes;
-  `install_update` is given the live sessions the person was told would close, each by its life
-  (`LifeItem`, the core's `LifeId`: the same session connected again is another), and refuses with
-  `LiveSessions` when another one is live, before the download or after it (SSH-421, SSH-423:
-  `fetch`, tested with a real core); then nothing closes and the page asks again, saying that one
-  was opened meanwhile. What was downloaded is kept for that answer, and verified again both
-  before anything closes and by the plugin as it installs. Else it closes every session through
-  the core, installs and restarts. A failure is `UpdateRefused` (the signature) or
-  `UpdateFailed`; the check's, `UpdateCheckFailed`.
-- From that last look to the end no session connects (`Core::hold_new_lives`): the plugin installs
+  `install_update` is given what the person was told would be cut, each by its kind and number
+  (`WorkItem`, the core's `Work`: the same session connected again is another), and refuses with
+  `MoreUnderWay` when something else is under way, before the download or after it (SSH-421,
+  SSH-423, SSH-424: `fetch`, tested with a real core); then nothing closes and the page asks again,
+  saying that something started meanwhile. What was downloaded is kept for that answer, and
+  verified again both before anything closes and by the plugin as it installs. Else it installs and
+  restarts. A failure is `UpdateRefused` (the signature) or `UpdateFailed`; the check's,
+  `UpdateCheckFailed`.
+- From that last look to the end nothing more starts (`Core::hold_new_work`): the plugin installs
   a deb or an rpm through `pkexec`, which waits for the administrator's password for as long as it
   takes, and every window goes on working meanwhile. A session opened then fails with
   `FailureKind::UpdateInstalling`, and can be connected again if the update is not installed.
+- Nothing is closed first: if the update is not installed, all that was under way goes on, with the
+  tabs already disconnected and their output (SSH-424). Installed, the app ends as when it quits.
+  On Windows the installer ends it without `RunEvent::Exit`, so the updater's `on_before_exit`
+  (`quit_for_the_installer`) does the same, `as_it_ends` in `lib.rs`, once the installer is ready to
+  start; if it then does not start, `UpdateFailed` says with `closed` what is gone already. That hook runs only there: no test reaches it.
+- The plugin's `install` blocks its thread for as long as the password takes: it runs in
+  `spawn_blocking`. Without `pkexec` it tries `zenity` or `kdialog`, and then `sudo` in the terminal
+  the app was started from, which no window can show: the dialog says to look there.
+- `UpdateProgress` says when it downloads and when it starts to install, so the dialog does not say
+  that it downloads while the password is awaited. A download with nothing arriving for a minute
+  (`STALLED`) is given up, as its dialog cannot be closed; the plugin has a limit for the whole
+  download only, which a slow line would meet.
+- An update not installed is offered again (`Updates::give_back`), with its bytes if they arrived; a
+  refused one is not, only another check offers it. A check that finds the same version with the
+  same signature keeps the bytes. They stay in memory, a few MB, after **Not now** too: they are
+  what saves a second download.
 - One window at a time: another that asks while the update is downloaded or installed is answered
   `UpdateUnderWay`.
+- What agents run is not asked about: their server is another process, which on Linux and macOS goes
+  on, and which the Windows installer closes, as it closes every program of that name.
 - One copy at a time (SSH-416): every copy, able to update itself or not, holds a shared lock on
   `ssh/running.lock` in the personal folder (`running.rs` in the core, a security file).
-  `install_update` needs it for itself alone, asked before the download and kept from before the
-  sessions close to the end; with another copy open it answers `UpdateNotAlone`, and the update
+  `install_update` needs it for itself alone, asked before the download and kept from the last look
+  to the end; with another copy open it answers `UpdateNotAlone`, and the update
   can still be installed later. A copy that finds the lock taken, as it starts or as it shares it
   again, tries until it has it: uncounted, the next update would close it without asking.
 - While it installs, `Windows::hold` keeps every window open (`windows.rs`). On Windows the

@@ -188,6 +188,9 @@ export function RunnerDialog({
       case "notNow":
         setStatus({ kind: "said", text: t("runner.notNow") });
         return;
+      case "updateInstalling":
+        setStatus({ kind: "said", text: t("runner.updateInstalling") });
+        return;
       default: {
         const unknown: never = outcome;
         return unknown;

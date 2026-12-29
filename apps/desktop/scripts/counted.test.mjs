@@ -49,10 +49,6 @@ test("a number after a colon has no word agreeing with it, with 0, 1 and 2", () 
 test("a pair of keys has its own words for one, and the number in every other", () => {
   const says = (lang, text, count) => translator(lang)(countedKey(text, count), { ...NAMES, count: String(count) });
   const expected = {
-    "errors.liveSessions": {
-      en: ["0 sessions are live now. Confirm again to close them.", "1 session is live now. Confirm again to close it.", "2 sessions are live now. Confirm again to close them."],
-      es: ["ahora hay 0 sesiones activas. Confirma otra vez para cerrarlas.", "ahora hay 1 sesión activa. Confirma otra vez para cerrarla.", "ahora hay 2 sesiones activas. Confirma otra vez para cerrarlas."],
-    },
     "pasteQuestion.more": { en: ["And 0 more lines.", "And 1 more line.", "And 2 more lines."], es: ["Y 0 líneas más.", "Y 1 línea más.", "Y 2 líneas más."] },
     "import.confirm": { en: ["Import 0 servers", "Import 1 server", "Import 2 servers"], es: ["Importar 0 servidores", "Importar 1 servidor", "Importar 2 servidores"] },
     "forwards.started": {
@@ -70,6 +66,26 @@ test("a pair of keys has its own words for one, and the number in every other", 
     "pods.ask.guarded": {
       en: ["web is a Production server: every line reaches all of them at once.", "web is a Production server: every line reaches the pod at once.", "web is a Production server: every line reaches all of them at once."],
       es: ["web es un servidor de Production: cada línea llega a todos a la vez.", "web es un servidor de Production: cada línea llega al pod al momento.", "web es un servidor de Production: cada línea llega a todos a la vez."],
+    },
+    "updates.work.session": {
+      en: ["0 live sessions", "1 live session", "2 live sessions"],
+      es: ["0 sesiones activas", "1 sesión activa", "2 sesiones activas"],
+    },
+    "updates.work.transfer": {
+      en: ["0 unfinished transfers", "1 unfinished transfer", "2 unfinished transfers"],
+      es: ["0 transferencias sin terminar", "1 transferencia sin terminar", "2 transferencias sin terminar"],
+    },
+    "updates.work.forward": {
+      en: ["0 forwards", "1 forward", "2 forwards"],
+      es: ["0 reenvíos", "1 reenvío", "2 reenvíos"],
+    },
+    "updates.work.run": {
+      en: ["0 commands running on servers", "1 command running on servers", "2 commands running on servers"],
+      es: ["0 comandos ejecutándose en servidores", "1 comando ejecutándose en servidores", "2 comandos ejecutándose en servidores"],
+    },
+    "updates.work.edit": {
+      en: ["0 files open for editing", "1 file open for editing", "2 files open for editing"],
+      es: ["0 archivos en edición", "1 archivo en edición", "2 archivos en edición"],
     },
     "pods.ask.confirm": { en: ["Open 0 pods", "Open 1 pod", "Open 2 pods"], es: ["Abrir 0 pods", "Abrir 1 pod", "Abrir 2 pods"] },
   };

@@ -2,7 +2,8 @@
 //! file changed by someone else at the worst moment (SSH-342): what the app itself writes to the
 //! local copy is never taken for a save of the person's, and a change on the server is always
 //! seen as one. Against an SFTP server of this file's own, with one file, that answers when the
-//! test says and writes down every attempt to upload. Nothing here needs testing/docker.
+//! test says and writes down every attempt to upload. Nothing here needs testing/docker. With the
+//! same server, what of its files starts while an update of the app is installed (SSH-424).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,9 @@ use russh_sftp::protocol::{
 };
 use spelaionssh_config::{ConnectionId, ConnectionKey};
 use spelaionssh_core::edits::{EditId, EditState, Edits, Resolution};
-use spelaionssh_core::files::RemotePath;
+use spelaionssh_core::files::{Files, FilesError, RemotePath};
+use spelaionssh_core::transfers::{Job, TransferFailure, TransferId, TransferState, WhenExists};
+use spelaionssh_core::under_way::{UpdateInstalling, Work};
 use spelaionssh_core::{Config, Core, KnownHosts, NonInteractive};
 use tokio::sync::watch;
 
@@ -240,13 +243,42 @@ struct Edited {
     id: EditId,
     local: PathBuf,
     remote: Arc<Remote>,
-    _core: Core,
-    _dir: spelaionssh_testing::Folder,
+    _served: Served,
 }
 
-/// Opens the file, `one two three`, for editing; `after_reading` is what someone makes of it as
-/// soon as it has been read.
+/// The server with its file, `one two three`, and a core that has its files open.
+struct Served {
+    remote: Arc<Remote>,
+    core: Core,
+    key: ConnectionKey,
+    files: Arc<Files>,
+    dir: spelaionssh_testing::Folder,
+}
+
+/// Opens the file for editing; `after_reading` is what someone makes of it as soon as it has been
+/// read.
 async fn edit(after_reading: Option<(&str, u32)>) -> Edited {
+    let served = serve(after_reading).await;
+    let edits = Edits::new(served.dir.path().join("edits"));
+    let (id, local) = edits
+        .open(
+            1,
+            served.key.clone(),
+            served.files.clone(),
+            RemotePath::from(REMOTE),
+        )
+        .await
+        .expect("opened for editing");
+    Edited {
+        edits,
+        id,
+        local,
+        remote: served.remote.clone(),
+        _served: served,
+    }
+}
+
+async fn serve(after_reading: Option<(&str, u32)>) -> Served {
     let remote = Arc::new(Remote {
         file: Mutex::new(("one two three".into(), 1_000)),
         after_reading: Mutex::new(after_reading.map(|(text, changed)| (text.into(), changed))),
@@ -317,18 +349,12 @@ async fn edit(after_reading: Option<(&str, u32)>) -> Edited {
         .open_files(&key, Arc::new(NonInteractive))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    let edits = Edits::new(dir.path().join("edits"));
-    let (id, local) = edits
-        .open(1, key, Arc::new(files), RemotePath::from(REMOTE))
-        .await
-        .expect("opened for editing");
-    Edited {
-        edits,
-        id,
-        local,
+    Served {
         remote,
-        _core: core,
-        _dir: dir,
+        core,
+        key,
+        files: Arc::new(files),
+        dir,
     }
 }
 
@@ -456,4 +482,117 @@ async fn a_change_made_just_after_the_file_was_read_is_a_conflict() {
     edited.nothing_is_uploaded().await;
     save(&edited.local, "mine again").await;
     edited.conflict().await;
+}
+
+impl Served {
+    /// Downloads the file as `name`.
+    fn download(&self, name: &str) -> TransferId {
+        self.core.transfers().add(
+            self.key.clone(),
+            self.files.clone(),
+            Job::Download {
+                remote: RemotePath::from(REMOTE),
+                local: self.dir.path().join(name),
+            },
+            WhenExists::Replace,
+        )
+    }
+
+    async fn until(&self, id: TransferId, done: impl Fn(&TransferState) -> bool) {
+        let state = || self.core.transfers().state(id);
+        tokio::time::timeout(LIMIT, async {
+            while !state().is_some_and(|state| done(&state)) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("in time: {:?}", state()));
+    }
+}
+
+#[tokio::test]
+async fn no_transfer_nor_edit_starts_while_an_update_is_installed() {
+    let served = serve(None).await;
+    let core = &served.core;
+    let refused = |id| {
+        core.transfers().state(id)
+            == Some(TransferState::Failed {
+                failure: TransferFailure::UpdateInstalling,
+            })
+    };
+    let open = || {
+        core.edits().open(
+            1,
+            served.key.clone(),
+            served.files.clone(),
+            RemotePath::from(REMOTE),
+        )
+    };
+    let (edit, _) = open().await.expect("opened for editing");
+    served.remote.rest.send_replace(Rest::Holds);
+    // Two run at once, so the third is paused before it starts.
+    let running = [served.download("a"), served.download("b")];
+    let paused = served.download("c");
+    core.transfers().pause(paused);
+
+    let held = core.hold_new_work();
+    let mut transfers = Vec::new();
+    for work in held.under_way() {
+        match work {
+            Work::Transfer(id, _) => transfers.push(*id),
+            other => assert_eq!(*other, Work::Edit(edit)),
+        }
+    }
+    transfers.sort();
+    assert_eq!(transfers, [running[0], running[1], paused]);
+    assert_eq!(held.under_way().len(), 4);
+    let late = served.download("d");
+    assert!(refused(late), "{:?}", core.transfers().state(late));
+    core.resume_transfer(late, Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    assert!(refused(late), "{:?}", core.transfers().state(late));
+    served.remote.rest.send_replace(Rest::Sends);
+    assert!(matches!(
+        open().await,
+        Err(FilesError::UpdateInstalling(UpdateInstalling))
+    ));
+    // What the person was told of goes on, a paused one too.
+    core.transfers().resume(paused);
+    for id in [running[0], running[1], paused] {
+        served
+            .until(id, |state| matches!(state, TransferState::Done { .. }))
+            .await;
+    }
+    assert!(!served.dir.path().join("d").exists());
+
+    // It was not installed: the refused one is tried again, and a file opens.
+    drop(held);
+    served.remote.rest.send_replace(Rest::Holds);
+    let of_late = || {
+        core.under_way()
+            .into_iter()
+            .find(|work| matches!(work, Work::Transfer(id, _) if *id == late))
+    };
+    core.resume_transfer(late, Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    let first = of_late().expect("under way");
+    // Tried again after a failure, it is another thing under way.
+    served.remote.rest.send_replace(Rest::Refuses);
+    served
+        .until(late, |state| matches!(state, TransferState::Failed { .. }))
+        .await;
+    served.remote.rest.send_replace(Rest::Holds);
+    core.resume_transfer(late, Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    assert!(of_late().is_some_and(|again| again != first));
+    served.remote.rest.send_replace(Rest::Sends);
+    served
+        .until(late, |state| matches!(state, TransferState::Done { .. }))
+        .await;
+    open().await.expect("opened for editing");
+    core.edits().close_all();
+    assert!(core.under_way().is_empty());
 }

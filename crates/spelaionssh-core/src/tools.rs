@@ -16,7 +16,7 @@ use spelaion_transport::{Route, RouteSpec, Target};
 use spelaionssh_config::{ConnectionKey, ResolvedConnection, ResolvedTool, ToolDefinition};
 use tokio::sync::mpsc;
 
-use crate::forwards::{Forward, ForwardId, ForwardState, Forwards};
+use crate::forwards::{Forward, ForwardId, ForwardState, Forwards, StartedBy};
 
 /// A started tool, for as long as the app runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -538,7 +538,9 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
                 to_host: target.host.clone(),
                 to_port: target.port,
             },
+            StartedBy::Itself,
         );
+        let forward_id = forward_id.map_err(|refused| refused.to_string())?;
         forwards.set(
             forward_id,
             ForwardState::Listening {

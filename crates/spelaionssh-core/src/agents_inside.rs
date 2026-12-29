@@ -948,6 +948,7 @@ fn kube_failure(error: crate::kube::KubeError) -> Failure {
         KubeError::NotSsh => "the host that runs kubectl is not an SSH server",
         KubeError::Unresolved(_) => "the host that runs kubectl does not resolve",
         KubeError::PortForwardOnHost => "a port-forward runs only this machine's kubectl",
+        KubeError::UpdateInstalling(_) => "an update of the app is being installed",
     };
     Failure::new(error.to_string(), audited)
 }

@@ -153,7 +153,7 @@ pub enum FailureKind {
     /// The core is closing: nothing more connects.
     CoreClosing,
     /// An update of the app is being installed, which would end the session: nothing connects
-    /// until it is over ([`crate::Core::hold_new_lives`]).
+    /// until it is over ([`crate::Core::hold_new_work`]).
     UpdateInstalling,
     /// Anything else: what failed, in the system's or another program's words.
     Other { detail: String },

@@ -797,13 +797,13 @@ export const commands = {
 	systemFonts: () => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("system_fonts")),
 	/**  Looks for a newer version of the app. */
 	checkForUpdate: () => typedError<UpdateCheckItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("check_for_update")),
-	/**  The sessions installing an update would close. */
-	liveSessions: () => typedError<LifeItem[], CommandError_Serialize>(__TAURI_INVOKE("live_sessions")),
+	/**  What installing an update would cut. */
+	workUnderWay: () => typedError<WorkItem[], CommandError_Serialize>(__TAURI_INVOKE("work_under_way")),
 	/**
-	 *  Installs the update the last check offered, closing the live sessions the person was `told`
-	 *  of; the app then starts again as the new version.
+	 *  Installs the update the last check offered, cutting what the person was `told` of; the app
+	 *  then starts again as the new version.
 	 */
-	installUpdate: (version: string, told: LifeItem[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("install_update", { version, told })),
+	installUpdate: (version: string, told: WorkItem[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("install_update", { version, told })),
 	/**  The page has drawn for the first time. */
 	pageReady: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("page_ready")),
 	/**  The page shows the interface in `language`: the notifications follow it. */
@@ -1782,11 +1782,11 @@ command: string } |
  */
 { kind: "updateCheckFailed"; detail: string } | 
 /**
- *  A session is live that the person was not told installing would close: opened, or
- *  connected again, since they were. Every one that is live now. Nothing was closed or
+ *  Something is under way that the person was not told installing would cut: started, or
+ *  connected again, since they were. All that is under way now. Nothing was closed or
  *  installed; the page asks again.
  */
-{ kind: "liveSessions"; live: LifeItem[] } | 
+{ kind: "moreUnderWay"; work: WorkItem[] } | 
 /**
  *  The update to install is not the one the last check offered: check again. Nothing
  *  changed.
@@ -1797,15 +1797,18 @@ command: string } |
  *  Nothing was installed or closed.
  */
 { kind: "updateNotAlone" } | 
-/**  Another window is installing the update already. Nothing changed. */
+/**  Another window is downloading or installing the update already. Nothing changed. */
 { kind: "updateUnderWay" } | 
 /**
  *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
  *  with, or signed by someone else. It was refused; nothing was installed or closed.
  */
 { kind: "updateRefused"; version: string; detail: string } | 
-/**  The update could not be downloaded or installed: why. The running version stays. */
-{ kind: "updateFailed"; detail: string } | 
+/**
+ *  The update could not be downloaded or installed: why, and whether what quitting closes had
+ *  been closed for it. The running version stays.
+ */
+{ kind: "updateFailed"; detail: string; closed: boolean } | 
 /**  The person's X server did not start, or does not answer (SSH-133): why, and what to do. */
 { kind: "xServerNotStarted"; detail: string } | 
 /**
@@ -1917,11 +1920,11 @@ command: string } |
  */
 { kind: "updateCheckFailed"; detail: string } | 
 /**
- *  A session is live that the person was not told installing would close: opened, or
- *  connected again, since they were. Every one that is live now. Nothing was closed or
+ *  Something is under way that the person was not told installing would cut: started, or
+ *  connected again, since they were. All that is under way now. Nothing was closed or
  *  installed; the page asks again.
  */
-{ kind: "liveSessions"; live: LifeItem[] } | 
+{ kind: "moreUnderWay"; work: WorkItem[] } | 
 /**
  *  The update to install is not the one the last check offered: check again. Nothing
  *  changed.
@@ -1932,15 +1935,18 @@ command: string } |
  *  Nothing was installed or closed.
  */
 { kind: "updateNotAlone" } | 
-/**  Another window is installing the update already. Nothing changed. */
+/**  Another window is downloading or installing the update already. Nothing changed. */
 { kind: "updateUnderWay" } | 
 /**
  *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
  *  with, or signed by someone else. It was refused; nothing was installed or closed.
  */
 { kind: "updateRefused"; version: string; detail: string } | 
-/**  The update could not be downloaded or installed: why. The running version stays. */
-{ kind: "updateFailed"; detail: string } | 
+/**
+ *  The update could not be downloaded or installed: why, and whether what quitting closes had
+ *  been closed for it. The running version stays.
+ */
+{ kind: "updateFailed"; detail: string; closed: boolean } | 
 /**  The person's X server did not start, or does not answer (SSH-133): why, and what to do. */
 { kind: "xServerNotStarted"; detail: string } | 
 /**
@@ -3671,12 +3677,6 @@ export type LeftPlaceItem =
 /**  Where the `legacy_algorithms` switch stands for a hop that offers legacy algorithms. */
 export type LegacySwitchItem = "off" | "jumpServer";
 
-/**
- *  A live session as the person was told of it: the same one, connected again, is another. Exact
- *  on the page up to 2^53, far past any run of the app.
- */
-export type LifeItem = number;
-
 export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
 
 /**  What became of a line, for the page to say where it was taken. */
@@ -4840,7 +4840,9 @@ export type ReasonItem_Deserialize =
 /**  The cluster refused the credentials: `kubectl`'s words. */
 { kind: "kubeUnauthorized"; detail: string } | { kind: "kubeForbidden"; detail: string } | { kind: "kubeUnreachable"; detail: string } | { kind: "kubectlTimedOut"; seconds: number } | { kind: "kubectlFailed"; detail: string } | 
 /**  `kubectl`'s answer is not the JSON it gives: the reader's words. */
-{ kind: "kubectlUnreadable"; detail: string } | { kind: "noWorkload"; workload: string; name: string; namespace: string } | { kind: "noPods" } | { kind: "portForwardOnHost" } | { kind: "sessionGone"; session: number } | { kind: "groupGone"; group: number } | 
+{ kind: "kubectlUnreadable"; detail: string } | { kind: "noWorkload"; workload: string; name: string; namespace: string } | { kind: "noPods" } | { kind: "portForwardOnHost" } | 
+/**  It would end with the app, which an update being installed closes (SSH-424). */
+{ kind: "updateInstalling" } | { kind: "sessionGone"; session: number } | { kind: "groupGone"; group: number } | 
 /**
  *  The server could not be reached for its files: why, as a session's failure says it, and
  *  the last of what the tool that runs before connecting printed when it stopped it.
@@ -5071,7 +5073,9 @@ export type ReasonItem_Serialize =
 /**  The cluster refused the credentials: `kubectl`'s words. */
 { kind: "kubeUnauthorized"; detail: string } | { kind: "kubeForbidden"; detail: string } | { kind: "kubeUnreachable"; detail: string } | { kind: "kubectlTimedOut"; seconds: number } | { kind: "kubectlFailed"; detail: string } | 
 /**  `kubectl`'s answer is not the JSON it gives: the reader's words. */
-{ kind: "kubectlUnreadable"; detail: string } | { kind: "noWorkload"; workload: string; name: string; namespace: string } | { kind: "noPods" } | { kind: "portForwardOnHost" } | { kind: "sessionGone"; session: number } | { kind: "groupGone"; group: number } | 
+{ kind: "kubectlUnreadable"; detail: string } | { kind: "noWorkload"; workload: string; name: string; namespace: string } | { kind: "noPods" } | { kind: "portForwardOnHost" } | 
+/**  It would end with the app, which an update being installed closes (SSH-424). */
+{ kind: "updateInstalling" } | { kind: "sessionGone"; session: number } | { kind: "groupGone"; group: number } | 
 /**
  *  The server could not be reached for its files: why, as a session's failure says it, and
  *  the last of what the tool that runs before connecting printed when it stopped it.
@@ -6457,14 +6461,18 @@ export type StartOutcome_Deserialize = { kind: "started"; run: RunIdItem } | { k
 /**  Servers that ask first, which the person has not confirmed apart. */
 { kind: "mustConfirmGuarded"; names: string[] } | 
 /**  The run is gone, still runs, or has no such server: the window reads it again. */
-{ kind: "notNow" };
+{ kind: "notNow" } | 
+/**  An update of the app is being installed, which would cut it. */
+{ kind: "updateInstalling" };
 
 /**  What became of a start, or of running a server again. */
 export type StartOutcome_Serialize = { kind: "started"; run: RunIdItem } | { kind: "refused"; refusal: PlanRefusal_Serialize } | { kind: "notConfirmed" } | 
 /**  Servers that ask first, which the person has not confirmed apart. */
 { kind: "mustConfirmGuarded"; names: string[] } | 
 /**  The run is gone, still runs, or has no such server: the window reads it again. */
-{ kind: "notNow" };
+{ kind: "notNow" } | 
+/**  An update of the app is being installed, which would cut it. */
+{ kind: "updateInstalling" };
 
 /**  What adding the snippet did. */
 export type StartupFileAddedItem = 
@@ -6811,7 +6819,9 @@ export type TransferFailureItem =
 /**  `server` closed the file channel `path` was being transferred on. */
 { kind: "channelClosed"; path: string; server: string } | 
 /**  So many entries of a synchronisation could not be done (`transfer_sync_problems`). */
-{ kind: "syncInPart"; failed: number } | { kind: "other"; message: string };
+{ kind: "syncInPart"; failed: number } | 
+/**  An update of the app was being installed, which would have cut it. */
+{ kind: "updateInstalling" } | { kind: "other"; message: string };
 
 /**  A transfer's id on the page. Exact up to 2^53, far past any run of the app. */
 export type TransferIdItem = number;
@@ -6940,24 +6950,32 @@ notes: string | null;
 /**  When it was published, RFC 3339. */
 date: string | null };
 
-/**  How much of the update has arrived, for its progress bar. */
+/**  Where the update being installed is. */
 export type UpdateProgress = UpdateProgress_Serialize | UpdateProgress_Deserialize;
 
-/**  How much of the update has arrived, for its progress bar. */
-export type UpdateProgress_Deserialize = {
-	/**  Bytes received so far. */
-	received: number,
-	/**  The update's size, when the server says it. */
-	total?: number | null,
-};
+/**  Where the update being installed is. */
+export type UpdateProgress_Deserialize = { kind: "downloading"; 
+/**  Bytes received so far. */
+received: number; 
+/**  The update's size, when the server says it. */
+total?: number | null } | 
+/**
+ *  It is here and verified, and is being installed. On Linux a package waits for the
+ *  administrator's password.
+ */
+{ kind: "installing" };
 
-/**  How much of the update has arrived, for its progress bar. */
-export type UpdateProgress_Serialize = {
-	/**  Bytes received so far. */
-	received: number,
-	/**  The update's size, when the server says it. */
-	total: number | null,
-};
+/**  Where the update being installed is. */
+export type UpdateProgress_Serialize = { kind: "downloading"; 
+/**  Bytes received so far. */
+received: number; 
+/**  The update's size, when the server says it. */
+total: number | null } | 
+/**
+ *  It is here and verified, and is being installed. On Linux a package waits for the
+ *  administrator's password.
+ */
+{ kind: "installing" };
 
 /**  Where an upload would go on the server, and whether something is there already. */
 export type UploadPlaceItem = {
@@ -7073,6 +7091,12 @@ export type WindowItem = {
 
 /**  A window opened, closed or changed its title: the list a tab's menu offers changed. */
 export type WindowsChanged = null;
+
+/**
+ *  Something under way as the person was told of it: a session connected again, or a transfer or a
+ *  run started again, is another. The numbers are exact on the page up to 2^53, far past any run of the app.
+ */
+export type WorkItem = { kind: "session"; id: number } | { kind: "transfer"; id: number } | { kind: "forward"; id: number } | { kind: "run"; id: number } | { kind: "edit"; id: number };
 
 /**
  *  A workload: how many of its pods are ready of how many it wants, and the labels that select

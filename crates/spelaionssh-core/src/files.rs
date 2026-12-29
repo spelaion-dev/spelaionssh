@@ -210,6 +210,9 @@ pub enum FilesError {
     /// one (a queued transfer waits for a free session; ADR-021). The server's message.
     #[error("the server allows no more sessions on this connection: {0}")]
     NoFreeSession(String),
+    /// A file was to be opened for editing.
+    #[error(transparent)]
+    UpdateInstalling(#[from] crate::under_way::UpdateInstalling),
     #[error("the server has no SFTP subsystem: {0}")]
     NoSftp(String),
     #[error("{path}: no such file or folder")]
@@ -2276,6 +2279,7 @@ impl FilesError {
             | FilesError::StartLost { .. }
             | FilesError::StartClosed { .. }
             | FilesError::UnknownNameEncoding(_)
+            | FilesError::UpdateInstalling(_)
             | FilesError::NoShellInContainer { .. }
             | FilesError::ContainerLacks { .. }
             | FilesError::StartupFileNotLogin { .. } => true,

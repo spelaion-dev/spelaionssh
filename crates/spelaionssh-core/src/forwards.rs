@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::routes::Held;
+use crate::under_way::UpdateInstalling;
 
 /// A forward, as the core names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -109,6 +110,8 @@ pub enum OpenForwardError {
     /// A Telnet device has no forwards.
     #[error("a Telnet device has no forwards")]
     Telnet,
+    #[error(transparent)]
+    UpdateInstalling(#[from] UpdateInstalling),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +163,15 @@ pub struct ForwardEvent {
     pub state: ForwardState,
 }
 
+/// What started a forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartedBy {
+    /// The person, or a tool of theirs.
+    Itself,
+    /// A session of its server, which it ends with (SSH-174).
+    Session,
+}
+
 struct Entry {
     owner: ForwardOwner,
     forward: Forward,
@@ -174,6 +186,8 @@ struct State {
     next: u64,
     entries: HashMap<ForwardId, Entry>,
     listeners: Vec<mpsc::UnboundedSender<ForwardEvent>>,
+    /// None more starts by itself ([`Forwards::hold`]).
+    held: bool,
 }
 
 /// The core's forwards, for every window. Cloning it shares them.
@@ -224,9 +238,36 @@ impl Forwards {
             .map(|entry| entry.state.clone())
     }
 
-    /// A new forward, `Opening`, before its connection is asked for.
-    pub(crate) fn opening(&self, owner: ForwardOwner, forward: Forward) -> ForwardId {
+    /// The forwards opening or listening. A session's own too: one goes on when its session
+    /// disconnects, until the tab is closed.
+    pub(crate) fn live(&self) -> Vec<ForwardId> {
+        let state = self.lock();
+        state
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.state.is_live())
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// From now until `held` is `false` again, none starts but a session's own. Those there go on.
+    pub(crate) fn hold(&self, held: bool) {
+        self.lock().held = held;
+    }
+
+    /// A new forward, `Opening`, before its connection is asked for. Refused while an update of
+    /// the app is installed, which would cut it (SSH-424); a session's own is not, as its session
+    /// was live before.
+    pub(crate) fn opening(
+        &self,
+        owner: ForwardOwner,
+        forward: Forward,
+        by: StartedBy,
+    ) -> Result<ForwardId, UpdateInstalling> {
         let mut state = self.lock();
+        if state.held && by == StartedBy::Itself {
+            return Err(UpdateInstalling);
+        }
         state.next += 1;
         let id = ForwardId(state.next);
         state.entries.insert(
@@ -240,7 +281,7 @@ impl Forwards {
             },
         );
         announce(&mut state, id, ForwardState::Opening);
-        id
+        Ok(id)
     }
 
     /// Moves `id` to `next`, unless the person stopped it meanwhile.

@@ -994,13 +994,21 @@ impl Core {
   ended by itself, a connection lost, or followed logs, whose program ends with its channel.
   `Core::end_container_shells(limit)` closes every such session and waits for all of them to
   end, those of sessions just closed included, for `limit` in all: an adapter calls it as it
-  quits, and before it installs an update.
-- **While an update is installed** (SSH-423): each time a session starts to connect is a life of
-  its own, a `LifeId` never used again; `Core::live()` lists those going on.
-  `Core::hold_new_lives()` stops new ones until the `HeldLives` it gives is dropped: a session of
-  any kind that opens or connects again fails at once with `FailureKind::UpdateInstalling` and
-  reaches nothing. `HeldLives::live()` is every life already going on, read under the same lock, so
-  that none starts unseen between the last question to the person and the end of the app.
+  quits, for an installer that ends it too.
+- **While an update is installed** (SSH-423, SSH-424): `Core::under_way()` lists what would end
+  with the app, each a `Work` with a number never used again: the live sessions (a `LifeId`: each time
+  one starts to connect is a life of its own), the transfers queued, running or paused and the runs
+  not over (a `StartId`: one tried again is another), the forwards opening or listening, a tool's and
+  a session's own among them, and the files open for editing. `Core::hold_new_work()` stops anything more from
+  starting until the `HeldWork` it gives is dropped: a session of any kind that opens or connects
+  again fails at once with `FailureKind::UpdateInstalling` and reaches nothing, a transfer added or
+  tried again with `TransferFailure::UpdateInstalling`, and a forward, a run or an edit is refused
+  with the `UpdateInstalling` of its own error; a session's own forward still starts, as its session
+  was live before. `HeldWork::under_way()` is what was already going
+  on, read once nothing more can start, so that nothing starts unseen between the last question to
+  the person and the end of the app; all of it goes on meanwhile. Not in the list: a file panel,
+  where only an operation just asked for, such as deleting a folder entry by entry, could be cut, and
+  what agents run, in a process of their own.
 - **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
   `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
   find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).

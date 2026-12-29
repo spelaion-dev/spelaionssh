@@ -283,7 +283,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             x_server::stop_x_server,
             settings::system_fonts,
             update::check_for_update,
-            update::live_sessions,
+            update::work_under_way,
             update::install_update,
             startup::page_ready,
             notifications::set_interface_language,
@@ -403,35 +403,35 @@ pub fn run() {
         })
         .build(context);
     match result {
-        // When it ends: the last layout saved reaches the file (SSH-46), and the X server the
-        // app started stops with it (SSH-133).
         Ok(app) => app.run(|handle, event| {
             if let tauri::RunEvent::Exit = event {
-                if let Some(workspace) = handle.try_state::<workspace::WorkspaceState>() {
-                    workspace.flush();
-                }
-                x_server::at_exit(handle);
-                // A call waiting for the person's answer gets none, and the key goes.
-                if let Some(approvals) = handle.try_state::<approvals::ApprovalsState>() {
-                    approvals.close();
-                }
-                // The edits' local copies go with the app (SSH-56).
-                use tauri::Manager as _;
-                if let Some(Some(core)) = handle
-                    .try_state::<Option<sessions::Sessions>>()
-                    .map(|state| state.inner().as_ref().map(sessions::Sessions::core))
-                {
-                    core.edits().close_all();
-                    // The shells open in containers end with the app (SSH-349).
-                    tauri::async_runtime::block_on(
-                        core.end_container_shells(sessions::END_SHELLS_WITHIN),
-                    );
-                }
+                as_it_ends(handle);
             }
         }),
         Err(e) => {
             eprintln!("could not start SpelaionSSH: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+/// When the app ends, on its own or for an installer (`update`): the last layout saved reaches the
+/// file (SSH-46), and the X server the app started stops with it (SSH-133).
+pub(crate) fn as_it_ends(app: &tauri::AppHandle) {
+    use tauri::Manager as _;
+    if let Some(workspace) = app.try_state::<workspace::WorkspaceState>() {
+        workspace.flush();
+    }
+    x_server::at_exit(app);
+    // A call waiting for the person's answer gets none, and the key goes.
+    if let Some(approvals) = app.try_state::<approvals::ApprovalsState>() {
+        approvals.close();
+    }
+    // The edits' local copies go with the app (SSH-56), and so do the shells in containers.
+    if let Some(Some(core)) = app
+        .try_state::<Option<sessions::Sessions>>()
+        .map(|state| state.inner().as_ref().map(sessions::Sessions::core))
+    {
+        sessions::end_with_the_app(&core);
     }
 }

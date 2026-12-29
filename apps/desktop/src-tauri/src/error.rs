@@ -120,11 +120,11 @@ pub enum CommandError {
     /// changed.
     #[error("could not look for an update: {detail}")]
     UpdateCheckFailed { detail: String },
-    /// A session is live that the person was not told installing would close: opened, or
-    /// connected again, since they were. Every one that is live now. Nothing was closed or
+    /// Something is under way that the person was not told installing would cut: started, or
+    /// connected again, since they were. All that is under way now. Nothing was closed or
     /// installed; the page asks again.
-    #[error("{} sessions are live", live.len())]
-    LiveSessions { live: Vec<crate::update::LifeItem> },
+    #[error("{} things are under way", work.len())]
+    MoreUnderWay { work: Vec<crate::update::WorkItem> },
     /// The update to install is not the one the last check offered: check again. Nothing
     /// changed.
     #[error("that update is no longer the one offered")]
@@ -133,16 +133,17 @@ pub enum CommandError {
     /// Nothing was installed or closed.
     #[error("another SpelaionSSH is open")]
     UpdateNotAlone,
-    /// Another window is installing the update already. Nothing changed.
+    /// Another window is downloading or installing the update already. Nothing changed.
     #[error("the update is being installed already")]
     UpdateUnderWay,
     /// The update arrived but is not what SpelaionSSH's key signed for that version: tampered
     /// with, or signed by someone else. It was refused; nothing was installed or closed.
     #[error("the update to {version} was refused: {detail}")]
     UpdateRefused { version: String, detail: String },
-    /// The update could not be downloaded or installed: why. The running version stays.
+    /// The update could not be downloaded or installed: why, and whether what quitting closes had
+    /// been closed for it. The running version stays.
     #[error("the update was not installed: {detail}")]
-    UpdateFailed { detail: String },
+    UpdateFailed { detail: String, closed: bool },
     /// The person's X server did not start, or does not answer (SSH-133): why, and what to do.
     #[error("{detail}")]
     XServerNotStarted { detail: String },

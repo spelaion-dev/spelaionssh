@@ -30,11 +30,13 @@ use crate::connection_log::{Lines, LogLine};
 use crate::container_shell::ShellMark;
 use crate::containers::InContainer;
 use crate::event::CoreEvent;
+use crate::forwards::StartedBy;
 use crate::groups::{GroupError, Groups, InputGroup, Joining};
 use crate::routes::Routes;
 use crate::session::{
     GroupId, LifeId, SessionId, SessionKind, SessionState, SessionSummary, TerminalSize, ViewId,
 };
+use crate::under_way::Work;
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
 
 /// What only the person can do when a connection failed (MCP-4), so an agent is told it
@@ -245,7 +247,7 @@ struct Directory {
     subscribers: Vec<mpsc::UnboundedSender<CoreEvent>>,
     /// The last life a session started, of any of them.
     last_life: u64,
-    /// While new lives are held ([`Core::hold_new_lives`]): the last one that is not.
+    /// While new lives are held ([`Core::hold_new_work`]): the last one that is not.
     held_after: Option<LifeId>,
 }
 
@@ -266,22 +268,23 @@ impl Directory {
     }
 }
 
-/// No session starts to connect until this is dropped ([`Core::hold_new_lives`]).
-pub struct HeldLives {
+/// Nothing that would end with the app starts until this is dropped ([`Core::hold_new_work`]).
+pub struct HeldWork {
     shared: Arc<Shared>,
-    live: Vec<LifeId>,
+    under_way: Vec<Work>,
 }
 
-impl HeldLives {
-    /// Every life that was going on when they were held: none is missing, and none starts later.
-    pub fn live(&self) -> &[LifeId] {
-        &self.live
+impl HeldWork {
+    /// All that was under way when it was held: nothing is missing, and nothing starts later.
+    pub fn under_way(&self) -> &[Work] {
+        &self.under_way
     }
 }
 
-impl Drop for HeldLives {
+impl Drop for HeldWork {
     fn drop(&mut self) {
         self.shared.directory().held_after = None;
+        self.shared.hold(false);
     }
 }
 
@@ -563,22 +566,31 @@ impl Core {
             .collect()
     }
 
-    /// The sessions connecting or connected now, by the life each is in.
-    pub fn live(&self) -> Vec<LifeId> {
-        self.shared.directory().live()
+    /// What would end if the app closed now: the live sessions, by the life each is in, the
+    /// transfers and runs with work left, the forwards and the files open for editing.
+    pub fn under_way(&self) -> Vec<Work> {
+        let live = self.shared.directory().live();
+        self.shared.under_way(live)
     }
 
-    /// An update is about to close every session (SSH-423): from now until what this gives is
-    /// dropped, one that opens or connects again fails at once ([`FailureKind::UpdateInstalling`])
-    /// and reaches nothing. Those already live go on. Held by one at a time.
+    /// An update is about to close the app (SSH-423, SSH-424): from now until what this gives is
+    /// dropped, nothing of [`Core::under_way`] starts. A session that opens or connects again
+    /// fails at once ([`FailureKind::UpdateInstalling`]) and reaches nothing, and the rest says
+    /// [`UpdateInstalling`](crate::under_way::UpdateInstalling) its own way. What is under way
+    /// goes on. Held by one at a time.
     ///
     /// [`FailureKind::UpdateInstalling`]: crate::FailureKind::UpdateInstalling
-    pub fn hold_new_lives(&self) -> HeldLives {
-        let mut directory = self.shared.directory();
-        directory.held_after = Some(LifeId(directory.last_life));
-        HeldLives {
+    pub fn hold_new_work(&self) -> HeldWork {
+        // Held first and looked at then, so that nothing starts unseen in between.
+        self.shared.hold(true);
+        let live = {
+            let mut directory = self.shared.directory();
+            directory.held_after = Some(LifeId(directory.last_life));
+            directory.live()
+        };
+        HeldWork {
             shared: Arc::clone(&self.shared),
-            live: directory.live(),
+            under_way: self.shared.under_way(live),
         }
     }
 
@@ -1843,6 +1855,18 @@ impl Core {
         forward: crate::forwards::Forward,
         interaction: Arc<dyn Interaction>,
     ) -> Result<crate::forwards::ForwardId, crate::forwards::OpenForwardError> {
+        self.start_forward(key, forward, StartedBy::Itself, interaction)
+            .await
+    }
+
+    /// [`Core::open_forward`], for what started it.
+    async fn start_forward(
+        &self,
+        key: &ConnectionKey,
+        forward: crate::forwards::Forward,
+        by: StartedBy,
+        interaction: Arc<dyn Interaction>,
+    ) -> Result<crate::forwards::ForwardId, crate::forwards::OpenForwardError> {
         use crate::forwards::OpenForwardError;
         if matches!(forward, crate::forwards::Forward::Kubernetes { .. }) {
             // Before any secret is read or any connection made.
@@ -1882,7 +1906,8 @@ impl Core {
         let id = forwards.opening(
             crate::forwards::ForwardOwner::Connection(key.clone()),
             forward.clone(),
-        );
+            by,
+        )?;
         match self
             .shared
             .routes
@@ -1949,9 +1974,10 @@ impl Core {
             // Refused before it starts only when the server no longer resolves or its
             // passwords cannot be read: its session shows why already.
             if let Ok(id) = self
-                .open_forward(
+                .start_forward(
                     &server,
                     forward,
+                    StartedBy::Session,
                     Arc::new(spelaion_transport::NonInteractive),
                 )
                 .await
@@ -2470,6 +2496,36 @@ impl Shared {
 
     pub(crate) fn panes(&self) -> &crate::server_figures::panes::Panes {
         &self.panes
+    }
+
+    /// Holds back, or lets start again, all but the sessions, which the directory holds.
+    fn hold(&self, held: bool) {
+        self.transfers.hold(held);
+        self.forwards.hold(held);
+        self.runs.hold(held);
+        self.edits.hold(held);
+    }
+
+    /// What is under way now, with the sessions `live`.
+    fn under_way(&self, live: Vec<LifeId>) -> Vec<Work> {
+        let edits = self.edits.list().into_iter().map(|edit| edit.id);
+        live.into_iter()
+            .map(Work::Session)
+            .chain(
+                self.transfers
+                    .unfinished()
+                    .into_iter()
+                    .map(|(id, start)| Work::Transfer(id, start)),
+            )
+            .chain(self.forwards.live().into_iter().map(Work::Forward))
+            .chain(
+                self.runs
+                    .unfinished()
+                    .into_iter()
+                    .map(|(id, start)| Work::Run(id, start)),
+            )
+            .chain(edits.map(Work::Edit))
+            .collect()
     }
 
     /// Whether the life `session` is in started while new ones are held.

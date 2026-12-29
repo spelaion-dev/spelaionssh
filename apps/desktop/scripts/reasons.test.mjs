@@ -339,6 +339,7 @@ const reasons = [
   [{ kind: "noWorkload", workload: "deployment", name: "api", namespace: "prod" }, ["deployment", "api", "prod"]],
   [{ kind: "noPods" }, []],
   [{ kind: "portForwardOnHost" }, []],
+  [{ kind: "updateInstalling" }, []],
   [{ kind: "sessionGone", session: 4 }, ["4"]],
   [{ kind: "groupGone", group: 2 }, ["2"]],
   [

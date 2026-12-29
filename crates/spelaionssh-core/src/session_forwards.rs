@@ -99,7 +99,7 @@ impl SessionForwards {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forwards::{Forward, ForwardOwner, ForwardState};
+    use crate::forwards::{Forward, ForwardOwner, ForwardState, StartedBy};
     use spelaionssh_config::ConnectionId;
 
     fn server(id: &str) -> ConnectionKey {
@@ -107,10 +107,13 @@ mod tests {
     }
 
     fn forward(forwards: &Forwards, key: &ConnectionKey) -> ForwardId {
-        forwards.opening(
-            ForwardOwner::Connection(key.clone()),
-            Forward::Dynamic { port: 0 },
-        )
+        forwards
+            .opening(
+                ForwardOwner::Connection(key.clone()),
+                Forward::Dynamic { port: 0 },
+                StartedBy::Session,
+            )
+            .unwrap()
     }
 
     #[test]
@@ -124,6 +127,22 @@ mod tests {
         assert_eq!(started.connected(&web, &forwards), None);
         // Another server's are its own.
         assert!(started.connected(&server("db"), &forwards).is_some());
+    }
+
+    /// Its session may have disconnected, with its tab open: an update would cut it all the same
+    /// (SSH-424). It still starts while others are held: its session was live before.
+    #[test]
+    fn a_session_s_own_forward_is_under_way_and_starts_while_others_are_held() {
+        let (forwards, web) = (Forwards::new(), server("web"));
+        forwards.hold(true);
+        let id = forward(&forwards, &web);
+        assert_eq!(forwards.live(), [id]);
+        let another = forwards.opening(
+            ForwardOwner::Connection(web),
+            Forward::Dynamic { port: 0 },
+            StartedBy::Itself,
+        );
+        assert_eq!(another, Err(crate::under_way::UpdateInstalling));
     }
 
     #[test]

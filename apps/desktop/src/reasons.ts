@@ -286,6 +286,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "kubernetesForward":
     case "noPods":
     case "portForwardOnHost":
+    case "updateInstalling":
     case "wrongPassphraseOrChanged":
     case "notOurs":
     case "tooLarge":

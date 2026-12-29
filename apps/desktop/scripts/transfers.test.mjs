@@ -22,6 +22,7 @@ const STATES = [
   { kind: "done", bytes: 4096, files: 2, sync: { deleted: 1, skipped: 0, timesNotKept: 0 } },
   { kind: "done", bytes: 4096, files: 1, sync: { deleted: 0, skipped: 2, timesNotKept: 1 } },
   { kind: "failed", failure: { kind: "syncInPart", failed: 3 } },
+  { kind: "failed", failure: { kind: "updateInstalling" } },
 ];
 
 const locale = (lang) => JSON.parse(readFileSync(new URL(`../src/locales/${lang}/shell.json`, import.meta.url), "utf8"));
@@ -89,7 +90,7 @@ test("each state offers only what the core can do to it", () => {
   assert.deepEqual(actions(STATES[8]), { pause: false, resume: false, retry: true, cancel: false });
   assert.deepEqual(actions(STATES[6]), { pause: false, resume: false, retry: false, cancel: false });
   assert.deepEqual(actions(STATES[9]), { pause: false, resume: false, retry: false, cancel: false });
-  assert.deepEqual(STATES.filter(isFinished).map((s) => s.kind), ["done", "done", "failed", "cancelled", "failed", "failed", "done", "done", "failed"]);
+  assert.deepEqual(STATES.filter(isFinished).map((s) => s.kind), ["done", "done", "failed", "cancelled", "failed", "failed", "done", "done", "failed", "failed"]);
 });
 
 test("the queue changes as the core says, and a transfer it does not know lists it again", () => {

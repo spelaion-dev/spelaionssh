@@ -82,13 +82,14 @@ pub mod tools;
 pub mod transfer;
 pub mod transfers;
 pub mod typed;
+pub mod under_way;
 pub mod unlocked;
 pub mod view;
 mod views;
 pub mod workspace;
 pub mod x_server;
 
-pub use crate::core::{CheckError, Core, HeldLives, PersonAction, Subscription};
+pub use crate::core::{CheckError, Core, HeldWork, PersonAction, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use command_bar::{LineError, LineSent, Sending};
 pub use connection_log::LogLine;
