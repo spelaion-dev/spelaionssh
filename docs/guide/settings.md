@@ -113,7 +113,9 @@ once.
 
 When a newer version is there, the window says so, with **Update…** and **Later**. **Update…**
 shows what changed and what is under way: live sessions, unfinished transfers, forwards, commands
-running on several servers and files open for editing. Installing cuts all of it, and nothing
+running on several servers, files open for editing, the X server the app started, and what is being
+done at that moment to a server or a container: a key being installed, a startup file being changed,
+a container starting or stopping, a folder being deleted. Installing cuts all of it, and nothing
 connects or starts again afterwards, so nothing you typed or ran is sent again. What an agent is
 running is not counted; on Windows, installing cuts that too. **Install and restart** downloads the
 update and checks it against SpelaionSSH's signing key before anything is closed or installed; an

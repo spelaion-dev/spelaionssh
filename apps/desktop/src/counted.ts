@@ -16,6 +16,11 @@ export const COUNTED = [
   "updates.work.forward",
   "updates.work.run",
   "updates.work.edit",
+  "updates.work.publicKey",
+  "updates.work.startupFile",
+  "updates.work.container",
+  "updates.work.deletion",
+  "updates.work.xServer",
 ] as const;
 
 /** The key of `text` that says `count`: `…One` for one, `…Many` for any other, none included. */

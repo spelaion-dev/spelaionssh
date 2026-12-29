@@ -84,7 +84,7 @@ pub(crate) fn at_start(app: &tauri::App) {
 }
 
 /// When the app closes: the X server it started is stopped; one it did not start is left.
-pub(crate) fn at_exit(app: &tauri::AppHandle) {
+pub(crate) fn at_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(core) = app.state::<Option<Sessions>>().as_ref().map(Sessions::core) {
         tauri::async_runtime::block_on(core.x_server().stop());
     }

@@ -47,9 +47,10 @@ The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
   starts**, on by default), and **Check now** looks again. A failed check interrupts nothing.
 - **Installing** happens only when the person chooses **Install and restart**. The dialog says
   first what is under way: the live sessions, the unfinished transfers, the forwards, the commands
-  running on several servers and the files open for editing. Installing cuts all of it, and nothing
-  reconnects, starts or is sent again afterwards (the app always starts with no sessions). If
-  something else starts, or a session is connected again, before the update is installed, nothing
+  running on several servers, the files open for editing, the short changes to a server or a
+  container that have not ended and the X server the app started. Installing cuts all of it, and
+  nothing reconnects, starts or is sent again afterwards (the app always starts with no sessions).
+  If something else starts, or a session is connected again, before the update is installed, nothing
   closes and it asks again, saying so. What an agent is running is not counted, and on Windows it is
   cut too.
 - **Verified first.** The update is downloaded and its signature checked against the public

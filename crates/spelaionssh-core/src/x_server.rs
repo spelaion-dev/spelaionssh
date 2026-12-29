@@ -19,6 +19,9 @@ use spelaion_transport::X11Display;
 use spelaionssh_config::{XServerSettings, XServerStart};
 use tokio::sync::Mutex;
 
+use crate::session::LifeId;
+use crate::under_way::{Going, Starts, Work};
+
 /// How long a started X server is given to answer at its display.
 pub const START_LIMIT: Duration = Duration::from_secs(10);
 
@@ -68,6 +71,8 @@ pub(crate) enum ForSession {
 #[derive(Clone, Default)]
 pub struct XServer {
     inner: Arc<Mutex<Inner>>,
+    /// Where the one the app started is under way.
+    starts: Starts,
 }
 
 #[derive(Default)]
@@ -76,7 +81,13 @@ struct Inner {
     /// The settings' `connection.x11_display`; empty for none.
     display: String,
     /// What the app started, while it runs. Killed when dropped.
-    child: Option<tokio::process::Child>,
+    child: Option<Started>,
+}
+
+/// An X server the app started. It is under way until this is dropped.
+struct Started {
+    child: tokio::process::Child,
+    _going: Going,
 }
 
 impl Inner {
@@ -97,8 +108,8 @@ impl Inner {
 
     /// Forgets the started X server if it ended on its own.
     fn reap(&mut self) {
-        if let Some(child) = &mut self.child
-            && !matches!(child.try_wait(), Ok(None))
+        if let Some(started) = &mut self.child
+            && !matches!(started.child.try_wait(), Ok(None))
         {
             self.child = None;
         }
@@ -106,6 +117,22 @@ impl Inner {
 }
 
 impl XServer {
+    /// With what it starts told in `starts`.
+    pub(crate) fn new(starts: Starts) -> Self {
+        Self {
+            inner: Arc::default(),
+            starts,
+        }
+    }
+
+    /// Forgets the one the app started if it ended on its own. While it is being started or
+    /// asked for, whoever does it sees that.
+    pub(crate) fn forget_ended(&self) {
+        if let Ok(mut inner) = self.inner.try_lock() {
+            inner.reap();
+        }
+    }
+
     /// The settings now: its program, its arguments, when to start it, and the display. What
     /// was started goes on running until stopped.
     pub async fn set(&self, settings: XServerSettings, display: String) {
@@ -145,7 +172,7 @@ impl XServer {
     /// started and did not answer is stopped.
     pub async fn start(&self) -> Result<XServerStatus, String> {
         let mut inner = self.inner.lock().await;
-        start_locked(&mut inner).await
+        start_locked(&mut inner, &self.starts, None).await
     }
 
     /// Starts it when the settings say so with the app (`with_app`); otherwise nothing.
@@ -155,7 +182,7 @@ impl XServer {
         {
             return None;
         }
-        Some(start_locked(&mut inner).await)
+        Some(start_locked(&mut inner, &self.starts, None).await)
     }
 
     /// Stops the X server the app started, if it runs; one it did not start is left alone.
@@ -163,16 +190,16 @@ impl XServer {
     pub async fn stop(&self) -> bool {
         let mut inner = self.inner.lock().await;
         inner.reap();
-        let Some(mut child) = inner.child.take() else {
+        let Some(mut started) = inner.child.take() else {
             return false;
         };
-        let _ = child.kill().await;
+        let _ = started.child.kill().await;
         true
     }
 
     /// For a session with X11 forwarding (SSH-72): an X server answering at the display,
-    /// started first when the settings have the app start one.
-    pub(crate) async fn for_session(&self) -> ForSession {
+    /// started first when the settings have the app start one. `life` is the session's.
+    pub(crate) async fn for_session(&self, life: Option<LifeId>) -> ForSession {
         let mut inner = self.inner.lock().await;
         let starts = match inner.settings.start {
             XServerStart::Never => false,
@@ -183,7 +210,7 @@ impl XServer {
         if !starts {
             return ForSession::NotStarted;
         }
-        match start_locked(&mut inner).await {
+        match start_locked(&mut inner, &self.starts, life).await {
             Ok(XServerStatus {
                 display: Some(display),
                 ..
@@ -199,7 +226,13 @@ impl XServer {
     }
 }
 
-async fn start_locked(inner: &mut Inner) -> Result<XServerStatus, String> {
+/// Starts it for the session in its life `life`, or for the person. Not while an update of the app
+/// is installed, unless it is for a session that was live before.
+async fn start_locked(
+    inner: &mut Inner,
+    starts: &Starts,
+    life: Option<LifeId>,
+) -> Result<XServerStatus, String> {
     inner.reap();
     let Some(text) = inner.display() else {
         return Err(no_x_server(
@@ -225,6 +258,9 @@ async fn start_locked(inner: &mut Inner) -> Result<XServerStatus, String> {
     if inner.child.is_none() {
         let program = crate::tools::find_program(&program_text)
             .map_err(|why| format!("the X server of the settings: {why}"))?;
+        let going = starts
+            .start(|id| Work::XServer(id, life))
+            .map_err(|refused| refused.to_string())?;
         // From its list of arguments: no shell reads them.
         let child = tokio::process::Command::new(&program)
             .args(&inner.settings.args)
@@ -239,7 +275,10 @@ async fn start_locked(inner: &mut Inner) -> Result<XServerStatus, String> {
                     program.display()
                 )
             })?;
-        inner.child = Some(child);
+        inner.child = Some(Started {
+            child,
+            _going: going,
+        });
     }
     let deadline = Instant::now() + START_LIMIT;
     loop {
@@ -249,8 +288,8 @@ async fn start_locked(inner: &mut Inner) -> Result<XServerStatus, String> {
                 state: XServerState::Started,
             });
         }
-        if let Some(child) = &mut inner.child
-            && let Ok(Some(status)) = child.try_wait()
+        if let Some(started) = &mut inner.child
+            && let Ok(Some(status)) = started.child.try_wait()
         {
             inner.child = None;
             return Err(match status.code() {
@@ -262,8 +301,8 @@ async fn start_locked(inner: &mut Inner) -> Result<XServerStatus, String> {
             });
         }
         if Instant::now() >= deadline {
-            if let Some(mut child) = inner.child.take() {
-                let _ = child.kill().await;
+            if let Some(mut started) = inner.child.take() {
+                let _ = started.child.kill().await;
             }
             return Err(format!(
                 "the X server {program_text} did not answer at {text} within {} s: it was stopped",
@@ -293,13 +332,38 @@ mod tests {
         server
             .set(XServerSettings::default(), "127.0.0.1:59".into())
             .await;
-        assert_eq!(server.for_session().await, ForSession::NotStarted);
+        assert_eq!(server.for_session(None).await, ForSession::NotStarted);
         let why = server.start().await.unwrap_err();
         assert!(why.contains("nothing answers at 127.0.0.1:59"), "{why}");
         assert!(why.contains("VcXsrv"), "{why}");
         assert_eq!(server.status().await.state, XServerState::NotSet);
         assert!(server.start_with_app().await.is_none());
         assert!(!server.stop().await);
+    }
+
+    /// The person was told of the session: it brings its X server, held or not (SSH-429).
+    #[tokio::test]
+    async fn while_an_update_is_installed_it_starts_only_for_a_session_live_before() {
+        let starts = Starts::default();
+        let server = XServer::new(starts.clone());
+        // A program that ends at once, without having answered.
+        let settings = XServerSettings {
+            program: std::env::current_exe().unwrap().display().to_string(),
+            args: vec!["--list".into()],
+            start: XServerStart::FirstSession,
+        };
+        server.set(settings, "127.0.0.1:59".into()).await;
+        starts.hold(true);
+        let mut said = Vec::new();
+        for life in [None, Some(LifeId(1))] {
+            match server.for_session(life).await {
+                ForSession::Unavailable { why, .. } => said.push(why),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(said[0].contains("update"), "{said:?}");
+        assert!(said[1].contains("before it answered"), "{said:?}");
+        assert!(starts.going().is_empty());
     }
 
     #[tokio::test]
@@ -315,7 +379,7 @@ mod tests {
                 "127.0.0.1:59".into(),
             )
             .await;
-        assert_eq!(server.for_session().await, ForSession::NotStarted);
+        assert_eq!(server.for_session(None).await, ForSession::NotStarted);
         assert_eq!(server.status().await.state, XServerState::Off);
         let why = server.start().await.unwrap_err();
         assert!(why.contains("not on this machine"), "{why}");

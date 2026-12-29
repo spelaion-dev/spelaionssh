@@ -279,6 +279,7 @@
     "updateRefused": "se rechazó la actualización a {{version}}: no es lo que la clave de firma de SpelaionSSH firmó para esa versión, así que puede haber sido manipulada. No se instaló nada ni se cerró ninguna sesión. ({{detail}})",
     "updateFailed": "{{detail}}. No se instaló nada; sigue funcionando la versión que tienes.",
     "updateFailedClosed": "{{detail}}. No se instaló nada y sigue funcionando la versión que tienes, pero ya había empezado a cerrarse: han terminado los archivos en edición, las sesiones en contenedores, el servidor X que inició y la aprobación de llamadas de los agentes. Vuelve a abrirla para recuperarlos.",
+    "updateStalled": "la descarga se detuvo: no llegó nada más en {{seconds}} s. No se instaló nada; sigue funcionando la versión que tienes.",
     "invalidSetting": "{{field}}: {{why}}",
     "reason": {
       "io": "el sistema no dejó leer ni escribir {{file}}: {{detail}}",
@@ -2050,7 +2051,17 @@
       "runOne": "1 comando ejecutándose en servidores",
       "runMany": "{{count}} comandos ejecutándose en servidores",
       "editOne": "1 archivo en edición",
-      "editMany": "{{count}} archivos en edición"
+      "editMany": "{{count}} archivos en edición",
+      "publicKeyOne": "1 clave instalándose en un servidor",
+      "publicKeyMany": "{{count}} claves instalándose en servidores",
+      "startupFileOne": "1 archivo de arranque modificándose en un servidor",
+      "startupFileMany": "{{count}} archivos de arranque modificándose en servidores",
+      "containerOne": "1 contenedor arrancando o parando",
+      "containerMany": "{{count}} contenedores arrancando o parando",
+      "deletionOne": "1 carpeta eliminándose",
+      "deletionMany": "{{count}} carpetas eliminándose",
+      "xServerOne": "1 servidor X iniciado por la aplicación",
+      "xServerMany": "{{count}} servidores X iniciados por la aplicación"
     },
     "startedMeanwhile": "Se abrió o empezó algo después de preguntarte, así que no se ha cerrado ni instalado nada.",
     "nothingUnderWay": "No hay nada en marcha. La aplicación se cierra y vuelve a abrirse con la nueva versión.",

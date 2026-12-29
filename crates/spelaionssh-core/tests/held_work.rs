@@ -1,17 +1,23 @@
 //! While an update of the app is installed nothing that would end with the app starts (SSH-423,
 //! SSH-424), as nobody would have been asked. With a device of this test's own, on this computer,
-//! which says nothing, and a program that is on every one. The transfers and the files open for
-//! editing are in `edits_slow_server.rs`, which has a server of its own.
+//! which says nothing, and a program that is on every one. The transfers, the files open for
+//! editing, what is changed in a server's files and what a session brings are in
+//! `edits_slow_server.rs`, which has a server of its own; the X server, in `x_server.rs`.
 
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
 use spelaionssh_config::{ConnectionId, ConnectionKey, QuickTarget};
-use spelaionssh_core::forwards::{Forward, ForwardState, OpenForwardError};
+use spelaionssh_core::containers::{
+    ContainerAction, ContainerEngine, ContainerError, LocalEngines,
+};
+use spelaionssh_core::files::FilesError;
+use spelaionssh_core::forwards::{Forward, ForwardState, KubeTarget, OpenForwardError};
+use spelaionssh_core::kube::{KubeError, Kubectl};
 use spelaionssh_core::local::LocalProgram;
 use spelaionssh_core::runner::{Asking, Confirmation, RunId, RunOptions, RunState, StartError};
-use spelaionssh_core::under_way::{UpdateInstalling, Work};
+use spelaionssh_core::under_way::{Change, UpdateInstalling, Work};
 use spelaionssh_core::{
     Config, Core, CoreEvent, FailureKind, KnownHosts, NonInteractive, SessionId, SessionState,
     Subscription, TerminalSize,
@@ -300,7 +306,7 @@ async fn no_forward_starts_while_an_update_is_installed() {
     let id = core.forwards().list()[0].id;
 
     let held = core.hold_new_work();
-    assert_eq!(held.under_way(), [Work::Forward(id)]);
+    assert_eq!(held.under_way(), [Work::Forward(id, None)]);
     assert_eq!(
         open().await.unwrap(),
         Err(OpenForwardError::UpdateInstalling(UpdateInstalling))
@@ -316,4 +322,111 @@ async fn no_forward_starts_while_an_update_is_installed() {
     becomes("another forward", || core.under_way().len() == 1).await;
     opening.abort();
     another.abort();
+}
+
+const A_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+
+/// The short changes (SSH-429): each is told from when it is asked for until it ends, and none
+/// starts while an update is installed.
+#[tokio::test]
+async fn a_key_and_a_container_are_told_and_none_starts_while_an_update_is_installed() {
+    let folder = spelaionssh_testing::folder();
+    let device = device();
+    let web = silent_server(folder.path(), &device);
+    let core = core(folder.path());
+    let key = || {
+        let (core, web) = (core.clone(), web.clone());
+        async move {
+            core.install_public_key(&web, A_KEY, Arc::new(NonInteractive))
+                .await
+        }
+    };
+    let container = || {
+        let (core, web) = (core.clone(), web.clone());
+        async move {
+            core.container_action(
+                &web,
+                ContainerEngine::Docker,
+                "app",
+                ContainerAction::Restart,
+                Arc::new(NonInteractive),
+            )
+            .await
+        }
+    };
+    let (installing, restarting) = (tokio::spawn(key()), tokio::spawn(container()));
+    becomes("both changes", || core.under_way().len() == 2).await;
+
+    let held = core.hold_new_work();
+    let kinds: Vec<Change> = held
+        .under_way()
+        .iter()
+        .map(|work| match work {
+            Work::Change(change, _) => *change,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert!(kinds.contains(&Change::PublicKey), "{kinds:?}");
+    assert!(kinds.contains(&Change::Container), "{kinds:?}");
+    assert_eq!(
+        key().await,
+        Err(FilesError::UpdateInstalling(UpdateInstalling))
+    );
+    assert_eq!(
+        container().await,
+        Err(ContainerError::UpdateInstalling(UpdateInstalling))
+    );
+    // Before this computer's engine is looked for: there is none on this `PATH`.
+    let engines = LocalEngines {
+        path: Some(folder.path().into()),
+        env: Vec::new(),
+    };
+    let here = || {
+        core.local_container_action(
+            &engines,
+            ContainerEngine::Docker,
+            "app",
+            ContainerAction::Stop,
+        )
+    };
+    assert_eq!(
+        here().await,
+        Err(ContainerError::UpdateInstalling(UpdateInstalling))
+    );
+    assert_eq!(core.under_way().len(), 2, "those two go on");
+
+    // Ended, in whatever way, they are not under way.
+    installing.abort();
+    restarting.abort();
+    becomes("the end of both", || core.under_way().is_empty()).await;
+    drop(held);
+    assert_eq!(
+        here().await,
+        Err(ContainerError::NotHere {
+            engine: ContainerEngine::Docker
+        })
+    );
+    assert!(core.under_way().is_empty());
+}
+
+#[tokio::test]
+async fn no_kubernetes_forward_starts_while_an_update_is_installed() {
+    let folder = spelaionssh_testing::folder();
+    let core = core(folder.path());
+    // A program that is there: it would start, and end at once.
+    let kubectl = Kubectl::new(
+        &std::env::current_exe().unwrap().display().to_string(),
+        None,
+    )
+    .unwrap();
+    let open = || {
+        let target = KubeTarget::Pod("web".into());
+        kubectl.port_forward(core.forwards(), "kind", "default", target, 0, 80)
+    };
+    let held = core.hold_new_work();
+    assert_eq!(open(), Err(KubeError::UpdateInstalling(UpdateInstalling)));
+    assert!(core.forwards().list().is_empty());
+    drop(held);
+    assert!(open().is_ok());
 }

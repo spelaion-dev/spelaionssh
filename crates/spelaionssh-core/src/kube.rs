@@ -830,6 +830,7 @@ async fn run_on_host(
         crate::containers::ContainerError::NotSsh => KubeError::NotSsh,
         crate::containers::ContainerError::Unresolved(error) => KubeError::Unresolved(error),
         crate::containers::ContainerError::Kube(error) => *error,
+        crate::containers::ContainerError::UpdateInstalling(refused) => refused.into(),
         other @ (crate::containers::ContainerError::InvalidName { .. }
         | crate::containers::ContainerError::NotHere { .. }
         | crate::containers::ContainerError::NoAnswer { .. }

@@ -15,12 +15,13 @@
 //! start an X server, which let go of their port for the stand-in to listen on it, take
 //! [`STARTS`] first.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use spelaionssh_config::{ConnectionId, XServerSettings, XServerStart};
+use spelaionssh_core::under_way::Work;
 use spelaionssh_core::x_server::XServerState;
 use spelaionssh_core::{
     Config, ConnectionKey, Core, CoreEvent, KnownHosts, NonInteractive, SessionNotice,
@@ -32,7 +33,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 /// The stand-in X server: run only through the tests' arguments (`stand_in_x_server <mode>
 /// <port> <marker>`), never on its own. It appends a line to `marker` when it starts. `listen`
-/// then serves the display; `silent` never answers, and appends a line every 100 ms instead,
+/// then serves the display, and `until_told` does until it is sent a byte; `silent` never answers, and appends a line every 100 ms instead,
 /// so a test sees when it stops.
 #[test]
 #[ignore = "the stand-in program of the X server tests, run by them"]
@@ -61,6 +62,16 @@ fn stand_in_x_server() {
             let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
             for stream in listener.incoming() {
                 drop(stream);
+            }
+        }
+        "until_told" => {
+            let port: u16 = port.parse().unwrap();
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            for stream in listener.incoming() {
+                let mut said = [0];
+                if stream.is_ok_and(|mut stream| stream.read(&mut said).is_ok_and(|n| n > 0)) {
+                    return;
+                }
             }
         }
         _ => loop {
@@ -228,6 +239,14 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
             }],
             "round {round}"
         );
+        // Told with the session it was started for, the first.
+        if round == 0 {
+            let work = core.under_way();
+            let [Work::Session(life), Work::XServer(_, Some(of))] = work[..] else {
+                panic!("{work:?}");
+            };
+            assert_eq!(of, life);
+        }
         core.close(session);
     }
     assert_eq!(lines(&marker), 1, "started once, for the first session");
@@ -237,6 +256,57 @@ async fn the_first_x11_session_starts_it_and_the_app_stops_what_it_started() {
     assert!(core.x_server().stop().await);
     until("the X server it started is gone", || !answers(port)).await;
     assert_eq!(core.x_server().status().await.state, XServerState::Off);
+}
+
+/// The one the app started is named before an update, which stops it, for as long as it runs; one
+/// it did not start is not. None starts while the update is installed (SSH-429).
+#[tokio::test(flavor = "multi_thread")]
+async fn one_the_app_started_is_under_way_until_it_ends() {
+    let dir = spelaionssh_testing::folder();
+    let marker = dir.path().join("started.txt");
+    let core = plain_core(dir.path());
+    let starts = STARTS.lock().await;
+    let (display, port, reserved) = free_display(350);
+    core.x_server()
+        .set(
+            stand_in("listen", port, &marker, XServerStart::Never),
+            display,
+        )
+        .await;
+    let held = core.hold_new_work();
+    let why = core.x_server().start().await.unwrap_err();
+    assert!(why.contains("update"), "{why}");
+    assert_eq!(lines(&marker), 0);
+    drop((held, reserved));
+
+    core.x_server().start().await.unwrap();
+    drop(starts);
+    let first = core.under_way();
+    assert!(matches!(first[..], [Work::XServer(_, None)]), "{first:?}");
+    // Asked for again, it is the same.
+    core.x_server().start().await.unwrap();
+    assert_eq!(core.under_way(), first);
+    core.x_server().stop().await;
+    assert!(core.under_way().is_empty());
+
+    // One that answers, and that the person closes: nobody asks for its state meanwhile.
+    let starts = STARTS.lock().await;
+    let (display, port, reserved) = free_display(350);
+    core.x_server()
+        .set(
+            stand_in("until_told", port, &marker, XServerStart::Never),
+            display,
+        )
+        .await;
+    drop(reserved);
+    core.x_server().start().await.unwrap();
+    drop(starts);
+    let second = core.under_way();
+    assert!(matches!(second[..], [Work::XServer(..)]), "{second:?}");
+    assert_ne!(second, first);
+    let mut told = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    told.write_all(b"q").unwrap();
+    until("it is not under way", || core.under_way().is_empty()).await;
 }
 
 /// An X server the app did not start is used and never stopped, and nothing else is started.

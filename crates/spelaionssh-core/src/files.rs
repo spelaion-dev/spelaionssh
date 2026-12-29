@@ -35,6 +35,7 @@ use tokio::sync::{OnceCell, mpsc, watch};
 
 use crate::route::{self, Plan, RouteSecrets};
 use crate::routes::{Asker, BeforeRun, Lease, Routes, Unavailable};
+use crate::under_way::{Change, Starts, Work};
 
 mod for_agent;
 mod in_container;
@@ -857,6 +858,8 @@ pub struct Files {
     /// In a container: the host's connection, held while these files are open, since no
     /// channel of theirs stays open between commands. Held, never read.
     _held: Option<Lease>,
+    /// Where a deletion or a change of the startup file is under way ([`Files::told_in`]).
+    starts: Starts,
 }
 
 /// Whose files a [`Files`] are: what opening them again needs, besides the connection
@@ -878,6 +881,12 @@ struct Names {
 }
 
 impl Files {
+    /// These files, with the changes that an update must ask about told in `starts` (SSH-429).
+    pub(crate) fn told_in(mut self, starts: Starts) -> Self {
+        self.starts = starts;
+        self
+    }
+
     /// Whose files these are, to open them again.
     pub(crate) fn whose(&self) -> Whose {
         match (&self.opener.inside, &self.opener.how) {
@@ -1008,6 +1017,7 @@ impl Files {
             name_encoding,
             lacks: Vec::new(),
             _held: None,
+            starts: Starts::default(),
         })
     }
 
@@ -1042,6 +1052,7 @@ impl Files {
             name_encoding,
             lacks: Vec::new(),
             _held: None,
+            starts: Starts::default(),
         })
     }
 
@@ -1383,6 +1394,7 @@ impl Files {
     /// Removes `path` and, if it is a folder, everything in it: the server refuses a folder
     /// that is not empty, so the tree is walked. A link is removed, never followed.
     pub async fn remove_tree(&self, path: &RemotePath) -> Result<(), FilesError> {
+        let _going = self.starts.start(|id| Work::Change(Change::Deletion, id))?;
         if self.explorer.is_none() {
             self.needs("rm")?;
             return self.run_on_path(path, REMOVE_TREE).await;

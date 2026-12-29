@@ -69,7 +69,7 @@ export function progressed(step: InstallStep, progress: UpdateProgress): Install
 }
 
 /** The kinds of work, in the order the question names them. */
-const KINDS = ["session", "transfer", "forward", "run", "edit"] as const satisfies readonly WorkItem["kind"][];
+const KINDS = ["session", "transfer", "forward", "run", "edit", "publicKey", "startupFile", "container", "deletion", "xServer"] as const satisfies readonly WorkItem["kind"][];
 
 /** How many of `work` there are of each kind that has some. */
 export function byKind(work: readonly WorkItem[]): { kind: WorkItem["kind"]; count: number }[] {

@@ -36,7 +36,7 @@ use crate::routes::Routes;
 use crate::session::{
     GroupId, LifeId, SessionId, SessionKind, SessionState, SessionSummary, TerminalSize, ViewId,
 };
-use crate::under_way::Work;
+use crate::under_way::{Change, Starts, Work};
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
 
 /// What only the person can do when a connection failed (MCP-4), so an agent is told it
@@ -207,6 +207,8 @@ pub(crate) struct Shared {
     session_forwards: crate::session_forwards::SessionForwards,
     /// External tools started, for every window (SSH-127).
     tools: crate::tools::Tools,
+    /// What is under way with no registry of its own.
+    starts: Starts,
     /// The person's own X server, which the app may start and stop (SSH-133).
     x_server: crate::x_server::XServer,
     /// The edits in the person's own editor, shared by every window (SSH-56).
@@ -315,7 +317,7 @@ struct Entry {
 /// A server's session connected, or its last one closed: what its with-session forwards do
 /// (SSH-174).
 enum WithSession {
-    Connected(ConnectionKey),
+    Connected(ConnectionKey, LifeId),
     LastClosed(ConnectionKey),
 }
 
@@ -369,6 +371,7 @@ impl Core {
         keychain: Arc<dyn Keychain>,
         programs: Arc<dyn Programs>,
     ) -> Self {
+        let starts = Starts::default();
         Self {
             shared: Arc::new(Shared {
                 config: RwLock::new(config),
@@ -379,7 +382,8 @@ impl Core {
                 forwards: crate::forwards::Forwards::new(),
                 session_forwards: crate::session_forwards::SessionForwards::default(),
                 tools: crate::tools::Tools::new(),
-                x_server: crate::x_server::XServer::default(),
+                x_server: crate::x_server::XServer::new(starts.clone()),
+                starts,
                 edits: crate::edits::Edits::default(),
                 runs: crate::runner::Runs::default(),
                 next_session: AtomicU64::new(1),
@@ -567,10 +571,19 @@ impl Core {
     }
 
     /// What would end if the app closed now: the live sessions, by the life each is in, the
-    /// transfers and runs with work left, the forwards and the files open for editing.
+    /// transfers and runs with work left, the forwards, the files open for editing, the short
+    /// changes and the X server the app started.
     pub fn under_way(&self) -> Vec<Work> {
         let live = self.shared.directory().live();
         self.shared.under_way(live)
+    }
+
+    /// `change` starts: it is under way until what this gives is dropped (SSH-429).
+    pub(crate) fn changes(
+        &self,
+        change: Change,
+    ) -> Result<crate::under_way::Going, crate::under_way::UpdateInstalling> {
+        self.shared.starts.start(|id| Work::Change(change, id))
     }
 
     /// An update is about to close the app (SSH-423, SSH-424): from now until what this gives is
@@ -1434,6 +1447,7 @@ impl Core {
             inside,
         )
         .await
+        .map(|files| files.told_in(self.shared.starts.clone()))
     }
 
     /// Continues a paused transfer, or tries a failed one again, from what is already there
@@ -1479,6 +1493,7 @@ impl Core {
             before,
         )
         .await
+        .map(|files| files.told_in(self.shared.starts.clone()))
     }
 
     /// `key` resolved, and its route with its secrets read: what opening a channel on its
@@ -1587,6 +1602,7 @@ impl Core {
                 message: error.to_string(),
             }
         })?;
+        let _going = self.changes(Change::PublicKey)?;
         let (connection, route) = self.connection_and_route(key).await?;
         let unavailable = |error: spelaion_transport::TransportError| {
             FilesError::Unavailable(crate::Unreached::transport(&error))
@@ -1954,8 +1970,9 @@ impl Core {
 
     /// Starts, on `server`'s connection, the forwards of its files that start with its
     /// sessions (`with_session`, SSH-174), for the turn `turn`; nothing is asked, since a
-    /// session of it has just connected. What the turn no longer needs is stopped at once.
-    async fn start_session_forwards(&self, server: ConnectionKey, turn: u64) {
+    /// session of it has just connected, in its life `life`. What the turn no longer needs is
+    /// stopped at once.
+    async fn start_session_forwards(&self, server: ConnectionKey, life: LifeId, turn: u64) {
         let forwards: Vec<crate::forwards::Forward> = self
             .shared
             .config()
@@ -1977,7 +1994,7 @@ impl Core {
                 .start_forward(
                     &server,
                     forward,
-                    StartedBy::Session,
+                    StartedBy::Session(life),
                     Arc::new(spelaion_transport::NonInteractive),
                 )
                 .await
@@ -2030,6 +2047,7 @@ impl Core {
             crate::routes::BeforeRun::Never,
         )
         .await
+        .map(|files| files.told_in(self.shared.starts.clone()))
         .map_err(crate::agents::files_say)
     }
 
@@ -2504,11 +2522,13 @@ impl Shared {
         self.forwards.hold(held);
         self.runs.hold(held);
         self.edits.hold(held);
+        self.starts.hold(held);
     }
 
     /// What is under way now, with the sessions `live`.
     fn under_way(&self, live: Vec<LifeId>) -> Vec<Work> {
         let edits = self.edits.list().into_iter().map(|edit| edit.id);
+        self.x_server.forget_ended();
         live.into_iter()
             .map(Work::Session)
             .chain(
@@ -2517,7 +2537,12 @@ impl Shared {
                     .into_iter()
                     .map(|(id, start)| Work::Transfer(id, start)),
             )
-            .chain(self.forwards.live().into_iter().map(Work::Forward))
+            .chain(
+                self.forwards
+                    .live()
+                    .into_iter()
+                    .map(|(id, life)| Work::Forward(id, life)),
+            )
             .chain(
                 self.runs
                     .unfinished()
@@ -2525,7 +2550,14 @@ impl Shared {
                     .map(|(id, start)| Work::Run(id, start)),
             )
             .chain(edits.map(Work::Edit))
+            .chain(self.starts.going())
             .collect()
+    }
+
+    /// The life `session` is in, or was in last.
+    pub(crate) fn life(&self, session: SessionId) -> Option<LifeId> {
+        let directory = self.directory();
+        directory.sessions.get(&session).map(|entry| entry.life)
     }
 
     /// Whether the life `session` is in started while new ones are held.
@@ -2579,7 +2611,8 @@ impl Shared {
                     let is = *state == SessionState::Connected;
                     entry.summary.state = state.clone();
                     if is && !was {
-                        with_session = server_session(&entry.summary).map(WithSession::Connected);
+                        with_session = server_session(&entry.summary)
+                            .map(|server| WithSession::Connected(server, entry.life));
                     }
                     if was != is {
                         group_changed = directory.groups.group_of(*session);
@@ -2643,12 +2676,14 @@ impl Shared {
         }
         drop(directory);
         match with_session {
-            Some(WithSession::Connected(server)) => {
+            Some(WithSession::Connected(server, life)) => {
                 if let Some(turn) = self.session_forwards.connected(&server, &self.forwards) {
                     let core = Core {
                         shared: self.clone(),
                     };
-                    tokio::spawn(async move { core.start_session_forwards(server, turn).await });
+                    tokio::spawn(
+                        async move { core.start_session_forwards(server, life, turn).await },
+                    );
                 }
             }
             Some(WithSession::LastClosed(server)) => {

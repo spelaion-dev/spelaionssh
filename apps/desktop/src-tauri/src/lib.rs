@@ -417,7 +417,7 @@ pub fn run() {
 
 /// When the app ends, on its own or for an installer (`update`): the last layout saved reaches the
 /// file (SSH-46), and the X server the app started stops with it (SSH-133).
-pub(crate) fn as_it_ends(app: &tauri::AppHandle) {
+pub(crate) fn as_it_ends<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager as _;
     if let Some(workspace) = app.try_state::<workspace::WorkspaceState>() {
         workspace.flush();

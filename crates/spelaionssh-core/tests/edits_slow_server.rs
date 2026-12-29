@@ -3,7 +3,8 @@
 //! local copy is never taken for a save of the person's, and a change on the server is always
 //! seen as one. Against an SFTP server of this file's own, with one file, that answers when the
 //! test says and writes down every attempt to upload. Nothing here needs testing/docker. With the
-//! same server, what of its files starts while an update of the app is installed (SSH-424).
+//! same server, what starts while an update of the app is installed, of its files (SSH-424), of a
+//! session of it and of a tool that goes through it (SSH-429).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,23 +15,27 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
-use russh::{Channel, ChannelId};
+use russh::{Channel, ChannelId, Pty};
 use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
     StatusCode,
 };
 use spelaionssh_config::{ConnectionId, ConnectionKey};
 use spelaionssh_core::edits::{EditId, EditState, Edits, Resolution};
-use spelaionssh_core::files::{Files, FilesError, RemotePath};
+use spelaionssh_core::files::{Files, FilesError, RemotePath, StartupShell};
+use spelaionssh_core::forwards::ForwardState;
+use spelaionssh_core::tools::ToolState;
 use spelaionssh_core::transfers::{Job, TransferFailure, TransferId, TransferState, WhenExists};
-use spelaionssh_core::under_way::{UpdateInstalling, Work};
-use spelaionssh_core::{Config, Core, KnownHosts, NonInteractive};
+use spelaionssh_core::under_way::{Change, UpdateInstalling, Work};
+use spelaionssh_core::{Config, Core, KnownHosts, NonInteractive, TerminalSize};
 use tokio::sync::watch;
 
 const LIMIT: Duration = Duration::from_secs(30);
 /// Several of the edit's looks at the local copy (one every half a second).
 const LOOKS: Duration = Duration::from_millis(2500);
 const REMOTE: &str = "/srv/app.conf";
+/// What the server is slow to tell the attributes of, however it is asked.
+const TREE: &str = "/srv/tree";
 
 /// What the server does with the file's bytes after the first ones.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,7 +113,11 @@ impl russh_sftp::server::Handler for Sftp {
         })
     }
 
-    async fn lstat(&mut self, id: u32, _path: SftpString) -> Result<Attrs, Self::Error> {
+    async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
+        if path.as_bytes() == TREE.as_bytes() {
+            let mut held = self.remote.stat_held.subscribe();
+            let _ = held.wait_for(|held| !*held).await;
+        }
         Ok(Attrs {
             id,
             attrs: self.attributes(),
@@ -185,7 +194,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 }
 
-/// The SSH side: anyone with a key gets in, and SFTP.
+/// The SSH side: anyone with a key gets in, and SFTP. A terminal opens and says nothing.
 struct Ssh {
     remote: Arc<Remote>,
     channels: HashMap<ChannelId, Channel<Msg>>,
@@ -211,6 +220,28 @@ impl russh::server::Handler for Ssh {
         self.channels.insert(channel.id(), channel);
         reply.accept().await;
         Ok(())
+    }
+
+    async fn pty_request(
+        &mut self,
+        channel: ChannelId,
+        _term: &str,
+        _columns: u32,
+        _rows: u32,
+        _width: u32,
+        _height: u32,
+        _modes: &[(Pty, u32)],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)
+    }
+
+    async fn shell_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)
     }
 
     async fn subsystem_request(
@@ -331,8 +362,36 @@ async fn serve(after_reading: Option<(&str, u32)>) -> Served {
         dir.path().join("servers/web.toml"),
         format!(
             "schema_version = 1\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\n\
+             auth = [\"key\"]\nidentity_file = '{}'\n\n\
+             [[forwards]]\ntype = \"dynamic\"\nport = 0\nwith_session = true\n",
+            identity.display()
+        ),
+    )
+    .unwrap();
+    // A server behind it, opened in a tool of the person's.
+    std::fs::write(
+        dir.path().join("servers/behind.toml"),
+        "schema_version = 1\nhost = \"behind\"\nuser = \"u\"\ntunnel = \"route\"\n\n\
+         [[tools]]\nname = \"probe\"\nport = 80\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("tunnels")).unwrap();
+    std::fs::write(
+        dir.path().join("tunnels/route.toml"),
+        format!(
+            "schema_version = 1\n\n[[hops]]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\n\
              auth = [\"key\"]\nidentity_file = '{}'\n",
             identity.display()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("ssh")).unwrap();
+    std::fs::write(
+        dir.path().join("ssh/tools.toml"),
+        format!(
+            "schema_version = 1\n\n[[tool]]\nname = \"probe\"\nprogram = '{}'\n\
+             args = [\"--list\"]\n",
+            std::env::current_exe().unwrap().display()
         ),
     )
     .unwrap();
@@ -595,4 +654,111 @@ async fn no_transfer_nor_edit_starts_while_an_update_is_installed() {
     open().await.expect("opened for editing");
     core.edits().close_all();
     assert!(core.under_way().is_empty());
+}
+
+/// Waits until `done`.
+async fn becomes(what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(LIMIT, async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what} in time"));
+}
+
+#[tokio::test]
+async fn a_folder_and_a_startup_file_are_told_and_not_changed_while_an_update_is_installed() {
+    let served = serve(None).await;
+    let core = &served.core;
+    let delete = || {
+        let files = served.files.clone();
+        async move { files.remove_tree(&RemotePath::from(TREE)).await }
+    };
+    let add = || {
+        let files = served.files.clone();
+        async move { files.add_to_startup_file(StartupShell::Bash).await }
+    };
+    served.remote.stat_held.send_replace(true);
+    let (deleting, adding) = (tokio::spawn(delete()), tokio::spawn(add()));
+    becomes("both changes", || core.under_way().len() == 2).await;
+
+    let held = core.hold_new_work();
+    let told = |change| {
+        let is = |work: &&Work| matches!(work, Work::Change(of, _) if *of == change);
+        held.under_way().iter().filter(is).count()
+    };
+    assert_eq!(told(Change::Deletion), 1);
+    assert_eq!(told(Change::StartupFile), 1);
+    assert!(matches!(
+        delete().await,
+        Err(FilesError::UpdateInstalling(_))
+    ));
+    assert!(matches!(add().await, Err(FilesError::UpdateInstalling(_))));
+
+    // The server refuses both: over, they are not under way any more.
+    served.remote.stat_held.send_replace(false);
+    assert!(deleting.await.unwrap().is_err());
+    assert!(adding.await.unwrap().is_err());
+    assert!(core.under_way().is_empty());
+}
+
+/// The person was told of a session that was still connecting: its forwards start all the same,
+/// and say whose they are, so that nobody asks again (SSH-429).
+#[tokio::test]
+async fn what_a_session_brings_starts_while_an_update_is_installed_and_says_so() {
+    let served = serve(None).await;
+    let core = &served.core;
+    let size = TerminalSize { cols: 80, rows: 24 };
+    let session = core
+        .open(&served.key, size, Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    let held = core.hold_new_work();
+    let [Work::Session(life)] = *held.under_way() else {
+        panic!("connecting still: {:?}", held.under_way());
+    };
+    let listening = || {
+        let forwards = core.forwards().list();
+        matches!(&forwards[..], [forward] if matches!(forward.state, ForwardState::Listening { .. }))
+    };
+    becomes("its forward", listening).await;
+    let forward = core.forwards().list()[0].id;
+    let now = core.under_way();
+    assert_eq!(
+        now,
+        [Work::Session(life), Work::Forward(forward, Some(life))]
+    );
+    assert_eq!(now[1].came_with(), Some(life));
+    core.close(session);
+}
+
+#[tokio::test]
+async fn no_tool_forwards_while_an_update_is_installed() {
+    let served = serve(None).await;
+    let core = &served.core;
+    let behind = ConnectionKey::personal(ConnectionId::new("behind"));
+    let ended = || async {
+        let id = core
+            .start_tool(&behind, "probe", Arc::new(NonInteractive))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let over =
+            |state: &ToolState| matches!(state, ToolState::Ended { .. } | ToolState::Failed { .. });
+        becomes("the end of the tool", || {
+            core.tools().state(id).is_some_and(|state| over(&state))
+        })
+        .await;
+        core.tools().state(id).unwrap()
+    };
+    let held = core.hold_new_work();
+    let state = ended().await;
+    assert!(
+        matches!(&state, ToolState::Failed { message } if message.contains("update")),
+        "{state:?}"
+    );
+    assert!(core.forwards().list().is_empty());
+    drop(held);
+    assert_eq!(ended().await, ToolState::Ended { code: Some(0) });
+    assert_eq!(core.forwards().list().len(), 1);
 }

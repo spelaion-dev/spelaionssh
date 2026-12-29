@@ -38,8 +38,8 @@ use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
 use crate::server_figures::panes::Seat;
 use crate::session::{
-    ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LoginTried,
-    ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize, ViewId,
+    ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LifeId,
+    LoginTried, ProxyProblem, SessionId, SessionState, StoredKey, TerminalSize, ViewId,
 };
 use crate::session_log::LogFile;
 use crate::telnet::Negotiation;
@@ -660,7 +660,10 @@ impl Actor {
             Some((ends, core.container_shells().starts(self.session)))
         });
         let requested = self.size;
-        let x_server = self.core.upgrade().map(|core| core.x_server());
+        let x_server = self
+            .core
+            .upgrade()
+            .map(|core| (core.x_server(), core.life(self.session)));
         let starting = start_shell(channel, &own, connection, requested, x_server);
         // A channel that does not start is dropped here, and then its lease: the connection
         // closes if it was its last.
@@ -1731,7 +1734,7 @@ async fn start_shell(
     shared: &crate::routes::OwnConnection,
     connection: &ResolvedConnection,
     size: TerminalSize,
-    x_server: Option<crate::x_server::XServer>,
+    x_server: Option<(crate::x_server::XServer, Option<LifeId>)>,
 ) -> Result<(SessionChannel, Vec<SessionNotice>), TransportError> {
     let mut notices = Vec::new();
     let mut shell_in = None;
@@ -1791,15 +1794,15 @@ const X11_ANSWER: Duration = Duration::from_secs(2);
 async fn x11(
     channel: &mut SessionChannel,
     connection: &ResolvedConnection,
-    x_server: Option<crate::x_server::XServer>,
+    x_server: Option<(crate::x_server::XServer, Option<LifeId>)>,
 ) -> Result<SessionNotice, TransportError> {
     let mut text = connection.session.x11_display.clone().or_else(|| {
         std::env::var("DISPLAY")
             .ok()
             .filter(|display| !display.trim().is_empty())
     });
-    if let Some(x_server) = x_server {
-        match x_server.for_session().await {
+    if let Some((x_server, life)) = x_server {
+        match x_server.for_session(life).await {
             crate::x_server::ForSession::NotStarted => {}
             crate::x_server::ForSession::Answers { display } => text = Some(display),
             crate::x_server::ForSession::Unavailable { display, why } => {
