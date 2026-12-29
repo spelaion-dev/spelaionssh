@@ -65,8 +65,10 @@ with an exact filter).
 Local sessions (SSH-92, `src/local.rs`): `LocalPty` wraps
 `portable-pty`. A reader thread feeds a bounded channel, so the slowest view holds the program
 back, and keeps reading after the session is gone. A waiter thread reports the child's exit,
-and `close` drops it all on a thread of its own. `actor::run_local` and `live_local` mirror
-the shell's loop, with `Command::Restart` for "reconnect"; `local_output` answers `ESC[6n`
+and `close` drops it all on a thread of its own. On Unix the child is ended by a signal to its
+number, which may be another program's once its end is collected: `Stop` collects it, and
+forgets the number, under the lock that ending the child takes (SSH-431).
+`actor::run_local` and `live_local` mirror the shell's loop, with `Command::Restart` for "reconnect"; `local_output` answers `ESC[6n`
 while `Views::is_empty`. `tests/local.rs` runs on every system with no testing/docker (the
 stand-in is the test binary; `stty size` or `mode con` for the size).
 Local shells (SSH-108): `Core::open` takes `ResolveError::LocalShell` to

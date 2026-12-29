@@ -17,8 +17,11 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+#[cfg(unix)]
+use std::time::Duration;
 
-use portable_pty::{ChildKiller, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, ChildKiller, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::first_size::EarlySize;
@@ -81,7 +84,7 @@ pub(crate) struct LocalPty {
     pub(crate) output: mpsc::Receiver<Vec<u8>>,
     /// Its exit code once it has ended (`None`: one the system does not give).
     pub(crate) exit: oneshot::Receiver<Option<u32>>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
+    stop: Stop,
     writer: Box<dyn Write + Send>,
     master: Box<dyn MasterPty + Send>,
 }
@@ -115,16 +118,16 @@ impl LocalPty {
                 }
             }
         }
-        let mut child =
-            pair.slave
-                .spawn_command(command)
-                .map_err(|error| SpawnError::DidNotStart {
-                    program: program.to_path_buf(),
-                    detail: error.to_string(),
-                })?;
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| SpawnError::DidNotStart {
+                program: program.to_path_buf(),
+                detail: error.to_string(),
+            })?;
         // The program holds the other end; this side only keeps the master.
         drop(pair.slave);
-        let killer = child.clone_killer();
+        let stop = Stop::of(child.as_ref());
         let mut reader = pair
             .master
             .try_clone_reader()
@@ -149,14 +152,14 @@ impl LocalPty {
             }
         });
         let (ended, exit) = oneshot::channel();
+        let waiting = stop.clone();
         std::thread::spawn(move || {
-            let code = child.wait().ok().map(|status| status.exit_code());
-            let _ = ended.send(code);
+            let _ = ended.send(waiting.wait(child));
         });
         Ok(Self {
             master: pair.master,
             writer,
-            killer,
+            stop,
             output,
             exit,
         })
@@ -185,11 +188,80 @@ impl LocalPty {
 impl Drop for LocalPty {
     /// Ends the program, and with the pseudo-terminal closed, what it started.
     fn drop(&mut self) {
-        let _ = self.killer.kill();
+        self.stop.stop();
         // The reader thread stops at its next read instead of waiting on a full channel, and
         // reads on until the pseudo-terminal closes: ConPTY's close waits for that.
         self.output.close();
         while self.output.try_recv().is_ok() {}
+    }
+}
+
+/// How long after a look that found the program still there it is looked at again. Only for a
+/// system that tells of an end too soon ([`until_told_of_its_end`]).
+#[cfg(unix)]
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+
+/// What ends a program while another thread waits for its end; `None` once it has ended.
+///
+/// On Unix that is a signal to the program's number, and the system may give the number to another
+/// program as soon as the end is collected. So the end is collected, and this emptied, under the
+/// lock that a stop takes: nothing is sent to a number that is no longer the program's.
+#[derive(Clone)]
+struct Stop(Arc<Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>>);
+
+impl Stop {
+    fn of(child: &(dyn Child + Send + Sync)) -> Self {
+        Self(Arc::new(Mutex::new(Some(child.clone_killer()))))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Box<dyn ChildKiller + Send + Sync>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for the program to end, and gives its exit code.
+    #[cfg(unix)]
+    fn wait(&self, mut child: Box<dyn Child + Send + Sync>) -> Option<u32> {
+        loop {
+            until_told_of_its_end(child.as_ref());
+            {
+                let mut killer = self.lock();
+                let ended = child.try_wait();
+                if !matches!(ended, Ok(None)) {
+                    *killer = None;
+                    return ended.ok().flatten().map(|status| status.exit_code());
+                }
+            }
+            std::thread::sleep(LOOK_AGAIN);
+        }
+    }
+
+    /// Waits for the program to end, and gives its exit code. Windows ends a program by its
+    /// handle, which is never another's.
+    #[cfg(windows)]
+    fn wait(&self, mut child: Box<dyn Child + Send + Sync>) -> Option<u32> {
+        let ended = child.wait();
+        *self.lock() = None;
+        ended.ok().map(|status| status.exit_code())
+    }
+
+    /// Ends the program, unless it has ended.
+    fn stop(&self) {
+        if let Some(killer) = self.lock().as_mut() {
+            let _ = killer.kill();
+        }
+    }
+}
+
+/// Waits until the system tells that the program ended, without collecting its end: its number
+/// stays its own. It may come back before that, for instance on macOS while the program is only
+/// suspended, so whether it ended is asked afterwards.
+#[cfg(unix)]
+fn until_told_of_its_end(child: &(dyn Child + Send + Sync)) {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let number = child.process_id().and_then(|id| i32::try_from(id).ok());
+    if let Some(number) = number.and_then(Pid::from_raw) {
+        let end = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let _ = waitid(WaitId::Pid(number), end);
     }
 }
 
@@ -312,6 +384,9 @@ pub(crate) fn asks_for_the_cursor(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -320,5 +395,148 @@ mod tests {
         assert!(asks_for_the_cursor(b"abc\x1b[6n\x1b[?9001h"));
         assert!(!asks_for_the_cursor(b"\x1b[6"));
         assert!(!asks_for_the_cursor(b"\x1b[5n"));
+    }
+
+    /// A program that says when its end was collected, which on Unix gives its number back to the
+    /// system, and how many signals it was sent before and after that.
+    #[cfg(unix)]
+    #[derive(Debug)]
+    struct Watched {
+        program: std::process::Child,
+        seen: Arc<Seen>,
+    }
+
+    #[cfg(unix)]
+    #[derive(Debug, Default)]
+    struct Seen {
+        number_free: AtomicBool,
+        signals: AtomicUsize,
+        signals_to_a_free_number: AtomicUsize,
+    }
+
+    #[cfg(unix)]
+    impl Watched {
+        fn sh(script: &str) -> (Box<dyn Child + Send + Sync>, Arc<Seen>) {
+            let program = std::process::Command::new("/bin/sh")
+                .args(["-c", script])
+                .spawn()
+                .unwrap();
+            let seen = Arc::new(Seen::default());
+            let watched = Self {
+                program,
+                seen: seen.clone(),
+            };
+            (Box::new(watched), seen)
+        }
+
+        /// Time for a signal to come between the end being collected and its being known.
+        fn collected(&self) {
+            self.seen.number_free.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    #[cfg(unix)]
+    impl Child for Watched {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            let ended = self.program.try_wait()?;
+            if ended.is_some() {
+                self.collected();
+            }
+            Ok(ended.map(Into::into))
+        }
+
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            let ended = self.program.wait()?;
+            self.collected();
+            Ok(ended.into())
+        }
+
+        fn process_id(&self) -> Option<u32> {
+            Some(self.program.id())
+        }
+    }
+
+    #[cfg(unix)]
+    impl ChildKiller for Watched {
+        fn kill(&mut self) -> std::io::Result<()> {
+            unreachable!("ended only by its killer")
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            let killer = ChildKiller::clone_killer(&self.program);
+            Box::new(Signals(killer, self.seen.clone()))
+        }
+    }
+
+    #[cfg(unix)]
+    #[derive(Debug)]
+    struct Signals(Box<dyn ChildKiller + Send + Sync>, Arc<Seen>);
+
+    #[cfg(unix)]
+    impl ChildKiller for Signals {
+        fn kill(&mut self) -> std::io::Result<()> {
+            if self.1.number_free.load(Ordering::SeqCst) {
+                self.1
+                    .signals_to_a_free_number
+                    .fetch_add(1, Ordering::SeqCst);
+                return Ok(());
+            }
+            self.1.signals.fetch_add(1, Ordering::SeqCst);
+            self.0.kill()
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(Self(self.0.clone_killer(), self.1.clone()))
+        }
+    }
+
+    /// The number of a program that ended may already be another program's: neither at once, when
+    /// its end was collected and nobody was told yet, nor later is it sent anything (SSH-431).
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_ended_is_sent_nothing() {
+        let (program, seen) = Watched::sh("exit 7");
+        let stop = Stop::of(program.as_ref());
+        let waiting = stop.clone();
+        let ended = std::thread::spawn(move || waiting.wait(program));
+        while !seen.number_free.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stop.stop();
+        assert_eq!(ended.join().unwrap(), Some(7));
+        stop.stop();
+        assert_eq!(seen.signals_to_a_free_number.load(Ordering::SeqCst), 0);
+        assert_eq!(seen.signals.load(Ordering::SeqCst), 0);
+    }
+
+    /// One that runs is ended, and its end collected.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_runs_is_ended() {
+        let (program, seen) = Watched::sh("exec sleep 600");
+        let stop = Stop::of(program.as_ref());
+        let waiting = stop.clone();
+        let started = std::time::Instant::now();
+        let ended = std::thread::spawn(move || waiting.wait(program));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!ended.is_finished());
+        stop.stop();
+        ended.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(60));
+        assert_eq!(seen.signals.load(Ordering::SeqCst), 1);
+    }
+
+    /// One that is only suspended has not ended: macOS tells of it as of one that did.
+    #[cfg(unix)]
+    #[test]
+    fn a_suspended_program_has_not_ended() {
+        let (program, seen) = Watched::sh("(sleep 1; kill -CONT $$) & kill -STOP $$; exit 7");
+        let stop = Stop::of(program.as_ref());
+        let started = std::time::Instant::now();
+        assert_eq!(stop.wait(program), Some(7));
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        stop.stop();
+        assert_eq!(seen.signals_to_a_free_number.load(Ordering::SeqCst), 0);
     }
 }
