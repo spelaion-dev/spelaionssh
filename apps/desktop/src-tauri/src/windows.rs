@@ -11,7 +11,7 @@
 //! session it had no tab of yet ends (SSH-417).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -109,7 +109,21 @@ pub struct Windows {
     /// to. Any other closes at once: a page that never started never holds its window open.
     closed_by_page: Mutex<HashMap<String, CloseRequest>>,
     requests: AtomicU32,
+    /// An update is being installed: no window closes meanwhile (SSH-416).
+    held: AtomicBool,
 }
+
+/// The windows stay open until this is dropped.
+pub(crate) struct HeldOpen<'a>(&'a Windows);
+
+impl Drop for HeldOpen<'_> {
+    fn drop(&mut self) {
+        self.0.held.store(false, Ordering::SeqCst);
+    }
+}
+
+/// How often a window that is to close looks at whether it may already.
+const HELD_LOOKS: Duration = Duration::from_millis(100);
 
 /// The request to close a window that its page has, or not (SSH-414).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +155,24 @@ const PAGE_HEARS_WITHIN: Duration = Duration::from_secs(5);
 const LOOKS: u32 = 20;
 
 impl Windows {
+    /// No window closes until what this gives is dropped: one asked to close stays, and one its
+    /// page had already emptied closes then.
+    pub(crate) fn hold(&self) -> HeldOpen<'_> {
+        self.held.store(true, Ordering::SeqCst);
+        HeldOpen(self)
+    }
+
+    fn is_held(&self) -> bool {
+        self.held.load(Ordering::SeqCst)
+    }
+
+    /// Waits, blocking its thread, while the windows are held open.
+    fn wait_while_held(&self) {
+        while self.is_held() {
+            std::thread::sleep(HELD_LOOKS);
+        }
+    }
+
     /// The windows' tabs, sessions and views.
     pub(crate) fn tabs(&self) -> MutexGuard<'_, WindowTabs> {
         self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
@@ -448,6 +480,7 @@ fn close_unless_heard(window: tauri::Window, number: u32) {
                 return;
             }
         }
+        windows.wait_while_held();
         windows.tabs().died(window.label());
         let _ = window.destroy();
     });
@@ -492,6 +525,10 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent
     let windows = window.state::<Windows>();
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
+            if windows.is_held() {
+                api.prevent_close();
+                return;
+            }
             let asked = windows.ask(window.label());
             if asked == Asked::NoPage {
                 return;
@@ -514,9 +551,16 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent
 /// Closes the calling window: its page has closed its tabs, or moved them.
 #[command]
 pub async fn close_window(window: WebviewWindow) -> CmdResult<()> {
-    window.destroy().map_err(|error| CommandError::Internal {
+    let failed = |error: tauri::Error| CommandError::Internal {
         command: format!("close_window: {error}"),
-    })
+    };
+    if window.state::<Windows>().is_held() {
+        let window = window.clone();
+        tauri::async_runtime::spawn_blocking(move || window.state::<Windows>().wait_while_held())
+            .await
+            .map_err(failed)?;
+    }
+    window.destroy().map_err(failed)
 }
 
 #[cfg(test)]
@@ -567,6 +611,25 @@ mod tests {
         windows.page_closes("main");
         windows.forget("main");
         assert_eq!(windows.ask("main"), Asked::NoPage);
+    }
+
+    #[test]
+    fn a_window_waits_to_close_while_an_update_is_installed() {
+        let windows = Windows::default();
+        windows.wait_while_held();
+        let held = windows.hold();
+        let closed = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                windows.wait_while_held();
+                closed.store(true, Ordering::SeqCst);
+            });
+            std::thread::sleep(HELD_LOOKS * 3);
+            assert!(!closed.load(Ordering::SeqCst));
+            drop(held);
+        });
+        assert!(closed.load(Ordering::SeqCst));
+        assert!(!windows.is_held());
     }
 
     #[test]

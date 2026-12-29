@@ -91,6 +91,7 @@ serde_json = "1"
 # Tauri's mock runtime: the tests invoke commands that panic (src/panics.rs). They run on Linux
 # only, named (`cargo test -p spelaionssh-desktop --lib`), since `test = false` above.
 [dev-dependencies]
+spelaionssh-testing.workspace = true
 tauri = { version = "2", features = ["test"] }
 
 [lints]

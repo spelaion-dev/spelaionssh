@@ -276,6 +276,7 @@ spelaion/
     ├── keys.toml               key files you added to the keys page
     ├── settings.toml           your preferences
     ├── schemes/                your own color schemes, one file each
+    ├── running.lock            empty: how the app knows whether another copy is open
     └── state.db                the audit, the windows to restore, recent and pinned servers
 ```
 

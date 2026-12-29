@@ -1792,6 +1792,11 @@ command: string } |
  */
 { kind: "updateGone" } | 
 /**
+ *  Another copy of the app is open, and installing the update would close it without asking.
+ *  Nothing was installed or closed.
+ */
+{ kind: "updateNotAlone" } | 
+/**
  *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
  *  with, or signed by someone else. It was refused; nothing was installed or closed.
  */
@@ -1918,6 +1923,11 @@ command: string } |
  *  changed.
  */
 { kind: "updateGone" } | 
+/**
+ *  Another copy of the app is open, and installing the update would close it without asking.
+ *  Nothing was installed or closed.
+ */
+{ kind: "updateNotAlone" } | 
 /**
  *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
  *  with, or signed by someone else. It was refused; nothing was installed or closed.

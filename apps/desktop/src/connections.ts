@@ -1188,6 +1188,8 @@ export function errorDetail(error: CommandError): StateText {
       return { key: countedKey("errors.liveSessions", error.count), values: { count: String(error.count) } };
     case "updateGone":
       return { key: "errors.updateGone", values: {} };
+    case "updateNotAlone":
+      return { key: "errors.updateNotAlone", values: {} };
     case "updateRefused":
       return { key: "errors.updateRefused", values: { version: error.version, detail: error.detail } };
     case "updateFailed":

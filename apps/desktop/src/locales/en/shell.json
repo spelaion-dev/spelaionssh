@@ -275,6 +275,7 @@
     "liveSessionsOne": "1 session is live now. Confirm again to close it.",
     "liveSessionsMany": "{{count}} sessions are live now. Confirm again to close them.",
     "updateGone": "the update offered is no longer the one to install. Look for updates again.",
+    "updateNotAlone": "another SpelaionSSH is open, and installing the update would close it without asking. Close it and try again. Nothing was installed.",
     "updateRefused": "the update to {{version}} was refused: it is not what SpelaionSSH's signing key signed for that version, so it may have been tampered with. Nothing was installed and no session was closed. ({{detail}})",
     "updateFailed": "{{detail}}. Nothing was installed; the version you have keeps running.",
     "invalidSetting": "{{field}}: {{why}}",
