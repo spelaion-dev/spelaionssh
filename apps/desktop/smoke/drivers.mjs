@@ -33,6 +33,7 @@
 //   does, and `null` its own again; `false` where the driver cannot (WebDriver, SSH-375).
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { connect as connectTo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isOffScreen } from "./offscreen.mjs";
@@ -176,8 +177,32 @@ function pagesOf(apps) {
     .map(({ pid }) => pid);
 }
 
+/** Opens the debugging connection of the page `target`. Node says nothing of why a WebSocket did
+ *  not open, so a plain connection to the same place is asked: on Windows it says when the
+ *  computer has no port left to connect from (SSH-419). */
+export async function openPage(target) {
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const opened = await new Promise((resolve) => {
+    socket.addEventListener("open", () => resolve(true), { once: true });
+    socket.addEventListener("error", () => resolve(false), { once: true });
+  });
+  if (opened) return socket;
+  const { hostname, port } = new URL(target.webSocketDebuggerUrl);
+  const why = await new Promise((resolve) => {
+    const plain = connectTo({ host: hostname, port: Number(port) });
+    const end = (reason) => {
+      plain.destroy();
+      resolve(reason);
+    };
+    plain.setTimeout(2_000, () => end("nothing answers there"));
+    plain.once("connect", () => end("the browser takes connections, and refused or dropped this one"));
+    plain.once("error", (error) => end(error.message));
+  });
+  throw new Error(`could not connect to the page ${target.url} at ${target.webSocketDebuggerUrl}: ${why}`);
+}
+
 /** What the system shows when WebView2's debugging port never answers: its processes, the
- *  ports listening, and the port its profile says it opened. */
+ *  ports listening, how many are waiting to be free, and the port its profile says it opened. */
 function diagnose(port, env, log) {
   const run = (command, args) => {
     try {
@@ -196,7 +221,9 @@ function diagnose(port, env, log) {
   for (const key of ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge"]) {
     log(`policies ${key}:\n${run("reg", ["query", key, "/s"])}`);
   }
-  log(`listening:\n${run("netstat", ["-ano", "-p", "tcp"]).split("\n").filter((l) => l.includes("LISTENING")).join("\n")}`);
+  const connections = run("netstat", ["-ano", "-p", "tcp"]).split("\n");
+  log(`listening:\n${connections.filter((l) => l.includes("LISTENING")).join("\n")}`);
+  log(`ports closed a moment ago, which Windows keeps for two minutes: ${connections.filter((l) => l.includes("TIME_WAIT")).length}`);
   const profile = env.WEBVIEW2_USER_DATA_FOLDER;
   if (profile) {
     for (const file of [join(profile, "DevToolsActivePort"), join(profile, "EBWebView", "DevToolsActivePort")]) {
@@ -218,8 +245,9 @@ function diagnose(port, env, log) {
 
 /** WebView2 over CDP: the app is started with a remote debugging port of its own. With its windows
  *  off the screen (`offscreen.mjs`, SSH-326) none has the system's focus: the window driven is told
- *  it has it, as the one in front would. */
-export async function cdp({ app, env, port, log }) {
+ *  it has it, as the one in front would. The app has `startMs` to show its page and to be connected
+ *  to; without a driver to give, it is ended. */
+export async function cdp({ app, env, port, log, startMs = 150_000 }) {
   // Every window's page, as the debugging port lists them.
   const pages = async () => {
     for (const host of ["127.0.0.1", "[::1]"]) {
@@ -279,24 +307,10 @@ export async function cdp({ app, env, port, log }) {
       resolve(code);
     }),
   );
-  let page;
-  try {
-    page = await until("the app's page over CDP", 120_000, async () => (await pages())[0]);
-  } catch (error) {
-    diagnose(port, env, log);
-    // Nobody else ends it: whoever asked for a driver got none.
-    child.kill();
-    await Promise.race([exited, sleep(5000)]);
-    throw error;
-  }
   const { listen, call: callOn } = cdpCalls();
   const LABEL = "window.__TAURI_INTERNALS__.metadata.currentWindow.label";
   const connect = async (target) => {
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => {
-      socket.addEventListener("open", resolve, { once: true });
-      socket.addEventListener("error", reject, { once: true });
-    });
+    const socket = await openPage(target);
     listen(socket);
     return socket;
   };
@@ -305,7 +319,24 @@ export async function cdp({ app, env, port, log }) {
     if (offScreen) await callOn(socket, "Emulation.setFocusEmulationEnabled", { enabled: true });
     return socket;
   };
-  let ws = await drive(await connect(page));
+  let page;
+  let ws;
+  try {
+    // The page is listed over a connection that was open already, and driven over a new one. When
+    // another program has just used up the computer's ports, Windows refuses new ones until some
+    // are free, two minutes at most (SSH-419): it is tried again, with the pages listed again.
+    [page, ws] = await until("the app's page over CDP", startMs, async () => {
+      const [first] = await pages();
+      return first && [first, await connect(first)];
+    });
+    await drive(ws);
+  } catch (error) {
+    diagnose(port, env, log);
+    // Nobody else ends it: whoever asked for a driver got none.
+    child.kill();
+    await Promise.race([exited, sleep(5000)]);
+    throw error;
+  }
   /** The pages `killPage` ended: still listed while their window is there, and never answering. */
   const killed = new Set();
   /** The page of the window `label`, on a connection of its own, or `undefined`. */
