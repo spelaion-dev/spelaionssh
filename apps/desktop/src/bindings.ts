@@ -820,6 +820,11 @@ export const commands = {
 	moveTabs: (to: string, tabs: MovedTab_Deserialize[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("move_tabs", { to, tabs })),
 	/**  The tabs waiting for the calling window, taken: each is given once. */
 	takeArrivingTabs: () => typedError<MovedTab_Serialize[], CommandError_Serialize>(__TAURI_INVOKE("take_arriving_tabs")),
+	/**
+	 *  The tabs the calling window's page shows, each time they change: what another window needs to
+	 *  show them, should this page die (SSH-417).
+	 */
+	windowShows: (tabs: MovedTab_Deserialize[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("window_shows", { tabs })),
 	/**  The app's other windows, by title, for a tab's "Move to" menu. */
 	otherWindows: () => typedError<WindowItem[], CommandError_Serialize>(__TAURI_INVOKE("other_windows")),
 	/**

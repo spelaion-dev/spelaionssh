@@ -3,17 +3,21 @@
 //!
 //! A session lives in the core and knows nothing of windows: moving a tab is the target window
 //! attaching a view to its session (its screen rebuilt from the core's copy, ADR-020) and the
-//! source window dropping its view, never a reconnect. The tabs on their way wait here, under
-//! the target window's label, until its page takes them: a window that is still loading takes
-//! them when it starts, one already open when it hears `TabsArriving`.
+//! source window dropping its view, never a reconnect. The tabs on their way wait here
+//! (`window_tabs`), under the target window's label, until its page takes them: a window that is
+//! still loading takes them when it starts, one already open when it hears `TabsArriving`.
+//!
+//! A window whose page has died closes nothing: its tabs go to another window the same way, and a
+//! session it had no tab of yet ends (SSH-417).
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use spelaionssh_core::{Core, SessionId, ViewId};
 use spelaionssh_desktop_macros::command;
 use tauri::{Manager, WebviewWindow};
 use tauri_specta::Event;
@@ -22,7 +26,8 @@ use crate::connections::{ConnectionKeyItem, EnvironmentNameItem, ProtocolItem, T
 use crate::containers::{ContainerEngineItem, ContainerPlaceItem, ContainerSessionItem};
 use crate::error::{CmdResult, CommandError};
 use crate::kube::PodTargetItem;
-use crate::sessions::{QuickItem, SessionIdItem};
+use crate::sessions::{QuickItem, SessionIdItem, Sessions};
+use crate::window_tabs::{Left, WindowTabs};
 
 /// The label every window but the first takes, followed by a number never used twice.
 const WINDOW_LABEL: &str = "window-";
@@ -95,11 +100,11 @@ pub struct WindowsChanged;
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct WindowCloseRequested;
 
-/// The tabs waiting for each window, by its label.
+/// What is known of the app's windows, by their labels.
 #[derive(Default)]
 pub struct Windows {
     next: AtomicU32,
-    arriving: Mutex<HashMap<String, Vec<MovedTab>>>,
+    tabs: Mutex<WindowTabs>,
     /// The windows whose page closes them itself (`page_closes_window`), and whether it is asked
     /// to. Any other closes at once: a page that never started never holds its window open.
     closed_by_page: Mutex<HashMap<String, CloseRequest>>,
@@ -136,27 +141,17 @@ const PAGE_HEARS_WITHIN: Duration = Duration::from_secs(5);
 const LOOKS: u32 = 20;
 
 impl Windows {
-    fn wait_for(&self, label: &str, tabs: Vec<MovedTab>) {
-        if let Ok(mut arriving) = self.arriving.lock() {
-            arriving.entry(label.to_owned()).or_default().extend(tabs);
-        }
+    /// The windows' tabs, sessions and views.
+    pub(crate) fn tabs(&self) -> MutexGuard<'_, WindowTabs> {
+        self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn take(&self, label: &str) -> Vec<MovedTab> {
-        self.arriving
-            .lock()
-            .ok()
-            .and_then(|mut arriving| arriving.remove(label))
-            .unwrap_or_default()
-    }
-
-    /// A window that is gone takes nothing more. The tabs its page never took are given back:
-    /// their sessions stay in the core, and the page that moved them already dropped its views.
-    fn forget(&self, label: &str) -> Vec<MovedTab> {
+    /// A window that is gone takes nothing more. Returns what it leaves behind.
+    fn forget(&self, label: &str) -> Left {
         if let Ok(mut closed_by_page) = self.closed_by_page.lock() {
             closed_by_page.remove(label);
         }
-        self.take(label)
+        self.tabs().gone(label)
     }
 
     /// The window `label`'s page closes it itself from now on.
@@ -323,20 +318,24 @@ impl Windows {
 #[command]
 pub async fn open_window(
     tabs: Vec<MovedTab>,
+    window: WebviewWindow,
     app: tauri::AppHandle,
     windows: tauri::State<'_, Windows>,
 ) -> CmdResult<String> {
     let label = windows.new_label();
     // Before the window exists, so that its page finds them when it starts. A window is built
     // from an async command: a sync one would wait for the main thread it runs on.
-    windows.wait_for(&label, tabs);
+    windows.tabs().moved(Some(window.label()), &label, &tabs);
     match build_window(&app, &label) {
         Ok(_) => {
             let _ = WindowsChanged.emit(&app);
             Ok(label)
         }
         Err(_) => {
-            windows.forget(&label);
+            // They stay where they were.
+            let mut has = windows.tabs();
+            has.gone(&label);
+            has.kept(window.label(), tabs);
             Err(CommandError::Internal {
                 command: "open_window".into(),
             })
@@ -349,13 +348,15 @@ pub async fn open_window(
 pub async fn move_tabs(
     to: String,
     tabs: Vec<MovedTab>,
+    window: WebviewWindow,
     app: tauri::AppHandle,
     windows: tauri::State<'_, Windows>,
 ) -> CmdResult<()> {
-    if app.get_webview_window(&to).is_none() {
+    if app.get_webview_window(&to).is_none()
+        || !windows.tabs().moved(Some(window.label()), &to, &tabs)
+    {
         return Err(CommandError::NotFound);
     }
-    windows.wait_for(&to, tabs);
     let _ = TabsArriving.emit_to(&app, to.as_str());
     Ok(())
 }
@@ -366,7 +367,33 @@ pub async fn take_arriving_tabs(
     window: WebviewWindow,
     windows: tauri::State<'_, Windows>,
 ) -> CmdResult<Vec<MovedTab>> {
-    Ok(windows.take(window.label()))
+    Ok(windows.tabs().taken(window.label()))
+}
+
+/// The tabs the calling window's page shows, each time they change: what another window needs to
+/// show them, should this page die (SSH-417).
+#[command]
+pub async fn window_shows(
+    tabs: Vec<MovedTab>,
+    window: WebviewWindow,
+    windows: tauri::State<'_, Windows>,
+) -> CmdResult<()> {
+    windows.tabs().shows(window.label(), tabs);
+    Ok(())
+}
+
+/// `session`, which the page of `window` just opened, for the answer it waits for. One whose
+/// window went meanwhile ends: nobody would see it (SSH-417).
+pub(crate) fn opened(window: &WebviewWindow, core: &Core, session: SessionId) -> SessionIdItem {
+    let item = SessionIdItem(session.0);
+    if !window
+        .state::<Windows>()
+        .tabs()
+        .opened(window.label(), item)
+    {
+        core.close(session);
+    }
+    item
 }
 
 /// The app's other windows, by title, for a tab's "Move to" menu.
@@ -421,19 +448,41 @@ fn close_unless_heard(window: tauri::Window, number: u32) {
                 return;
             }
         }
+        windows.tabs().died(window.label());
         let _ = window.destroy();
     });
 }
 
-/// The tabs that no page took before the window `gone` went, to another window that is open: its
-/// page takes them, as it does those moved to it. With no other window the app ends.
-fn pass_on(app: &tauri::AppHandle, windows: &Windows, gone: &str, tabs: Vec<MovedTab>) {
+/// What the window `gone` left behind: its views are detached, the sessions nobody would see end,
+/// and its tabs go to another window that is open, whose page takes them as it does those moved to
+/// it. With no other window the app ends.
+fn pass_on(app: &tauri::AppHandle, windows: &Windows, gone: &str, left: Left) {
+    let sessions = app.state::<Option<Sessions>>();
+    let Some(core) = sessions.as_ref().map(Sessions::core) else {
+        return;
+    };
+    for view in left.views {
+        core.detach(ViewId(view.0));
+    }
+    for session in left.unseen {
+        core.close(SessionId(session.0));
+    }
+    let mut tabs = left.tabs;
+    if !tabs.is_empty() {
+        let open = core.sessions();
+        tabs.retain(|tab| open.iter().any(|open| open.session.0 == tab.session.0));
+    }
     if tabs.is_empty() {
         return;
     }
-    let open = app.webview_windows().into_keys();
-    if let Some(other) = open.filter(|label| label != gone).min() {
-        windows.wait_for(&other, tabs);
+    let mut others: Vec<String> = app.webview_windows().into_keys().collect();
+    others.retain(|label| label != gone);
+    others.sort();
+    // One that is going too takes nothing.
+    if let Some(other) = others
+        .into_iter()
+        .find(|other| windows.tabs().moved(None, other, &tabs))
+    {
         let _ = TabsArriving.emit_to(app, other.as_str());
     }
 }

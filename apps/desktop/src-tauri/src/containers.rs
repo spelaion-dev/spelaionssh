@@ -237,7 +237,7 @@ pub async fn open_container_session(
     let session = core
         .open_container(&key, target, size.into(), interaction)
         .map_err(failed)?;
-    Ok(SessionIdItem(session.0))
+    Ok(crate::windows::opened(&window, &core, session))
 }
 
 /// The listing's answer as the page reads it.
@@ -309,6 +309,7 @@ pub async fn open_local_container_session(
     name: String,
     session: ContainerSessionItem,
     size: TerminalSizeItem,
+    window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<SessionIdItem> {
     let core = core_of(&state)?;
@@ -320,5 +321,5 @@ pub async fn open_local_container_session(
     let session = core
         .open_local_container(&LocalEngines::default(), target, size.into())
         .map_err(failed)?;
-    Ok(SessionIdItem(session.0))
+    Ok(crate::windows::opened(&window, &core, session))
 }

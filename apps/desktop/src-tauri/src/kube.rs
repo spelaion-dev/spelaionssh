@@ -289,16 +289,17 @@ pub async fn open_pod_session(
     window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<SessionIdItem> {
+    let core = core_of(&state)?;
     let session = match key {
         Some(key) => {
             let key: spelaionssh_core::ConnectionKey = key.into();
             let (core, interaction) = asking(&key, &window, &state)?;
             core.open_pod_on_host(&key, target.into(), size.into(), interaction)
         }
-        None => core_of(&state)?.open_local_pod(&personal()?, target.into(), size.into()),
+        None => core.open_local_pod(&personal()?, target.into(), size.into()),
     }
     .map_err(failed)?;
-    Ok(SessionIdItem(session.0))
+    Ok(crate::windows::opened(&window, &core, session))
 }
 
 /// Forwards `port` of this machine (0: a free one) to `to_port` of a pod, through the person's
@@ -379,6 +380,7 @@ pub async fn open_workload(
     };
     let (group, sessions) = opened
         .map_err(|error| crate::reasons::open_all(error).into_error(crate::reasons::not_opened))?;
+    let core = core_of(&state)?;
     Ok(OpenedWorkloadItem {
         group: u32::try_from(group.0).unwrap_or(u32::MAX),
         pods: targets
@@ -386,7 +388,7 @@ pub async fn open_workload(
             .zip(sessions)
             .map(|(target, session)| OpenedPodItem {
                 target,
-                session: SessionIdItem(session.0),
+                session: crate::windows::opened(&window, &core, session),
             })
             .collect(),
     })

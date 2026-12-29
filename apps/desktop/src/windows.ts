@@ -52,6 +52,30 @@ export function tabOfMoved(moved: MovedTab, id: number): Tab {
   };
 }
 
+/** Tells the core what `send` sends it, the newest alone and one at a time: two calls at once can
+ *  be heard in either order, and the older one would stay. What is as it was is not sent again. */
+export function newestOnly<T>(send: (value: T) => Promise<unknown>): (value: T) => void {
+  let sent = "";
+  let next: { readonly value: T; readonly text: string } | null = null;
+  let sending = false;
+  const go = async () => {
+    sending = true;
+    while (next !== null) {
+      const { value, text } = next;
+      next = null;
+      if (text === sent) continue;
+      sent = text;
+      // One that failed is not sent again until something changes.
+      await send(value).catch(() => undefined);
+    }
+    sending = false;
+  };
+  return (value) => {
+    next = { value, text: JSON.stringify(value) };
+    if (!sending) void go();
+  };
+}
+
 /** Whether a pointer released at (`x`, `y`) of a window `width` by `height` is outside it: a
  *  tab dropped there goes to a new window. */
 export function outsideWindow(x: number, y: number, width: number, height: number): boolean {

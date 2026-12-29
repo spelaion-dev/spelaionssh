@@ -51,6 +51,7 @@ mod tools;
 mod transfer;
 mod transfers;
 mod update;
+mod window_tabs;
 mod windows;
 mod workspace;
 mod x_server;
@@ -290,6 +291,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             windows::open_window,
             windows::move_tabs,
             windows::take_arriving_tabs,
+            windows::window_shows,
             windows::other_windows,
             windows::page_closes_window,
             windows::close_request_heard,
