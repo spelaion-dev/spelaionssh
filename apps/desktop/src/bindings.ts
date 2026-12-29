@@ -1783,7 +1783,7 @@ command: string } |
 { kind: "updateCheckFailed"; detail: string } | 
 /**
  *  More sessions are live than the person was told installing would close: how many now.
- *  Nothing was downloaded or closed; the page asks again.
+ *  Nothing was closed or installed; the page asks again.
  */
 { kind: "liveSessions"; count: number } | 
 /**
@@ -1915,7 +1915,7 @@ command: string } |
 { kind: "updateCheckFailed"; detail: string } | 
 /**
  *  More sessions are live than the person was told installing would close: how many now.
- *  Nothing was downloaded or closed; the page asks again.
+ *  Nothing was closed or installed; the page asks again.
  */
 { kind: "liveSessions"; count: number } | 
 /**

@@ -1420,13 +1420,16 @@ The app updates itself from the project's GitHub releases; `docs/releasing.md`, 
   `check_for_update`, `live_session_count`, `install_update`, and `UpdateProgress`. Tauri's
   updater plugin downloads and verifies (signature and signed version) before anything closes;
   `install_update` refuses with `LiveSessions` when more sessions are live than the person was
-  told would close, closes every session through the core, installs and restarts. A failure
+  told would close, or when, once it is downloaded, one is live that was not when it started
+  (SSH-421: `fetch`, tested with a real core); then nothing closes and the page asks again. Else
+  it closes every session through the core, installs and restarts. A failure
   is `UpdateRefused` (the signature) or `UpdateFailed`; the check's, `UpdateCheckFailed`.
 - One copy at a time (SSH-416): every copy, able to update itself or not, holds a shared lock on
   `ssh/running.lock` in the personal folder (`running.rs` in the core, a security file).
   `install_update` needs it for itself alone, asked before the download and kept from before the
   sessions close to the end; with another copy open it answers `UpdateNotAlone`, and the update
-  can still be installed later.
+  can still be installed later. A copy that finds the lock taken, as it starts or as it shares it
+  again, tries until it has it: uncounted, the next update would close it without asking.
 - While it installs, `Windows::hold` keeps every window open (`windows.rs`). On Windows the
   plugin hides the windows before it starts the installer, and does not show them again if that
   fails: `install` does, those that were in sight.

@@ -121,7 +121,7 @@ pub enum CommandError {
     #[error("could not look for an update: {detail}")]
     UpdateCheckFailed { detail: String },
     /// More sessions are live than the person was told installing would close: how many now.
-    /// Nothing was downloaded or closed; the page asks again.
+    /// Nothing was closed or installed; the page asks again.
     #[error("{count} sessions are live")]
     LiveSessions { count: u32 },
     /// The update to install is not the one the last check offered: check again. Nothing

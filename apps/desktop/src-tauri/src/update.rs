@@ -10,8 +10,9 @@
 //!
 //! An update is installed only when the person asks, after being told how many sessions are
 //! live: installing closes every session, and nothing reconnects or is replayed afterwards
-//! (the app starts with no sessions, as it always does). Not while another copy of the app is
-//! open, which the installer would close without asking (SSH-416).
+//! (the app starts with no sessions, as it always does). A session opened while it downloads is
+//! one the person was not told of: they are asked again (SSH-421). Not while another copy of the
+//! app is open, which the installer would close without asking (SSH-416).
 //!
 //! Releases only, unless the settings opt into pre-releases (`[updates] prereleases`): the
 //! stable manifest is the one GitHub serves from the latest release, which skips pre-releases;
@@ -32,6 +33,7 @@ use crate::sessions::{Sessions, core};
 use crate::settings;
 use crate::windows::Windows;
 use spelaionssh_core::running::{Alone, Running};
+use spelaionssh_core::{Core, SessionId};
 use spelaionssh_desktop_macros::command;
 
 /// The project's releases, newest first, pre-releases included (GitHub's REST API).
@@ -171,12 +173,16 @@ pub fn newest_manifest(releases: &[ListedRelease], current: &semver::Version) ->
         .map(|(_, manifest)| manifest)
 }
 
-/// The project's list of releases, for the pre-release channel.
-async fn list_releases() -> Result<Vec<ListedRelease>, String> {
-    // The same TLS provider the updater installs for its own requests.
+/// The same TLS provider the updater installs for its own requests as it checks.
+fn use_tls_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
+}
+
+/// The project's list of releases, for the pre-release channel.
+async fn list_releases() -> Result<Vec<ListedRelease>, String> {
+    use_tls_provider();
     let client = reqwest::Client::builder()
         .user_agent(concat!("SpelaionSSH/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(30))
@@ -270,18 +276,19 @@ fn not_installed(version: &str, error: tauri_plugin_updater::Error) -> CommandEr
     }
 }
 
-/// How many sessions are live now, as the core counts them: connecting or connected.
-pub fn live_sessions(sessions: &State<'_, Option<Sessions>>) -> u32 {
-    core(sessions)
-        .map(|core| {
-            core.sessions()
-                .iter()
-                .filter(|session| session.state.is_live())
-                .count()
-        })
-        .unwrap_or(0)
-        .try_into()
-        .unwrap_or(u32::MAX)
+/// The sessions live now, as the core counts them: connecting or connected.
+fn live(core: Option<&Core>) -> Vec<SessionId> {
+    core.map(Core::sessions)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|session| session.state.is_live())
+        .map(|session| session.session)
+        .collect()
+}
+
+/// How many `sessions` are, as the page is told.
+fn count(sessions: &[SessionId]) -> u32 {
+    sessions.len().try_into().unwrap_or(u32::MAX)
 }
 
 /// The windows in sight, which the updater hides on Windows before it starts the installer.
@@ -292,21 +299,30 @@ fn in_sight(app: &AppHandle) -> Vec<WebviewWindow> {
         .collect()
 }
 
-/// Downloads `version`, the update the last check offered, verifies it, closes every session
-/// and installs it. `closing_sessions` is how many live sessions the person was told would
-/// close: with more live now, nothing happens and the page asks again. With another copy of the
-/// app open nothing happens either.
-pub async fn install(
-    app: &AppHandle,
-    updates: &Updates,
-    windows: &Windows,
-    sessions: &State<'_, Option<Sessions>>,
+/// An update that is here, verified, with nothing left to ask before it is installed.
+struct Ready<'a> {
+    update: Update,
+    bytes: Vec<u8>,
+    /// Kept until the update is installed.
+    alone: Option<Alone<'a>>,
+}
+
+/// Downloads `version`, the update the last check offered, and verifies it. `closing_sessions` is
+/// how many live sessions the person was told would close: with more live now, or with a new one
+/// once it is here, the page asks again. With another copy of the app open it is refused. Either
+/// way nothing closes, and the update can still be installed later.
+async fn fetch<'a, R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    updates: &'a Updates,
+    core: Option<&Core>,
     version: &str,
     closing_sessions: u32,
-) -> CmdResult<()> {
-    let live = live_sessions(sessions);
-    if live > closing_sessions {
-        return Err(CommandError::LiveSessions { count: live });
+) -> CmdResult<Ready<'a>> {
+    let agreed = live(core);
+    if count(&agreed) > closing_sessions {
+        return Err(CommandError::LiveSessions {
+            count: count(&agreed),
+        });
     }
     // Asked again once it is here: this is only to say it before the download.
     drop(updates.alone()?);
@@ -334,11 +350,39 @@ pub async fn install(
             return Err(error);
         }
     };
+    // Which ones, not how many: one opened as another ended is new too.
+    let now = live(core);
+    if now.iter().any(|session| !agreed.contains(session)) {
+        updates.keep(Some(update));
+        return Err(CommandError::LiveSessions { count: count(&now) });
+    }
+    Ok(Ready {
+        update,
+        bytes,
+        alone,
+    })
+}
+
+/// Downloads and verifies `version` ([`fetch`]), closes every session and installs it.
+pub async fn install(
+    app: &AppHandle,
+    updates: &Updates,
+    windows: &Windows,
+    sessions: &State<'_, Option<Sessions>>,
+    version: &str,
+    closing_sessions: u32,
+) -> CmdResult<()> {
+    let core = core(sessions).ok();
+    let Ready {
+        update,
+        bytes,
+        alone,
+    } = fetch(app, updates, core.as_ref(), version, closing_sessions).await?;
     // From here on, a window that closed could end the app with half a program written.
     let _held = windows.hold();
     // Verified (by `download`, and again by `install`): only now does anything close. Every
     // session ends, and none is reopened by the new version.
-    if let Ok(core) = core(sessions) {
+    if let Some(core) = &core {
         for session in core.sessions() {
             core.close(session.session);
         }
@@ -373,7 +417,7 @@ pub async fn check_for_update(
 /// How many sessions installing an update would close.
 #[command]
 pub async fn live_session_count(sessions: State<'_, Option<Sessions>>) -> CmdResult<u32> {
-    Ok(live_sessions(&sessions))
+    Ok(count(&live(core(&sessions).ok().as_ref())))
 }
 
 /// Installs the update the last check offered, closing `closing_sessions` live sessions; the
@@ -541,10 +585,22 @@ mod tests {
     const PROBE_KEY: &str = include_str!("../../scripts/fixtures/update-probe.key.pub");
     const UPDATE_CONFIG: &str = include_str!("../tauri.update.conf.json");
 
+    const PROBE_URL: &str =
+        "https://github.com/spelaion-dev/spelaionssh/releases/download/v0.2.0/update-probe.txt";
+
     /// The update a manifest offers that announces `version` with `signature`, as the app's
     /// updater reads it: the plugin set up from `tauri.update.conf.json` in an app of 0.1.0,
     /// trusting the probe's key.
     fn offered(version: &str, signature: &str) -> Update {
+        offered_at(PROBE_URL, version, signature).1
+    }
+
+    /// The same, downloaded from `url`, and the app it is for.
+    fn offered_at(
+        url: &str,
+        version: &str,
+        signature: &str,
+    ) -> (tauri::App<tauri::test::MockRuntime>, Update) {
         let mut config: serde_json::Value = serde_json::from_str(UPDATE_CONFIG).unwrap();
         let mut updater = config["plugins"]["updater"].take();
         assert!(
@@ -562,7 +618,8 @@ mod tests {
             .plugin(plugin())
             .build(context)
             .unwrap();
-        app.updater_builder()
+        let update = app
+            .updater_builder()
             .target("probe")
             .build()
             .unwrap()
@@ -570,13 +627,14 @@ mod tests {
                 "version": version,
                 "platforms": {
                     "probe": {
-                        "url": "https://github.com/spelaion-dev/spelaionssh/releases/download/v0.2.0/update-probe.txt",
+                        "url": url,
                         "signature": signature.trim(),
                     }
                 }
             }))
             .unwrap()
-            .expect("0.2.0 is newer than the app's 0.1.0")
+            .expect("0.2.0 is newer than the app's 0.1.0");
+        (app, update)
     }
 
     /// What the app does with `bytes` for that update: installs it (`Ok`), or the error the
@@ -632,5 +690,123 @@ mod tests {
     fn an_update_whose_signature_is_not_one_is_refused() {
         let update = offered("0.2.0", "bm90IGEgc2lnbmF0dXJl");
         assert!(refused(verified(&update, PROBE)));
+    }
+
+    // ── The sessions opened while it downloads (SSH-421) ─────────────────────────────────────
+    // All that comes before anything closes (`fetch`), with a real core and its sessions, and
+    // the probe served from this computer. Nothing is installed.
+
+    /// A core with nothing saved, over `folder`.
+    fn a_core(folder: &Path) -> Core {
+        Core::new(
+            crate::sessions::load_config(folder),
+            spelaionssh_core::KnownHosts {
+                team_files: Vec::new(),
+                user_file: None,
+                app_file: folder.join("known_hosts"),
+            },
+        )
+    }
+
+    /// Opens a session of `core` with a device that never says anything: live from the start.
+    fn open_session(core: &Core, device: &std::net::TcpListener) -> SessionId {
+        let address = device.local_addr().unwrap();
+        core.open_quick(
+            &spelaionssh_config::QuickTarget::parse(&format!("telnet://{address}")).unwrap(),
+            spelaionssh_core::TerminalSize { cols: 80, rows: 24 },
+            std::sync::Arc::new(spelaionssh_core::NonInteractive),
+        )
+    }
+
+    /// Fetches the probe having told the person that `told` sessions would close; `meanwhile`
+    /// happens once its download has started. What came of it, and whether the update is still
+    /// there to be installed.
+    fn fetched(core: &Core, told: u32, meanwhile: impl FnOnce() + Send) -> (CmdResult<()>, bool) {
+        use std::io::{Read, Write};
+        let releases = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/probe", releases.local_addr().unwrap());
+        let (app, update) = offered_at(&url, "0.2.0", PROBE_SIGNATURE);
+        let context = tauri::test::mock_context(tauri::test::noop_assets());
+        let updates = Updates::new::<tauri::test::MockRuntime>(&context, None);
+        updates.keep(Some(update));
+        // The progress is announced, as in the app.
+        tauri_specta::Builder::<tauri::test::MockRuntime>::new()
+            .events(tauri_specta::collect_events![UpdateProgress])
+            .mount_events(&app);
+        // There was no check to install it.
+        use_tls_provider();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // Not for ever: the download may fail before it asks for anything.
+                releases.set_nonblocking(true).unwrap();
+                let mut asked = (0..1000)
+                    .find_map(|_| match releases.accept() {
+                        Ok((asked, _)) => Some(asked),
+                        Err(_) => {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                            None
+                        }
+                    })
+                    .expect("the update is asked for");
+                asked.set_nonblocking(false).unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    asked.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                meanwhile();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    PROBE.len()
+                );
+                asked.write_all(head.as_bytes()).unwrap();
+                asked.write_all(PROBE).unwrap();
+            });
+            tauri::async_runtime::block_on(fetch(app.handle(), &updates, Some(core), "0.2.0", told))
+                .map(|ready| assert_eq!(ready.bytes, PROBE))
+        });
+        (result, updates.take("0.2.0").is_some())
+    }
+
+    #[test]
+    fn a_session_opened_during_the_download_is_asked_about_and_stays() {
+        let folder = spelaionssh_testing::folder();
+        let device = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let core = tauri::async_runtime::block_on(async { a_core(folder.path()) });
+        let open = || tauri::async_runtime::block_on(async { open_session(&core, &device) });
+        let (result, kept) = fetched(&core, 0, || {
+            open();
+        });
+        assert_eq!(result, Err(CommandError::LiveSessions { count: 1 }));
+        assert!(kept, "it can be installed once the person has answered");
+        assert_eq!(live(Some(&core)).len(), 1);
+
+        // Told of that one, the update goes on; and it asks again when another takes its place.
+        let first = live(Some(&core))[0];
+        assert_eq!(fetched(&core, 1, || {}).0, Ok(()));
+        let (result, _) = fetched(&core, 1, || {
+            core.close(first);
+            open();
+            while live(Some(&core)).contains(&first) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        assert_eq!(result, Err(CommandError::LiveSessions { count: 1 }));
+    }
+
+    #[test]
+    fn a_session_that_ends_during_the_download_asks_nothing() {
+        let folder = spelaionssh_testing::folder();
+        let device = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let core = tauri::async_runtime::block_on(async { a_core(folder.path()) });
+        let session = tauri::async_runtime::block_on(async { open_session(&core, &device) });
+        let (result, _) = fetched(&core, 1, || {
+            core.close(session);
+            while !live(Some(&core)).is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        assert_eq!(result, Ok(()));
     }
 }
