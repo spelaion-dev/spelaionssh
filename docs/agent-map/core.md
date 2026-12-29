@@ -135,7 +135,13 @@ these: their `serde` names are the wire format.
   edits each keep a `held` of their own, set and read under their own lock, and refuse what is new
   while it is set. `hold_new_work` sets all of them before it reads any list: whatever is not
   refused is listed. Something new that runs on its own and would be cut needs a `Work`, a list and
-  that refusal. `tests/held_work.rs` and `tests/edits_slow_server.rs`, with no testing/docker.
+  that refusal. What has no registry of its own is in `Starts` (SSH-429): `start` gives a `Going`,
+  under way until it is dropped, so no way out of an operation forgets it. The short changes are
+  there (`Change`: a key installed, a startup file, a container, a folder deleted), and the X server
+  the app started. What a session brings by connecting, its own forwards and its X server, carries
+  its `LifeId` (`Work::came_with`) and is never refused: whoever was told of the session is not asked
+  again. `tests/held_work.rs`, `tests/edits_slow_server.rs` and `tests/x_server.rs`, with no
+  testing/docker.
 
 ## Telnet (ADR-012)
 - The negotiation is `telnet::Negotiation`: bytes in, bytes out, no waiting. RFC 1143 without

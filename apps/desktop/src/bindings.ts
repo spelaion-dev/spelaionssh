@@ -1809,6 +1809,8 @@ command: string } |
  *  been closed for it. The running version stays.
  */
 { kind: "updateFailed"; detail: string; closed: boolean } | 
+/**  The update's download was given up: nothing more arrived for `seconds`. */
+{ kind: "updateStalled"; seconds: number } | 
 /**  The person's X server did not start, or does not answer (SSH-133): why, and what to do. */
 { kind: "xServerNotStarted"; detail: string } | 
 /**
@@ -1947,6 +1949,8 @@ command: string } |
  *  been closed for it. The running version stays.
  */
 { kind: "updateFailed"; detail: string; closed: boolean } | 
+/**  The update's download was given up: nothing more arrived for `seconds`. */
+{ kind: "updateStalled"; seconds: number } | 
 /**  The person's X server did not start, or does not answer (SSH-133): why, and what to do. */
 { kind: "xServerNotStarted"; detail: string } | 
 /**
@@ -7096,7 +7100,15 @@ export type WindowsChanged = null;
  *  Something under way as the person was told of it: a session connected again, or a transfer or a
  *  run started again, is another. The numbers are exact on the page up to 2^53, far past any run of the app.
  */
-export type WorkItem = { kind: "session"; id: number } | { kind: "transfer"; id: number } | { kind: "forward"; id: number } | { kind: "run"; id: number } | { kind: "edit"; id: number };
+export type WorkItem = { kind: "session"; id: number } | { kind: "transfer"; id: number } | { kind: "forward"; id: number } | { kind: "run"; id: number } | { kind: "edit"; id: number } | 
+/**  A public key being installed on a server. */
+{ kind: "publicKey"; id: number } | { kind: "startupFile"; id: number } | 
+/**  A container being started, stopped or restarted. */
+{ kind: "container"; id: number } | 
+/**  A folder being deleted. */
+{ kind: "deletion"; id: number } | 
+/**  The X server the app started. */
+{ kind: "xServer"; id: number };
 
 /**
  *  A workload: how many of its pods are ready of how many it wants, and the labels that select

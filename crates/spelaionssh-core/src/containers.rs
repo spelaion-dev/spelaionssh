@@ -19,6 +19,7 @@ use crate::core::Core;
 use crate::first_size::EarlySize;
 use crate::routes::{Asker, Lease};
 use crate::session::{SavedContainerBy, SavedContainerProblem};
+use crate::under_way::{Change, UpdateInstalling};
 
 /// The container engines a host may have, tried in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -392,6 +393,10 @@ pub enum ContainerError {
         name: String,
         reason: ContainerNameProblem,
     },
+    /// Not started, stopped or restarted: an update of the app is being installed, which would
+    /// cut it (SSH-429).
+    #[error(transparent)]
+    UpdateInstalling(#[from] UpdateInstalling),
     /// The engine refused, or failed: its own words.
     #[error("{engine} said: {message}", engine = engine.program())]
     Failed {
@@ -502,6 +507,7 @@ impl Core {
         interaction: std::sync::Arc<dyn Interaction>,
     ) -> Result<(), ContainerError> {
         let name = container_name(name)?;
+        let _going = self.changes(Change::Container)?;
         // ADR-022: a fixed program, a fixed verb, and the checked name, bare.
         let command = format!("{} {} {name}", engine.program(), action.verb());
         let ran = self
@@ -537,6 +543,7 @@ impl Core {
         action: ContainerAction,
     ) -> Result<(), ContainerError> {
         let name = container_name(name)?;
+        let _going = self.changes(Change::Container)?;
         let ran = run_locally(engines, engine, &[action.verb(), name], None)
             .await?
             .ok_or_else(|| not_here(engine))?;

@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::routes::Held;
+use crate::session::LifeId;
 use crate::under_way::UpdateInstalling;
 
 /// A forward, as the core names it.
@@ -168,14 +169,15 @@ pub struct ForwardEvent {
 pub(crate) enum StartedBy {
     /// The person, or a tool of theirs.
     Itself,
-    /// A session of its server, which it ends with (SSH-174).
-    Session,
+    /// A session of its server, which it ends with (SSH-174), in this life of it.
+    Session(LifeId),
 }
 
 struct Entry {
     owner: ForwardOwner,
     forward: Forward,
     state: ForwardState,
+    by: StartedBy,
     task: Option<JoinHandle<()>>,
     /// A task that serves it from elsewhere (a tool's forward), stopped with it.
     abort: Option<tokio::task::AbortHandle>,
@@ -238,15 +240,18 @@ impl Forwards {
             .map(|entry| entry.state.clone())
     }
 
-    /// The forwards opening or listening. A session's own too: one goes on when its session
-    /// disconnects, until the tab is closed.
-    pub(crate) fn live(&self) -> Vec<ForwardId> {
+    /// The forwards opening or listening. A session's own too, with its session's life: one goes
+    /// on when its session disconnects, until the tab is closed.
+    pub(crate) fn live(&self) -> Vec<(ForwardId, Option<LifeId>)> {
         let state = self.lock();
         state
             .entries
             .iter()
             .filter(|(_, entry)| entry.state.is_live())
-            .map(|(id, _)| *id)
+            .map(|(id, entry)| match entry.by {
+                StartedBy::Itself => (*id, None),
+                StartedBy::Session(life) => (*id, Some(life)),
+            })
             .collect()
     }
 
@@ -276,6 +281,7 @@ impl Forwards {
                 owner,
                 forward,
                 state: ForwardState::Opening,
+                by,
                 task: None,
                 abort: None,
             },

@@ -37,6 +37,8 @@ test("what it would cut is counted by kind, in one order, without the kinds that
   const work = [{ kind: "edit", id: 1 }, { kind: "session", id: 1 }, { kind: "transfer", id: 9 }, { kind: "session", id: 2 }];
   assert.deepEqual(byKind(work), [{ kind: "session", count: 2 }, { kind: "transfer", count: 1 }, { kind: "edit", count: 1 }]);
   assert.deepEqual(byKind([{ kind: "run", id: 1 }, { kind: "forward", id: 1 }]), [{ kind: "forward", count: 1 }, { kind: "run", count: 1 }]);
+  const short = ["publicKey", "startupFile", "container", "deletion", "xServer"];
+  assert.deepEqual(byKind([...short].reverse().map((kind) => ({ kind, id: 1 }))), short.map((kind) => ({ kind, count: 1 })));
   assert.deepEqual(byKind([]), []);
 });
 
@@ -49,7 +51,7 @@ test("something the person was not told of is asked about again, saying so", () 
 
 test("an update that was not installed says why, a bad signature apart from the rest", () => {
   assert.deepEqual(notInstalled({ kind: "updateRefused", version: "0.2.1", detail: "x" }, "signature"), { kind: "refused", text: "signature" });
-  for (const error of [{ kind: "updateUnderWay" }, { kind: "updateNotAlone" }, { kind: "updateGone" }, { kind: "updateFailed", detail: "x", closed: false }]) {
+  for (const error of [{ kind: "updateUnderWay" }, { kind: "updateNotAlone" }, { kind: "updateGone" }, { kind: "updateFailed", detail: "x", closed: false }, { kind: "updateStalled", seconds: 60 }]) {
     assert.deepEqual(notInstalled(error, "why"), { kind: "failed", text: "why" });
   }
 });

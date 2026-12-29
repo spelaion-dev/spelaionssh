@@ -1473,6 +1473,7 @@ pub fn container(error: ContainerError) -> Reasoned {
         .into(),
         ContainerError::Kube(error) => kube(*error),
         ContainerError::NotSsh => ReasonItem::NotSsh.into(),
+        ContainerError::UpdateInstalling(_) => ReasonItem::UpdateInstalling.into(),
         ContainerError::NotHere { engine } => ReasonItem::EngineNotHere {
             engine: engine.program().to_owned(),
         }

@@ -1423,10 +1423,15 @@ The app updates itself from the project's GitHub releases; `docs/releasing.md`, 
   (`WorkItem`, the core's `Work`: the same session connected again is another), and refuses with
   `MoreUnderWay` when something else is under way, before the download or after it (SSH-421,
   SSH-423, SSH-424: `fetch`, tested with a real core); then nothing closes and the page asks again,
-  saying that something started meanwhile. What was downloaded is kept for that answer, and
-  verified again both before anything closes and by the plugin as it installs. Else it installs and
-  restarts. A failure is `UpdateRefused` (the signature) or `UpdateFailed`; the check's,
-  `UpdateCheckFailed`.
+  saying that something started meanwhile. What a session it was told of brings later, its own
+  forwards or its X server, is no news (SSH-429: `agreed`). What was downloaded is kept for that
+  answer, and verified again both before anything closes and by the plugin as it installs. Else it
+  installs and restarts. A failure is `UpdateRefused` (the signature), `UpdateStalled` (nothing more
+  arrived) or `UpdateFailed`; the check's, `UpdateCheckFailed`.
+- The restart is `request_restart` and a wait with no end, never `restart`, which sleeps on the
+  thread that calls it. With one processor that thread is the runtime's only one, and the exit waits
+  for the containers' shells with a limit that nothing would then keep: the app hung with the new
+  version in place (SSH-429, seen on Linux with one processor and one container session).
 - From that last look to the end nothing more starts (`Core::hold_new_work`): the plugin installs
   a deb or an rpm through `pkexec`, which waits for the administrator's password for as long as it
   takes, and every window goes on working meanwhile. A session opened then fails with
@@ -1435,7 +1440,9 @@ The app updates itself from the project's GitHub releases; `docs/releasing.md`, 
   tabs already disconnected and their output (SSH-424). Installed, the app ends as when it quits.
   On Windows the installer ends it without `RunEvent::Exit`, so the updater's `on_before_exit`
   (`quit_for_the_installer`) does the same, `as_it_ends` in `lib.rs`, once the installer is ready to
-  start; if it then does not start, `UpdateFailed` says with `closed` what is gone already. That hook runs only there: no test reaches it.
+  start; if it then does not start, `UpdateFailed` says with `closed` what is gone already. A test
+  runs that function; that the updater calls it, starts the installer and ends the app is seen only in
+  a real update.
 - The plugin's `install` blocks its thread for as long as the password takes: it runs in
   `spawn_blocking`. Without `pkexec` it tries `zenity` or `kdialog`, and then `sudo` in the terminal
   the app was started from, which no window can show: the dialog says to look there.

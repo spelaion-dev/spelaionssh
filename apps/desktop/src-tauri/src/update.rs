@@ -38,7 +38,7 @@ use crate::sessions::{Sessions, core};
 use crate::settings;
 use crate::windows::Windows;
 use spelaionssh_core::running::{Alone, Running};
-use spelaionssh_core::under_way::Work;
+use spelaionssh_core::under_way::{Change, Work};
 use spelaionssh_core::{Core, HeldWork};
 use spelaionssh_desktop_macros::command;
 
@@ -373,6 +373,15 @@ pub enum WorkItem {
     Forward(#[specta(type = u32)] u64),
     Run(#[specta(type = u32)] u64),
     Edit(#[specta(type = u32)] u64),
+    /// A public key being installed on a server.
+    PublicKey(#[specta(type = u32)] u64),
+    StartupFile(#[specta(type = u32)] u64),
+    /// A container being started, stopped or restarted.
+    Container(#[specta(type = u32)] u64),
+    /// A folder being deleted.
+    Deletion(#[specta(type = u32)] u64),
+    /// The X server the app started.
+    XServer(#[specta(type = u32)] u64),
 }
 
 impl From<Work> for WorkItem {
@@ -380,9 +389,14 @@ impl From<Work> for WorkItem {
         match work {
             Work::Session(life) => Self::Session(life.0),
             Work::Transfer(_, start) => Self::Transfer(start.0),
-            Work::Forward(id) => Self::Forward(id.0),
+            Work::Forward(id, _) => Self::Forward(id.0),
             Work::Run(_, start) => Self::Run(start.0),
             Work::Edit(id) => Self::Edit(id.0),
+            Work::Change(Change::PublicKey, start) => Self::PublicKey(start.0),
+            Work::Change(Change::StartupFile, start) => Self::StartupFile(start.0),
+            Work::Change(Change::Container, start) => Self::Container(start.0),
+            Work::Change(Change::Deletion, start) => Self::Deletion(start.0),
+            Work::XServer(start, _) => Self::XServer(start.0),
         }
     }
 }
@@ -393,13 +407,21 @@ fn items(work: &[Work]) -> Vec<WorkItem> {
 }
 
 /// Refused when something of `under_way` is not among what the person was told would be cut:
-/// which one, not how many, as one may have ended and another started.
+/// which one, not how many, as one may have ended and another started. Told of a session that was
+/// still connecting, they were told of the forwards and the X server it brings (SSH-429).
 fn agreed(told: &[WorkItem], under_way: &[Work]) -> CmdResult<()> {
-    let work = items(under_way);
-    if work.iter().any(|item| !told.contains(item)) {
-        return Err(CommandError::MoreUnderWay { work });
+    let known = |work: &Work| {
+        told.contains(&WorkItem::from(*work))
+            || work
+                .came_with()
+                .is_some_and(|life| told.contains(&WorkItem::Session(life.0)))
+    };
+    if under_way.iter().all(known) {
+        return Ok(());
     }
-    Ok(())
+    Err(CommandError::MoreUnderWay {
+        work: items(under_way),
+    })
 }
 
 /// The windows in sight, which the updater hides on Windows before it starts the installer.
@@ -460,12 +482,8 @@ async fn download<R: Runtime>(
             }
             () = arrived.notified() => {}
             () = tokio::time::sleep(stalled) => {
-                return Err(CommandError::UpdateFailed {
-                    detail: format!(
-                        "the download stopped: nothing more arrived in {} s",
-                        stalled.as_secs()
-                    ),
-                    closed: false,
+                return Err(CommandError::UpdateStalled {
+                    seconds: u32::try_from(stalled.as_secs()).unwrap_or(u32::MAX),
                 });
             }
         }
@@ -549,7 +567,7 @@ fn hold<'a>(
 
 /// On Windows the updater calls this once the installer is ready to start, and then ends the app
 /// without its exit: what quitting does is done here.
-fn quit_for_the_installer(app: &AppHandle) {
+fn quit_for_the_installer<R: Runtime>(app: &AppHandle<R>) {
     app.state::<Updates>().closed.store(true, Ordering::SeqCst);
     crate::as_it_ends(app);
     app.cleanup_before_exit();
@@ -583,9 +601,13 @@ pub async fn install<R: Runtime>(
             // Windows has ended the app already: its installer starts the new version. Elsewhere
             // the new version is in place, and starts now, finding the lock shared again. The
             // windows are still held: closing the last would end the app without starting it. So
-            // is what would be cut: a session that connected now would end with it.
+            // is what would be cut: a session that connected now would end with it. Asked for and
+            // waited for, as `restart` does, but without its sleep: this thread may be the only
+            // one that serves what the exit waits for, on a computer with one processor, and the
+            // app would hang there (SSH-429).
             drop(ready.alone);
-            app.restart();
+            app.request_restart();
+            std::future::pending().await
         }
         Ok(Err(error)) => not_installed(version, error),
         Err(stopped) => CommandError::UpdateFailed {
@@ -1003,12 +1025,13 @@ mod tests {
         ) -> CmdResult<Ready<'_>> {
             let releases = &self.releases;
             std::thread::scope(|scope| {
-                scope.spawn(|| Self::serve(releases, meanwhile));
+                scope.spawn(|| Self::serve(releases, meanwhile, Duration::ZERO));
                 self.fetched(core, told)
             })
         }
 
-        fn serve(releases: &std::net::TcpListener, meanwhile: impl FnOnce()) {
+        /// Serves the update once, in five parts with `between` before each.
+        fn serve(releases: &std::net::TcpListener, meanwhile: impl FnOnce(), between: Duration) {
             use std::io::{Read, Write};
             // Not for ever: the download may fail before it asks for anything.
             let mut asked = (0..1000)
@@ -1033,7 +1056,10 @@ mod tests {
                 PROBE.len()
             );
             asked.write_all(head.as_bytes()).unwrap();
-            asked.write_all(PROBE).unwrap();
+            for part in PROBE.chunks(PROBE.len().div_ceil(5)) {
+                std::thread::sleep(between);
+                asked.write_all(part).unwrap();
+            }
         }
     }
 
@@ -1246,9 +1272,14 @@ mod tests {
         let work = [
             Work::Session(LifeId(1)),
             Work::Transfer(TransferId(1), StartId(1)),
-            Work::Forward(ForwardId(1)),
+            Work::Forward(ForwardId(1), None),
             Work::Run(RunId(1), StartId(1)),
             Work::Edit(EditId(1)),
+            Work::Change(Change::PublicKey, StartId(1)),
+            Work::Change(Change::StartupFile, StartId(1)),
+            Work::Change(Change::Container, StartId(1)),
+            Work::Change(Change::Deletion, StartId(1)),
+            Work::XServer(StartId(1), None),
         ];
         assert_eq!(agreed(&items(&work), &work), Ok(()));
         for missing in 0..work.len() {
@@ -1261,6 +1292,49 @@ mod tests {
                 work[missing]
             );
         }
+    }
+
+    /// Told of it while it was connecting: its forwards and its X server come afterwards.
+    #[test]
+    fn what_a_session_brings_is_asked_about_only_if_the_session_was_not_told_of() {
+        use spelaionssh_core::LifeId;
+        use spelaionssh_core::forwards::ForwardId;
+        use spelaionssh_core::under_way::StartId;
+        let life = LifeId(4);
+        let session = Work::Session(life);
+        let forward = Work::Forward(ForwardId(4), Some(life));
+        let x_server = Work::XServer(StartId(4), Some(life));
+        let of_nobody = Work::Forward(ForwardId(5), None);
+        let told = [WorkItem::Session(4)];
+        assert_eq!(agreed(&told, &[session, forward, x_server]), Ok(()));
+        // The session has ended since, and its tab is open.
+        assert_eq!(agreed(&told, &[forward]), Ok(()));
+        for (told, under_way) in [
+            (&told[..], vec![session, of_nobody]),
+            (&[WorkItem::Session(5)][..], vec![forward]),
+            // Nor by a number that is another kind's.
+            (&[WorkItem::Forward(5)][..], vec![x_server]),
+        ] {
+            let work = items(&under_way);
+            assert_eq!(
+                agreed(told, &under_way),
+                Err(CommandError::MoreUnderWay { work })
+            );
+        }
+    }
+
+    #[test]
+    fn a_slow_download_that_goes_on_is_not_given_up() {
+        let (_folder, core, _device) = a_computer();
+        let mut offer = Offer::new(None);
+        offer.updates.stalled = Duration::from_secs(2);
+        let start = std::time::Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| Offer::serve(&offer.releases, || {}, Duration::from_millis(500)));
+            offer.fetched(&core, &[])
+        });
+        assert_eq!(downloaded(&result), Ok(PROBE));
+        assert!(start.elapsed() > offer.updates.stalled, "it was not slow");
     }
 
     #[test]
@@ -1282,7 +1356,7 @@ mod tests {
         // Whoever asks is left waiting: the connection is taken by the system, and nobody answers.
         let error = refusal(offer.fetched(&core, &[]));
         assert!(
-            matches!(&error, CommandError::UpdateFailed { detail, .. } if detail.contains("nothing more arrived")),
+            matches!(error, CommandError::UpdateStalled { .. }),
             "{error:?}"
         );
         assert!(offer.updates.start().is_ok(), "another window can");
@@ -1362,5 +1436,89 @@ mod tests {
         }
         open_session(&core, &device);
         until_live(&core, 2);
+    }
+
+    // ── The end on Windows (SSH-429) ─────────────────────────────────────────────────────────
+
+    /// Its whole name, for the test binary to run it alone.
+    const STAND_IN: &str = "update::tests::stand_in_x_server";
+
+    /// The stand-in X server of the test below, which runs it: it listens at the port it is
+    /// given.
+    #[test]
+    #[ignore = "the stand-in program of the test of the end on Windows, run by it"]
+    fn stand_in_x_server() {
+        let args: Vec<String> = std::env::args().collect();
+        let Some(at) = args.iter().position(|arg| arg == STAND_IN) else {
+            return;
+        };
+        let port: u16 = args[at + 1].parse().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        for stream in listener.incoming() {
+            drop(stream);
+        }
+    }
+
+    /// What the updater runs on Windows just before the installer. That the installer starts and
+    /// the app ends then is the updater's, and no test reaches it.
+    #[test]
+    fn before_the_installer_starts_all_that_quitting_closes_is_closed() {
+        let (_folder, core, _device) = a_computer();
+        // Below the ports that the system gives to the tests running beside this one: none takes
+        // it before the stand-in does.
+        let number = (400..450)
+            .find(|number| std::net::TcpListener::bind(("127.0.0.1", 6000 + number)).is_ok())
+            .expect("a free display");
+        let port: u16 = 6000 + number;
+        let x_server = spelaionssh_config::XServerSettings {
+            program: std::env::current_exe().unwrap().display().to_string(),
+            args: [STAND_IN, &port.to_string()]
+                .into_iter()
+                .chain(["--exact", "--include-ignored", "--quiet"])
+                .map(String::from)
+                .collect(),
+            start: spelaionssh_config::XServerStart::Never,
+        };
+        tauri::async_runtime::block_on(async {
+            let display = format!("127.0.0.1:{number}");
+            core.x_server().set(x_server, display).await;
+            core.x_server().start().await.unwrap();
+        });
+        assert!(matches!(told(&core)[..], [WorkItem::XServer(_)]));
+
+        let offer = Offer::new(None);
+        offer.has(PROBE.to_vec());
+        let app = offer.app.handle();
+        app.manage(Some(Sessions {
+            core: core.clone(),
+            prompts: spelaionssh_core::Prompts::with_keychain(Arc::new(
+                spelaionssh_core::secrets::SystemKeychain,
+            )),
+        }));
+        let context = tauri::test::mock_context(tauri::test::noop_assets());
+        app.manage(Updates::new::<tauri::test::MockRuntime>(&context, None));
+        quit_for_the_installer(app);
+        assert!(told(&core).is_empty(), "the X server ended");
+
+        // The installer did not start: it is said once that the app had begun to close.
+        let updates = app.state::<Updates>();
+        updates.keep(offer.updates.take("0.2.0").map(|offered| offered.update));
+        let windows = Windows::default();
+        for begun in [true, false] {
+            updates.pending().as_mut().unwrap().bytes = Some(Arc::new(PROBE.to_vec()));
+            let error = tauri::async_runtime::block_on(install(
+                app,
+                &updates,
+                &windows,
+                Some(&core),
+                "0.2.0",
+                &[],
+            ))
+            .unwrap_err();
+            assert!(
+                matches!(error, CommandError::UpdateFailed { closed, .. } if closed == begun),
+                "{error:?}"
+            );
+        }
     }
 }

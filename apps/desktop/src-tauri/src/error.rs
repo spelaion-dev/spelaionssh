@@ -144,6 +144,9 @@ pub enum CommandError {
     /// been closed for it. The running version stays.
     #[error("the update was not installed: {detail}")]
     UpdateFailed { detail: String, closed: bool },
+    /// The update's download was given up: nothing more arrived for `seconds`.
+    #[error("the download stopped: nothing more arrived in {seconds} s")]
+    UpdateStalled { seconds: u32 },
     /// The person's X server did not start, or does not answer (SSH-133): why, and what to do.
     #[error("{detail}")]
     XServerNotStarted { detail: String },

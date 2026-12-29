@@ -999,16 +999,19 @@ impl Core {
   with the app, each a `Work` with a number never used again: the live sessions (a `LifeId`: each time
   one starts to connect is a life of its own), the transfers queued, running or paused and the runs
   not over (a `StartId`: one tried again is another), the forwards opening or listening, a tool's and
-  a session's own among them, and the files open for editing. `Core::hold_new_work()` stops anything more from
-  starting until the `HeldWork` it gives is dropped: a session of any kind that opens or connects
-  again fails at once with `FailureKind::UpdateInstalling` and reaches nothing, a transfer added or
-  tried again with `TransferFailure::UpdateInstalling`, and a forward, a run or an edit is refused
-  with the `UpdateInstalling` of its own error; a session's own forward still starts, as its session
-  was live before. `HeldWork::under_way()` is what was already going
-  on, read once nothing more can start, so that nothing starts unseen between the last question to
-  the person and the end of the app; all of it goes on meanwhile. Not in the list: a file panel,
-  where only an operation just asked for, such as deleting a folder entry by entry, could be cut, and
-  what agents run, in a process of their own.
+  a session's own among them, the files open for editing, the short changes (`Change`, SSH-429: a
+  public key being installed, a startup file being added to, a container being started, stopped or
+  restarted, a folder being deleted) and the X server the app started. `Core::hold_new_work()` stops
+  anything more from starting until the `HeldWork` it gives is dropped: a session of any kind that
+  opens or connects again fails at once with `FailureKind::UpdateInstalling` and reaches nothing, a
+  transfer added or tried again with `TransferFailure::UpdateInstalling`, and a forward, a run, an
+  edit or a short change is refused with the `UpdateInstalling` of its own error (the X server, with
+  a text). A session's own forward, and the X server it needs, still start, as their session was
+  live before: `Work::came_with` gives its life, and whoever was told of that session was told of
+  them. `HeldWork::under_way()` is what was already going on, read once nothing more can start, so
+  that nothing starts unseen between the last question to the person and the end of the app; all of
+  it goes on meanwhile. Not in the list: a file panel's other operations, each one request to the
+  server, and what agents run, in a process of their own.
 - **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
   `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
   find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).

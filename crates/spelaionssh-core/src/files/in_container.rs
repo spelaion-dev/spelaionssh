@@ -270,6 +270,7 @@ impl Files {
             name_encoding,
             lacks,
             _held: Some(held.lease),
+            starts: super::Starts::default(),
         })
     }
 

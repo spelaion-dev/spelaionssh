@@ -1195,6 +1195,8 @@ export function errorDetail(error: CommandError): StateText {
       return { key: "errors.updateRefused", values: { version: error.version, detail: error.detail } };
     case "updateFailed":
       return { key: error.closed ? "errors.updateFailedClosed" : "errors.updateFailed", values: { detail: error.detail } };
+    case "updateStalled":
+      return { key: "errors.updateStalled", values: { seconds: String(error.seconds) } };
     case "containerNoShell":
       return { key: "errors.containerNoShell", values: { container: error.container } };
     case "containerLacks":

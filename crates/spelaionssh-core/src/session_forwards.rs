@@ -100,7 +100,10 @@ impl SessionForwards {
 mod tests {
     use super::*;
     use crate::forwards::{Forward, ForwardOwner, ForwardState, StartedBy};
+    use crate::session::LifeId;
     use spelaionssh_config::ConnectionId;
+
+    const LIFE: LifeId = LifeId(1);
 
     fn server(id: &str) -> ConnectionKey {
         ConnectionKey::personal(ConnectionId::new(id))
@@ -111,7 +114,7 @@ mod tests {
             .opening(
                 ForwardOwner::Connection(key.clone()),
                 Forward::Dynamic { port: 0 },
-                StartedBy::Session,
+                StartedBy::Session(LIFE),
             )
             .unwrap()
     }
@@ -136,7 +139,7 @@ mod tests {
         let (forwards, web) = (Forwards::new(), server("web"));
         forwards.hold(true);
         let id = forward(&forwards, &web);
-        assert_eq!(forwards.live(), [id]);
+        assert_eq!(forwards.live(), [(id, Some(LIFE))]);
         let another = forwards.opening(
             ForwardOwner::Connection(web),
             Forward::Dynamic { port: 0 },

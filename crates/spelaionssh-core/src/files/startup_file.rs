@@ -5,7 +5,7 @@
 //! written back as the explorer writes one ([`Files::upload`]: a temporary name, then a rename
 //! over it), its permission bits put back.
 
-use super::{EntryKind, Files, FilesError, RemotePath, Whose};
+use super::{Change, EntryKind, Files, FilesError, RemotePath, Whose, Work};
 
 /// The first marker line around the snippet in a startup file: while it is there, nothing is
 /// added again.
@@ -140,6 +140,9 @@ impl Files {
                 });
             }
         }
+        let _going = self
+            .starts
+            .start(|id| Work::Change(Change::StartupFile, id))?;
         let home = self.real_path(&RemotePath::from(".")).await?;
         let named = home.join(shell.file_name().as_bytes());
         let target = match self.lstat(&named).await {

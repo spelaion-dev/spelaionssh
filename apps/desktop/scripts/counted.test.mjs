@@ -87,6 +87,26 @@ test("a pair of keys has its own words for one, and the number in every other", 
       en: ["0 files open for editing", "1 file open for editing", "2 files open for editing"],
       es: ["0 archivos en edición", "1 archivo en edición", "2 archivos en edición"],
     },
+    "updates.work.publicKey": {
+      en: ["0 keys being installed on servers", "1 key being installed on a server", "2 keys being installed on servers"],
+      es: ["0 claves instalándose en servidores", "1 clave instalándose en un servidor", "2 claves instalándose en servidores"],
+    },
+    "updates.work.startupFile": {
+      en: ["0 startup files being changed on servers", "1 startup file being changed on a server", "2 startup files being changed on servers"],
+      es: ["0 archivos de arranque modificándose en servidores", "1 archivo de arranque modificándose en un servidor", "2 archivos de arranque modificándose en servidores"],
+    },
+    "updates.work.container": {
+      en: ["0 containers starting or stopping", "1 container starting or stopping", "2 containers starting or stopping"],
+      es: ["0 contenedores arrancando o parando", "1 contenedor arrancando o parando", "2 contenedores arrancando o parando"],
+    },
+    "updates.work.deletion": {
+      en: ["0 folders being deleted", "1 folder being deleted", "2 folders being deleted"],
+      es: ["0 carpetas eliminándose", "1 carpeta eliminándose", "2 carpetas eliminándose"],
+    },
+    "updates.work.xServer": {
+      en: ["0 X servers started by the app", "1 X server started by the app", "2 X servers started by the app"],
+      es: ["0 servidores X iniciados por la aplicación", "1 servidor X iniciado por la aplicación", "2 servidores X iniciados por la aplicación"],
+    },
     "pods.ask.confirm": { en: ["Open 0 pods", "Open 1 pod", "Open 2 pods"], es: ["Abrir 0 pods", "Abrir 1 pod", "Abrir 2 pods"] },
   };
   assert.deepEqual(Object.keys(expected).sort(), [...COUNTED].sort());

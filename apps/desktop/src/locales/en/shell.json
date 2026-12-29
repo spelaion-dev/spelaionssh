@@ -279,6 +279,7 @@
     "updateRefused": "the update to {{version}} was refused: it is not what SpelaionSSH's signing key signed for that version, so it may have been tampered with. Nothing was installed and no session was closed. ({{detail}})",
     "updateFailed": "{{detail}}. Nothing was installed; the version you have keeps running.",
     "updateFailedClosed": "{{detail}}. Nothing was installed and the version you have keeps running, but it had begun to close: the files open for editing, the sessions in containers, the X server it started and the approval of agents' calls have ended. Start it again to have them back.",
+    "updateStalled": "the download stopped: nothing more arrived in {{seconds}} s. Nothing was installed; the version you have keeps running.",
     "invalidSetting": "{{field}}: {{why}}",
     "reason": {
       "io": "the system did not let {{file}} be read or written: {{detail}}",
@@ -2050,7 +2051,17 @@
       "runOne": "1 command running on servers",
       "runMany": "{{count}} commands running on servers",
       "editOne": "1 file open for editing",
-      "editMany": "{{count}} files open for editing"
+      "editMany": "{{count}} files open for editing",
+      "publicKeyOne": "1 key being installed on a server",
+      "publicKeyMany": "{{count}} keys being installed on servers",
+      "startupFileOne": "1 startup file being changed on a server",
+      "startupFileMany": "{{count}} startup files being changed on servers",
+      "containerOne": "1 container starting or stopping",
+      "containerMany": "{{count}} containers starting or stopping",
+      "deletionOne": "1 folder being deleted",
+      "deletionMany": "{{count}} folders being deleted",
+      "xServerOne": "1 X server started by the app",
+      "xServerMany": "{{count}} X servers started by the app"
     },
     "startedMeanwhile": "Something was opened or started after you were asked, so nothing was closed or installed.",
     "nothingUnderWay": "Nothing is under way. The app closes and starts again as the new version.",
