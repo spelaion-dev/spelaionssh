@@ -53,7 +53,7 @@ impl Interaction for Counting {
 /// A personal folder with the target logging in with a key, an empty `~/.ssh/known_hosts` of
 /// the person's own and the app's own file; the core over them.
 struct Setup {
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
     keys: PathBuf,
     host: String,
     port: u16,
@@ -65,7 +65,7 @@ fn setup() -> Option<Setup> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
     let (host, port) = target.rsplit_once(':').expect("host:port");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     std::fs::create_dir_all(dir.path().join("servers")).unwrap();
     std::fs::write(
         dir.path().join("servers/target.toml"),

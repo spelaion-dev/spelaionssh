@@ -45,7 +45,7 @@ fn text(result: &CallToolResult) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_turned_on_in_the_page_is_listed_and_its_calls_are_in_the_audit() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     for id in ["lab", "other"] {
         write(
             personal.path(),

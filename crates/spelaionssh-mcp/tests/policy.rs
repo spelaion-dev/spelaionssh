@@ -27,8 +27,8 @@ fn write(root: &Path, relative: &str, text: &str) {
 }
 
 struct Fixture {
-    personal: tempfile::TempDir,
-    team: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
+    team: spelaionssh_testing::Folder,
 }
 
 /// Servers reached through two bastions: `target`, whose key is known; `stranger`, whose key
@@ -37,8 +37,8 @@ struct Fixture {
 fn fixture() -> Option<Fixture> {
     let bastion = env::address(env::SSH_BASTION)?;
     let keys = env::keys()?;
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     let (host, port) = bastion.rsplit_once(':').unwrap();
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
     let user = env::SSH_USER;

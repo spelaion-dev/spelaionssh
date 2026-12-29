@@ -27,7 +27,7 @@ fn entry(request: &str, outcome: AuditOutcome) -> AuditEntry {
 
 #[tokio::test]
 async fn entries_are_appended_and_read_back_latest_first() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let first = store
         .append_audit(entry("uptime", AuditOutcome::Done))
@@ -67,7 +67,7 @@ async fn entries_are_appended_and_read_back_latest_first() {
 
 #[tokio::test]
 async fn no_program_can_change_or_delete_an_entry() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = Store::open(&path).await.unwrap();
     store
@@ -101,7 +101,7 @@ async fn no_program_can_change_or_delete_an_entry() {
 
 #[tokio::test]
 async fn entries_are_filtered_by_connection_tool_and_outcome() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let team = entry("uptime", AuditOutcome::Done);
     let failed = entry("false", AuditOutcome::Failed);
@@ -177,7 +177,7 @@ async fn entries_are_filtered_by_connection_tool_and_outcome() {
 
 #[tokio::test]
 async fn a_call_in_a_container_or_a_pod_says_where_it_ran() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let in_container = AuditEntry {
         inside: Some("container web-1".into()),
@@ -231,7 +231,7 @@ fn sequences(records: &[spelaionssh_store::AuditRecord]) -> Vec<u64> {
 
 #[tokio::test]
 async fn pages_after_a_cursor_neither_overlap_nor_skip_while_entries_are_appended() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = Store::open(&path).await.unwrap();
     // The MCP process is another process with the same file: it appends between the pages.
@@ -324,7 +324,7 @@ async fn pages_after_a_cursor_neither_overlap_nor_skip_while_entries_are_appende
 
 #[tokio::test]
 async fn search_finds_the_request_the_message_and_the_server_and_its_wildcards_are_literal() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let percent = entry("df -h | grep 100%", AuditOutcome::Done);
     let underscore = entry("cat /etc/my_app.conf", AuditOutcome::Done);
@@ -421,7 +421,7 @@ fn timed(session: &str, at: u64, took: u64, outcome: AuditOutcome) -> AuditEntry
 
 #[tokio::test]
 async fn an_entry_keeps_its_session_and_its_duration() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let call = timed("s-1", 5_000, 1_234, AuditOutcome::Done);
     store.append_audit(call.clone()).await.unwrap();
@@ -440,7 +440,7 @@ async fn an_entry_keeps_its_session_and_its_duration() {
 
 #[tokio::test]
 async fn a_page_says_how_many_entries_its_filters_keep_in_all() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let nothing = store.audit_page(AuditQuery::latest(2)).await.unwrap();
     assert_eq!((nothing.records.len(), nothing.total), (0, 0));
@@ -481,7 +481,7 @@ async fn a_page_says_how_many_entries_its_filters_keep_in_all() {
 
 #[tokio::test]
 async fn sessions_say_their_client_their_first_and_last_call_and_how_the_calls_ended() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let other = |at, took, outcome| AuditEntry {
         client: "claude-code 2.1".into(),
@@ -552,7 +552,7 @@ async fn sessions_say_their_client_their_first_and_last_call_and_how_the_calls_e
 /// A state file written by SpelaionSSH 0.10.0's own store (its tag, three calls of agents).
 #[tokio::test]
 async fn a_file_of_the_released_version_keeps_its_entries_with_no_session_and_no_duration() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let released = concat!(
         env!("CARGO_MANIFEST_DIR"),

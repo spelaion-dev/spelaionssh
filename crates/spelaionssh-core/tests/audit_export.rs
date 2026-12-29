@@ -11,7 +11,7 @@ use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts};
 use spelaionssh_store::{AuditAction, AuditEntry, AuditOutcome, FILE_NAME, Store};
 
 struct Fixture {
-    personal: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
     core: Core,
     store: Store,
 }
@@ -29,7 +29,7 @@ fn core(personal: &Path) -> Core {
 
 impl Fixture {
     async fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         std::fs::create_dir_all(personal.path().join("servers")).unwrap();
         std::fs::create_dir_all(personal.path().join("ssh")).unwrap();
         std::fs::write(

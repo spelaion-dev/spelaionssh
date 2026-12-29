@@ -831,7 +831,7 @@ mod regression_tests {
             ],
             vec![item("prod", "schema_version = 1\nprotocol = \"local\"\n")],
         );
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         let existing_folder = "schema_version = 1\nuser = \"existing\"\n";
         let existing_server = "schema_version = 1\nhost = \"kept.example\"\n";
         std::fs::create_dir_all(personal.path().join("servers/prod")).unwrap();

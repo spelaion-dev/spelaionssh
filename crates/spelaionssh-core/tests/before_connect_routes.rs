@@ -177,7 +177,7 @@ async fn the_explorer_and_a_forward_run_the_tool_once_per_connection_of_the_rout
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (out, seen) = (root.join("vpn.txt"), root.join("seen.txt"));
     tools(root, &out, &seen);
@@ -243,7 +243,7 @@ async fn a_failing_tool_stops_the_explorer_and_a_forward_with_its_output() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (out, seen) = (root.join("vpn.txt"), root.join("seen.txt"));
     tools(root, &out, &seen);
@@ -309,7 +309,7 @@ async fn a_terminal_on_a_route_already_up_does_not_run_the_tool_again() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (out, seen) = (root.join("vpn.txt"), root.join("seen.txt"));
     tools(root, &out, &seen);
@@ -374,7 +374,7 @@ async fn a_terminal_on_a_route_already_up_does_not_run_the_tool_again() {
 /// server: the stand-in viewer only records.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_started_on_the_server_runs_it_first_and_a_failing_one_stops_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (out, seen) = (root.join("vpn.txt"), root.join("seen.txt"));
     tools(root, &out, &seen);

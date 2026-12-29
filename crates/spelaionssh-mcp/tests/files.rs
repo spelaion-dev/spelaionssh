@@ -24,10 +24,10 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// The same target four times: `reader` may read files, `writer` may read and write them,
 /// `runner` may only run commands, `both` may read files and run commands.
-fn personal() -> Option<tempfile::TempDir> {
+fn personal() -> Option<spelaionssh_testing::Folder> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let (host, port) = target.rsplit_once(':').unwrap();
     let key = keys.join("id_ed25519");
     for id in ["reader", "writer", "runner", "both"] {
@@ -389,7 +389,7 @@ async fn a_file_call_that_needs_the_person_says_what_to_do_in_the_app() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let server = |address: &str, key: &str| {
         let (host, port) = address.rsplit_once(':').unwrap();
         format!(
@@ -488,7 +488,7 @@ async fn forced_scp_file_tools_apply_the_same_read_and_listing_limits() {
 #[tokio::test]
 async fn malformed_tool_arguments_are_audited_once_without_the_payload() {
     use serde_json::json;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let client = connect(dir.path()).await;
     let store = Store::open(dir.path().join("ssh").join(FILE_NAME))
         .await

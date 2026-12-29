@@ -124,15 +124,15 @@ fn write(root: &Path, relative: &str, text: &str) {
 }
 
 struct Fixture {
-    personal: tempfile::TempDir,
-    base: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
+    base: spelaionssh_testing::Folder,
     keychain: Arc<MemoryKeychain>,
     core: Core,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         let keychain = Arc::new(MemoryKeychain::default());
         let core = Core::with_keychain(
             Config::load(personal.path(), &[]),
@@ -145,7 +145,7 @@ impl Fixture {
         );
         Self {
             personal,
-            base: tempfile::tempdir().unwrap(),
+            base: spelaionssh_testing::folder(),
             keychain,
             core,
         }

@@ -61,7 +61,7 @@ async fn two_calls(personal: &Path) -> (Core, Store) {
 
 #[tokio::test]
 async fn the_record_says_the_person_cleared_it_how_many_went_and_from_when_to_when() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (core, _store) = two_calls(personal.path()).await;
     let clearable = core.agent_audit_clearable().await.unwrap().unwrap();
     let whole = AuditCleared {
@@ -107,7 +107,7 @@ async fn the_record_says_the_person_cleared_it_how_many_went_and_from_when_to_wh
 
 #[tokio::test]
 async fn one_call_is_said_as_one() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (core, _store) = two_calls(personal.path()).await;
     core.clear_agent_audit(1).await.unwrap().unwrap();
     let page = core.agent_audit(AuditQuery::latest(1)).await.unwrap();
@@ -119,7 +119,7 @@ async fn one_call_is_said_as_one() {
 
 #[tokio::test]
 async fn after_a_clearing_sessions_and_exports_have_only_what_stays() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (core, store) = two_calls(personal.path()).await;
     let counted = core.agent_audit_clearable().await.unwrap().unwrap();
     // Two calls come while the dialog is open: one of the session that goes, one of another.

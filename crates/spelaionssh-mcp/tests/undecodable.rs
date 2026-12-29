@@ -237,7 +237,7 @@ fn mismatched(tool: &Value) -> Vec<Option<Value>> {
 
 #[tokio::test]
 async fn every_tool_call_that_does_not_decode_is_audited_once_without_the_payload() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::open(dir.path()).await;
     let tools = wire.tools().await;
     assert!(tools.len() >= 19, "too few tools listed: {tools:?}");
@@ -319,7 +319,7 @@ async fn every_tool_call_that_does_not_decode_is_audited_once_without_the_payloa
 
 #[tokio::test]
 async fn a_well_formed_call_is_audited_once_and_another_method_is_not() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::open(dir.path()).await;
 
     let reply = wire
@@ -358,7 +358,7 @@ async fn a_well_formed_call_is_audited_once_and_another_method_is_not() {
 /// that is the name its entry has, whichever tool it calls and however the call ends.
 #[tokio::test]
 async fn a_client_that_never_says_initialize_is_named_as_each_request_names_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::connect(dir.path()).await;
     wire.meta = Some(meta(Some(json!({ "name": "wire", "version": "1" }))));
 
@@ -411,7 +411,7 @@ async fn a_client_that_never_says_initialize_is_named_as_each_request_names_it()
 /// named is one that would leave another entry had it run.
 #[tokio::test]
 async fn a_call_rmcp_refuses_for_its_meta_or_before_initialize_is_audited_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::open(dir.path()).await;
     for (version, code) in [("1999-01-01", -32022), ("2026-07-28", -32602)] {
         let meta = json!({ "io.modelcontextprotocol/protocolVersion": version, MARKER: MARKER });
@@ -440,7 +440,7 @@ async fn a_call_rmcp_refuses_for_its_meta_or_before_initialize_is_audited_once()
     }
 
     // Before `initialize`, a request has to say all of it there.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::connect(dir.path()).await;
     wire.named = "unknown client";
     let call = json!({ "name": "run_command", "arguments": { "command": MARKER } });
@@ -485,7 +485,7 @@ async fn a_call_rmcp_refuses_for_its_meta_or_before_initialize_is_audited_once()
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ids_used_again_before_their_answer_leave_one_entry_for_each_call() {
     const IDS: usize = 60;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::open(dir.path()).await;
     let old = json!({ "io.modelcontextprotocol/protocolVersion": "1999-01-01" });
     let calls = [
@@ -561,7 +561,7 @@ async fn ids_used_again_before_their_answer_leave_one_entry_for_each_call() {
 /// What `rmcp` answers with no id, or not at all, is not a call it answered: no entry.
 #[tokio::test]
 async fn what_is_not_a_call_the_server_answers_leaves_no_entry() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::open(dir.path()).await;
     for line in [
         "not json".to_owned(),
@@ -592,7 +592,7 @@ async fn what_is_not_a_call_the_server_answers_leaves_no_entry() {
 /// ours, and answers only when the id came early in it. The client's next call is served.
 #[tokio::test]
 async fn a_call_of_over_16_mib_runs_no_tool_and_is_not_audited() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::open(dir.path()).await;
     let too_long = "x".repeat(16 << 20);
     let reply = wire
@@ -624,7 +624,7 @@ async fn a_call_of_over_16_mib_runs_no_tool_and_is_not_audited() {
 
 #[tokio::test]
 async fn a_call_that_does_not_decode_and_cannot_be_recorded_says_only_that() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let mut wire = Wire::open(dir.path()).await;
     // The audit takes no more entries, as a full disk would not.
     rusqlite::Connection::open(dir.path().join("ssh").join(FILE_NAME))

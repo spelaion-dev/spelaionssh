@@ -24,10 +24,10 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// A personal folder whose `target` is reached through two bastions, agents given shells on it
 /// and nothing else, its containers given commands; `hidden` beside it, which they may not see.
-fn personal() -> Option<tempfile::TempDir> {
+fn personal() -> Option<spelaionssh_testing::Folder> {
     let bastion = env::address(env::SSH_BASTION)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let (host, port) = bastion.rsplit_once(':').unwrap();
     let key = keys.join("id_ed25519");
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();

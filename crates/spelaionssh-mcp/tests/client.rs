@@ -24,10 +24,10 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// A personal folder whose `target` is reached through two bastions, agents allowed to run
 /// commands on it, and `hidden` beside it, which they may not see.
-fn personal() -> Option<tempfile::TempDir> {
+fn personal() -> Option<spelaionssh_testing::Folder> {
     let bastion = env::address(env::SSH_BASTION)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let (host, port) = bastion.rsplit_once(':').unwrap();
     let key = keys.join("id_ed25519");
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();
@@ -90,7 +90,7 @@ fn text(result: &CallToolResult) -> String {
 /// description or input names one, so no tool lists, reads or sends one.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_tool_reaches_a_snippet() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let client = connect(dir.path(), CommandLimits::default()).await;
     let tools = client.list_all_tools().await.unwrap();
     assert!(!tools.is_empty());
@@ -105,7 +105,7 @@ async fn no_tool_reaches_a_snippet() {
 /// speaks of it, and neither this server nor the command line has the call that does it.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_tool_sets_up_an_ai_client() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let client = connect(dir.path(), CommandLimits::default()).await;
     for tool in client.list_all_tools().await.unwrap() {
         let described = serde_json::to_string(&tool).unwrap().to_lowercase();
