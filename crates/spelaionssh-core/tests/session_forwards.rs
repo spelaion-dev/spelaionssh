@@ -82,7 +82,7 @@ async fn a_forward_starts_with_the_first_session_and_stops_with_the_last() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let (host, port) = target.rsplit_once(':').unwrap();
     write(
         dir.path(),

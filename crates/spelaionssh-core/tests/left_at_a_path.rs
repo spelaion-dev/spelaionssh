@@ -101,7 +101,7 @@ fn mine(id: &str) -> ConnectionKey {
 }
 
 struct Fixture {
-    personal: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
     keychain: Arc<MemoryKeychain>,
     core: Core,
 }
@@ -109,7 +109,7 @@ struct Fixture {
 impl Fixture {
     /// One server of the person's, `mine`, with its access and its password.
     fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         put(personal.path(), "servers/mine.toml", WEB);
         let keychain = Arc::new(MemoryKeychain::default());
         let core = Core::with_keychain(
@@ -187,8 +187,8 @@ impl Fixture {
     }
 
     /// An open team folder with `servers`, not trusted.
-    fn team(&self, servers: &[&str]) -> (tempfile::TempDir, FolderRoot) {
-        let team = tempfile::tempdir().unwrap();
+    fn team(&self, servers: &[&str]) -> (spelaionssh_testing::Folder, FolderRoot) {
+        let team = spelaionssh_testing::folder();
         for server in servers {
             put(
                 team.path(),
@@ -334,7 +334,7 @@ async fn an_agents_proposal_accepted_starts_with_nothing() {
 
 /// A file from another machine, with `web` in it and `secret` as its password.
 fn from_another_machine(secret: Option<&str>) -> Vec<u8> {
-    let other = tempfile::tempdir().unwrap();
+    let other = spelaionssh_testing::folder();
     put(other.path(), "servers/web.toml", WEB);
     let keychain = MemoryKeychain::default();
     if let Some(secret) = secret {

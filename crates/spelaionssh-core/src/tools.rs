@@ -739,7 +739,7 @@ mod tests {
     /// started where extensions name programs: what made `CreateProcess` fail in SSH-91.
     #[test]
     fn an_extensionless_file_on_the_path_is_never_started() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         std::fs::write(dir.path().join("spelaiontool"), b"not a program").unwrap();
         let path = std::env::join_paths([dir.path().to_path_buf()]).unwrap();
         let found = find_program_in("spelaiontool", &path, ".COM;.EXE", true);

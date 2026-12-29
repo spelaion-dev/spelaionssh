@@ -52,7 +52,7 @@ fn still_there(records: &[AuditRecord], what: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_tool_of_the_mcp_server_clears_the_audit() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let store = one_call(personal.path()).await;
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_spelaionssh"))
         .arg("mcp")
@@ -100,7 +100,7 @@ async fn no_tool_of_the_mcp_server_clears_the_audit() {
 
 #[tokio::test]
 async fn no_command_of_the_command_line_clears_the_audit() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let store = one_call(personal.path()).await;
     let run = |arguments: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_spelaionssh"))

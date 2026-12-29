@@ -21,7 +21,7 @@ fn journal_mode(conn: &Connection) -> String {
 
 #[tokio::test]
 async fn a_new_file_is_created_in_wal_mode_at_the_latest_version() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join("ssh").join(spelaionssh_store::FILE_NAME);
     let store = Store::open(&path).await.unwrap();
     assert_eq!(store.path(), path);
@@ -33,7 +33,7 @@ async fn a_new_file_is_created_in_wal_mode_at_the_latest_version() {
 
 #[tokio::test]
 async fn a_file_from_a_newer_version_is_refused_and_left_untouched() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join("state.db");
     let newer = i64::from(SCHEMA_VERSION) + 1;
     {
@@ -79,7 +79,7 @@ async fn a_file_from_a_newer_version_is_refused_and_left_untouched() {
 
 #[tokio::test]
 async fn a_file_that_is_not_a_database_is_refused_by_name() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join("state.db");
     std::fs::write(
         &path,
@@ -93,7 +93,7 @@ async fn a_file_that_is_not_a_database_is_refused_by_name() {
 
 #[tokio::test]
 async fn recent_connections_come_latest_first() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join("state.db")).await.unwrap();
     let personal = ConnectionRef::personal("web-1");
     let team = ConnectionRef::in_folder(dir.path().join("team"), "web-1");
@@ -133,7 +133,7 @@ async fn recent_connections_come_latest_first() {
 
 #[tokio::test]
 async fn recent_connections_survive_reopening_the_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join("state.db");
     let web = ConnectionRef::personal("web-1");
     {
@@ -148,7 +148,7 @@ async fn recent_connections_survive_reopening_the_file() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn clones_of_one_store_are_shared_across_tasks() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join("state.db")).await.unwrap();
     let shared = ConnectionRef::personal("shared");
     let tasks: Vec<_> = (0..8)
@@ -177,7 +177,7 @@ async fn a_folder_that_is_not_utf8_is_an_error_not_a_lossy_key() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join("state.db")).await.unwrap();
     let folder = std::path::PathBuf::from(OsStr::from_bytes(b"/teams/\xff"));
     let error = store

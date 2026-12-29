@@ -70,10 +70,10 @@ impl Terminal {
 }
 
 /// A core with `by-ip` (the target at `127.0.0.1`) and `by-name` (at `localhost`).
-fn fixture() -> Option<(Core, tempfile::TempDir, u16)> {
+fn fixture() -> Option<(Core, spelaionssh_testing::Folder, u16)> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let (_, port) = target.rsplit_once(':').expect("host:port");
     let port: u16 = port.parse().expect("a port");

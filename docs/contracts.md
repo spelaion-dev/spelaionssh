@@ -56,6 +56,10 @@ Spelaion products share, in [`spelaion-common`](https://github.com/spelaion-dev/
   save_as_openssh, public_line, KeyFileError}`, SSH-164).
 - Tests that need a real server read its address through `spelaionssh-testing`, which skips
   them loudly when the variable is not set (`testing/docker/README.md`).
+- A test of the store, the core, the MCP server or the CLI makes its folder with
+  `spelaionssh_testing::folder()`, not with `tempfile`, which says nothing when it cannot remove
+  one. On Windows it often could not: the state file is closed by a thread of its own, a little
+  after the last `Store` goes, and by then `tempfile` had given up (SSH-418).
 - `spelaionssh check` uses only `spelaionssh-config`, which cannot read a secret: that is why
   it can run anywhere. What reads one (the keychain, a password's program) is behind the feature
   `secrets` of `spelaion-files`, which only the core turns on. A build of the whole workspace

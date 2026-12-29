@@ -137,7 +137,7 @@ fn write_span(name: &str, output: &Output) -> (u128, u128) {
 
 #[tokio::test]
 async fn two_processes_write_at_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let db = dir.path().join("ssh").join("state.db");
     let go = dir.path().join("go");
     let jobs: Vec<_> = ["app", "mcp"]

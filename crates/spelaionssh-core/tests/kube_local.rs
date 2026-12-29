@@ -162,7 +162,7 @@ async fn a_workloads_pods_open_through_this_machines_kubectl_in_one_group() {
     let Some(address) = env::address(env::KUBE) else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let file = kubeconfig(dir.path(), &address);
     let kubectl = Kubectl::new(&kubectl_program(), Some(file)).expect("kubectl here");
     let core = core(dir.path());

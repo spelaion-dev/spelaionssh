@@ -690,7 +690,7 @@ mod tests {
 
     #[test]
     fn scratch_directories_are_exclusive_and_clean_up_only_their_own_files() {
-        let parent = tempfile::tempdir().unwrap();
+        let parent = spelaionssh_testing::folder();
         let other = parent.path().join("1");
         std::fs::create_dir(&other).unwrap();
         let first = private_folder(parent.path()).unwrap();
@@ -728,7 +728,7 @@ mod tests {
             "{error}"
         );
         // The first one this machine has wins.
-        let directory = tempfile::tempdir().unwrap();
+        let directory = spelaionssh_testing::folder();
         let present = directory.path().join("xed");
         std::fs::write(&present, "").unwrap();
         let present = present.to_str().unwrap();
@@ -740,7 +740,7 @@ mod tests {
 
     #[test]
     fn default_editor_is_a_known_text_editor() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = spelaionssh_testing::folder();
         // A Linux machine with none of them (a CI runner) says so; see the test above.
         if cfg!(not(any(windows, target_os = "macos")))
             && !LINUX_EDITORS.iter().any(|path| Path::new(path).is_file())
@@ -795,7 +795,7 @@ mod tests {
 
     #[test]
     fn the_chosen_editor_gets_the_files_path_as_its_one_argument() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let marker = dir.path().join("marker.txt");
         let editor = stand_in_editor(dir.path(), &marker);
         let file = dir.path().join("my nginx.conf");
@@ -817,7 +817,7 @@ mod tests {
 
     #[test]
     fn an_editor_that_is_not_there_is_refused_naming_it_and_no_shell_reads_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let file = dir.path().join("a.txt");
         std::fs::write(&file, "").unwrap();
         let why = open_in_program("spelaion-no-such-editor", &file).unwrap_err();

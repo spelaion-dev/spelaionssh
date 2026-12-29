@@ -27,13 +27,13 @@ const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 /// `nothing` (a port nothing listens on).
 struct Fixture {
     core: Core,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 fn fixture() -> Option<Fixture> {
     let addr = env::address(env::TELNET)?;
     let (host, port) = addr.rsplit_once(':').expect("host:port");
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let device = |terminal: &str| {
         format!(

@@ -68,7 +68,7 @@ async fn a_finished_transfer_holds_no_connection_and_its_retry_opens_one() {
         return;
     };
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     std::fs::create_dir_all(dir.path().join("servers")).unwrap();
     std::fs::write(
         dir.path().join("servers/target.toml"),
@@ -102,7 +102,7 @@ async fn a_finished_transfer_holds_no_connection_and_its_retry_opens_one() {
         .make_folder(&RemotePath::from(base.as_str()))
         .await
         .unwrap();
-    let here = tempfile::tempdir().unwrap();
+    let here = spelaionssh_testing::folder();
     let small = here.path().join("small.txt");
     std::fs::write(&small, "released\n").unwrap();
     let transfers = core.transfers();

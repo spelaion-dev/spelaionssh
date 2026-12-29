@@ -55,7 +55,7 @@ fn write(root: &Path, relative: &str, text: &str) {
 /// A server `asks` whose calls the person approves in the app, and `free` beside it that asks
 /// nothing, both at a port that counts who knocks.
 struct Fixture {
-    personal: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
     core: Core,
     store: Store,
     knocks: Arc<AtomicUsize>,
@@ -63,7 +63,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let knocks = Arc::new(AtomicUsize::new(0));
@@ -459,7 +459,7 @@ async fn no_answer_within_the_time_runs_nothing() {
 
 #[tokio::test]
 async fn approval_alone_gives_agents_nothing() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     write(
         personal.path(),
         "servers/only.toml",
@@ -502,7 +502,7 @@ async fn approval_alone_gives_agents_nothing() {
 /// The person's own wait is read when the call asks, and goes with the question (ADR-039).
 #[tokio::test]
 async fn a_call_waits_as_long_as_the_persons_file_says() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     write(
         personal.path(),
         "servers/web.toml",

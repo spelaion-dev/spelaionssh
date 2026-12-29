@@ -67,7 +67,7 @@ async fn start_on_target(
         }],
         ..Default::default()
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let known = KnownHosts {
         team_files: Vec::new(),
         user_file: Some(keys.join("known_hosts")),
@@ -207,14 +207,14 @@ struct Setup {
     files: Arc<Files>,
     keys: std::path::PathBuf,
     base: String,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 async fn setup(name: &str) -> Option<Setup> {
     let target = env::address(env::SSH_TARGET)?;
     let keys = env::keys()?;
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     std::fs::create_dir_all(dir.path().join("servers")).unwrap();
     std::fs::write(
         dir.path().join("servers/target.toml"),
@@ -296,7 +296,7 @@ async fn a_closed_file_channel_says_so_and_resuming_continues() {
     let Some(setup) = setup("channel").await else {
         return;
     };
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let (failure, partial, id) = upload_and_kill(&setup, Kill::Channel, local.path()).await;
     let remote = RemotePath::from(format!("{}/big.bin", setup.base).as_str());
     assert_eq!(
@@ -349,7 +349,7 @@ async fn a_lost_connection_says_so() {
     let Some(setup) = setup("connection").await else {
         return;
     };
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let (failure, _, _) = upload_and_kill(&setup, Kill::Connection, local.path()).await;
     let remote = RemotePath::from(format!("{}/big.bin", setup.base).as_str());
     assert_eq!(

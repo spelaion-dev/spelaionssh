@@ -137,7 +137,7 @@ mod tests {
 
     #[tokio::test]
     async fn pins_and_recents_live_in_the_personal_state_file_and_follow_a_move() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let at_hand = AtHand::open(dir.path()).await.unwrap();
         let team = ConnectionKey {
             folder: Some(FolderRoot::new(dir.path().join("team"))),

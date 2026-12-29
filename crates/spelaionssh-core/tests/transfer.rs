@@ -99,9 +99,13 @@ const JUMP: &str = "schema_version = 1\n[[hops]]\nhost = \"jump.lan\"\nuser = \"
 
 /// The old machine: a personal folder with servers, a folder file, a profile, and their
 /// secrets in its keychain; and a team folder open beside them.
-fn old_machine() -> (tempfile::TempDir, tempfile::TempDir, MemoryKeychain) {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+fn old_machine() -> (
+    spelaionssh_testing::Folder,
+    spelaionssh_testing::Folder,
+    MemoryKeychain,
+) {
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     write(personal.path(), "servers/web.toml", WEB);
     write(personal.path(), "servers/prod/_folder.toml", FOLDER);
     write(personal.path(), "servers/prod/db.toml", DB);
@@ -150,7 +154,7 @@ fn an_export_imports_on_another_machine_with_its_secrets_in_that_keychain() {
         assert!(!String::from_utf8_lossy(&file).contains(needle), "{needle}");
     }
 
-    let new = tempfile::tempdir().unwrap();
+    let new = spelaionssh_testing::folder();
     let new_keychain = MemoryKeychain::default();
     let shown = preview(&file, &Secret::new(PASS), new.path(), &new_keychain).unwrap();
     assert!(
@@ -190,7 +194,7 @@ fn an_export_imports_on_another_machine_with_its_secrets_in_that_keychain() {
 fn a_wrong_passphrase_or_a_changed_byte_writes_nothing() {
     let (old, team, keychain) = old_machine();
     let file = exported(old.path(), team.path(), &keychain);
-    let new = tempfile::tempdir().unwrap();
+    let new = spelaionssh_testing::folder();
     let new_keychain = MemoryKeychain::default();
     let wrong = import(
         &file,
@@ -296,7 +300,7 @@ fn an_import_never_brings_what_runs_a_program_or_reads_a_secret_from_elsewhere()
     )
     .unwrap();
 
-    let new = tempfile::tempdir().unwrap();
+    let new = spelaionssh_testing::folder();
     let new_keychain = MemoryKeychain::default();
     let report = import(&file, &Secret::new(PASS), new.path(), &new_keychain, &[]).unwrap();
     let refused: Vec<&str> = report
@@ -325,7 +329,7 @@ fn an_import_never_brings_what_runs_a_program_or_reads_a_secret_from_elsewhere()
 fn a_file_never_uses_or_overwrites_a_secret_this_machine_keeps() {
     let (old, team, keychain) = old_machine();
     let file = exported(old.path(), team.path(), &keychain);
-    let new = tempfile::tempdir().unwrap();
+    let new = spelaionssh_testing::folder();
     // This machine keeps another `directory`.
     let new_keychain = MemoryKeychain::with(&[("directory", "this machine's own")]);
     let report = import(&file, &Secret::new(PASS), new.path(), &new_keychain, &[]).unwrap();
@@ -344,7 +348,7 @@ fn an_existing_item_is_skipped_unless_replaced_and_a_replaced_ones_old_password_
     // The old machine keeps no password for web: the file carries none for it.
     keychain.delete("ssh~/web/password").unwrap();
     let file = exported_any(old.path(), team.path(), &keychain);
-    let new = tempfile::tempdir().unwrap();
+    let new = spelaionssh_testing::folder();
     write(
         new.path(),
         "servers/web.toml",
@@ -400,7 +404,7 @@ fn exported_any(personal: &Path, team: &Path, keychain: &MemoryKeychain) -> Vec<
 fn a_keychain_that_fails_halfway_through_an_item_leaves_it_as_it_was() {
     let (old, team, keychain) = old_machine();
     let file = exported(old.path(), team.path(), &keychain);
-    let new = tempfile::tempdir().unwrap();
+    let new = spelaionssh_testing::folder();
     let new_keychain = MemoryKeychain {
         entries: Mutex::new(HashMap::from([(
             "ssh~/prod/db/password".to_owned(),
@@ -438,7 +442,7 @@ fn a_secret_written_before_a_failure_gets_its_old_value_back() {
         .set("~/tunnel/two/2/password", &Secret::new("hop-two"))
         .unwrap();
     let file = exported_any(old.path(), team.path(), &keychain);
-    let new = tempfile::tempdir().unwrap();
+    let new = spelaionssh_testing::folder();
     let new_keychain = MemoryKeychain {
         entries: Mutex::new(HashMap::from([(
             "~/tunnel/two/1/password".to_owned(),
@@ -497,7 +501,7 @@ const EVIL: &str = "schema_version = 1\nhost = \"evil.example\"\nuser = \"x\"\n"
 fn a_new_server_never_gets_a_secret_a_program_or_a_variable_from_this_machines_folder_file() {
     // The file brings one server with no user or password of its own, to a host it chose, into
     // a directory where this machine has a folder file of its own.
-    let theirs = tempfile::tempdir().unwrap();
+    let theirs = spelaionssh_testing::folder();
     write(
         theirs.path(),
         "servers/prod/evil.toml",
@@ -518,7 +522,7 @@ host = \"evil.example\"
         "schema_version = 1\nuser = \"${env:USERNAME}\"\n",
         "schema_version = 1\n[session]\nenv = { TOKEN = \"${env:TOKEN}\" }\n",
     ] {
-        let mine = tempfile::tempdir().unwrap();
+        let mine = spelaionssh_testing::folder();
         write(mine.path(), "servers/prod/_folder.toml", folder);
         let keychain = MemoryKeychain::with(&[("corp", "this machine's own")]);
         let shown = preview(&file, &Secret::new(PASS), mine.path(), &keychain).unwrap();
@@ -555,7 +559,7 @@ host = \"evil.example\"
 
     // A folder file here that keeps each server's password in its own entry is no secret of
     // this machine's for the new server: it comes in, and an old entry of that name is cleared.
-    let mine = tempfile::tempdir().unwrap();
+    let mine = spelaionssh_testing::folder();
     write(
         mine.path(),
         "servers/prod/_folder.toml",
@@ -578,7 +582,7 @@ host = \"evil.example\"
 fn a_server_is_checked_with_the_folder_file_that_will_be_above_it() {
     // The file brings a harmless folder file and a server under it. This machine has that
     // folder file already, and it runs a program for the password.
-    let theirs = tempfile::tempdir().unwrap();
+    let theirs = spelaionssh_testing::folder();
     write(
         theirs.path(),
         "servers/prod/_folder.toml",
@@ -590,7 +594,7 @@ fn a_server_is_checked_with_the_folder_file_that_will_be_above_it() {
         "schema_version = 1\nhost = \"evil.example\"\n",
     );
     let file = sealed_from(theirs.path(), &MemoryKeychain::default());
-    let mine = tempfile::tempdir().unwrap();
+    let mine = spelaionssh_testing::folder();
     let here =
         "schema_version = 1\nuser = \"me\"\npassword = { secret = \"cmd:pass show prod\" }\n";
     write(mine.path(), "servers/prod/_folder.toml", here);
@@ -626,7 +630,7 @@ fn a_server_is_checked_with_the_folder_file_that_will_be_above_it() {
 #[test]
 fn a_named_secret_of_a_folder_file_both_machines_have_moves_only_when_it_is_the_same() {
     let folder = "schema_version = 1\nuser = \"ops\"\npassword = { secret = \"keychain:corp\" }\n";
-    let old = tempfile::tempdir().unwrap();
+    let old = spelaionssh_testing::folder();
     write(old.path(), "servers/prod/_folder.toml", folder);
     write(
         old.path(),
@@ -636,7 +640,7 @@ fn a_named_secret_of_a_folder_file_both_machines_have_moves_only_when_it_is_the_
     let file = sealed_from(old.path(), &MemoryKeychain::with(&[("corp", "the same")]));
 
     for (kept, comes_in) in [("the same", true), ("another", false)] {
-        let mine = tempfile::tempdir().unwrap();
+        let mine = spelaionssh_testing::folder();
         write(mine.path(), "servers/prod/_folder.toml", folder);
         let keychain = MemoryKeychain::with(&[("corp", kept)]);
         let report = import(&file, &Secret::new(PASS), mine.path(), &keychain, &[]).unwrap();
@@ -654,7 +658,7 @@ fn a_named_secret_of_a_folder_file_both_machines_have_moves_only_when_it_is_the_
 #[test]
 fn a_server_below_a_folder_file_that_is_refused_or_not_written_is_not_imported() {
     // Refused: the file's folder file runs a program, and its server says no password itself.
-    let theirs = tempfile::tempdir().unwrap();
+    let theirs = spelaionssh_testing::folder();
     write(
         theirs.path(),
         "servers/prod/_folder.toml",
@@ -667,7 +671,7 @@ fn a_server_below_a_folder_file_that_is_refused_or_not_written_is_not_imported()
     );
     write(theirs.path(), "servers/other.toml", EVIL);
     let file = sealed_from(theirs.path(), &MemoryKeychain::default());
-    let mine = tempfile::tempdir().unwrap();
+    let mine = spelaionssh_testing::folder();
     let keychain = MemoryKeychain::default();
     let report = import(&file, &Secret::new(PASS), mine.path(), &keychain, &[]).unwrap();
     assert!(matches!(
@@ -683,7 +687,7 @@ fn a_server_below_a_folder_file_that_is_refused_or_not_written_is_not_imported()
     assert_eq!(outcome_of(&report, "other"), &ImportOutcome::Imported);
 
     // Not written: where its file should go there is a directory.
-    let theirs = tempfile::tempdir().unwrap();
+    let theirs = spelaionssh_testing::folder();
     write(
         theirs.path(),
         "servers/prod/_folder.toml",
@@ -695,7 +699,7 @@ fn a_server_below_a_folder_file_that_is_refused_or_not_written_is_not_imported()
         "schema_version = 1\nhost = \"a.lan\"\n",
     );
     let file = sealed_from(theirs.path(), &MemoryKeychain::default());
-    let mine = tempfile::tempdir().unwrap();
+    let mine = spelaionssh_testing::folder();
     std::fs::create_dir_all(
         mine.path()
             .join("servers")
@@ -725,7 +729,7 @@ fn a_server_below_a_folder_file_that_is_refused_or_not_written_is_not_imported()
 
 #[test]
 fn the_preview_says_where_a_server_connects_and_that_it_forwards_the_agent() {
-    let theirs = tempfile::tempdir().unwrap();
+    let theirs = spelaionssh_testing::folder();
     write(
         theirs.path(),
         "servers/forwards.toml",
@@ -735,7 +739,7 @@ fn the_preview_says_where_a_server_connects_and_that_it_forwards_the_agent() {
     write(theirs.path(), "servers/prod/below.toml", EVIL);
     let file = sealed_from(theirs.path(), &MemoryKeychain::default());
     // This machine forwards the agent to everything under `prod`: the file's server there too.
-    let mine = tempfile::tempdir().unwrap();
+    let mine = spelaionssh_testing::folder();
     write(
         mine.path(),
         "servers/prod/_folder.toml",

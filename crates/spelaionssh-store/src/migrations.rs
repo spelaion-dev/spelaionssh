@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn every_version_from_the_first_migrates_to_the_latest() {
         for start in 0..=LATEST {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = spelaionssh_testing::folder();
             let path = dir.path().join("state.db");
             {
                 let mut conn = Connection::open(&path).unwrap();
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn migrating_twice_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let path = dir.path().join("state.db");
         let mut conn = Connection::open(&path).unwrap();
         run(&mut conn, &path).unwrap();
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn a_failed_migration_leaves_the_file_as_it_was() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let path = dir.path().join("state.db");
         let mut conn = Connection::open(&path).unwrap();
         run(&mut conn, &path).unwrap();
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn a_file_newer_than_the_list_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let path = dir.path().join("state.db");
         let mut conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "user_version", LATEST + 1)
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn a_negative_version_counts_as_newer() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let path = dir.path().join("state.db");
         let mut conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "user_version", -1).unwrap();

@@ -5242,6 +5242,7 @@ name = "spelaionssh-store"
 version = "0.12.0"
 dependencies = [
  "rusqlite",
+ "spelaionssh-testing",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

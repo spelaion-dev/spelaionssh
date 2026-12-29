@@ -735,8 +735,8 @@ struct Setup {
     core: Core,
     key: ConnectionKey,
     disk: Shared,
-    local: tempfile::TempDir,
-    _dir: tempfile::TempDir,
+    local: spelaionssh_testing::Folder,
+    _dir: spelaionssh_testing::Folder,
 }
 
 async fn setup(flavor: Flavor) -> Setup {
@@ -765,7 +765,7 @@ async fn setup(flavor: Flavor) -> Setup {
             });
         }
     });
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));
     let identity = dir.path().join("id_ed25519");
     std::fs::write(
@@ -805,7 +805,7 @@ async fn setup(flavor: Flavor) -> Setup {
         core,
         key: ConnectionKey::personal(ConnectionId::new("odd")),
         disk,
-        local: tempfile::tempdir().unwrap(),
+        local: spelaionssh_testing::folder(),
         _dir: dir,
     }
 }
@@ -1298,7 +1298,7 @@ async fn on_target(keys: &std::path::Path, command: &str) -> String {
         }],
         ..Default::default()
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let known = KnownHosts {
         team_files: Vec::new(),
         user_file: Some(keys.join("known_hosts")),
@@ -1335,7 +1335,7 @@ async fn an_upload_into_a_real_team_folder_on_its_own_filesystem_keeps_its_group
         return;
     };
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let servers = dir.path().join("servers");
     std::fs::create_dir_all(&servers).unwrap();
     std::fs::write(
@@ -1375,7 +1375,7 @@ async fn an_upload_into_a_real_team_folder_on_its_own_filesystem_keeps_its_group
         "/srv/team is on a filesystem of its own: {devices}"
     );
 
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let path = local.path().join("notes.txt");
     std::fs::write(&path, b"team notes").unwrap();
     files

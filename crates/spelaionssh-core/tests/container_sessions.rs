@@ -178,11 +178,11 @@ impl View {
 }
 
 /// A core whose personal folder has the Docker host behind both bastions.
-fn fixture() -> Option<(Core, tempfile::TempDir)> {
+fn fixture() -> Option<(Core, spelaionssh_testing::Folder)> {
     let bastion = env::address(env::SSH_BASTION)?;
     let _docker = env::address(env::SSH_DOCKER)?;
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let key = keys.join("id_ed25519");
     let (host, port) = bastion.rsplit_once(':').expect("host:port");

@@ -1094,7 +1094,7 @@ mod tests {
 
     #[test]
     fn a_path_with_no_engine_has_none_installed() {
-        let empty = tempfile::tempdir().unwrap();
+        let empty = spelaionssh_testing::folder();
         let engines = LocalEngines {
             path: Some(empty.path().as_os_str().to_owned()),
             env: Vec::new(),
@@ -1104,7 +1104,7 @@ mod tests {
 
     #[test]
     fn podman_is_installed_where_docker_is_not() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let name = if cfg!(windows) {
             "podman.exe"
         } else {
@@ -1146,7 +1146,7 @@ mod tests {
     /// than leaving the window asking for ever.
     #[tokio::test]
     async fn an_engine_that_does_not_answer_is_stopped_and_says_so() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let engines = slow_engine(dir.path());
         let started = std::time::Instant::now();
         let listed = list_locally(&engines, std::time::Duration::from_millis(500)).await;
@@ -1168,7 +1168,7 @@ mod tests {
     /// still running at it.
     #[tokio::test]
     async fn an_engine_that_answers_within_the_limit_is_waited_for() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let engines = slow_engine(dir.path());
         let listed = list_locally(&engines, std::time::Duration::from_secs(15)).await;
         // It prints nothing and ends well: an empty listing.
@@ -1215,7 +1215,7 @@ mod tests {
     /// while they open (SSH-396).
     #[tokio::test]
     async fn a_docker_that_is_podman_counts_as_podman() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let engines = podman_as_docker(dir.path(), true);
         let listed = list_locally(&engines, LOCAL_LIMIT).await;
         let Ok(HostContainers::Listed { engine, containers }) = &listed else {
@@ -1233,7 +1233,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_docker_that_is_podman_with_no_podman_beside_it_says_so() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let engines = podman_as_docker(dir.path(), false);
         let listed = list_locally(&engines, LOCAL_LIMIT).await;
         assert_eq!(

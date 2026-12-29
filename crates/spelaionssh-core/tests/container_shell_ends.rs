@@ -43,7 +43,7 @@ struct Fixture {
     place: Place,
     /// The container of a Docker place.
     docker: &'static str,
-    root: tempfile::TempDir,
+    root: spelaionssh_testing::Folder,
 }
 
 fn known_hosts(keys: &Path, root: &Path) -> KnownHosts {
@@ -97,7 +97,7 @@ fn key(id: &str) -> ConnectionKey {
     ConnectionKey::personal(ConnectionId::new(id))
 }
 
-fn on(place: Place, keys: &Path, root: tempfile::TempDir) -> Fixture {
+fn on(place: Place, keys: &Path, root: spelaionssh_testing::Folder) -> Fixture {
     Fixture {
         core: core(keys, root.path()),
         place,
@@ -108,7 +108,7 @@ fn on(place: Place, keys: &Path, root: tempfile::TempDir) -> Fixture {
 
 fn host(engine: ContainerEngine, account: &'static str) -> Option<Fixture> {
     env::address(env::SSH_DOCKER)?;
-    let root = tempfile::tempdir().unwrap();
+    let root = spelaionssh_testing::folder();
     Some(on(Place::Host(engine, account), &env::keys()?, root))
 }
 
@@ -137,7 +137,7 @@ fn here() -> Option<Fixture> {
     Some(on(
         Place::Here(engines),
         &keys,
-        tempfile::tempdir().unwrap(),
+        spelaionssh_testing::folder(),
     ))
 }
 
@@ -152,7 +152,7 @@ fn kubectl_program() -> String {
 async fn here_pod() -> Option<Fixture> {
     let address = env::address(env::KUBE)?;
     let keys = env::keys()?;
-    let root = tempfile::tempdir().unwrap();
+    let root = spelaionssh_testing::folder();
     let file = root.path().join("kubeconfig.yaml");
     std::fs::write(
         &file,
@@ -177,7 +177,7 @@ async fn host_pod() -> Option<Fixture> {
     let mut fixture = on(
         Place::HostPod(String::new()),
         &keys,
-        tempfile::tempdir().unwrap(),
+        spelaionssh_testing::folder(),
     );
     let kubectl = Kubectl::on_host(&fixture.core, key("kube"), Arc::new(NonInteractive));
     fixture.place = Place::HostPod(a_pod(&kubectl, "test").await);

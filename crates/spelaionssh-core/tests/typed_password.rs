@@ -87,7 +87,7 @@ struct Setup {
     core: Core,
     prompts: Prompts,
     window: Arc<Window>,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 /// A core whose entries `split` (the shell on the one-session port, the files on the other)
@@ -97,7 +97,7 @@ fn setup() -> Option<Setup> {
     let one_session = split(&env::address(env::SSH_ONE_SESSION)?);
     let keys = env::keys()?;
     assert_eq!(one_session.0, target.0, "the same host");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let servers = dir.path().join("servers");
     std::fs::create_dir_all(&servers).unwrap();
     let file = |files_port: Option<u16>| {

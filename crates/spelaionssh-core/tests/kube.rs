@@ -58,7 +58,7 @@ async fn each_listing_and_each_state() {
     let Some(address) = env::address(env::KUBE) else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let file = kubeconfig(dir.path(), &address);
     let before = std::fs::read(&file).unwrap();
     let kubectl = Kubectl::new(&kubectl_program(), Some(file.clone())).expect("kubectl here");
@@ -212,7 +212,7 @@ async fn the_apps_own_kubeconfig_variable_is_not_read() {
     let Some(address) = env::address(env::KUBE) else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let named = kubeconfig(dir.path(), &address);
     // Its `admin` context goes nowhere, and it has a context of its own.
     let poisoned = dir.path().join("poisoned.yaml");
@@ -303,7 +303,7 @@ async fn a_forward_reaches_a_service_and_is_down_when_its_pod_goes() {
     let Some(address) = env::address(env::KUBE) else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let file = kubeconfig(dir.path(), &address);
     let kubectl = Kubectl::new(&kubectl_program(), Some(file.clone())).unwrap();
     let namespace = "spelaion-forward";

@@ -75,7 +75,7 @@ struct Hybrid {
     host: String,
     port: u16,
     keys: PathBuf,
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
 }
 
 impl Hybrid {
@@ -87,7 +87,7 @@ impl Hybrid {
             host: host.into(),
             port: port.parse().expect("port"),
             keys,
-            dir: tempfile::tempdir().unwrap(),
+            dir: spelaionssh_testing::folder(),
         };
         let file = hybrid
             .keys
@@ -252,7 +252,7 @@ async fn a_generated_hybrid_key_logs_in_to_openssh_10_6() {
     // From no ~/.ssh: only the shared authorized_keys, which holds no hybrid key.
     hybrid.run("rm -rf .ssh").await;
 
-    let config = tempfile::tempdir().unwrap();
+    let config = spelaionssh_testing::folder();
     let servers = config.path().join("servers");
     std::fs::create_dir_all(&servers).unwrap();
     std::fs::write(
@@ -270,7 +270,7 @@ async fn a_generated_hybrid_key_logs_in_to_openssh_10_6() {
     let core = Core::new(Config::load(config.path(), &[]), hybrid.known());
     let server = ConnectionKey::personal(ConnectionId::new("hybrid"));
 
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     for passphrase in PASSPHRASES {
         let key = local.path().join(match passphrase {
             None => "id_mldsa44_ed25519",
@@ -311,7 +311,7 @@ async fn openssh_10_6_reads_a_generated_hybrid_private_key() {
     let Some(hybrid) = Hybrid::new() else {
         return;
     };
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     for (n, passphrase) in PASSPHRASES.into_iter().enumerate() {
         let encrypted = passphrase.is_some();
         let key = local.path().join(format!("id_{n}"));
@@ -344,7 +344,7 @@ async fn a_hybrid_private_key_openssh_10_6_made_is_read_and_logs_in() {
     };
     let _account = ACCOUNT_SSH.lock().await;
     hybrid.run("rm -rf .ssh").await;
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     for (n, passphrase) in PASSPHRASES.into_iter().enumerate() {
         let encrypted = passphrase.is_some();
         let made = hybrid

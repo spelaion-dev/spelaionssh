@@ -476,7 +476,7 @@ mod tests {
                 "servers/winsshterm/Production/db.toml",
             ),
         ] {
-            let personal = tempfile::tempdir().unwrap();
+            let personal = spelaionssh_testing::folder();
             let db = AgentTarget::Server(ConnectionKey::personal(ConnectionId::new("openssh/db")));
             let change = AgentChange {
                 switch: AgentSwitch::RunCommands,

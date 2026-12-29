@@ -33,7 +33,7 @@ const HOSTILE: [&str; 6] = [
 
 struct Fixture {
     core: Core,
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
 }
 
 /// A core whose personal folder holds a server per account of `dockerhost`.
@@ -41,7 +41,7 @@ fn fixture() -> Option<Fixture> {
     let address = env::address(env::SSH_DOCKER)?;
     let keys = env::keys()?;
     let (host, port) = address.rsplit_once(':').expect("host:port");
-    let dir = tempfile::tempdir().expect("a temporary folder");
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     std::fs::create_dir_all(root.join("servers")).expect("servers/");
     for (id, user) in [
@@ -331,7 +331,7 @@ async fn podman_is_read_from_its_json_and_given_exactly_the_arguments_built() {
         "{refused:?}"
     );
 
-    let local = tempfile::tempdir().expect("a temporary folder");
+    let local = spelaionssh_testing::folder();
     let copy = local.path().join("calls");
     files
         .download(&RemotePath::from(calls), &copy)
@@ -356,7 +356,7 @@ async fn a_name_that_tries_to_inject_a_command_is_refused_before_anything_is_sen
     let Some(fixture) = fixture() else { return };
     let core = &fixture.core;
     let calls = "/tmp/podman-calls";
-    let local = tempfile::tempdir().expect("a temporary folder");
+    let local = spelaionssh_testing::folder();
     let copy = local.path().join("calls");
     let recorded = |copy: &Path| std::fs::read_to_string(copy).unwrap_or_default();
     let files = core

@@ -20,6 +20,12 @@
 //!
 //! It also judges lines typed at a shell's prompt the moment it shows ([`FirstKeys`]), for the
 //! tests of the core's first-key wait against a real shell.
+//!
+//! And it gives a test a folder that leaves nothing behind ([`folder()`]).
+
+mod folder;
+
+pub use folder::{Folder, folder};
 
 use std::ffi::OsString;
 use std::io::Write;

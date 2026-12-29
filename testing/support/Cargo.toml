@@ -1,6 +1,6 @@
 [package]
 name = "spelaionssh-testing"
-description = "Test support: the addresses of the test environment (testing/docker), or a loud skip"
+description = "Test support: the addresses of the test environment (testing/docker), or a loud skip, and a folder that leaves nothing behind"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -23,9 +23,9 @@ fn server(name: &str, identity: &str) -> String {
 
 #[test]
 fn every_key_a_server_names_is_listed_with_its_servers() {
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
-    let keys_dir = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
+    let keys_dir = spelaionssh_testing::folder();
     let id_a = keys_dir.path().join("id_a");
     let id_b = keys_dir.path().join("id_b");
     std::fs::write(&id_a, "not a key").unwrap();
@@ -105,8 +105,8 @@ fn every_key_a_server_names_is_listed_with_its_servers() {
 /// restart; removed, it is not.
 #[test]
 fn a_key_the_person_added_is_listed_until_removed() {
-    let personal = tempfile::tempdir().unwrap();
-    let keys_dir = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let keys_dir = spelaionssh_testing::folder();
     let deploy = keys_dir.path().join("id_deploy");
     std::fs::write(&deploy, "not a key").unwrap();
     spelaionssh_config::add_key_file(personal.path(), &deploy.display().to_string()).unwrap();

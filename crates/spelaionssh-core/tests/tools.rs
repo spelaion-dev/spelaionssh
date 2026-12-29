@@ -59,7 +59,7 @@ async fn a_tool_reaches_a_server_behind_two_hops_through_a_forward_gone_when_it_
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let key = keys.join("id_ed25519");
     let (host, port) = bastion.rsplit_once(':').unwrap();
     let (inner, inner_port) = env::inside::BASTION2.rsplit_once(':').unwrap();

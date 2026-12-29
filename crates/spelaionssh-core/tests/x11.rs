@@ -209,7 +209,7 @@ async fn only_the_made_up_cookie_reaches_the_display_and_it_never_does_itself() 
     let (display, heard) = x_server().await;
 
     // A wrong cookie, and none: nothing reaches the display.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let wrong = "echo display=$DISPLAY; \
                  xauth -f /tmp/spelaion-bad add \"$DISPLAY\" MIT-MAGIC-COOKIE-1 0123456789abcdef0123456789abcdef; \
                  XAUTHORITY=/tmp/spelaion-bad xset -q >/dev/null 2>&1; \
@@ -234,7 +234,7 @@ async fn only_the_made_up_cookie_reaches_the_display_and_it_never_does_itself() 
     );
 
     // The cookie sshd wrote for the session: it reaches the display, as another cookie.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let right = "xauth list \"$DISPLAY\"; xset -q >/dev/null 2>&1; echo DONE-$((1+1))";
     let core_right = core(dir.path(), &keys, &target, right, &display);
     let (text, _) = run(&core_right).await;
@@ -268,7 +268,7 @@ async fn with_no_x_server_the_session_opens_and_says_why() {
         return;
     };
     let (display, _held) = silent_display();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(
         dir.path(),
         &keys,

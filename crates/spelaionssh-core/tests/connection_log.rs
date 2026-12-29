@@ -77,7 +77,7 @@ async fn a_sessions_log_tells_each_hop_and_holds_no_password_passphrase_or_wrong
         return;
     };
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     std::fs::create_dir_all(dir.path().join("servers")).unwrap();
     std::fs::write(
         dir.path().join("servers/password.toml"),
@@ -179,7 +179,7 @@ async fn password_helper_stderr_never_reaches_log_events_or_exported_lines() {
     #[cfg(not(windows))]
     let command = "echo diagnostic-marker-713 >&2; exit 4";
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     std::fs::create_dir(dir.path().join("servers")).unwrap();
     std::fs::write(
         dir.path().join("servers/helper.toml"),

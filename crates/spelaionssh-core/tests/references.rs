@@ -110,7 +110,7 @@ fn read(
 
 #[test]
 fn every_kind_of_reference_is_read() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     for (id, reference) in [
         ("own", "keychain"),
         ("named", "keychain:directory"),
@@ -155,7 +155,7 @@ fn every_kind_of_reference_is_read() {
 
 #[test]
 fn one_named_secret_serves_every_server_that_names_it_and_changes_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     server(dir.path(), "web-1", "keychain:directory");
     server(dir.path(), "web-2", "keychain:directory");
     let config = Config::load(dir.path(), &[]);
@@ -188,7 +188,7 @@ fn one_named_secret_serves_every_server_that_names_it_and_changes_once() {
 
 #[test]
 fn entries_written_by_spelaiondbs_naming_are_read_here() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     // A personal named entry, and a personal profile's hop and proxy: SpelaionDB's names
     // (`accounts.rs`: `tunnel_account`, `proxy_account`), so typed once for both products.
     server(dir.path(), "named", "keychain:orders");
@@ -242,7 +242,7 @@ fn entries_written_by_spelaiondbs_naming_are_read_here() {
 
 #[test]
 fn a_file_cannot_name_an_entry_that_is_not_its_own() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     for (id, name) in [
         ("other-personal", "~/orders/password"),
         ("other-repo", "repo:/work/another/db/password"),
@@ -269,7 +269,7 @@ const FAILING: &str = "echo hunter2-printed; echo not logged in >&2; exit 3";
 
 #[test]
 fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     server(dir.path(), "failing", &format!("cmd:{FAILING}"));
     server(dir.path(), "silent", "cmd:exit 0");
     let config = Config::load(dir.path(), &[]);
@@ -327,7 +327,7 @@ fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
 
 #[test]
 fn a_command_that_works_gives_what_it_printed_without_the_line_end() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     server(dir.path(), "works", "cmd:echo s3cret");
     let config = Config::load(dir.path(), &[]);
     let value = read(
@@ -343,7 +343,7 @@ fn a_command_that_works_gives_what_it_printed_without_the_line_end() {
 /// so: the connection used to wait for ever.
 #[test]
 fn a_command_that_never_ends_is_stopped_and_says_so() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let hangs = if cfg!(windows) {
         "echo hunter2 && ping -n 60 127.0.0.1 >nul"
     } else {
@@ -388,7 +388,7 @@ async fn an_agent_never_gets_what_a_failing_password_program_wrote() {
     #[cfg(not(windows))]
     const LEAKY: &str = "echo token-7f3a-from-set-x >&2; exit 4";
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     server(dir.path(), "leaky", &format!("cmd:{LEAKY}"));
     write(
         dir.path(),

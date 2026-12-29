@@ -144,7 +144,7 @@ struct Fixture {
     sent: Arc<Mutex<Vec<Sent>>>,
     asked: Arc<AtomicBool>,
     echoes: Arc<Mutex<Vec<u8>>>,
-    _dir: tempfile::TempDir,
+    _dir: spelaionssh_testing::Folder,
 }
 
 async fn fixture(shows: &'static [u8]) -> Fixture {
@@ -178,7 +178,7 @@ async fn fixture(shows: &'static [u8]) -> Fixture {
         }
     });
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let identity = root.join("id_ed25519");
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));

@@ -270,7 +270,7 @@ async fn the_shell_and_the_explorer_start_in_a_directory_with_spaces_and_a_quote
     // home directory, or the parent.
     let pwned = format!("pwned-{run}");
     let directory = format!("{parent}/it's \"here\"; touch {pwned} #");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(
         dir.path(),
         &keys,
@@ -340,7 +340,7 @@ async fn a_missing_directory_gives_the_home_directory_and_a_notice() {
         return;
     };
     let directory = format!("/tmp/not here {}", unique());
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(
         dir.path(),
         &keys,
@@ -388,7 +388,7 @@ async fn a_directory_under_home_and_a_command_that_runs_as_written() {
     let name = format!("start-{}", unique());
     let home = format!("/home/{}", env::SSH_USER);
     let under_home = format!("{home}/{name}");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = core(
         dir.path(),
         &keys,
@@ -414,7 +414,7 @@ async fn a_directory_under_home_and_a_command_that_runs_as_written() {
         RemotePath::from(under_home.as_str())
     );
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let core = self::core(
         dir.path(),
         &keys,
@@ -451,7 +451,7 @@ async fn a_login_shell_that_is_not_posix_gets_no_command_with_the_directory() {
     for user in env::SSH_USERS_NOT_POSIX {
         let pwned = format!("/tmp/pwned-{}", unique());
         let directory = format!(r"/tmp/a\'; touch {pwned}; echo \");
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let core = core(
             dir.path(),
             &keys,

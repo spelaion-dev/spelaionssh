@@ -307,8 +307,8 @@ fn answered_within(answer_within: Duration) -> ApprovalLimits {
 }
 
 struct Fixture {
-    personal: tempfile::TempDir,
-    team: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
+    team: spelaionssh_testing::Folder,
     identity: PathBuf,
     core: Arc<Core>,
     store: Arc<Store>,
@@ -335,8 +335,8 @@ impl Fixture {
     /// A server of the person's, or of a trusted team folder, with every capability on and each
     /// call approved in the app.
     async fn new(whose: Whose) -> Self {
-        let personal = tempfile::tempdir().unwrap();
-        let team = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
+        let team = spelaionssh_testing::folder();
         let host_key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
         let (port, heard) = serve(&host_key).await;
         let (other_port, other) = serve(&host_key).await;

@@ -73,7 +73,7 @@ fn outside(path: &Path, sql: &str) -> Result<(), String> {
 
 #[tokio::test]
 async fn clearing_deletes_every_call_and_leaves_a_record_of_what_went() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = with_calls(&dir.path().join(FILE_NAME), &["one", "two", "three"]).await;
     let clearable = store.audit_clearable().await.unwrap().unwrap();
     let whole = AuditCleared {
@@ -103,7 +103,7 @@ async fn clearing_deletes_every_call_and_leaves_a_record_of_what_went() {
 
 #[tokio::test]
 async fn with_nothing_to_clear_no_record_is_written() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = with_calls(&dir.path().join(FILE_NAME), &["one"]).await;
     // Another window cleared it first.
     store.clear_audit(1, clearing).await.unwrap().unwrap();
@@ -113,7 +113,7 @@ async fn with_nothing_to_clear_no_record_is_written() {
 
 #[tokio::test]
 async fn a_call_appended_after_the_count_stays_and_numbers_are_never_given_again() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = with_calls(&path, &["one", "two"]).await;
     let counted = store.audit_clearable().await.unwrap().unwrap();
@@ -159,7 +159,7 @@ async fn a_call_appended_after_the_count_stays_and_numbers_are_never_given_again
 
 #[tokio::test]
 async fn calls_only_leaves_the_clearings_out() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = with_calls(&dir.path().join(FILE_NAME), &["one", "two"]).await;
     store.clear_audit(1, clearing).await.unwrap().unwrap();
     let calls = AuditQuery {
@@ -183,7 +183,7 @@ async fn calls_only_leaves_the_clearings_out() {
 
 #[tokio::test]
 async fn no_program_deletes_an_entry_with_no_record_of_a_clearing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = with_calls(&path, &["one", "two"]).await;
     let before = all(&store).await;
@@ -210,7 +210,7 @@ async fn no_program_deletes_an_entry_with_no_record_of_a_clearing() {
 
 #[tokio::test]
 async fn no_program_deletes_or_changes_the_record_of_a_clearing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = with_calls(&path, &["one", "two"]).await;
     store.clear_audit(1, clearing).await.unwrap().unwrap();
@@ -233,7 +233,7 @@ async fn no_program_deletes_or_changes_the_record_of_a_clearing() {
 /// `REPLACE` deletes the row that is in the way without asking the delete rule.
 #[tokio::test]
 async fn no_program_replaces_an_entry_or_the_record_of_a_clearing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = with_calls(&path, &["one", "two"]).await;
     store.clear_audit(1, clearing).await.unwrap().unwrap();
@@ -254,7 +254,7 @@ async fn no_program_replaces_an_entry_or_the_record_of_a_clearing() {
 
 #[tokio::test]
 async fn the_functions_that_append_cannot_write_a_clearing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = with_calls(&dir.path().join(FILE_NAME), &["one"]).await;
     let forged = AuditEntry {
         action: AuditAction::ClearAudit,
@@ -273,7 +273,7 @@ async fn the_functions_that_append_cannot_write_a_clearing() {
 
 #[tokio::test]
 async fn a_clearing_that_fails_half_way_deletes_nothing_and_leaves_no_record() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = with_calls(&path, &["one", "two", "three"]).await;
     let before = all(&store).await;
@@ -315,7 +315,7 @@ fn files_with(dir: &Path, text: &str) -> Vec<String> {
 async fn what_was_cleared_is_not_left_in_the_file_or_its_log() {
     const TEXT: &str = "private-marker-317";
     for size in [0, 60, 900, 3_000, 20_000] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
         for n in 0..300u64 {
             let mut entry = call(&format!("{TEXT} {}", "x".repeat(size)), n);
@@ -335,7 +335,7 @@ async fn what_was_cleared_is_not_left_in_the_file_or_its_log() {
 /// done all the same, and the reader goes on seeing what it was reading.
 #[tokio::test]
 async fn a_reader_does_not_stop_a_clearing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let path = dir.path().join(FILE_NAME);
     let store = with_calls(&path, &["one", "two"]).await;
     let mut raw = rusqlite::Connection::open(&path).unwrap();
@@ -360,7 +360,7 @@ async fn a_reader_does_not_stop_a_clearing() {
 #[tokio::test]
 async fn proposals_are_kept() {
     use spelaionssh_store::{NewProposal, ProposalState};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let store = Store::open(dir.path().join(FILE_NAME)).await.unwrap();
     let new = NewProposal {
         received_at: at(1_000),

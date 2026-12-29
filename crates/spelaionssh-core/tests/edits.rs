@@ -55,7 +55,7 @@ async fn an_edit_uploads_each_save_and_never_overwrites_a_changed_server_copy() 
         return;
     };
     let (host, port) = target.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/target.toml",

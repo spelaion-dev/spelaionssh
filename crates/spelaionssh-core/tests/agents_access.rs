@@ -27,16 +27,16 @@ const SERVER: &str = "schema_version = 1\nhost = \"h\"\nuser = \"u\"\n";
 /// A lab server, a production one (the built-in guarded type), one whose user is a variable
 /// nobody gave (it does not resolve), and an untrusted team folder's server.
 struct Fixture {
-    personal: tempfile::TempDir,
-    _team: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
+    _team: spelaionssh_testing::Folder,
     team_root: spelaionssh_config::FolderRoot,
     core: Core,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
-        let team = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
+        let team = spelaionssh_testing::folder();
         write(personal.path(), "servers/lab.toml", SERVER);
         write(
             personal.path(),

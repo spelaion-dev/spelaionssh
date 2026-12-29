@@ -28,7 +28,7 @@ async fn a_server_without_sftp_is_browsed_and_transferred_by_commands_and_scp() 
         return;
     };
     let (host, port) = address.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     write(
         dir.path(),
         "servers/nosftp.toml",
@@ -80,7 +80,7 @@ async fn a_server_without_sftp_is_browsed_and_transferred_by_commands_and_scp() 
         .expect("mkdir");
 
     // Up and back by SCP, byte for byte.
-    let local = tempfile::tempdir().unwrap();
+    let local = spelaionssh_testing::folder();
     let content: Vec<u8> = (0..700_000u32).map(|i| (i % 253) as u8).collect();
     let source = local.path().join("source.bin");
     std::fs::write(&source, &content).unwrap();
@@ -316,7 +316,7 @@ async fn a_login_shell_that_is_not_posix_gets_no_command_with_a_path() {
     };
     let (host, port) = address.rsplit_once(':').unwrap();
     for user in env::SSH_USERS_NOT_POSIX {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         write(
             dir.path(),
             "servers/nosftp.toml",

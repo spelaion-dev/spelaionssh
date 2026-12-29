@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn a_folder_lists_its_files_folders_and_sizes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         std::fs::write(dir.path().join("notes.txt"), b"hello").unwrap();
         std::fs::create_dir(dir.path().join("site")).unwrap();
         std::fs::write(dir.path().join(".hidden"), b"").unwrap();
@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn a_file_or_a_missing_folder_is_refused_naming_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let file = dir.path().join("notes.txt");
         std::fs::write(&file, b"hello").unwrap();
         let not_folder = list_local(&file).unwrap_err();
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn the_root_is_its_own_parent() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         assert_eq!(local_parent(&dir.path().join("a")), dir.path());
         let root: PathBuf = dir.path().ancestors().last().unwrap().to_path_buf();
         assert_eq!(local_parent(&root), root);
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_link_is_listed_as_one_and_a_name_not_in_unicode_cannot_be_used() {
         use std::os::unix::ffi::OsStrExt;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         std::os::unix::fs::symlink("/etc", dir.path().join("etc")).unwrap();
         // APFS (macOS) refuses a name that is not UTF-8 ("Illegal byte sequence"), so there such
         // a file cannot exist and only the link is checked.

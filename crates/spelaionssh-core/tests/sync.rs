@@ -34,7 +34,7 @@ struct Setup {
     files: Arc<Files>,
     base: String,
     here: PathBuf,
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
 }
 
 /// The server, of the environment type `environment`, when it says one, and an empty
@@ -46,7 +46,7 @@ async fn setup(server: Server, name: &str, environment: Option<&str>) -> Option<
     };
     let keys = env::keys()?;
     let (host, port) = address.rsplit_once(':').unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     std::fs::create_dir_all(dir.path().join("servers")).unwrap();
     let environment = environment
         .map(|name| format!("env = \"{name}\"\n"))

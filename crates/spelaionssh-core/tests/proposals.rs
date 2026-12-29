@@ -42,14 +42,14 @@ impl Keychain for NoKeychain {
 }
 
 struct Fixture {
-    personal: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
     core: Core,
     store: Store,
 }
 
 impl Fixture {
     async fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         write(
             personal.path(),
             "servers/prod/web-1.toml",

@@ -1275,7 +1275,7 @@ mod tests {
 
     #[test]
     fn opening_the_same_connection_again_counts_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let mut db = Database::open(&dir.path().join("state.db")).unwrap();
         let web = ConnectionRef::personal("web-1");
         assert_eq!(db.times_opened(&web), None);
@@ -1286,7 +1286,7 @@ mod tests {
 
     #[test]
     fn an_older_time_does_not_move_a_recent_connection_back() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let mut db = Database::open(&dir.path().join("state.db")).unwrap();
         let web = ConnectionRef::personal("web-1");
         let late = SystemTime::UNIX_EPOCH + Duration::from_secs(2000);
@@ -1298,7 +1298,7 @@ mod tests {
 
     #[test]
     fn pins_keep_the_order_they_were_pinned_in_and_pinning_again_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let mut db = Database::open(&dir.path().join("state.db")).unwrap();
         let web = ConnectionRef::personal("web-1");
         let db1 = ConnectionRef::in_folder("/teams/ops", "db-1");
@@ -1314,7 +1314,7 @@ mod tests {
 
     #[test]
     fn a_moved_connection_keeps_its_pin_and_its_recent_row_and_a_deleted_one_loses_both() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let mut db = Database::open(&dir.path().join("state.db")).unwrap();
         let old = ConnectionRef::personal("web-1");
         let new = ConnectionRef::personal("prod/web-1");
@@ -1335,7 +1335,7 @@ mod tests {
 
     #[test]
     fn a_folders_servers_move_and_are_forgotten_together_and_no_other_does() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let mut db = Database::open(&dir.path().join("state.db")).unwrap();
         let personal = ConnectionRef::personal;
         // A time each: pins of the same millisecond have no order of their own.
@@ -1367,7 +1367,7 @@ mod tests {
 
     #[test]
     fn the_parent_folder_is_created() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = spelaionssh_testing::folder();
         let path = dir.path().join("ssh").join("state.db");
         Database::open(&path).unwrap();
         assert!(path.is_file());

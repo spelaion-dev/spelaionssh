@@ -371,8 +371,8 @@ struct Setup {
     core: Core,
     key: ConnectionKey,
     disk: Shared,
-    local: tempfile::TempDir,
-    _dir: tempfile::TempDir,
+    local: spelaionssh_testing::Folder,
+    _dir: spelaionssh_testing::Folder,
 }
 
 async fn setup() -> Setup {
@@ -401,7 +401,7 @@ async fn setup() -> Setup {
             });
         }
     });
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let client_key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));
     let identity = dir.path().join("id_ed25519");
     std::fs::write(
@@ -441,7 +441,7 @@ async fn setup() -> Setup {
         core,
         key: ConnectionKey::personal(ConnectionId::new("odd")),
         disk,
-        local: tempfile::tempdir().unwrap(),
+        local: spelaionssh_testing::folder(),
         _dir: dir,
     }
 }
