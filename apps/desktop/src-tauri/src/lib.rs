@@ -292,6 +292,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             windows::take_arriving_tabs,
             windows::other_windows,
             windows::page_closes_window,
+            windows::close_request_heard,
             windows::close_window,
             workspace::save_window_layout,
             workspace::window_closing,

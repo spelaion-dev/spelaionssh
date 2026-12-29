@@ -7,9 +7,10 @@
 //! the target window's label, until its page takes them: a window that is still loading takes
 //! them when it starts, one already open when it hears `TabsArriving`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -99,10 +100,40 @@ pub struct WindowCloseRequested;
 pub struct Windows {
     next: AtomicU32,
     arriving: Mutex<HashMap<String, Vec<MovedTab>>>,
-    /// The windows whose page closes them itself (`page_closes_window`). Any other closes at
-    /// once: a page that never started never holds its window open.
-    closed_by_page: Mutex<HashSet<String>>,
+    /// The windows whose page closes them itself (`page_closes_window`), and whether it is asked
+    /// to. Any other closes at once: a page that never started never holds its window open.
+    closed_by_page: Mutex<HashMap<String, CloseRequest>>,
+    requests: AtomicU32,
 }
+
+/// The request to close a window that its page has, or not (SSH-414).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseRequest {
+    /// None that the page has not heard: from then on closing is the page's, with its question.
+    None,
+    /// This one was sent, and the page has not said that it heard it.
+    Unheard(u32),
+}
+
+/// What a request to close a window finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// No page closes it: it closes now.
+    NoPage,
+    /// Its page has this request to hear.
+    Page(u32),
+    /// Its page has not heard an earlier one yet, which is being waited for.
+    PageAgain,
+}
+
+/// How long a page has to say that it heard a request to close its window. A page says so at
+/// once, before the person answers its question, so only one that has died, or that does nothing
+/// any more, takes this long; Windows calls a program that does "not responding" after as long.
+const PAGE_HEARS_WITHIN: Duration = Duration::from_secs(5);
+
+/// The times it is looked at meanwhile. The computer may sleep during a wait, and wake with that
+/// one over: the page still has the others.
+const LOOKS: u32 = 20;
 
 impl Windows {
     fn wait_for(&self, label: &str, tabs: Vec<MovedTab>) {
@@ -119,22 +150,52 @@ impl Windows {
             .unwrap_or_default()
     }
 
-    /// A window that is gone takes nothing more: its tabs' sessions stay in the core, and the
-    /// page that moved them already dropped its views.
-    pub(crate) fn forget(&self, label: &str) {
-        if let Ok(mut arriving) = self.arriving.lock() {
-            arriving.remove(label);
-        }
+    /// A window that is gone takes nothing more. The tabs its page never took are given back:
+    /// their sessions stay in the core, and the page that moved them already dropped its views.
+    fn forget(&self, label: &str) -> Vec<MovedTab> {
         if let Ok(mut closed_by_page) = self.closed_by_page.lock() {
             closed_by_page.remove(label);
         }
+        self.take(label)
     }
 
-    /// Whether the window `label`'s page closes it itself.
-    pub(crate) fn page_closes(&self, label: &str) -> bool {
-        self.closed_by_page
-            .lock()
-            .is_ok_and(|closed_by_page| closed_by_page.contains(label))
+    /// The window `label`'s page closes it itself from now on.
+    fn page_closes(&self, label: &str) {
+        if let Ok(mut closed_by_page) = self.closed_by_page.lock() {
+            closed_by_page.insert(label.to_owned(), CloseRequest::None);
+        }
+    }
+
+    /// The window `label` is asked to close.
+    fn ask(&self, label: &str) -> Asked {
+        let Ok(mut closed_by_page) = self.closed_by_page.lock() else {
+            return Asked::NoPage;
+        };
+        match closed_by_page.get_mut(label) {
+            None => Asked::NoPage,
+            Some(CloseRequest::Unheard(_)) => Asked::PageAgain,
+            Some(request @ CloseRequest::None) => {
+                let number = self.requests.fetch_add(1, Ordering::Relaxed);
+                *request = CloseRequest::Unheard(number);
+                Asked::Page(number)
+            }
+        }
+    }
+
+    /// The window `label`'s page heard the request to close it.
+    fn heard(&self, label: &str) {
+        if let Ok(mut closed_by_page) = self.closed_by_page.lock()
+            && let Some(request) = closed_by_page.get_mut(label)
+        {
+            *request = CloseRequest::None;
+        }
+    }
+
+    /// Whether the window `label`'s page has still not heard the request `number`.
+    fn unheard(&self, label: &str, number: u32) -> bool {
+        self.closed_by_page.lock().is_ok_and(|closed_by_page| {
+            closed_by_page.get(label) == Some(&CloseRequest::Unheard(number))
+        })
     }
 }
 
@@ -334,22 +395,67 @@ pub async fn page_closes_window(
     window: WebviewWindow,
     windows: tauri::State<'_, Windows>,
 ) -> CmdResult<()> {
-    if let Ok(mut closed_by_page) = windows.closed_by_page.lock() {
-        closed_by_page.insert(window.label().to_owned());
-    }
+    windows.page_closes(window.label());
     Ok(())
+}
+
+/// The calling window's page heard `WindowCloseRequested`: the window stays until the page calls
+/// `close_window`, however long the person takes to answer its question.
+#[command]
+pub async fn close_request_heard(
+    window: WebviewWindow,
+    windows: tauri::State<'_, Windows>,
+) -> CmdResult<()> {
+    windows.heard(window.label());
+    Ok(())
+}
+
+/// Closes `window` when its page does not say in time that it heard the request `number`: it has
+/// died, and nobody else would close it (SSH-414).
+fn close_unless_heard(window: tauri::Window, number: u32) {
+    std::thread::spawn(move || {
+        let windows = window.state::<Windows>();
+        for _ in 0..LOOKS {
+            std::thread::sleep(PAGE_HEARS_WITHIN / LOOKS);
+            if !windows.unheard(window.label(), number) {
+                return;
+            }
+        }
+        let _ = window.destroy();
+    });
+}
+
+/// The tabs that no page took before the window `gone` went, to another window that is open: its
+/// page takes them, as it does those moved to it. With no other window the app ends.
+fn pass_on(app: &tauri::AppHandle, windows: &Windows, gone: &str, tabs: Vec<MovedTab>) {
+    if tabs.is_empty() {
+        return;
+    }
+    let open = app.webview_windows().into_keys();
+    if let Some(other) = open.filter(|label| label != gone).min() {
+        windows.wait_for(&other, tabs);
+        let _ = TabsArriving.emit_to(app, other.as_str());
+    }
 }
 
 /// What the app does when a window is asked to close or is gone.
 pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     let windows = window.state::<Windows>();
     match event {
-        tauri::WindowEvent::CloseRequested { api, .. } if windows.page_closes(window.label()) => {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            let asked = windows.ask(window.label());
+            if asked == Asked::NoPage {
+                return;
+            }
             api.prevent_close();
             let _ = WindowCloseRequested.emit_to(window.app_handle(), window.label());
+            if let Asked::Page(number) = asked {
+                close_unless_heard(window.clone(), number);
+            }
         }
         tauri::WindowEvent::Destroyed => {
-            windows.forget(window.label());
+            let left = windows.forget(window.label());
+            pass_on(window.app_handle(), &windows, window.label(), left);
             let _ = WindowsChanged.emit(window.app_handle());
         }
         _ => {}
@@ -367,6 +473,52 @@ pub async fn close_window(window: WebviewWindow) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_hears_the_request_keeps_its_window_and_one_that_does_not_loses_it() {
+        let windows = Windows::default();
+        windows.page_closes("alive");
+        windows.page_closes("dead");
+        let Asked::Page(alive) = windows.ask("alive") else {
+            panic!("its page was not asked");
+        };
+        let Asked::Page(dead) = windows.ask("dead") else {
+            panic!("its page was not asked");
+        };
+        windows.heard("alive");
+        assert!(!windows.unheard("alive", alive));
+        assert!(windows.unheard("dead", dead));
+    }
+
+    #[test]
+    fn a_page_has_the_whole_time_for_each_request() {
+        let windows = Windows::default();
+        windows.page_closes("main");
+        let Asked::Page(first) = windows.ask("main") else {
+            panic!("its page was not asked");
+        };
+        // Asked again meanwhile, the first is still the one waited for.
+        assert_eq!(windows.ask("main"), Asked::PageAgain);
+        windows.heard("main");
+        // The person said no, and asks once more: the first wait is over, and closes nothing.
+        let Asked::Page(second) = windows.ask("main") else {
+            panic!("its page was not asked");
+        };
+        assert!(!windows.unheard("main", first));
+        assert!(windows.unheard("main", second));
+    }
+
+    #[test]
+    fn a_window_no_page_closes_waits_for_none() {
+        let windows = Windows::default();
+        assert_eq!(windows.ask("main"), Asked::NoPage);
+        windows.heard("main");
+        assert_eq!(windows.ask("main"), Asked::NoPage);
+        // Nor one that is gone, whose page did.
+        windows.page_closes("main");
+        windows.forget("main");
+        assert_eq!(windows.ask("main"), Asked::NoPage);
+    }
 
     #[test]
     fn an_off_screen_window_ends_left_of_every_monitor() {

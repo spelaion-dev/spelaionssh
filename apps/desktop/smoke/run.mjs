@@ -3470,6 +3470,69 @@ async function restoreAfterRestart(current) {
   return again;
 }
 
+/** SSH-414: asked to close by the system, a window whose page is alive leaves it to the page, which
+ *  asks about its live session and may take its time; one whose page has died closes all the same.
+ *  What the other windows have open stays: their sessions, and a tab moved to the dead window,
+ *  which no page took. With its last window, page dead too, the app ends. Returns the page of the
+ *  app started again. */
+async function deadPagesWindows(current) {
+  const invoke = (command, args = {}) => `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`;
+  const sessions = () => driver.evaluate(`${invoke("list_sessions")}.then((all) => all.map((s) => s.session).join())`);
+  const tabs = () => driver.evaluate(`document.querySelectorAll('[role=tab]').length`);
+  const before = await tabs();
+  await fromPalette(current, "New local shell");
+  await current.waitFor("the local shell's tab", `document.querySelectorAll('[role=tab]').length === ${before + 1}`);
+  await localAnswers(current, `document.querySelector('.tab-panel:not([hidden]) .terminal-host')`);
+  const open = await sessions();
+  /** Another window, titled `title`, whose page closes it. Its page says so as it starts, and is
+   *  made to say it again: nothing on it shows when it did. */
+  const openSecond = async (title) => {
+    const label = await driver.evaluate(invoke("open_window", { tabs: [] }));
+    await driver.evaluateIn(label, `new Promise((done) => { const look = () => (document.querySelector('.welcome') ? done(true) : setTimeout(look, 100)); look(); })`);
+    await driver.evaluateIn(label, invoke("page_closes_window"));
+    await driver.evaluateIn(label, invoke("set_window_title", { title }));
+    return label;
+  };
+
+  // Alive: the question comes, and waits for the person longer than a dead page is waited for.
+  await driver.evaluate(invoke("set_window_title", { title: "smoke alive" }));
+  await driver.askToClose("smoke alive");
+  await current.waitFor("the question before closing a live session", `document.querySelector('dialog[open]')?.innerText`);
+  await new Promise((done) => setTimeout(done, 8_000));
+  if (await driver.ended()) throw new Error("the window closed while its page was asking");
+  await current.waitFor("the question still there", `document.querySelector('dialog[open]')?.innerText`);
+  await current.clickButton("Cancel");
+  await current.waitFor("the question gone", `!document.querySelector('dialog[open]')`);
+  log("a window whose page is alive asked before it closed, and stayed once refused");
+
+  // Alive and with nothing open: it closes, and only it. The window left is asked nothing.
+  const empty = await openSecond("smoke empty");
+  await driver.askToClose("smoke empty");
+  await current.waitFor(`the window "${empty}" closed`, `${invoke("other_windows")}.then((others) => others.length === 0)`);
+  if (await driver.evaluate(`!!document.querySelector('dialog[open]')`)) throw new Error("the request to close a window reached another one");
+  log("a window asked to close did, and the other was not asked");
+
+  // Dead, with another window open.
+  await driver.killPage(await openSecond("smoke dead"));
+  await current.openMenu("the tab in front", `document.querySelector('[role=tab][aria-selected=true]')`);
+  await current.act("the menu's Move to the dead window", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.startsWith('Move to smoke dead'))`, "(e) => e.click()");
+  await current.waitFor("the tab gone to the dead window", `document.querySelectorAll('[role=tab]').length === ${before}`);
+  await driver.askToClose("smoke dead");
+  await current.waitFor("the dead window closed", `${invoke("other_windows")}.then((others) => others.length === 0)`);
+  await current.waitFor("the tab no page took, back in the window that is left", `document.querySelectorAll('[role=tab]').length === ${before + 1}`);
+  if ((await sessions()) !== open) throw new Error(`the sessions changed: ${open} became ${await sessions()}`);
+  await current.waitFor("the shell's screen, as it was", `${rows()}.some((r) => r.trim() === ${JSON.stringify(localCommand().expect)})`);
+  log("the window whose page had died closed, and the other kept its session and the tab moved to it");
+
+  // Dead, and the last one.
+  await driver.evaluate(invoke("set_window_title", { title: "smoke last" }));
+  await driver.killPage("main");
+  await driver.askToClose("smoke last");
+  await ended("its last window's page had died, and it was asked to close");
+  log("the app ended with its last window, whose page had died");
+  return relaunch();
+}
+
 /** Whether something listens at `host`:`port`, within a second. */
 function listening(host, port) {
   return new Promise((done) => {
@@ -7539,6 +7602,13 @@ function steps() {
       // The app runs again at the end: the steps after this one use its page.
       run: async (current) => {
         page = await restoreAfterRestart(current);
+      },
+    },
+    {
+      name: "a window whose page has died closes when the system asks it to, and one that is alive asks first (SSH-414)",
+      // The app runs again at the end, as in the step before.
+      run: async (current) => {
+        page = await deadPagesWindows(current);
       },
     },
   ];
