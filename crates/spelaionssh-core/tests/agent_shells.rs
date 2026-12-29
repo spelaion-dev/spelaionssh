@@ -447,8 +447,15 @@ async fn a_raw_escape_or_a_control_character_is_refused_and_nothing_is_sent() {
         assert!(!record.entry.request.contains("echo"), "{record:?}");
         assert!(record.entry.connection.is_some(), "{record:?}");
     }
-    // The named keys reach the program as keys: Ctrl+C ends what runs.
-    type_line(&fixture, &shell, "echo SLEEPS-$((1+1)); sleep 300").await;
+    // The named keys reach the program as keys: Ctrl+C ends what runs. The program itself says that
+    // it runs: a shell that has said so, and has not given the terminal to the program yet, keeps
+    // the Ctrl+C until the program ends (SSH-426).
+    type_line(
+        &fixture,
+        &shell,
+        "sh -c 'echo SLEEPS-$((1+1)); exec sleep 300'",
+    )
+    .await;
     screen_with(&fixture, &shell, "SLEEPS-2").await;
     core.agent_send_input(
         &fixture.store,
