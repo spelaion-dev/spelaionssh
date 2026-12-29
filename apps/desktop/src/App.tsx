@@ -135,7 +135,7 @@ import { chooseTheme } from "./theme";
 import { checksOnStart, type Offer, offered, type UpdateState } from "./updates";
 import { asksValues } from "./values";
 import { isWatched, seen, sessionsInView, tabTell, type Tells, toldByState, type Told, withTold, withWatch, without } from "./tell";
-import { movedOf, tabOfMoved } from "./windows";
+import { type MovedTab, movedOf, newestOnly, tabOfMoved } from "./windows";
 import { restoreWindow, savedOf, waitingPanes, WindowMoves } from "./workspace";
 import type { Finish } from "./finish";
 import { filesSizes, restoredSizes } from "./filesPanel";
@@ -1298,6 +1298,12 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
     // Theirs to tell there from now on.
     changeTells((now) => without(now, moved.map(({ session }) => session)));
   };
+
+  // What this window shows, for another to go on with if this page dies (SSH-417).
+  const [tellShown] = useState(() => newestOnly((shown: MovedTab[]) => commands.windowShows(shown)));
+  useEffect(() => {
+    tellShown(tabs.tabs.flatMap((tab) => movedOf(tab, isWatched(tells, sessionOf(tab) ?? -1)) ?? []));
+  }, [tabs, tells, tellShown]);
 
   /** Asked to close the window: its tabs close first, asking as the settings say. */
   const closeWindow = () => {

@@ -917,6 +917,13 @@ only for the personal folder and hides host, route, session, files and forwards 
   this way because only the page's silence is the same everywhere: wry tells of a page's end on
   macOS alone, and WebView2's own event needs `unsafe`. A tab moved to a window that goes before
   its page takes it goes on to another open window (`pass_on`).
+  So do the tabs that a dead page showed (SSH-417): each page tells its own whenever they change
+  (`window_shows`, the newest alone and one call at a time), and `window_tabs.rs` keeps what each
+  window has. A session its page opened and never showed ends with the window, and so does one
+  that finishes opening after it, so **a command that opens a session for a page answers with
+  `windows::opened`**. The dead page's views are detached (`attach_view` notes them): the core finds
+  a view gone only if its channel says so, which a dead page's does not, and at 1 MiB undrawn the
+  session stops for every window. A split's layout is not carried, as when its tab is moved.
   **An event sent with `emit_to` still reaches every `listen` with no target**: the page listens to
   what is only its window's with `events.x(getCurrentWebviewWindow())`. Closing one window from the
   system closed them all until it did. Questions already go to the window that

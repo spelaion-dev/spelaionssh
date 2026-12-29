@@ -28,6 +28,7 @@ use tauri_specta::Event;
 use crate::connections::ConnectionKeyItem;
 use crate::error::{CmdResult, CommandError};
 use crate::server_figures::ServerFiguresItem;
+use crate::windows::Windows;
 
 /// How long the app, as it ends, waits for the shells open in containers to end: all at once,
 /// and only when there are some (SSH-349).
@@ -1145,8 +1146,9 @@ pub async fn open_session(
         .open(&key, size.into(), interaction)
         .await
         .map_err(not_opened)?;
+    let session = crate::windows::opened(&window, &core, session);
     crate::at_hand::record(window.app_handle(), crate::at_hand::Change::Opened(key)).await;
-    Ok(SessionIdItem(session.0))
+    Ok(session)
 }
 
 /// A quick connection's target as the page shows it (CONN-5); it moves with its tab to another
@@ -1196,7 +1198,7 @@ pub async fn open_quick_session(
     let interaction = crate::prompts::interaction(&prompts, &window, target.text());
     let session = core.open_quick(&target, size.into(), interaction);
     Ok(QuickOpened {
-        session: SessionIdItem(session.0),
+        session: crate::windows::opened(&window, &core, session),
         target: QuickItem {
             text: target.text(),
             protocol: target.protocol.into(),
@@ -1294,6 +1296,7 @@ pub struct LocalShellOpened {
 #[command]
 pub async fn open_local_shell(
     size: TerminalSizeItem,
+    window: WebviewWindow,
     state: State<'_, Option<Sessions>>,
 ) -> CmdResult<LocalShellOpened> {
     let core = core(&state)?;
@@ -1309,7 +1312,7 @@ pub async fn open_local_shell(
         .map(|summary| summary.name)
         .unwrap_or_default();
     Ok(LocalShellOpened {
-        session: SessionIdItem(session.0),
+        session: crate::windows::opened(&window, &core, session),
         name,
     })
 }
@@ -1450,8 +1453,14 @@ pub async fn close_session(
 
 /// Detaches a view; its session goes on.
 #[command]
-pub async fn detach_view(view: ViewIdItem, state: State<'_, Option<Sessions>>) -> CmdResult<()> {
+pub async fn detach_view(
+    view: ViewIdItem,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<()> {
     core(&state)?.detach(ViewId(view.0));
+    windows.tabs().detached(window.label(), view);
     Ok(())
 }
 
@@ -1572,12 +1581,19 @@ fn attach_view(
     session: u64,
     output: Channel<InvokeResponseBody>,
     states: Channel<SessionStateItem>,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
     state: State<'_, Option<Sessions>>,
 ) -> Result<u64, CommandError> {
     let core = core(&state)?;
-    core.attach(SessionId(session), Arc::new(ChannelSink { output, states }))
-        .map(|view| view.0)
-        .ok_or(CommandError::NotFound)
+    let view = core
+        .attach(SessionId(session), Arc::new(ChannelSink { output, states }))
+        .ok_or(CommandError::NotFound)?;
+    // Its window may have gone meanwhile, and then nothing would detach it.
+    if !windows.tabs().attached(window.label(), ViewIdItem(view.0)) {
+        core.detach(view);
+    }
+    Ok(view.0)
 }
 
 /// Bytes a terminal sent (typed, pasted, or its answer to the program), as the request's raw

@@ -3473,8 +3473,8 @@ async function restoreAfterRestart(current) {
 /** SSH-414: asked to close by the system, a window whose page is alive leaves it to the page, which
  *  asks about its live session and may take its time; one whose page has died closes all the same.
  *  What the other windows have open stays: their sessions, and a tab moved to the dead window,
- *  which no page took. With its last window, page dead too, the app ends. Returns the page of the
- *  app started again. */
+ *  which no page took. The dead window's own tabs go to another one (SSH-417). With its last
+ *  window, page dead too, the app ends. Returns the page of the app started again. */
 async function deadPagesWindows(current) {
   const invoke = (command, args = {}) => `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`;
   const sessions = () => driver.evaluate(`${invoke("list_sessions")}.then((all) => all.map((s) => s.session).join())`);
@@ -3523,6 +3523,44 @@ async function deadPagesWindows(current) {
   if ((await sessions()) !== open) throw new Error(`the sessions changed: ${open} became ${await sessions()}`);
   await current.waitFor("the shell's screen, as it was", `${rows()}.some((r) => r.trim() === ${JSON.stringify(localCommand().expect)})`);
   log("the window whose page had died closed, and the other kept its session and the tab moved to it");
+
+  // Dead, with tabs of its own (SSH-417): one that came to it and one opened there, which the
+  // person named, go to the window that is left; a session that no page showed ends.
+  const owner = await openSecond("smoke owner");
+  await moveToOtherWindow(current, owner);
+  await fromPalette(current, "New local shell");
+  await current.waitFor("the other window's own shell", `document.querySelectorAll('[role=tab]').length === 2`);
+  const own = `document.querySelector('[role=tab][aria-selected=true]')`;
+  await current.openMenu("the tab in front", own);
+  await current.act("the menu's Rename", `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'Rename…')`, "(e) => e.click()");
+  const field = await current.mark("the tab's name field", `document.querySelector('dialog[open] input')`);
+  await driver.typeInto(field, "smoke named");
+  await driver.pressEnter(field);
+  await current.waitFor("the tab's new name", `${own}?.textContent.includes('smoke named')`);
+  const shown = (await sessions()).split(",").sort().join();
+  const unseen = await driver.evaluate(`${invoke("open_local_shell", { size: { cols: 80, rows: 24 } })}.then((opened) => opened.session)`);
+  await driver.switchTo("main");
+  if (!(await sessions()).split(",").includes(String(unseen))) throw new Error("the session with no tab did not open");
+  // Only now: its page titled it after the tab in front.
+  await driver.evaluateIn(owner, invoke("set_window_title", { title: "smoke owner" }));
+  await driver.killPage(owner);
+  await driver.askToClose("smoke owner");
+  await current.waitFor("the window with tabs closed", `${invoke("other_windows")}.then((others) => others.length === 0)`);
+  await current.waitFor("the dead window's tabs in the one that is left", `document.querySelectorAll('[role=tab]').length === ${before + 2}`);
+  await current.waitFor("only the sessions with a tab", `${invoke("list_sessions")}.then((all) => all.map((s) => String(s.session)).sort().join() === ${JSON.stringify(shown)})`);
+  const named = `[...document.querySelectorAll('[role=tab]')].find((tab) => tab.textContent.includes('smoke named'))`;
+  await current.act("the tab the person named, with its name", named, "(e) => e.click()");
+  const terminal = `document.querySelector('.tab-panel:not([hidden]) .terminal-host')`;
+  await localAnswers(current, terminal);
+  // More than a session sends to a view that does not draw it (1 MiB): the dead page's must be
+  // gone, or the shell stops here for ever.
+  const flood = windows ? "1..12000 | ForEach-Object { 'x' * 100 }" : "yes $(printf 'x%.0s' $(seq 100)) | head -n 12000";
+  const input = await current.mark("the shell's input", `${terminal}?.querySelector('.xterm-helper-textarea')`);
+  await driver.typeInto(input, flood);
+  await driver.pressEnter(input);
+  await current.waitFor("the long output", `${rows()}.some((r) => r.startsWith('xxxxxxxxxx'))`);
+  await localAnswers(current, terminal);
+  log("the tabs of the window whose page had died went to the other, their shells going on, and the session with no tab ended");
 
   // Dead, and the last one.
   await driver.evaluate(invoke("set_window_title", { title: "smoke last" }));
