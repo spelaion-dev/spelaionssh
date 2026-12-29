@@ -4419,7 +4419,7 @@ export type ProfileTextItem = { kind: "proxyHost" } | { kind: "proxyUser" } | { 
 export type ProfileValueItem = "kubernetesContext" | "kubernetesNamespace" | "kubernetesResource" | "kubernetesKubeconfig" | "kubernetesKubectl" | "ssmTarget" | "ssmRegion" | "ssmProfile" | "ssmAws";
 
 /**  How a program that gives a password failed; `detail` and `status` are the system's words. */
-export type ProgramHowItem = { kind: "notRun"; program: string; detail: string } | { kind: "exited"; program: string; status: string } | { kind: "timedOut"; program: string; seconds: number } | { kind: "notText"; program: string } | { kind: "noPassword" };
+export type ProgramHowItem = { kind: "notRun"; program: string; detail: string } | { kind: "exited"; program: string; status: string } | { kind: "timedOut"; program: string; seconds: number } | { kind: "partlyStopped"; program: string; seconds: number } | { kind: "notText"; program: string } | { kind: "noPassword" };
 
 /**  A program this machine was to start, and does not have: as written. */
 export type ProgramMissingItem = { kind: "noFile"; program: string } | { kind: "notOnPath"; program: string };

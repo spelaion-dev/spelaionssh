@@ -401,6 +401,9 @@ pub enum ProgramHow {
     Exited { program: String, status: String },
     /// It was still running after `seconds`, and was stopped.
     TimedOut { program: String, seconds: u64 },
+    /// It was still running after `seconds`, and it or something it started may still be:
+    /// never said to be stopped (`sudo` runs a program as another user, not ours to stop).
+    PartlyStopped { program: String, seconds: u64 },
     /// It printed something that is not text.
     NotText { program: String },
     /// It printed no password.
@@ -416,6 +419,13 @@ impl std::fmt::Display for ProgramHow {
                 write!(
                     f,
                     "{program} did not finish within {seconds} seconds and was stopped"
+                )
+            }
+            Self::PartlyStopped { program, seconds } => {
+                write!(
+                    f,
+                    "{program} did not finish within {seconds} seconds, and it or something it \
+                     started may still be running"
                 )
             }
             Self::NotText { program } => write!(f, "{program} printed something that is not text"),
@@ -437,6 +447,10 @@ impl From<&secret_programs::ProgramHow> for ProgramHow {
                 status: status.clone(),
             },
             Shared::TimedOut { program, limit } => Self::TimedOut {
+                program: program.clone(),
+                seconds: limit.as_secs(),
+            },
+            Shared::PartlyStopped { program, limit } => Self::PartlyStopped {
                 program: program.clone(),
                 seconds: limit.as_secs(),
             },
@@ -975,6 +989,19 @@ impl SessionState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A password's program that could not be stopped with all it started is not said to be.
+    #[test]
+    fn a_program_that_may_still_be_running_is_not_said_to_be_stopped() {
+        let how = ProgramHow::from(&secret_programs::ProgramHow::PartlyStopped {
+            program: "sh".into(),
+            limit: std::time::Duration::from_secs(30),
+        });
+        let text = how.to_string();
+        assert!(text.contains("within 30 seconds"), "{text}");
+        assert!(text.contains("may still be running"), "{text}");
+        assert!(!text.contains("was stopped"), "{text}");
+    }
 
     fn connecting() -> SessionState {
         SessionState::Connecting {
