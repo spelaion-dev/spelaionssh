@@ -17,12 +17,14 @@
 // no figure from this run keeps the one measured by hand, with where and when. Under the table,
 // PERF-5 and PERF-6 again with the highlighting rules off and on (`measure.mjs --highlight`).
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
+import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { checkSizes } from "./release.mjs";
+import { removeFolder } from "../smoke/folders.mjs";
 import { measurementRefusal } from "../smoke/offscreen.mjs";
 
 /** The line the app writes on stderr when a page is usable (src-tauri/src/startup.rs). */
@@ -219,7 +221,8 @@ async function launchOnce(binary, env, { readMemory }) {
     return { usableMs, memoryBytes: summarize(totals).median, processes: middle };
   } finally {
     stopTree(child);
-    await Promise.race([ended, sleep(10_000)]);
+    // `ref: false`: an app that has ended is not waited for.
+    await Promise.race([ended, wait(10_000, undefined, { ref: false })]);
   }
 }
 
@@ -248,12 +251,7 @@ async function launch(binary, out) {
     };
     writeFileSync(out, `${JSON.stringify({ launch: result }, null, 2)}\n`);
   } finally {
-    // WebView2's processes may hold the folder's files a moment after the app is stopped.
-    try {
-      rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
-    } catch (error) {
-      console.log(`left ${folder}: ${error.code ?? error.message}`);
-    }
+    await removeFolder(folder, console.log);
   }
 }
 

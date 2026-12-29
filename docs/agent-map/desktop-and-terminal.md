@@ -1288,7 +1288,8 @@ the step waits for the pane in front to say "Connected" before Ctrl+Shift+M. Scr
   everything inside, and removes it by its name when it ends, failed or not (`removeFolder`,
   `smoke/folders.mjs`); `build.mjs` writes its configuration in `target`. WebView2's processes hold
   their profile a while after the app ends, and Node 24's `maxRetries` does not wait for them on
-  Windows: `rmSync` fails at once with EPERM, and `rm` can go on for minutes. A run that is killed
+  Windows: `rmSync` fails at once with EPERM, and `rm` can go on for minutes. `guide-shots.mjs`,
+  `scripts/budgets.mjs` and `scripts/measure.mjs` do the same (SSH-415). A run that is killed
   leaves its folder; no run removes it, since it cannot tell it from one in use.
 - `smoke/build.mjs`: the debug build with the page inside; on Windows its window's
   `additionalBrowserArgs` opens WebView2's debugging port. GitHub's Windows runners ignore

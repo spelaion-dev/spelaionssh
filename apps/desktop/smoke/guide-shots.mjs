@@ -36,6 +36,7 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { proposeAsAnAgent } from "./agent.mjs";
 import { cdp } from "./drivers.mjs";
+import { removeFolder } from "./folders.mjs";
 import { appEnv } from "./offscreen.mjs";
 import { Page } from "./page.mjs";
 
@@ -77,15 +78,14 @@ const listening = (host, at) =>
     socket.once("error", () => end(false));
   });
 
-/** A personal folder and a team folder with a few servers, as a small team would have. */
-function folders(theme) {
+/** A personal folder and a team folder with a few servers, as a small team would have. `data` is the
+ *  webview's own folder. */
+function folders(theme, data) {
   const personal = join(home, "personal");
   const team = join(home, "ops-team");
   // The AI clients' files, whose paths the MCP agents page shows (SSH-300): none is there.
   const aiClients = join(home, "ana");
   for (const dir of [personal, team, aiClients, join(home, "keys")]) rmSync(dir, { recursive: true, force: true });
-  // The webview's own data is never shown, and a closing webview may still hold it a while.
-  const data = mkdtempSync(join(tmpdir(), "spelaion-shots-"));
   const key = join(home, "keys", "id_ed25519");
   for (const dir of [join(personal, "ssh"), join(personal, "servers", "web"), join(personal, "servers", "databases"), data, join(team, ".spelaion", "servers"), join(home, "keys")]) {
     mkdirSync(dir, { recursive: true });
@@ -114,8 +114,17 @@ function folders(theme) {
 }
 
 async function shots(theme) {
-  const dirs = folders(theme);
   const log = (line) => console.log(`[${theme}] ${line}`);
+  // The webview's own data is never shown, and a closing webview may still hold it a while.
+  const data = mkdtempSync(join(tmpdir(), "spelaion-shots-"));
+  try {
+    await shotsWith(folders(theme, data), theme, log);
+  } finally {
+    await removeFolder(data, log);
+  }
+}
+
+async function shotsWith(dirs, theme, log) {
   const env = { ...appEnv(process.env), SPELAION_USER_DIR: dirs.personal, WEBVIEW2_USER_DATA_FOLDER: dirs.data, SPELAION_MCP_CLIENTS_HOME: dirs.aiClients };
   const driver = await cdp({ app, env, port: cdpPort, log });
   const page = new Page(driver, log, out);
