@@ -272,7 +272,7 @@ async fn the_session_waits_for_the_tool_and_a_failing_or_slow_one_stops_it() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let out = root.join("vpn.txt");
     tools(root, &out);
@@ -433,8 +433,8 @@ async fn a_team_folders_first_use_asks_and_only_a_yes_is_kept() {
     let Some(keys) = env::keys() else {
         return;
     };
-    let personal = tempfile::tempdir().unwrap();
-    let team = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
+    let team = spelaionssh_testing::folder();
     let out = personal.path().join("vpn.txt");
     tools(personal.path(), &out);
     write(
@@ -535,7 +535,7 @@ impl Audited for Nothing {
 /// audited; the tool never runs. Needs no server: nothing connects.
 #[tokio::test]
 async fn an_agents_call_to_such_a_server_is_refused_and_audited() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let out = dir.path().join("vpn.txt");
     tools(dir.path(), &out);
     write(

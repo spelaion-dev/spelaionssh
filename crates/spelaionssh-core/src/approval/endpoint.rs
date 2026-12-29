@@ -262,7 +262,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_holder_of_the_address_is_refused() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = spelaionssh_testing::folder();
         let address = EndpointAddress::of(folder.path());
         let _first = Listener::bind(&address).unwrap();
         assert!(matches!(
@@ -274,7 +274,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_socket_a_closed_app_left_is_replaced() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = spelaionssh_testing::folder();
         let address = EndpointAddress::of(folder.path());
         std::fs::create_dir_all(address.socket_path().parent().unwrap()).unwrap();
         drop(std::os::unix::net::UnixListener::bind(address.socket_path()).unwrap());

@@ -30,8 +30,8 @@ const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 /// A personal folder with the server `mine`, and a team folder with the server `web`: both are
 /// the target, logging in with a key. The team folder's `known_hosts` is what each test writes.
 struct Folders {
-    personal: tempfile::TempDir,
-    team: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
+    team: spelaionssh_testing::Folder,
     target: (String, u16),
     keys: PathBuf,
 }
@@ -42,8 +42,8 @@ impl Folders {
         let keys = env::keys()?;
         let (host, port) = target.rsplit_once(':').expect("host:port");
         let folders = Folders {
-            personal: tempfile::tempdir().expect("a temporary folder"),
-            team: tempfile::tempdir().expect("a temporary folder"),
+            personal: spelaionssh_testing::folder(),
+            team: spelaionssh_testing::folder(),
             target: (host.to_owned(), port.parse().expect("port")),
             keys,
         };

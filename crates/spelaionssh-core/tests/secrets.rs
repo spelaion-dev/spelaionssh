@@ -131,7 +131,7 @@ fn personal_server(dir: &Path, id: &str, host: &str, port: u16) -> ResolvedConne
 
 #[test]
 fn the_configuration_names_the_servers_own_entry_and_holds_no_value() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let connection = personal_server(dir.path(), "lab/web", "web.lab", 22);
     let spelaionssh_config::ResolvedEndpoint::Ssh { server } = &connection.endpoint else {
         panic!("not SSH");
@@ -146,7 +146,7 @@ fn the_configuration_names_the_servers_own_entry_and_holds_no_value() {
 
 #[test]
 fn a_stored_password_is_read_into_the_route_and_never_shown() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let connection = personal_server(dir.path(), "web", "h", 22);
     let keychain = MemoryKeychain::holding("ssh~/web/password", PASSWORD);
     let read = read_secrets(&connection, dir.path(), keychain.as_ref()).unwrap();
@@ -171,7 +171,7 @@ fn a_stored_password_is_read_into_the_route_and_never_shown() {
 
 #[test]
 fn an_empty_entry_is_asked_and_remembered_there() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let connection = personal_server(dir.path(), "web", "h", 22);
     let read = read_secrets(
         &connection,
@@ -185,7 +185,7 @@ fn an_empty_entry_is_asked_and_remembered_there() {
 
 #[test]
 fn no_keychain_is_a_clear_error_that_names_the_other_ways() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let connection = personal_server(dir.path(), "web", "h", 22);
     let error = read_secrets(
         &connection,
@@ -215,7 +215,7 @@ fn no_keychain_is_a_clear_error_that_names_the_other_ways() {
 
 #[test]
 fn a_failing_keychain_names_the_entry_and_never_a_value() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let connection = personal_server(dir.path(), "web", "h", 22);
     let error = read_secrets(
         &connection,
@@ -426,7 +426,7 @@ fn target(dir: &Path) -> Option<(String, u16, KnownHosts)> {
 #[tokio::test]
 async fn end_to_end_a_password_is_asked_once_remembered_and_never_logged() {
     let logs = captured_logs();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let Some((host, port, known)) = target(dir.path()) else {
         return;
     };
@@ -590,7 +590,7 @@ async fn until_connected(
 #[tokio::test]
 async fn a_session_remembers_an_accepted_password_or_says_it_did_not() {
     use spelaionssh_core::{Core, CoreEvent, TerminalSize};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let Some((host, port, known)) = target(dir.path()) else {
         return;
     };

@@ -317,12 +317,12 @@ mod tests {
         transport: AuditedTransport<Told>,
         written: Arc<Mutex<Vec<(Value, usize)>>>,
         store: Store,
-        _dir: tempfile::TempDir,
+        _dir: spelaionssh_testing::Folder,
     }
 
     impl Test {
         async fn new() -> Self {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = spelaionssh_testing::folder();
             let store = Store::open(dir.path().join("state.db")).await.unwrap();
             let core = Core::new(
                 Config::load_now(dir.path()),

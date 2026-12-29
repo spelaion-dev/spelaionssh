@@ -54,7 +54,7 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 /// The hybrid server's listener with both host keys, known by its classical one.
 struct Fixture {
-    dir: tempfile::TempDir,
+    dir: spelaionssh_testing::Folder,
     /// `[host]:port`.
     name: String,
     host: String,
@@ -68,7 +68,7 @@ impl Fixture {
         let keys = env::keys()?;
         let (host, port) = address.rsplit_once(':').unwrap();
         let fixture = Self {
-            dir: tempfile::tempdir().unwrap(),
+            dir: spelaionssh_testing::folder(),
             name: format!("[{host}]:{port}"),
             host: host.to_owned(),
             port: port.parse().unwrap(),
@@ -262,7 +262,7 @@ async fn a_teams_host_gives_the_line_to_pin() {
         return;
     };
     let classical = fixture.line("ed25519");
-    let team = tempfile::tempdir().unwrap();
+    let team = spelaionssh_testing::folder();
     write(team.path(), ".spelaion/servers/web.toml", &fixture.server());
     write(team.path(), ".spelaion/known_hosts", &classical);
     let root = FolderRoot::new(team.path());

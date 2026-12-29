@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn the_key_prints_as_stars_and_its_file_reads_back() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = spelaionssh_testing::folder();
         let file = folder.path().join("ssh").join("approval.key");
         let key = Key::random().unwrap();
         assert_eq!(format!("{key:?}"), "***");

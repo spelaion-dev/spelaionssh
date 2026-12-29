@@ -46,7 +46,7 @@ const AGENTS: &str = "schema_version = 1\n\n\
 
 /// A personal folder with the Docker host (as `dockerhost` and `dockerro`), the host that has
 /// `kubectl`, three cluster entries and the agents' file. `None` without the variables.
-fn personal(kube: bool) -> Option<tempfile::TempDir> {
+fn personal(kube: bool) -> Option<spelaionssh_testing::Folder> {
     let bastion = env::address(env::SSH_BASTION)?;
     let _docker = env::address(env::SSH_DOCKER)?;
     let kube_address = if kube {
@@ -56,7 +56,7 @@ fn personal(kube: bool) -> Option<tempfile::TempDir> {
         None
     };
     let keys = env::keys()?;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = spelaionssh_testing::folder();
     let root = dir.path();
     let key = keys.join("id_ed25519");
     let (host, port) = bastion.rsplit_once(':').unwrap();

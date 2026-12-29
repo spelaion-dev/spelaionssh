@@ -34,7 +34,7 @@ type Client = rmcp::service::RunningService<rmcp::RoleClient, ()>;
 /// A personal folder whose `asks` is at a port that counts who knocks, with commands allowed and
 /// approved in the app; the app's endpoint open over it; and an MCP client connected.
 struct Fixture {
-    personal: tempfile::TempDir,
+    personal: spelaionssh_testing::Folder,
     knocks: Arc<AtomicUsize>,
     endpoint: ApprovalEndpoint,
     notices: ApprovalNotices,
@@ -43,7 +43,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let personal = tempfile::tempdir().unwrap();
+        let personal = spelaionssh_testing::folder();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let knocks = Arc::new(AtomicUsize::new(0));

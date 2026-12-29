@@ -97,7 +97,7 @@ fn withdrawable() -> (oneshot::Sender<()>, Withdrawal) {
 
 #[tokio::test]
 async fn with_no_app_nothing_is_approved() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     // No key: no app has run here.
     assert_eq!(
         ask(
@@ -130,7 +130,7 @@ async fn with_no_app_nothing_is_approved() {
 /// call is sent to it before it proves the key.
 #[tokio::test]
 async fn an_app_that_does_not_answer_in_time_is_slow_and_gets_nothing_of_the_call() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     Key::random()
         .unwrap()
         .write(&key_file(personal.path()))
@@ -170,7 +170,7 @@ async fn an_app_that_does_not_answer_in_time_is_slow_and_gets_nothing_of_the_cal
 #[cfg(windows)]
 #[tokio::test]
 async fn an_app_with_no_room_for_one_more_call_is_slow_too() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     Key::random()
         .unwrap()
         .write(&key_file(personal.path()))
@@ -192,7 +192,7 @@ async fn an_app_with_no_room_for_one_more_call_is_slow_too() {
 
 #[tokio::test]
 async fn the_persons_answer_goes_to_the_request_it_was_for() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     for (answer, expected) in [
         (ApprovalAnswer::Approve, Ok(())),
@@ -233,7 +233,7 @@ async fn the_persons_answer_goes_to_the_request_it_was_for() {
 
 #[tokio::test]
 async fn no_answer_in_time_is_refused_and_a_late_approval_runs_nothing() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let short = ApprovalLimits {
         answer_within: Duration::from_millis(400),
@@ -261,7 +261,7 @@ async fn no_answer_in_time_is_refused_and_a_late_approval_runs_nothing() {
 
 #[tokio::test]
 async fn a_withdrawn_call_closes_its_question_and_an_approval_afterwards_runs_nothing() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let (withdraw, mut withdrawal) = withdrawable();
     let folder = personal.path().to_path_buf();
@@ -295,7 +295,7 @@ async fn a_withdrawn_call_closes_its_question_and_an_approval_afterwards_runs_no
 async fn an_approval_that_comes_with_the_withdrawal_runs_nothing() {
     // The app's approval and the client's cancel arrive together: the request must still be
     // open when the approval is read, and a withdrawn one is not.
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let (withdraw, mut withdrawal) = withdrawable();
     let folder = personal.path().to_path_buf();
@@ -315,7 +315,7 @@ async fn an_approval_that_comes_with_the_withdrawal_runs_nothing() {
 
 #[tokio::test]
 async fn an_app_that_closes_mid_request_approves_nothing_and_takes_its_key() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     assert!(key_file(personal.path()).exists());
     let folder = personal.path().to_path_buf();
@@ -344,7 +344,7 @@ async fn an_app_that_closes_mid_request_approves_nothing_and_takes_its_key() {
 #[tokio::test]
 async fn a_second_request_on_a_server_while_one_is_open_is_refused_at_once() {
     // Two `spelaionssh mcp` asking about the same server: the app asks one at a time.
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let folder = personal.path().to_path_buf();
     let first = tokio::spawn({
@@ -376,7 +376,7 @@ async fn a_second_request_on_a_server_while_one_is_open_is_refused_at_once() {
 
 #[tokio::test]
 async fn a_servers_containers_wait_with_it_and_a_cluster_entrys_pods_with_each_other() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let folder = personal.path().to_path_buf();
     for (waiting, beside, busy) in [
@@ -422,7 +422,7 @@ async fn a_servers_containers_wait_with_it_and_a_cluster_entrys_pods_with_each_o
 
 #[tokio::test]
 async fn a_sixth_call_is_refused_whichever_mcp_asks_until_one_is_answered() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let folder = personal.path().to_path_buf();
     let ask_about = |sent: WireRequest| {
@@ -474,7 +474,7 @@ fn the_app_keeps_the_longest_wait_open() {
 
 #[tokio::test]
 async fn a_second_app_of_the_same_folder_is_refused_and_leaves_the_first_ones_key() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (_first, _notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let written = std::fs::read(key_file(personal.path())).unwrap();
     assert!(matches!(
@@ -514,7 +514,7 @@ async fn own_endpoint(
 
 #[tokio::test]
 async fn an_endpoint_without_the_key_gets_nothing_of_the_call() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     // The person's app wrote a key; whoever holds the endpoint has another.
     Key::random()
         .unwrap()
@@ -554,7 +554,7 @@ async fn an_endpoint_without_the_key_gets_nothing_of_the_call() {
 
 #[tokio::test]
 async fn an_answer_for_another_request_forged_or_replayed_approves_nothing() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let key = Key::random().unwrap();
     key.write(&key_file(personal.path())).unwrap();
 
@@ -675,7 +675,7 @@ async fn an_answer_for_another_request_forged_or_replayed_approves_nothing() {
 
 #[tokio::test]
 async fn a_client_that_does_not_prove_the_key_or_does_not_seal_its_request_asks_nothing() {
-    let personal = tempfile::tempdir().unwrap();
+    let personal = spelaionssh_testing::folder();
     let (endpoint, mut notices) = ApprovalEndpoint::open(personal.path()).unwrap();
     let address = endpoint.address().clone();
 
