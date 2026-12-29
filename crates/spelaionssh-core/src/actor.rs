@@ -94,6 +94,9 @@ pub(crate) enum Command {
     Close,
 }
 
+/// Why nothing connects while an update is being installed.
+const UPDATE_INSTALLING: &str = "an update of the app is being installed";
+
 /// What a session reconnects with: its connection resolved again, and whoever asked.
 pub(crate) struct Again {
     pub(crate) connection: ResolvedConnection,
@@ -414,6 +417,9 @@ impl Actor {
         programs: Arc<dyn Programs>,
         interaction: Arc<dyn Interaction>,
     ) -> Option<SessionState> {
+        if let Some(refused) = self.life_refused() {
+            return Some(refused);
+        }
         self.log = connection.log.as_ref().map(|log| {
             let core = self.core.clone();
             let session = self.session;
@@ -1144,6 +1150,9 @@ impl Actor {
         container: Option<&LocalContainer>,
         directory: Option<&std::path::Path>,
     ) -> Option<SessionState> {
+        if let Some(refused) = self.life_refused() {
+            return Some(refused);
+        }
         // A container's shell, marked for this life so that closing the session ends it (SSH-349).
         let shell = match container {
             Some(LocalContainer::Shell { ends, .. }) => {
@@ -1664,6 +1673,15 @@ impl Actor {
                 message,
             },
         }
+    }
+
+    /// The failure of a life that starts while an update is being installed, which would end it
+    /// with nobody asked (SSH-423).
+    fn life_refused(&self) -> Option<SessionState> {
+        self.core
+            .upgrade()?
+            .refuses_life(self.session)
+            .then(|| self.failure(FailureKind::UpdateInstalling, UPDATE_INSTALLING.into()))
     }
 
     /// The session's channel is on connection `number` of its route: the core is told.

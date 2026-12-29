@@ -208,6 +208,8 @@ export function failureText(kind: FailureKindItem): StateText {
       return { key: "session.failure.secrets", values: {}, lists: { problem: [secretFailureText(kind.problem)] } };
     case "coreClosing":
       return { key: "session.failure.coreClosing", values: {} };
+    case "updateInstalling":
+      return { key: "session.failure.updateInstalling", values: {} };
     case "other":
       return { key: "session.failure.other", values: { detail: kind.detail } };
     default: {
@@ -315,6 +317,7 @@ export function refusedKey(state: SessionStateItem): {
     case "connect":
     case "secrets":
     case "coreClosing":
+    case "updateInstalling":
     case "other":
       return null;
     default: {

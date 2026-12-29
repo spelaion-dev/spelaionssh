@@ -1,7 +1,7 @@
 // The page's side of the app's signed updates (SSH-76), the parts that need no window. The core
 // side (`src-tauri/src/update.rs`) looks for an update, verifies it and installs it; the page
 // only asks, shows what it answered, and passes on the person's choice.
-import type { UpdateCheckItem } from "./bindings";
+import type { CommandError, LifeItem, UpdateCheckItem } from "./bindings";
 
 /** What this window knows of updates. */
 export type UpdateState =
@@ -32,11 +32,26 @@ export function offered(state: UpdateState): Offer | null {
 /** The steps of installing one, in the update dialog. */
 export type InstallStep =
   | { readonly kind: "counting" }
-  | { readonly kind: "confirm"; readonly live: number }
+  /** The question: `live` is every session it closes, which the answer names; `again` when one of
+   *  them was opened after the person had answered it. */
+  | { readonly kind: "confirm"; readonly live: readonly LifeItem[]; readonly again: boolean }
   | { readonly kind: "downloading"; readonly received: number; readonly total: number | null }
   | { readonly kind: "installing" }
   | { readonly kind: "refused"; readonly text: string }
   | { readonly kind: "failed"; readonly text: string };
+
+/** The step after the core did not install it: the question again when a session is live that the
+ *  person was not told of, else why, in `text`. */
+export function notInstalled(error: CommandError, text: string): InstallStep {
+  switch (error.kind) {
+    case "liveSessions":
+      return { kind: "confirm", live: error.live, again: true };
+    case "updateRefused":
+      return { kind: "refused", text };
+    default:
+      return { kind: "failed", text };
+  }
+}
 
 /** Whether the dialog may be closed now: not while the update is downloading or installing. */
 export function closable(step: InstallStep): boolean {

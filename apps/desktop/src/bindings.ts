@@ -797,13 +797,13 @@ export const commands = {
 	systemFonts: () => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("system_fonts")),
 	/**  Looks for a newer version of the app. */
 	checkForUpdate: () => typedError<UpdateCheckItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("check_for_update")),
-	/**  How many sessions installing an update would close. */
-	liveSessionCount: () => typedError<number, CommandError_Serialize>(__TAURI_INVOKE("live_session_count")),
+	/**  The sessions installing an update would close. */
+	liveSessions: () => typedError<LifeItem[], CommandError_Serialize>(__TAURI_INVOKE("live_sessions")),
 	/**
-	 *  Installs the update the last check offered, closing `closing_sessions` live sessions; the
-	 *  app then starts again as the new version.
+	 *  Installs the update the last check offered, closing the live sessions the person was `told`
+	 *  of; the app then starts again as the new version.
 	 */
-	installUpdate: (version: string, closingSessions: number) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("install_update", { version, closingSessions })),
+	installUpdate: (version: string, told: LifeItem[]) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("install_update", { version, told })),
 	/**  The page has drawn for the first time. */
 	pageReady: () => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("page_ready")),
 	/**  The page shows the interface in `language`: the notifications follow it. */
@@ -1782,10 +1782,11 @@ command: string } |
  */
 { kind: "updateCheckFailed"; detail: string } | 
 /**
- *  More sessions are live than the person was told installing would close: how many now.
- *  Nothing was closed or installed; the page asks again.
+ *  A session is live that the person was not told installing would close: opened, or
+ *  connected again, since they were. Every one that is live now. Nothing was closed or
+ *  installed; the page asks again.
  */
-{ kind: "liveSessions"; count: number } | 
+{ kind: "liveSessions"; live: LifeItem[] } | 
 /**
  *  The update to install is not the one the last check offered: check again. Nothing
  *  changed.
@@ -1796,6 +1797,8 @@ command: string } |
  *  Nothing was installed or closed.
  */
 { kind: "updateNotAlone" } | 
+/**  Another window is installing the update already. Nothing changed. */
+{ kind: "updateUnderWay" } | 
 /**
  *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
  *  with, or signed by someone else. It was refused; nothing was installed or closed.
@@ -1914,10 +1917,11 @@ command: string } |
  */
 { kind: "updateCheckFailed"; detail: string } | 
 /**
- *  More sessions are live than the person was told installing would close: how many now.
- *  Nothing was closed or installed; the page asks again.
+ *  A session is live that the person was not told installing would close: opened, or
+ *  connected again, since they were. Every one that is live now. Nothing was closed or
+ *  installed; the page asks again.
  */
-{ kind: "liveSessions"; count: number } | 
+{ kind: "liveSessions"; live: LifeItem[] } | 
 /**
  *  The update to install is not the one the last check offered: check again. Nothing
  *  changed.
@@ -1928,6 +1932,8 @@ command: string } |
  *  Nothing was installed or closed.
  */
 { kind: "updateNotAlone" } | 
+/**  Another window is installing the update already. Nothing changed. */
+{ kind: "updateUnderWay" } | 
 /**
  *  The update arrived but is not what SpelaionSSH's key signed for that version: tampered
  *  with, or signed by someone else. It was refused; nothing was installed or closed.
@@ -2645,7 +2651,9 @@ detail: string } |
 /**  A password of the route could not be read. */
 { kind: "secrets"; problem: SecretFailureItem_Deserialize } | 
 /**  The core is closing. */
-{ kind: "coreClosing" } | { kind: "other"; 
+{ kind: "coreClosing" } | 
+/**  An update of the app is being installed (SSH-423). */
+{ kind: "updateInstalling" } | { kind: "other"; 
 /**  What failed, in the system's or another program's words. */
 detail: string };
 
@@ -2682,7 +2690,9 @@ detail: string } |
 /**  A password of the route could not be read. */
 { kind: "secrets"; problem: SecretFailureItem_Serialize } | 
 /**  The core is closing. */
-{ kind: "coreClosing" } | { kind: "other"; 
+{ kind: "coreClosing" } | 
+/**  An update of the app is being installed (SSH-423). */
+{ kind: "updateInstalling" } | { kind: "other"; 
 /**  What failed, in the system's or another program's words. */
 detail: string };
 
@@ -3660,6 +3670,12 @@ export type LeftPlaceItem =
 
 /**  Where the `legacy_algorithms` switch stands for a hop that offers legacy algorithms. */
 export type LegacySwitchItem = "off" | "jumpServer";
+
+/**
+ *  A live session as the person was told of it: the same one, connected again, is another. Exact
+ *  on the page up to 2^53, far past any run of the app.
+ */
+export type LifeItem = number;
 
 export type LineKindItem = "key" | "revoked" | "certAuthority" | "unknown";
 

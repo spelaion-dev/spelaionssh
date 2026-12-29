@@ -33,7 +33,7 @@ use crate::event::CoreEvent;
 use crate::groups::{GroupError, Groups, InputGroup, Joining};
 use crate::routes::Routes;
 use crate::session::{
-    GroupId, SessionId, SessionKind, SessionState, SessionSummary, TerminalSize, ViewId,
+    GroupId, LifeId, SessionId, SessionKind, SessionState, SessionSummary, TerminalSize, ViewId,
 };
 use crate::view::{InputOrigin, RECENT_OUTPUT_DEFAULT_BYTES, ViewSink};
 
@@ -243,10 +243,52 @@ struct Directory {
     /// The command bar's lines (WORK-5), for every window; in memory only.
     command_history: History,
     subscribers: Vec<mpsc::UnboundedSender<CoreEvent>>,
+    /// The last life a session started, of any of them.
+    last_life: u64,
+    /// While new lives are held ([`Core::hold_new_lives`]): the last one that is not.
+    held_after: Option<LifeId>,
+}
+
+impl Directory {
+    /// The number of a life that starts now.
+    fn new_life(&mut self) -> LifeId {
+        self.last_life += 1;
+        LifeId(self.last_life)
+    }
+
+    /// The lives going on now.
+    fn live(&self) -> Vec<LifeId> {
+        self.sessions
+            .values()
+            .filter(|entry| entry.summary.state.is_live())
+            .map(|entry| entry.life)
+            .collect()
+    }
+}
+
+/// No session starts to connect until this is dropped ([`Core::hold_new_lives`]).
+pub struct HeldLives {
+    shared: Arc<Shared>,
+    live: Vec<LifeId>,
+}
+
+impl HeldLives {
+    /// Every life that was going on when they were held: none is missing, and none starts later.
+    pub fn live(&self) -> &[LifeId] {
+        &self.live
+    }
+}
+
+impl Drop for HeldLives {
+    fn drop(&mut self) {
+        self.shared.directory().held_after = None;
+    }
 }
 
 struct Entry {
     summary: SessionSummary,
+    /// Its life now, or its last one.
+    life: LifeId,
     commands: mpsc::UnboundedSender<Command>,
     /// A quick connection's target (CONN-5): what it is resolved from again to reconnect, since
     /// no file holds it.
@@ -519,6 +561,25 @@ impl Core {
             .values()
             .map(|entry| entry.summary.clone())
             .collect()
+    }
+
+    /// The sessions connecting or connected now, by the life each is in.
+    pub fn live(&self) -> Vec<LifeId> {
+        self.shared.directory().live()
+    }
+
+    /// An update is about to close every session (SSH-423): from now until what this gives is
+    /// dropped, one that opens or connects again fails at once ([`FailureKind::UpdateInstalling`])
+    /// and reaches nothing. Those already live go on. Held by one at a time.
+    ///
+    /// [`FailureKind::UpdateInstalling`]: crate::FailureKind::UpdateInstalling
+    pub fn hold_new_lives(&self) -> HeldLives {
+        let mut directory = self.shared.directory();
+        directory.held_after = Some(LifeId(directory.last_life));
+        HeldLives {
+            shared: Arc::clone(&self.shared),
+            live: directory.live(),
+        }
     }
 
     /// Resolves the connection and starts a session at `size`. It returns as soon as the
@@ -905,10 +966,12 @@ impl Core {
                 name: summary.name.clone(),
                 state,
             });
+            let life = directory.new_life();
             directory.sessions.insert(
                 session,
                 Entry {
                     summary,
+                    life,
                     commands,
                     quick: None,
                     log: log.clone(),
@@ -1010,10 +1073,12 @@ impl Core {
                 name: summary.name.clone(),
                 state,
             });
+            let life = directory.new_life();
             directory.sessions.insert(
                 session,
                 Entry {
                     summary,
+                    life,
                     commands,
                     quick,
                     log: log.clone(),
@@ -2407,6 +2472,17 @@ impl Shared {
         &self.panes
     }
 
+    /// Whether the life `session` is in started while new ones are held.
+    pub(crate) fn refuses_life(&self, session: SessionId) -> bool {
+        let directory = self.directory();
+        directory.held_after.is_some_and(|last| {
+            directory
+                .sessions
+                .get(&session)
+                .is_some_and(|entry| entry.life > last)
+        })
+    }
+
     fn send(&self, session: SessionId, command: Command) {
         if let Some(entry) = self.directory().sessions.get(&session) {
             // An actor that has ended has removed its entry already, or is about to.
@@ -2434,7 +2510,15 @@ impl Shared {
         let mut with_session = None;
         match &event {
             CoreEvent::SessionChanged { session, state } => {
+                // Connecting again is another life.
+                let starts = state.is_live()
+                    && directory
+                        .sessions
+                        .get(session)
+                        .is_some_and(|entry| !entry.summary.state.is_live());
+                let life = starts.then(|| directory.new_life());
                 if let Some(entry) = directory.sessions.get_mut(session) {
+                    entry.life = life.unwrap_or(entry.life);
                     let was = entry.summary.state == SessionState::Connected;
                     let is = *state == SessionState::Connected;
                     entry.summary.state = state.clone();

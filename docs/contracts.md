@@ -995,6 +995,12 @@ impl Core {
   `Core::end_container_shells(limit)` closes every such session and waits for all of them to
   end, those of sessions just closed included, for `limit` in all: an adapter calls it as it
   quits, and before it installs an update.
+- **While an update is installed** (SSH-423): each time a session starts to connect is a life of
+  its own, a `LifeId` never used again; `Core::live()` lists those going on.
+  `Core::hold_new_lives()` stops new ones until the `HeldLives` it gives is dropped: a session of
+  any kind that opens or connects again fails at once with `FailureKind::UpdateInstalling` and
+  reaches nothing. `HeldLives::live()` is every life already going on, read under the same lock, so
+  that none starts unseen between the last question to the person and the end of the app.
 - **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
   `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
   find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).

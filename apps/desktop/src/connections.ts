@@ -1185,11 +1185,13 @@ export function errorDetail(error: CommandError): StateText {
     case "updateCheckFailed":
       return { key: "errors.updateCheckFailed", values: { detail: error.detail } };
     case "liveSessions":
-      return { key: countedKey("errors.liveSessions", error.count), values: { count: String(error.count) } };
+      return { key: countedKey("errors.liveSessions", error.live.length), values: { count: String(error.live.length) } };
     case "updateGone":
       return { key: "errors.updateGone", values: {} };
     case "updateNotAlone":
       return { key: "errors.updateNotAlone", values: {} };
+    case "updateUnderWay":
+      return { key: "errors.updateUnderWay", values: {} };
     case "updateRefused":
       return { key: "errors.updateRefused", values: { version: error.version, detail: error.detail } };
     case "updateFailed":

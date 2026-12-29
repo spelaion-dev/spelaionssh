@@ -115,8 +115,10 @@ When a newer version is there, the window says so, with **Update…** and **Late
 shows what changed and how many sessions are live: installing closes them, and none reconnects
 afterwards, so nothing you typed or ran in them is sent again. **Install and restart** downloads
 the update and checks it against SpelaionSSH's signing key before anything is closed or
-installed; an update that does not match is refused, and nothing is installed. A build from
-source does not update itself.
+installed; an update that does not match is refused, and nothing is installed. If you open a
+session, or connect one again, before that, nothing closes and the window asks you again. While
+the update is being installed no session connects, as it would close with the rest: if the update
+is not installed in the end, connect it again. A build from source does not update itself.
 
 ## MCP agents
 

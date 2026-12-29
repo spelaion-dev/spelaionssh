@@ -88,7 +88,7 @@ mod views;
 pub mod workspace;
 pub mod x_server;
 
-pub use crate::core::{CheckError, Core, PersonAction, Subscription};
+pub use crate::core::{CheckError, Core, HeldLives, PersonAction, Subscription};
 pub use check::{CheckOutcome, CheckPart, CheckStep, ConnectionCheck};
 pub use command_bar::{LineError, LineSent, Sending};
 pub use connection_log::LogLine;
@@ -103,10 +103,10 @@ pub use session::{
     AlgorithmFailure, BeforeConnectProblem, CertificateFailure, ChannelAsked, ChannelStepFailure,
     ConnectFailure, ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind,
     GroupId, HopCommandFailure, HopFailure, HopKeyExchange, HostKeyOffer, HostKeyOfferPlace,
-    HostKeyPart, HostLineFailure, KeyFailure, KeychainFailure, LegacySwitchFailure, LoginPart,
-    LoginTried, ProgramHow, ProxyProblem, RouteFailure, SavedContainerBy, SavedContainerProblem,
-    SecretFailure, SecretProgram, SecretWhose, SessionId, SessionKind, SessionState,
-    SessionSummary, StoredKey, TerminalSize, ViewId,
+    HostKeyPart, HostLineFailure, KeyFailure, KeychainFailure, LegacySwitchFailure, LifeId,
+    LoginPart, LoginTried, ProgramHow, ProxyProblem, RouteFailure, SavedContainerBy,
+    SavedContainerProblem, SecretFailure, SecretProgram, SecretWhose, SessionId, SessionKind,
+    SessionState, SessionSummary, StoredKey, TerminalSize, ViewId,
 };
 pub use typed::{KeptForServer, TypedPasswords};
 pub use unlocked::UnlockedKeys;
