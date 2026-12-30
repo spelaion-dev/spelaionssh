@@ -243,7 +243,8 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   checks the fingerprint, looks at the file again right before the rename (`atomic.rs`), and
   keeps `<file>.spelaionssh-backup-<time>`. An error names the file, a line and a column, never
   the parser's words, which quote the file. `lasting_program`: an AppImage's own file, none for a
-  macOS app run from its random folder. `tests/mcp_clients.rs`, over
+  macOS app run from its random folder or from the disk image it was downloaded in (a volume
+  called as the app; SSH-438). `tests/mcp_clients.rs`, over
   `tests/fixtures/mcp_clients/`.
 - `agents.rs` (SSH-60): `ssh/agents.toml` in the personal folder, `deny_unknown_fields`;
   a folder written in it is made canonical (`team_folder_root`) when it can be, so it matches
