@@ -1456,8 +1456,20 @@ The app updates itself from the project's GitHub releases; `docs/releasing.md`, 
   what saves a second download.
 - One window at a time: another that asks while the update is downloaded or installed is answered
   `UpdateUnderWay`.
-- What agents run is not asked about: their server is another process, which on Linux and macOS goes
-  on, and which the Windows installer closes, as it closes every program of that name.
+- What agents have under way is asked about on Windows only (SSH-428): their server is another
+  process, which the Windows installer closes, as it closes every program of that name, and which on
+  Linux and macOS goes on (`Updates::agents`, `None` there). It is one `WorkItem::Agents`, with no
+  number: the core's `AgentsWork` is a lock, which says that there is some and neither which nor how
+  many, so one that takes the place of another is not asked about again. `hold` lets no call start
+  before it looks, and never waits for what goes on, as a shell of an agent may stay open for hours.
+  The plugin ends the app as it starts the installer, and that hold with it, before the installer
+  closes the servers: `quit_for_the_installer` leaves a mark that refuses calls for two minutes at
+  most, which goes when the installer did not start and as the app starts (`installer_starts`,
+  `installer_is_over`). The tests of `update.rs` run an agent's command in a second process, with the
+  look turned on by hand; that Windows alone has it, and that the app takes the mark away as it
+  starts, are the smoke test's (`agentsWorkIsAskedAbout`).
+- The question says that nothing connects or starts again afterwards. An X server that the settings
+  start with the app does, and then it says so (`underWayXServer`, `xServerComesBack`).
 - One copy at a time (SSH-416): every copy, able to update itself or not, holds a shared lock on
   `ssh/running.lock` in the personal folder (`running.rs` in the core, a security file).
   `install_update` needs it for itself alone, asked before the download and kept from the last look

@@ -1,6 +1,9 @@
 // An agent, for the smoke test and the guide's pictures (SSH-276, SSH-217): `spelaionssh mcp`
 // started as an MCP client starts it, over standard input and output, calling its tools.
 import { spawn } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
 
 /** `spelaionssh mcp` (`cli`) as an MCP client starts it, with `env` (the person's folder its
  *  `SPELAION_USER_DIR`), once it said who it is (`client`, by default `smoke-agent 1`). `call`
@@ -79,5 +82,44 @@ export async function proposeAsAnAgent(options, batches) {
     return results;
   } finally {
     await agent.close();
+  }
+}
+
+/** SSH-428: whether the app says that agents have something under way, asked with `underWay` (the
+ *  kinds of work an update would cut), while a command of an agent runs through the app's own
+ *  program (`app`), as an AI client starts it, and once it ended: `{ running, ended }`. The command
+ *  is on a server that takes the connection and says nothing. The person's folder, `personal`, is
+ *  left as it was. */
+export async function agentsWorkSeen({ app, env, personal, underWay }) {
+  const server = join(personal, "servers", "agent-silent.toml");
+  const agents = join(personal, "ssh", "agents.toml");
+  const before = existsSync(agents) ? readFileSync(agents, "utf8") : null;
+  const sockets = [];
+  const silent = createServer();
+  const reached = new Promise((done) => silent.on("connection", (socket) => (socket.on("error", () => {}), sockets.push(socket), done())));
+  await new Promise((done) => silent.listen(0, "127.0.0.1", done));
+  let agent = null;
+  let timer;
+  try {
+    writeFileSync(server, `schema_version = 1\nhost = "127.0.0.1"\nport = ${silent.address().port}\nuser = "u"\nconnect_timeout = 120\n`);
+    writeFileSync(agents, `${before ?? "schema_version = 1\n"}\n[[access]]\nserver = "agent-silent"\nrun_commands = true\n`);
+    agent = await startAgent({ cli: app, env });
+    const call = agent.call("run_command", { connection: "agent-silent", command: "sleep 60" }, 60_000);
+    const answered = call.then(({ text }) => Promise.reject(new Error(`the agent's command ended at once: ${text}`)));
+    const late = new Promise((_, fail) => (timer = setTimeout(() => fail(new Error("the agent's command did not reach the server")), 30_000)));
+    await Promise.race([reached, answered, late]);
+    answered.catch(() => {});
+    const running = (await underWay()).includes("agents");
+    for (const socket of sockets) socket.destroy();
+    await call;
+    return { running, ended: (await underWay()).includes("agents") };
+  } finally {
+    clearTimeout(timer);
+    for (const socket of sockets) socket.destroy();
+    silent.close();
+    if (agent !== null) await agent.close();
+    rmSync(server, { force: true });
+    if (before === null) rmSync(agents, { force: true });
+    else writeFileSync(agents, before);
   }
 }

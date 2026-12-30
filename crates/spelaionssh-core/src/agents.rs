@@ -211,7 +211,7 @@ pub enum AgentError {
     /// The app is installing an update, whose installer closes this server (SSH-428).
     #[error(
         "an update of SpelaionSSH is being installed, which ends all that agents run through it, \
-         so no call starts now. Nothing ran; call again once SpelaionSSH is open again"
+         so no call starts now. Nothing ran; call again in a few minutes, and if this server is gone by then, the person starts the AI client again"
     )]
     UpdateInstalling,
     /// Agents see the server, and not this capability.

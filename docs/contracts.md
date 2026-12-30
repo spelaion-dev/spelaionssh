@@ -1011,7 +1011,13 @@ impl Core {
   them. `HeldWork::under_way()` is what was already going on, read once nothing more can start, so
   that nothing starts unseen between the last question to the person and the end of the app; all of
   it goes on meanwhile. Not in the list: a file panel's other operations, each one request to the
-  server, and what agents run, in a process of their own.
+  server, and what agents have under way, in processes of their own (SSH-428): that is
+  `agents_work::AgentsWork` over the personal folder, for the app on Windows, whose installer closes
+  them. `under_way()` says whether there is some; `hold()` lets no call of an agent start until the
+  `AgentsHeld` it gives is dropped, with `under_way()` of its own, read once none can start, or
+  answers `None` when one was starting and did not end doing so. `installer_starts()` keeps calls out
+  after the app has ended, for two minutes at most, and `installer_is_over()` lets them in again. A call refused then has the
+  `UpdateInstalling` of `AgentError` and its audit entry.
 - **A container saved as a connection** (SSH-96, CONT-6): a server whose file has
   `[container]` resolves with `ResolvedConnection::container` (`SavedContainer { engine,
   find: Name | Label { key, value }, session }`, every text allowlisted by the configuration).

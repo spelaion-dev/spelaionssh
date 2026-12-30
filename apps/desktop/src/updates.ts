@@ -1,7 +1,7 @@
 // The page's side of the app's signed updates (SSH-76), the parts that need no window. The core
 // side (`src-tauri/src/update.rs`) looks for an update, verifies it and installs it; the page
 // only asks, shows what it answered, and passes on the person's choice.
-import type { CommandError, UpdateCheckItem, UpdateProgress, WorkItem } from "./bindings";
+import type { CommandError, UpdateCheckItem, UpdateProgress, WorkItem, XServerStartItem } from "./bindings";
 
 /** What this window knows of updates. */
 export type UpdateState =
@@ -69,11 +69,16 @@ export function progressed(step: InstallStep, progress: UpdateProgress): Install
 }
 
 /** The kinds of work, in the order the question names them. */
-const KINDS = ["session", "transfer", "forward", "run", "edit", "publicKey", "startupFile", "container", "deletion", "xServer"] as const satisfies readonly WorkItem["kind"][];
+const KINDS = ["session", "transfer", "forward", "run", "edit", "publicKey", "startupFile", "container", "deletion", "xServer", "agents"] as const satisfies readonly WorkItem["kind"][];
 
 /** How many of `work` there are of each kind that has some. */
 export function byKind(work: readonly WorkItem[]): { kind: WorkItem["kind"]; count: number }[] {
   return KINDS.map((kind) => ({ kind, count: work.filter((item) => item.kind === kind).length })).filter(({ count }) => count > 0);
+}
+
+/** Whether the X server that installing cuts starts again with the app, as the settings say. */
+export function xServerComesBack(work: readonly WorkItem[], start: XServerStartItem | null): boolean {
+  return start === "withApp" && work.some((item) => item.kind === "xServer");
 }
 
 /** Whether the dialog may be closed now: not while the update is downloading or installing. */

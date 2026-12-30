@@ -116,14 +116,16 @@ shows what changed and what is under way: live sessions, unfinished transfers, f
 running on several servers, files open for editing, the X server the app started, and what is being
 done at that moment to a server or a container: a key being installed, a startup file being changed,
 a container starting or stopping, a folder being deleted. Installing cuts all of it, and nothing
-connects or starts again afterwards, so nothing you typed or ran is sent again. What an agent is
-running is not counted; on Windows, installing cuts that too. **Install and restart** downloads the
+connects or starts again afterwards, so nothing you typed or ran is sent again; only an X server set
+to start **When the app starts** does so again. On Windows, installing also cuts what your agents are
+doing, a shell that they left open included, and the question says so, without saying which; on Linux
+and macOS that goes on. **Install and restart** downloads the
 update and checks it against SpelaionSSH's signing key before anything is closed or installed; an
 update that does not match is refused, and nothing is installed. If something else starts before
 that, nothing closes and the window asks you again.
 
 While the update is being installed nothing new connects or starts, as it would be cut with the
-rest. On Linux the system may ask for the administrator's password, in a window or in the terminal
+rest. On Windows that holds for your agents too: each call is refused, with the reason. On Linux the system may ask for the administrator's password, in a window or in the terminal
 you started SpelaionSSH from. If the update is not installed in the end, what was under way goes on,
 and **Update…** tries again. A build from source does not update itself.
 

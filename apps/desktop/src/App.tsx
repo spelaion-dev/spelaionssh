@@ -2026,7 +2026,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
         ) : (
           <SettingsUnavailable onClose={() => setSettingsOpen(null)} />
         ))}
-      {installing && <UpdateDialog offer={installing} onClose={() => setInstalling(null)} />}
+      {installing && <UpdateDialog offer={installing} xServerStart={settings?.xServerStart ?? null} onClose={() => setInstalling(null)} />}
       {confirmClose && (
         <CloseSessions
           live={confirmClose.live}

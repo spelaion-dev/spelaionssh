@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, events, type WorkItem } from "../bindings";
+import { commands, events, type WorkItem, type XServerStartItem } from "../bindings";
 import { countedKey } from "../counted";
 import { errorText } from "../errorText";
 import { platformOf } from "../paste";
-import { byKind, closable, type InstallStep, megabytes, notInstalled, type Offer, offered, percent, progressed, type UpdateState } from "../updates";
+import { byKind, closable, type InstallStep, megabytes, notInstalled, type Offer, offered, percent, progressed, type UpdateState, xServerComesBack } from "../updates";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icons";
 
@@ -28,10 +28,10 @@ export function UpdateNotice({ offer, onUpdate, onLater }: { offer: Offer; onUpd
 }
 
 /** Installing an update: what it cuts, asked first (nothing reconnects or starts again
- *  afterwards), and again, saying so, when something else is under way by then; then its download,
+ *  afterwards, but an X server that `xServerStart` starts with the app), and again, saying so, when something else is under way by then; then its download,
  *  which the core verifies against SpelaionSSH's signing key before anything closes or is
  *  installed. A refused update says so and changes nothing. */
-export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => void }) {
+export function UpdateDialog({ offer, xServerStart, onClose }: { offer: Offer; xServerStart: XServerStartItem | null; onClose: () => void }) {
   const { t, i18n } = useTranslation("shell");
   const [step, setStep] = useState<InstallStep>({ kind: "counting" });
 
@@ -70,8 +70,11 @@ export function UpdateDialog({ offer, onClose }: { offer: Offer; onClose: () => 
     if (work.every((item) => item.kind === "session")) {
       return work.length === 1 ? t("updates.liveOne") : t("updates.liveMany", { count: String(work.length) });
     }
-    const each = byKind(work).map(({ kind, count }) => t(countedKey(`updates.work.${kind}`, count), { count: String(count) }));
-    return t("updates.underWay", { list: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(each) });
+    const each = byKind(work).map(({ kind, count }) =>
+      // Of the agents' work it is known only that there is some.
+      kind === "agents" ? t("updates.work.agents") : t(countedKey(`updates.work.${kind}`, count), { count: String(count) }),
+    );
+    return t(xServerComesBack(work, xServerStart) ? "updates.underWayXServer" : "updates.underWay", { list: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(each) });
   };
 
   const body = () => {

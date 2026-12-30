@@ -49,10 +49,11 @@ The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
   first what is under way: the live sessions, the unfinished transfers, the forwards, the commands
   running on several servers, the files open for editing, the short changes to a server or a
   container that have not ended and the X server the app started. Installing cuts all of it, and
-  nothing reconnects, starts or is sent again afterwards (the app always starts with no sessions).
+  nothing reconnects, starts or is sent again afterwards (the app always starts with no sessions),
+  but an X server that the settings start with the app, and then it says so.
   If something else starts, or a session is connected again, before the update is installed, nothing
-  closes and it asks again, saying so. What an agent is running is not counted, and on Windows it is
-  cut too.
+  closes and it asks again, saying so. On Windows the installer cuts what agents are doing too: it is
+  asked about, without saying which nor how many. Elsewhere it goes on.
 - **Verified first.** The update is downloaded and its signature checked against the public
   key built into the app, together with the version it was signed for, before any session
   closes or anything is installed. A tampered update, or one signed by any other key, is
@@ -61,8 +62,8 @@ The app updates itself from the project's GitHub releases (SSH-76, PLAT-2):
   would close it, sessions and all, without asking. The app says so before it downloads anything,
   and looks again before it installs. A copy with another personal folder is not noticed.
 - **While it installs** no window closes, so the app does not end with half a program written, and
-  nothing new connects or starts, as it would end with the app: each says why, and can be tried
-  again if the update is not installed. What was under way goes on until the new version is in
+  nothing new connects or starts, as it would end with the app, on Windows an agent's call
+  included: each says why, and can be tried again if the update is not installed. What was under way goes on until the new version is in
   place, so a password not given, or an update that cannot be installed, cuts nothing. On Windows,
   if the installer itself does not start, the windows come back, with what quitting ends already
   closed (files open for editing, sessions in containers, the X server the app started and the
