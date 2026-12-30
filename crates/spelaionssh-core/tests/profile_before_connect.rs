@@ -23,9 +23,12 @@ use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, Pty};
-use spelaion_transport::{AnotherConnection, HostInfo, Interaction, Secret, SecretRequest};
+use spelaion_transport::{
+    AnotherConnection, HostInfo, Interaction, Secret, SecretRequest, ToolBeforeConnecting,
+};
 use spelaionssh_config::{
-    AGENTS_FILE, ClusterKey, ConnectionId, KubernetesSettings, LogFormat, SessionLogSettings,
+    AGENTS_FILE, BEFORE_CONNECT_FILE, ClusterKey, ConnectionId, FolderRoot, KubernetesSettings,
+    LogFormat, SessionLogSettings, team_folder_root,
 };
 use spelaionssh_core::agents::{AgentError, AuditLog, CommandLimits, FileLimits};
 use spelaionssh_core::approval::Withdrawal;
@@ -437,23 +440,28 @@ async fn fixture(mode: &str, time_limit: u32) -> Fixture {
     }
 }
 
+/// A server's file: the test's own SSH server, logged in to with the key of `personal`.
+fn server(personal: &Path, port: u16, extra: &str) -> String {
+    format!(
+        "schema_version = 1\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\n\
+         auth = [\"key\"]\nidentity_file = '{}'\n{extra}",
+        personal.join("id_ed25519").display()
+    )
+}
+
 fn write_server(root: &Path, id: &str, port: u16, extra: &str) {
     write(
         root,
         &format!("servers/{id}.toml"),
-        &format!(
-            "schema_version = 1\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\n\
-             auth = [\"key\"]\nidentity_file = '{}'\n{extra}",
-            root.join("id_ed25519").display()
-        ),
+        &server(root, port, extra),
     );
 }
 
 fn core(root: &Path) -> Core {
-    core_with(root, Arc::new(SystemKeychain))
+    core_with(root, &[], Arc::new(SystemKeychain))
 }
 
-fn core_with(root: &Path, keychain: Arc<dyn Keychain>) -> Core {
+fn core_with(root: &Path, folders: &[FolderRoot], keychain: Arc<dyn Keychain>) -> Core {
     let logs = SessionLogSettings {
         every_session: false,
         directory: root.join("logs").display().to_string(),
@@ -461,7 +469,7 @@ fn core_with(root: &Path, keychain: Arc<dyn Keychain>) -> Core {
         format: LogFormat::Text,
     };
     Core::with_keychain(
-        Config::load(root, &[]).with_session_log(logs),
+        Config::load(root, folders).with_session_log(logs),
         KnownHosts {
             team_files: Vec::new(),
             user_file: None,
@@ -1111,6 +1119,14 @@ fn outcomes(check: &ConnectionCheck) -> Vec<&'static str> {
         .steps
         .iter()
         .map(|step| match (&step.part, &step.outcome) {
+            (CheckPart::Tool { name }, outcome) => {
+                assert_eq!(name, "client");
+                match outcome {
+                    CheckOutcome::Reached => "tool ran",
+                    CheckOutcome::Failed { .. } => "tool failed",
+                    CheckOutcome::NotTried => "tool not tried",
+                }
+            }
             (
                 CheckPart::Program {
                     profile,
@@ -1164,6 +1180,251 @@ async fn a_test_runs_it_first_and_a_profile_of_it_alone_can_be_tested() {
         "{check:?}"
     );
     assert_eq!(fails.seen.connections(), 0);
+}
+
+/// The server's own tool that runs before connecting is the first step of its test, before the
+/// program of its profile, also while a session holds the route up: the test opens its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_runs_the_servers_own_tool_first() {
+    let fixture = fixture("ok", 30).await;
+    let root = fixture.dir.path();
+    let out = root.join("tool.txt");
+    write_tool(root, "client", "ok", &out, "");
+    write_server(
+        root,
+        "tooled",
+        fixture.port,
+        "tunnel = \"vpn\"\nbefore_connect = \"client\"\n",
+    );
+    let fixture = Fixture {
+        core: core(root),
+        ..fixture
+    };
+    let test = || async {
+        let check = fixture
+            .core
+            .check_connection(&key("tooled"), Arc::new(NonInteractive))
+            .await
+            .unwrap();
+        assert_eq!(
+            outcomes(&check),
+            ["tool ran", "program ran", "server reached"]
+        );
+    };
+    test().await;
+    assert_eq!((runs(&out), fixture.runs()), (1, 1));
+    fixture.open("tooled").await.connected();
+    test().await;
+    assert_eq!((runs(&out), fixture.runs()), (3, 3));
+    assert_eq!(fixture.seen.connections(), 3);
+}
+
+/// Nothing of the route is tried once the tool stops the test: neither the program of the profile
+/// nor a connection. The step says why, and what the tool wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_whose_tool_fails_tries_nothing_of_the_route() {
+    let fixture = fixture("ok", 30).await;
+    let root = fixture.dir.path();
+    let out = root.join("tool.txt");
+    write_tool(root, "client", "fail", &out, "");
+    for (id, tool) in [("tooled", "client"), ("nobodys", "other")] {
+        write_server(
+            root,
+            id,
+            fixture.port,
+            &format!("tunnel = \"vpn\"\nbefore_connect = \"{tool}\"\n"),
+        );
+    }
+    let core = core(root);
+    let check = core
+        .check_connection(&key("tooled"), Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    assert_eq!(
+        outcomes(&check),
+        ["tool failed", "program not tried", "server not tried"]
+    );
+    assert!(!check.passed());
+    let CheckOutcome::Failed { kind, message } = &check.steps[0].outcome else {
+        panic!("{check:?}");
+    };
+    assert_eq!(
+        *kind,
+        FailureKind::BeforeConnect {
+            tool: "client".into(),
+            problem: BeforeConnectProblem::Exited { code: 4 },
+        }
+    );
+    assert!(message.contains("`client`"), "{message}");
+    assert!(
+        check.steps[0]
+            .said
+            .as_deref()
+            .is_some_and(|said| said.contains("no route to the vpn")),
+        "its own words"
+    );
+    assert_eq!(runs(&out), 1);
+
+    // One the person has not defined stops it too, and starts nothing.
+    let check = core
+        .check_connection(&key("nobodys"), Arc::new(NonInteractive))
+        .await
+        .unwrap();
+    let [tool, rest @ ..] = check.steps.as_slice() else {
+        panic!("{check:?}");
+    };
+    assert!(
+        matches!(
+            &tool.outcome,
+            CheckOutcome::Failed {
+                kind: FailureKind::BeforeConnect {
+                    problem: BeforeConnectProblem::NotDefined,
+                    ..
+                },
+                ..
+            }
+        ),
+        "{check:?}"
+    );
+    assert!(
+        rest.iter()
+            .all(|step| step.outcome == CheckOutcome::NotTried),
+        "{check:?}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!((fixture.runs(), fixture.seen.connections()), (0, 0));
+}
+
+/// Cancelling the test stops its tool with all it started.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_test_stops_the_tool_it_runs() {
+    let fixture = fixture("ok", 30).await;
+    let root = fixture.dir.path();
+    let out = root.join("tool.txt");
+    write_tool(root, "client", "slow", &out, "time_limit = 600\n");
+    write_server(
+        root,
+        "tooled",
+        fixture.port,
+        "before_connect = \"client\"\n",
+    );
+    let core = core(root);
+    let test = tokio::spawn(async move {
+        core.check_connection(&key("tooled"), Arc::new(NonInteractive))
+            .await
+    });
+    until("it started another program", || alive(&out) > 0).await;
+    test.abort();
+    assert!(test.await.unwrap_err().is_cancelled());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!goes_on(&out).await, "nothing of it is left");
+    assert_eq!(fixture.seen.connections(), 0);
+}
+
+/// Whether the person lets a team folder run their tool, and what they were asked.
+struct Lets {
+    yes: bool,
+    asked: Mutex<Vec<ToolBeforeConnecting>>,
+}
+
+impl Lets {
+    fn tool(yes: bool) -> Arc<Self> {
+        Arc::new(Self {
+            yes,
+            asked: Mutex::default(),
+        })
+    }
+}
+
+#[async_trait]
+impl Interaction for Lets {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        panic!("its key is known: {host:?}");
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        panic!("it logs in with a key: {request:?}");
+    }
+
+    async fn confirm_tool_before_connecting(&self, request: &ToolBeforeConnecting) -> bool {
+        self.asked.lock().unwrap().push(request.clone());
+        self.yes
+    }
+}
+
+/// Testing a team folder's server asks before it runs the person's tool, as opening it does: a no
+/// stops the test with nothing run and is not kept, and a yes is, for the tests and the sessions
+/// after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn testing_a_team_folders_server_asks_before_it_runs_the_tool() {
+    let fixture = fixture("ok", 30).await;
+    let personal = fixture.dir.path();
+    let out = personal.join("tool.txt");
+    write_tool(personal, "client", "ok", &out, "");
+    let team = spelaionssh_testing::folder();
+    write(
+        team.path(),
+        ".spelaion/servers/web.toml",
+        &server(personal, fixture.port, "before_connect = \"client\"\n"),
+    );
+    let folder = team_folder_root(team.path()).unwrap();
+    Config::load(personal, std::slice::from_ref(&folder))
+        .trust_folder(&folder, &mut Saved::default())
+        .unwrap();
+    let core = core_with(
+        personal,
+        std::slice::from_ref(&folder),
+        Arc::new(SystemKeychain),
+    );
+    let web = ConnectionKey::in_folder(folder.clone(), ConnectionId::new("web"));
+    let answers = personal.join(BEFORE_CONNECT_FILE);
+
+    // Nobody to ask is a no too.
+    for (ui, asked) in [
+        (Arc::new(NonInteractive) as Arc<dyn Interaction>, None),
+        (Lets::tool(false), Some(1)),
+    ] {
+        let check = core.check_connection(&web, ui).await.unwrap();
+        assert_eq!(
+            outcomes(&check),
+            ["tool failed", "server not tried"],
+            "{asked:?}"
+        );
+        assert!(
+            matches!(
+                &check.steps[0].outcome,
+                CheckOutcome::Failed {
+                    kind: FailureKind::Cancelled,
+                    ..
+                }
+            ),
+            "{check:?}"
+        );
+        assert_eq!(runs(&out), 0, "it did not run");
+        assert!(!answers.exists(), "a no is not kept");
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.seen.connections(), 0, "nothing was tried");
+
+    let yes = Lets::tool(true);
+    let check = core.check_connection(&web, yes.clone()).await.unwrap();
+    assert_eq!(outcomes(&check), ["tool ran", "server reached"]);
+    let asked = yes.asked.lock().unwrap().clone();
+    let [asked] = asked.as_slice() else {
+        panic!("asked once: {asked:?}");
+    };
+    assert_eq!(
+        (asked.tool.as_str(), &asked.program, asked.folder.as_path()),
+        ("client", &program(), folder.as_path())
+    );
+    assert!(answers.is_file(), "a yes is kept");
+
+    let again = Lets::tool(false);
+    let check = core.check_connection(&web, again.clone()).await.unwrap();
+    assert_eq!(outcomes(&check), ["tool ran", "server reached"]);
+    assert!(again.asked.lock().unwrap().is_empty(), "not asked again");
+    assert_eq!((runs(&out), fixture.seen.connections()), (2, 2));
 }
 
 /// An external tool of the person's on such a server: the profile is a program alone, so the tool
@@ -1259,7 +1520,7 @@ async fn a_forward_that_starts_with_its_session_never_runs_it() {
             lets_go: AtomicBool::new(!cut),
         });
         let fixture = Fixture {
-            core: core_with(root, keychain.clone()),
+            core: core_with(root, &[], keychain.clone()),
             ..fixture
         };
         fixture.open("web").await.connected();

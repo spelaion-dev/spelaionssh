@@ -411,11 +411,12 @@ impl Core {
     /// and why each life stopped. Each line is also announced, as `CoreEvent::SessionLog`.
     pub fn session_log(&self, session: SessionId) -> Vec<LogLine>;
 
-    /// "Test connection" (ROUTE-5): each part of the server's route (proxy, hops, the server
-    /// itself) reached in order on a connection of its own, its questions asked through
-    /// `interaction`. No session is opened and nothing typed is remembered. Failing to connect
-    /// is a step of the result (`CheckOutcome::Failed`, the parts after it `NotTried`), not an
-    /// error: the error is only for what stops it starting (it does not resolve, a password
+    /// "Test connection" (ROUTE-5): the server's tool that runs before connecting and its
+    /// profile's program, then each part of the server's route (proxy, hops, the server itself)
+    /// reached in order on a connection of its own, its questions asked through `interaction`. No
+    /// session is opened and nothing typed is remembered. A tool that fails, or a failure to
+    /// connect, is a step of the result (`CheckOutcome::Failed`, the parts after it `NotTried`),
+    /// not an error: the error is only for what stops it starting (it does not resolve, a password
     /// reference cannot be read).
     pub async fn check_connection(
         &self,
@@ -1248,6 +1249,9 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   output) in `FilesError::Unavailable`, `ForwardState::Failed` or `ContainerError`. A tool
   started on the server (`tools::run`) runs it first with `before_connect::prepare`, and a
   failure is `ToolState::Failed` with the same text.
+- **A connection test runs it too** (`check::run`, SSH-441), as its first step (`CheckPart::Tool`),
+  asking as a session would. A failure or a no is that step's (`CheckOutcome::Failed`), and nothing
+  after it is tried, the profile's program included.
 - **Agents:** `agent_call` refuses a server with `before_connect` (`AgentError::
   RunsBeforeConnecting`), audited like any refusal.
 

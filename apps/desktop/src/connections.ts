@@ -713,6 +713,9 @@ export function checkStepText(step: CheckStep): {
   const part = step.part;
   let partText: { key: string; values: Record<string, string> };
   switch (part.kind) {
+    case "tool":
+      partText = { key: "check.tool", values: { tool: part.name } };
+      break;
     case "program":
       partText = { key: "check.program", values: { program: part.program } };
       break;
@@ -732,11 +735,13 @@ export function checkStepText(step: CheckStep): {
   }
   const outcome = step.outcome;
   switch (outcome.kind) {
-    case "reached":
-      return { part: partText, outcome: { key: part.kind === "program" ? "check.ran" : "check.reached", values: {} } };
+    case "reached": {
+      const runs = part.kind === "tool" || part.kind === "program";
+      return { part: partText, outcome: { key: runs ? "check.ran" : "check.reached", values: {} } };
+    }
     case "failed":
       // Worded as a session that did not connect is (SSH-153): its kind and values. With what the
-      // profile's program wrote, which nothing else shows here.
+      // tool or the profile's program wrote, which nothing else shows here.
       return {
         part: partText,
         outcome: {

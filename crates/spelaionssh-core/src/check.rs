@@ -1,13 +1,16 @@
 //! "Test connection" (ROUTE-5): each part of a server's route, or of a network profile alone,
-//! reached in order on a connection of its own, and each part's result. The program of the person's
-//! network profile runs first, as before any route of it (ADR-046). Nothing is opened on the
-//! server: an SSH server is logged in to and closed, a Telnet device is connected to and
-//! closed, and a profile's last hop is logged in to and closed.
+//! reached in order on a connection of its own, and each part's result. What runs before a route
+//! opens runs first, and nothing of the route is tried if it fails: the server's own tool
+//! (ADR-018), then the program of the person's network profile (ADR-046). Nothing is opened on the
+//! server: an SSH server is logged in to and closed, a Telnet device is connected to and closed,
+//! and a profile's last hop is logged in to and closed.
 //!
-//! The questions it raises (an unknown host key, a password) go to whoever asked, as when a
-//! session connects; a host key is checked exactly as then, and a changed one fails the part.
-//! No password typed here is remembered, and no connection of the core's sessions is used.
+//! The questions it raises (a team folder's first ask for a tool, an unknown host key, a password)
+//! go to whoever asked, as when a session connects; a host key is checked exactly as then, and a
+//! changed one fails the part. No password typed here is remembered, and no connection of the
+//! core's sessions is used.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use spelaion_transport::{Interaction, KnownHosts, RouteSpec, RouteStage, Target, TransportError};
@@ -16,13 +19,17 @@ use spelaionssh_config::{
 };
 
 use crate::actor::failure_kind;
-use crate::before_connect::ProfilePrograms;
+use crate::before_connect::{ProfilePrograms, Stopped, prepare};
 use crate::route::{self, Plan, RouteSecrets};
 use crate::session::FailureKind;
 
 /// One part of a route, in the order the test reaches them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckPart {
+    /// The person's tool that the server runs before connecting, by its name (ADR-018).
+    Tool {
+        name: String,
+    },
     /// The program the network profile runs before its route opens, as its file writes it.
     Program {
         profile: String,
@@ -64,8 +71,8 @@ pub enum CheckOutcome {
 pub struct CheckStep {
     pub part: CheckPart,
     pub outcome: CheckOutcome,
-    /// The last of what the profile's program wrote, when it stopped the test: its own words, for
-    /// the person who tests and to be kept nowhere.
+    /// The last of what the server's tool or the profile's program wrote, when it stopped the test:
+    /// its own words, for the person who tests and to be kept nowhere.
     pub said: Option<String>,
 }
 
@@ -86,10 +93,52 @@ impl ConnectionCheck {
 
 /// What a test connects to: what the transport is asked for, and the parts it reports.
 pub(crate) struct Subject {
-    /// What runs first; not among `parts`.
-    program: Option<ResolvedProfileProgram>,
+    /// What runs before any of `parts`, in order.
+    first: Vec<First>,
     parts: Vec<CheckPart>,
     kind: SubjectKind,
+}
+
+/// What runs to its end before the route opens.
+enum First {
+    /// The tool this server names.
+    Tool {
+        name: String,
+        server: Box<ResolvedConnection>,
+    },
+    Program(ResolvedProfileProgram),
+}
+
+impl First {
+    fn part(&self) -> CheckPart {
+        match self {
+            Self::Tool { name, .. } => CheckPart::Tool { name: name.clone() },
+            Self::Program(program) => CheckPart::Program {
+                profile: program.profile.clone(),
+                program: program.written.clone(),
+            },
+        }
+    }
+
+    async fn run(&self, person: &Person<'_>) -> Result<(), Box<Stopped>> {
+        match self {
+            Self::Tool { server, .. } => {
+                prepare(server, person.folder, person.interaction.as_ref()).await?;
+            }
+            Self::Program(program) => {
+                person.programs.run(program).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Who tests.
+pub(crate) struct Person<'a> {
+    /// Their own folder, where their yes to a team folder's tool is kept.
+    pub(crate) folder: &'a Path,
+    pub(crate) programs: &'a ProfilePrograms,
+    pub(crate) interaction: Arc<dyn Interaction>,
 }
 
 enum SubjectKind {
@@ -134,8 +183,13 @@ pub(crate) fn of_connection(connection: &ResolvedConnection, secrets: RouteSecre
         Plan::Connection { route } => SubjectKind::Connection(route),
         Plan::Stream { route, target } => SubjectKind::Stream(route, target),
     };
+    let tool = connection.before_connect.as_ref().map(|tool| First::Tool {
+        name: tool.name.clone(),
+        server: Box::new(connection.clone()),
+    });
+    let program = connection.route.before.clone().map(First::Program);
     Subject {
-        program: connection.route.before.clone(),
+        first: tool.into_iter().chain(program).collect(),
         parts,
         kind,
     }
@@ -166,66 +220,65 @@ pub(crate) fn of_profile(
         legacy_algorithms: false,
     };
     Subject {
-        program: route.before.clone(),
+        first: route
+            .before
+            .clone()
+            .map(First::Program)
+            .into_iter()
+            .collect(),
         parts,
         kind: SubjectKind::Connection(spec),
     }
 }
 
-/// Runs the test: each part is reached in order, and the first that fails is the last one. Dropping
-/// the future stops it, the profile's program too.
+/// Runs the test: what comes first ends well, then each part is reached, in order; the first that
+/// fails is the last one tried. Dropping the future stops it, with what it runs.
 pub(crate) async fn run(
     subject: Subject,
     known_hosts: &KnownHosts,
-    programs: &ProfilePrograms,
-    interaction: Arc<dyn Interaction>,
+    person: Person<'_>,
 ) -> ConnectionCheck {
-    let Some(program) = &subject.program else {
-        return ConnectionCheck {
-            steps: reach(subject, known_hosts, interaction).await,
+    let mut steps = Vec::new();
+    let mut first = subject.first.iter();
+    while let Some(runs) = first.next() {
+        let (outcome, said) = match runs.run(&person).await {
+            Ok(()) => (CheckOutcome::Reached, None),
+            Err(stopped) => (
+                CheckOutcome::Failed {
+                    message: crate::before_connect::failure_message(&stopped.kind),
+                    kind: stopped.kind.clone(),
+                },
+                stopped.output_tail(),
+            ),
         };
-    };
-    let step = |outcome, said| CheckStep {
-        part: CheckPart::Program {
-            profile: program.profile.clone(),
-            program: program.written.clone(),
-        },
-        outcome,
-        said,
-    };
-    let (first, rest) = match programs.run(program).await {
-        Ok(_) => (
-            step(CheckOutcome::Reached, None),
-            reach(subject, known_hosts, interaction).await,
-        ),
-        Err(stopped) => {
-            let failed = CheckOutcome::Failed {
-                message: crate::before_connect::failure_message(&stopped.kind),
-                kind: stopped.kind.clone(),
-            };
-            let not_tried = |part| CheckStep {
+        let went_well = outcome == CheckOutcome::Reached;
+        steps.push(CheckStep {
+            part: runs.part(),
+            outcome,
+            said,
+        });
+        if !went_well {
+            let rest = first.map(First::part).chain(subject.parts);
+            steps.extend(rest.map(|part| CheckStep {
                 part,
                 outcome: CheckOutcome::NotTried,
                 said: None,
-            };
-            (
-                step(failed, stopped.output_tail()),
-                subject.parts.into_iter().map(not_tried).collect(),
-            )
+            }));
+            return ConnectionCheck { steps };
         }
-    };
-    ConnectionCheck {
-        steps: std::iter::once(first).chain(rest).collect(),
     }
+    steps.extend(reach(subject.parts, subject.kind, known_hosts, person.interaction).await);
+    ConnectionCheck { steps }
 }
 
 /// Reaches the parts of the route, in order.
 async fn reach(
-    subject: Subject,
+    parts: Vec<CheckPart>,
+    kind: SubjectKind,
     known_hosts: &KnownHosts,
     interaction: Arc<dyn Interaction>,
 ) -> Vec<CheckStep> {
-    if subject.parts.is_empty() {
+    if parts.is_empty() {
         // A profile of a program alone: there is nothing to reach.
         return Vec::new();
     }
@@ -239,8 +292,8 @@ async fn reach(
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stage);
         }
     };
-    let has_proxy = matches!(subject.parts.first(), Some(CheckPart::Proxy { .. }));
-    let result = match &subject.kind {
+    let has_proxy = matches!(parts.first(), Some(CheckPart::Proxy { .. }));
+    let result = match &kind {
         SubjectKind::Connection(spec) if spec.hops.is_empty() => {
             // A proxy alone: the transport checks it when the route opens.
             match spelaion_transport::Route::connect_observed(
@@ -273,7 +326,7 @@ async fn reach(
                 .map(drop)
         }
     };
-    let last = subject.parts.len().saturating_sub(1);
+    let last = parts.len().saturating_sub(1);
     let failed_at = match &result {
         Ok(()) => None,
         // The device behind the route did not answer: the route itself was reached.
@@ -291,8 +344,7 @@ async fn reach(
     let failure = result
         .err()
         .map(|error| (failure_kind(&error), error.to_string()));
-    subject
-        .parts
+    parts
         .into_iter()
         .enumerate()
         .map(|(index, part)| {

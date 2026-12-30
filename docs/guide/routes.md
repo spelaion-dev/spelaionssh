@@ -58,9 +58,10 @@ cannot knock, and such a server is refused.
 ### Testing a route
 
 **Test connection**, in a server's editor or a profile's, saves the changes first, then runs the
-profile's program and reaches the proxy, each hop and the server in order. Each line says
-**Reached** (a program, **Ended well**), **Failed:** with the
-reason, or **Not tried**. **Cancel test** stops it.
+server's [tool that runs before connecting](tools.md#a-tool-that-runs-before-connecting) and the
+profile's program, and reaches the proxy, each hop and the server in order. Each line says
+**Reached** (a tool or a program, **Ended well**), **Failed:** with the reason, or **Not tried**: if
+the tool or the program fails, nothing of the route is tried. **Cancel test** stops it.
 
 While a session connects, its tab says where it is ("Connecting to hop 2 of 3…"). A failure
 names the hop that failed, counted from 1, and why: it could not be reached, it did not answer

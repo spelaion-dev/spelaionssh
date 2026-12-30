@@ -1368,11 +1368,11 @@ time_limit = 60            # seconds it may run before connecting; 60 when absen
   connection asks again. With nobody to ask (the command line), it is a no. The field itself is
   in the review of the folder's changes like any other.
 - **Once per connection of the route,** for whatever you start that opens it: a session, the
-  file explorer, a transfer, a forward, or a tool started on the server (before its forward's
-  route, or before its program when the server has no hops). A route already up, because a
-  session or the explorer holds it, does not run it again; a session then never shows the
-  stage. When it stops the explorer, a transfer, a forward or a tool, its error says so, with
-  the last of the tool's output.
+  file explorer, a transfer, a forward, a connection test, or a tool started on the server (before
+  its forward's route, or before its program when the server has no hops). A route already up,
+  because a session or the explorer holds it, does not run it again; a session then never shows the
+  stage. A test always opens its own. When it stops the explorer, a transfer, a forward, a test or a
+  tool, its error says so, with the last of the tool's output.
 - **Only for what you start.** An agent's call to such a server is refused, saying why, and the
   app's own work never opens such a route.
 

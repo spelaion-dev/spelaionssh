@@ -108,3 +108,20 @@ test("a connection test's failed part is worded as a session that did not connec
   assert.ok(es.startsWith("Falló: ") && es.includes("2") && es.includes("nowhere") && es.includes("15"), es);
   for (const english of ["Failed", "Hop ", "did not"]) assert.ok(!es.includes(english), es);
 });
+
+test("a connection test shows what the server's tool wrote beside it, and points nowhere else for it", () => {
+  const elsewhere = { en: "above", es: "arriba" };
+  for (const problem of [
+    { kind: "exited", code: 4 },
+    { kind: "ended" },
+    { kind: "timedOut", seconds: 60 },
+    { kind: "notStopped", seconds: 60 },
+  ]) {
+    const failure = { kind: "beforeConnect", tool: "vpn", problem };
+    const { outcome } = checkStepText({ part: { kind: "tool", name: "vpn" }, outcome: { kind: "failed", failure }, said: "no route" });
+    for (const [locale, word] of Object.entries(elsewhere)) {
+      const line = sayText(translator(locale), outcome);
+      assert.ok(line.includes("vpn") && line.includes("no route") && !line.includes(word), line);
+    }
+  }
+});

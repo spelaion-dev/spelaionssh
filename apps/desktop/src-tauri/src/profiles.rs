@@ -327,6 +327,10 @@ pub async fn delete_profile(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CheckPartItem {
+    /// The person's tool that the server runs before connecting.
+    Tool {
+        name: String,
+    },
     /// The program the network profile runs before its route opens.
     Program {
         profile: String,
@@ -363,7 +367,8 @@ pub enum CheckOutcomeItem {
 pub struct CheckStepItem {
     pub part: CheckPartItem,
     pub outcome: CheckOutcomeItem,
-    /// The last of what the profile's program wrote when it stopped the test, as it wrote it.
+    /// The last of what the tool or the profile's program wrote when it stopped the test, as it
+    /// wrote it.
     pub said: Option<String>,
 }
 
@@ -375,6 +380,7 @@ fn steps_of(check: ConnectionCheck) -> Vec<CheckStepItem> {
         .map(|step| CheckStepItem {
             said: step.said,
             part: match step.part {
+                CheckPart::Tool { name } => CheckPartItem::Tool { name },
                 CheckPart::Program { profile, program } => {
                     CheckPartItem::Program { profile, program }
                 }
@@ -429,8 +435,9 @@ async fn as_the_windows_test(
     }
 }
 
-/// Tests a connection (ROUTE-5): each part of its route in order, its questions asked in this
-/// window. The files are read again first. `null` when the window cancelled it.
+/// Tests a connection (ROUTE-5): what runs before connecting, then each part of its route in order,
+/// its questions asked in this window. The files are read again first. `null` when the window
+/// cancelled it.
 #[command]
 pub async fn test_connection(
     key: ConnectionKeyItem,
