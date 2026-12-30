@@ -250,6 +250,19 @@ async fn open(
     went
 }
 
+/// Closes `session` and waits until it is gone: by then it has let go of its connection
+/// (ADR-021). A session of the same server opened sooner may find the connection still up, and
+/// then the tool does not run again (SSH-180).
+async fn close(core: &Core, session: SessionId) {
+    let mut events = core.subscribe();
+    core.close(session);
+    tokio::time::timeout(LIMIT, async {
+        while events.recv().await != Some(CoreEvent::SessionRemoved { session }) {}
+    })
+    .await
+    .expect("the session was removed");
+}
+
 fn failure(went: &Went) -> (ConnectStage, FailureKind, String) {
     match went.states.last() {
         Some(SessionState::Failed { failure }) => (
@@ -496,7 +509,7 @@ async fn a_team_folders_first_use_asks_and_only_a_yes_is_kept() {
     assert_eq!(yes.asked.load(Ordering::SeqCst), 1);
     let kept = std::fs::read_to_string(&answers).unwrap();
     assert!(kept.contains("tool = \"vpn\""), "{kept}");
-    core.close(went.session);
+    close(&core, went.session).await;
 
     let again = person(false);
     std::fs::remove_file(&out).unwrap();
