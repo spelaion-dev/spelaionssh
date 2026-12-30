@@ -618,12 +618,23 @@ On Windows the installer closes the agents' server that the app set up, which is
 program. The app and that server tell each other by the locks of two empty files in the personal
 folder, which say that agents are doing something and nothing else: not what, nor on which server.
 
+- The person is told that agents are doing something before the installer cuts it, and asked again if
+  it started after they answered. Nothing waits for it to end.
+  - `apps/desktop/src-tauri/src/update.rs: what_an_agent_runs_is_asked_about_and_never_waited_for`
+  - `apps/desktop/src-tauri/src/update.rs: what_an_agent_starts_during_the_download_is_asked_about_with_the_rest`
 - From the app's last look to the end every tool is refused, with the reason and its audit entry,
   and what was under way goes on until the installer closes it. If the update is not installed,
   calls start again.
   - `apps/desktop/src-tauri/tests/agents_work.rs: the_app_sees_what_an_agent_runs_and_lets_nothing_start_while_it_updates`
+  - `apps/desktop/src-tauri/src/update.rs: no_call_of_an_agent_starts_from_the_last_look_until_the_installation_is_over`
   - `crates/spelaionssh-core/src/agents_work.rs: no_call_starts_unseen_however_they_cross`
   - `crates/spelaionssh-core/src/agents_work.rs: the_app_waits_for_a_start_that_is_half_way`
+- The app ends just before the installer closes the agents' server. A mark in the personal folder, a
+  file with the time and nothing else, refuses calls between the two. It counts for two minutes at
+  most, so an installer that comes to nothing does not leave agents refused.
+  - `crates/spelaionssh-core/src/agents_work.rs: no_call_starts_between_the_end_of_the_app_and_the_installer`
+  - `crates/spelaionssh-core/src/agents_work.rs: an_installer_that_came_to_nothing_stops_agents_for_a_while_only`
+  - `apps/desktop/src-tauri/src/update.rs: agents_are_kept_out_once_the_app_ends_for_the_installer`
 - The person is not asked to approve a call that arrives meanwhile, and one they were being asked
   about does not run if they say yes then.
   - `crates/spelaionssh-mcp/tests/approval.rs: while_an_update_is_installed_nobody_is_asked_and_what_was_approved_does_not_run`

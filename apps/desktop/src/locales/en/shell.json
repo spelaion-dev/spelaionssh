@@ -2070,6 +2070,7 @@
     "liveOne": "1 session is live. Installing closes it, and it does not reconnect afterwards: nothing you typed or ran in it is sent again.",
     "liveMany": "{{count}} sessions are live. Installing closes them, and none reconnects afterwards: nothing you typed or ran in them is sent again.",
     "underWay": "Under way now: {{list}}. Installing cuts all of it, and nothing connects or starts again afterwards.",
+    "underWayXServer": "Under way now: {{list}}. Installing cuts all of it. The X server starts again with the app, as your settings say; nothing else connects or starts again afterwards.",
     "work": {
       "sessionOne": "1 live session",
       "sessionMany": "{{count}} live sessions",
@@ -2090,7 +2091,8 @@
       "deletionOne": "1 folder being deleted",
       "deletionMany": "{{count}} folders being deleted",
       "xServerOne": "1 X server started by the app",
-      "xServerMany": "{{count}} X servers started by the app"
+      "xServerMany": "{{count}} X servers started by the app",
+      "agents": "work of agents (something running, or a shell left open)"
     },
     "startedMeanwhile": "Something was opened or started after you were asked, so nothing was closed or installed.",
     "nothingUnderWay": "Nothing is under way. The app closes and starts again as the new version.",

@@ -93,7 +93,7 @@ test("a pair of keys has its own words for one, and the number in every other", 
     },
     "updates.work.startupFile": {
       en: ["0 startup files being changed on servers", "1 startup file being changed on a server", "2 startup files being changed on servers"],
-      es: ["0 archivos de arranque modificándose en servidores", "1 archivo de arranque modificándose en un servidor", "2 archivos de arranque modificándose en servidores"],
+      es: ["0 archivos de inicio modificándose en servidores", "1 archivo de inicio modificándose en un servidor", "2 archivos de inicio modificándose en servidores"],
     },
     "updates.work.container": {
       en: ["0 containers starting or stopping", "1 container starting or stopping", "2 containers starting or stopping"],

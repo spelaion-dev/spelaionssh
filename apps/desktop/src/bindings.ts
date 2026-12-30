@@ -7177,7 +7177,12 @@ export type WorkItem = { kind: "session"; id: number } | { kind: "transfer"; id:
 /**  A folder being deleted. */
 { kind: "deletion"; id: number } | 
 /**  The X server the app started. */
-{ kind: "xServer"; id: number };
+{ kind: "xServer"; id: number } | 
+/**
+ *  What agents have under way: a call that runs or a shell of theirs that is open, with no
+ *  telling which nor how many.
+ */
+{ kind: "agents" };
 
 /**
  *  A workload: how many of its pods are ready of how many it wants, and the labels that select

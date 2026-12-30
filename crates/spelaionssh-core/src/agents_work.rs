@@ -10,12 +10,17 @@
 //! unseen. One file would not do: the person may agree to cut a shell, whose lock would keep the
 //! app from closing the way in.
 //!
+//! The app ends as it starts the installer, which only then closes the agents' servers: the gate's
+//! lock is gone by then. What keeps calls out until it does is a *mark*, a third file with the time
+//! it was left. It counts for a while and no more, so that an installer that comes to nothing never
+//! leaves the agents without work.
+//!
 //! A lock says that agents have something under way, never what nor how many.
 
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::time::Instant;
 
@@ -23,6 +28,11 @@ use crate::under_way::UpdateInstalling;
 
 const WORK: &str = "ssh/agents-work.lock";
 const GATE: &str = "ssh/agents-gate.lock";
+const MARK: &str = "ssh/agents-installer";
+
+/// How long the mark counts: an installer closes the servers in its first seconds, and the new
+/// version takes the mark away as it starts.
+const MARK_COUNTS: Duration = Duration::from_secs(120);
 
 /// How long either side tries for a lock that the other has only for an instant, and how often.
 const AN_INSTANT: Duration = Duration::from_secs(2);
@@ -37,6 +47,7 @@ const LOOKS_FOR: Duration = Duration::from_millis(100);
 pub struct AgentsWork {
     work: PathBuf,
     gate: PathBuf,
+    mark: PathBuf,
 }
 
 /// A file whose lock is this process's until it is dropped.
@@ -122,6 +133,7 @@ impl AgentsWork {
         Self {
             work: personal.join(WORK),
             gate: personal.join(GATE),
+            mark: personal.join(MARK),
         }
     }
 
@@ -133,6 +145,9 @@ impl AgentsWork {
             Tried::Taken => return Err(UpdateInstalling),
             Tried::NoTelling => return Ok(AtWork { _work: None }),
         };
+        if self.installer_started() {
+            return Err(UpdateInstalling);
+        }
         // The app has it for itself only as it looks.
         match tried_for(AN_INSTANT, &self.work, File::try_lock_shared).await {
             Tried::Has(work) => Ok(AtWork { _work: Some(work) }),
@@ -144,6 +159,28 @@ impl AgentsWork {
     /// Whether agents have something under way now.
     pub fn under_way(&self) -> bool {
         matches!(tried(&self.work, File::try_lock), Tried::Taken)
+    }
+
+    /// The app is about to start the installer and end: no call starts until the installer closes
+    /// the servers, or for [`MARK_COUNTS`]. Asked for while calls are held ([`Self::hold`]).
+    pub fn installer_starts(&self) {
+        // One that cannot be left is no reason for not updating.
+        let _ = std::fs::write(&self.mark, now().as_secs().to_string());
+    }
+
+    /// The installer did not start, or it is over: calls start again.
+    pub fn installer_is_over(&self) {
+        let _ = std::fs::remove_file(&self.mark);
+    }
+
+    /// Whether the mark is there and still counts. One from a time to come, after the clock was
+    /// set back, does not.
+    fn installer_started(&self) -> bool {
+        std::fs::read_to_string(&self.mark)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .and_then(|left| now().checked_sub(Duration::from_secs(left)))
+            .is_some_and(|since| since < MARK_COUNTS)
     }
 
     /// Lets no call start from now on, and then looks. `None` when a call that was starting did
@@ -162,9 +199,49 @@ impl AgentsWork {
     }
 }
 
+fn now() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app ends before the installer closes the servers.
+    #[tokio::test]
+    async fn no_call_starts_between_the_end_of_the_app_and_the_installer() {
+        let personal = spelaionssh_testing::folder();
+        let (app, server) = (
+            AgentsWork::new(personal.path()),
+            AgentsWork::new(personal.path()),
+        );
+        let held = app.hold().await.unwrap();
+        app.installer_starts();
+        drop(held);
+        assert!(server.start().await.is_err());
+        // It did not start, or the new version did.
+        app.installer_is_over();
+        assert!(server.start().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_installer_that_came_to_nothing_stops_agents_for_a_while_only() {
+        let personal = spelaionssh_testing::folder();
+        let server = AgentsWork::new(personal.path());
+        drop(server.hold().await);
+        let left = |at: u64| std::fs::write(&server.mark, at.to_string()).unwrap();
+        let now = now().as_secs();
+        left(now - 60);
+        assert!(server.start().await.is_err());
+        for other in [0, now - MARK_COUNTS.as_secs(), now + 3600] {
+            left(other);
+            assert!(server.start().await.is_ok(), "{other}");
+        }
+        std::fs::write(&server.mark, "not a time").unwrap();
+        assert!(server.start().await.is_ok());
+    }
 
     #[tokio::test]
     async fn work_is_seen_until_the_last_of_it_ends() {

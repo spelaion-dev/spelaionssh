@@ -2070,6 +2070,7 @@
     "liveOne": "Hay 1 sesión activa. Instalar la cierra y no vuelve a conectarse después: no se envía de nuevo nada de lo que escribiste o ejecutaste en ella.",
     "liveMany": "Hay {{count}} sesiones activas. Instalar las cierra y ninguna vuelve a conectarse después: no se envía de nuevo nada de lo que escribiste o ejecutaste en ellas.",
     "underWay": "Ahora hay en marcha: {{list}}. Instalar lo corta todo, y nada vuelve a conectarse ni a empezar después.",
+    "underWayXServer": "Ahora hay en marcha: {{list}}. Instalar lo corta todo. El servidor X vuelve a arrancar con la aplicación, como dicen tus ajustes; nada más vuelve a conectarse ni a empezar después.",
     "work": {
       "sessionOne": "1 sesión activa",
       "sessionMany": "{{count}} sesiones activas",
@@ -2083,14 +2084,15 @@
       "editMany": "{{count}} archivos en edición",
       "publicKeyOne": "1 clave instalándose en un servidor",
       "publicKeyMany": "{{count}} claves instalándose en servidores",
-      "startupFileOne": "1 archivo de arranque modificándose en un servidor",
-      "startupFileMany": "{{count}} archivos de arranque modificándose en servidores",
+      "startupFileOne": "1 archivo de inicio modificándose en un servidor",
+      "startupFileMany": "{{count}} archivos de inicio modificándose en servidores",
       "containerOne": "1 contenedor arrancando o parando",
       "containerMany": "{{count}} contenedores arrancando o parando",
       "deletionOne": "1 carpeta eliminándose",
       "deletionMany": "{{count}} carpetas eliminándose",
       "xServerOne": "1 servidor X iniciado por la aplicación",
-      "xServerMany": "{{count}} servidores X iniciados por la aplicación"
+      "xServerMany": "{{count}} servidores X iniciados por la aplicación",
+      "agents": "trabajo de agentes (algo en ejecución o un terminal que dejaron abierto)"
     },
     "startedMeanwhile": "Se abrió o empezó algo después de preguntarte, así que no se ha cerrado ni instalado nada.",
     "nothingUnderWay": "No hay nada en marcha. La aplicación se cierra y vuelve a abrirse con la nueva versión.",

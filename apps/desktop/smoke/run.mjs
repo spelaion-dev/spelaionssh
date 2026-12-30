@@ -111,7 +111,7 @@ import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, op
 import { tmpdir } from "node:os";
 import { connect, createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { proposeAsAnAgent, startAgent } from "./agent.mjs";
+import { agentsWorkSeen, proposeAsAnAgent, startAgent } from "./agent.mjs";
 import { cdp, webdriver } from "./drivers.mjs";
 import { removeFolder } from "./folders.mjs";
 import { appEnv, refusal } from "./offscreen.mjs";
@@ -302,6 +302,8 @@ function folders() {
     `schema_version = 1\nname = "Smoke changed"\nhost = "${config.alias}"\nport = ${config.port}\nuser = "${config.user}"\nauth = ["password"]\nenv = "test"\n`,
   );
   writeFileSync(join(personal, "known_hosts"), `${hostName(config.alias, config.port)} ${strangerKey()}\n`);
+  // SSH-428: the mark that an update's installer leaves, for the app to take away as it starts.
+  if (windows) writeFileSync(join(personal, "ssh", "agents-installer"), String(Math.floor(Date.now() / 1000)));
   // SSH-232: a cluster entry, whose pods the agents page turns on apart from any server.
   mkdirSync(join(personal, "clusters"), { recursive: true });
   writeFileSync(join(personal, "clusters", "shop.toml"), 'schema_version = 1\ncontext = "smoke"\nnamespace = "shop"\nenv = "test"\n');
@@ -6072,6 +6074,18 @@ async function quickClicks(page, { press, shows, closed, written }) {
   log("two boxes of a server clicked at once are both kept, on a guarded server and on one that is not");
 }
 
+/** SSH-428: on Windows, whose installer closes the agents' servers, what an agent runs is among what
+ *  an update would cut; elsewhere it goes on, and is not. And the app took away, as it started, the
+ *  mark of an installer, which keeps agents out until it does. */
+async function agentsWorkIsAskedAbout() {
+  if (windows && existsSync(join(dirs.personal, "ssh", "agents-installer"))) throw new Error("the mark of an update's installer is still there");
+  const underWay = () => driver.evaluate(`window.__TAURI_INTERNALS__.invoke('work_under_way').then((work) => work.map((item) => item.kind))`);
+  const { running, ended } = await agentsWorkSeen({ app: config.app, env, personal: dirs.personal, underWay });
+  if (running !== windows) throw new Error(`what an agent runs is ${running ? "" : "not "}said to be cut by an update`);
+  if (ended) throw new Error("what an agent ran is said to be under way once it ended");
+  log(windows ? "an agent's command is among what an update would cut" : "an agent's command is not said to be cut by an update, which leaves it alone here");
+}
+
 /** SSH-217, ADR-034: a server whose agents' commands the person approves in the app. Its run
  *  commands and Approve each in the app are ticked in the MCP agents page's Security; a command an agent
  *  sends through `spelaionssh mcp` then waits for the card, which shows exactly that command,
@@ -7572,6 +7586,10 @@ function steps() {
       run: async (page) => {
         await approveInApp(page);
       },
+    },
+    {
+      name: "what an agent runs is among what an update would cut, on Windows alone (SSH-428)",
+      run: agentsWorkIsAskedAbout,
     },
     {
       name: "a server opens in a tool of the person's, with Enter, and the palette offers it (SSH-128)",

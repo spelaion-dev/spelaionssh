@@ -102,8 +102,8 @@ one argument is `mcp`. That process is ADR-011's standalone server, one per clie
 window. It says which `Program` it is: the app's, which the Windows installer of an update closes,
 tells the app what agents have under way (`McpServer::tell_the_app`, `agents_work.rs` in the core,
 SSH-428). `Core::agent_starts` is where: every call passes it once its gate let it through and the
-person approved it, and is refused there while the app holds the gate; a shell keeps one of its
-own while it is open. A call that waits for approval is not under way: nothing of it runs yet. A
+person approved it, and is refused there while the app holds the gate, or while the mark it left for
+the installer counts; a shell keeps one of its own while it is open. A call that waits for approval is not under way: nothing of it runs yet. A
 new tool that does not end in `agent_audited` must ask `agent_starts` itself, as the listing and
 the proposals do. Its Activity
 (SSH-261, `McpActivity.tsx`, `docs/agent-map/desktop-and-terminal.md`): `Core::agent_audit` with

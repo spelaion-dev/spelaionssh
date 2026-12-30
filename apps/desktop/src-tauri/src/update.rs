@@ -17,6 +17,11 @@
 //! it takes (SSH-423), and all of it goes on until the new version is in place. Not while another
 //! copy of the app is open, which the installer would close without asking (SSH-416).
 //!
+//! On Windows the installer also closes the agents' servers that the app set up, each a process of
+//! its own: what agents have under way is asked about and held as the rest is (SSH-428). It is
+//! told by a lock, which says that there is some and not which: one that took the place of another
+//! is not asked about again.
+//!
 //! Releases only, unless the settings opt into pre-releases (`[updates] prereleases`): the
 //! stable manifest is the one GitHub serves from the latest release, which skips pre-releases;
 //! with pre-releases, the newest release of the project's list that has a manifest, pre-release
@@ -37,6 +42,7 @@ use crate::error::{CmdResult, CommandError};
 use crate::sessions::{Sessions, core};
 use crate::settings;
 use crate::windows::Windows;
+use spelaionssh_core::agents_work::{AgentsHeld, AgentsWork};
 use spelaionssh_core::running::{Alone, Running};
 use spelaionssh_core::under_way::{Change, Work};
 use spelaionssh_core::{Core, HeldWork};
@@ -59,6 +65,9 @@ pub struct Updates {
     configured: bool,
     /// This copy among those that are open. `None` without a personal folder to say it in.
     running: Option<Running>,
+    /// What agents have under way, where the installer closes their servers: Windows. `None`
+    /// elsewhere, as they go on.
+    agents: Option<AgentsWork>,
     pending: Mutex<Option<Offered>>,
     /// A window is downloading or installing it ([`UnderWay`]).
     under_way: AtomicBool,
@@ -98,9 +107,15 @@ impl Updates {
     /// configuration; any other build has none. It counts among the open copies all the same: an
     /// installer closes it too.
     pub fn new<R: tauri::Runtime>(context: &tauri::Context<R>, personal: Option<&Path>) -> Self {
+        let agents = personal.filter(|_| cfg!(windows)).map(AgentsWork::new);
+        if let Some(agents) = &agents {
+            // This may be the new version.
+            agents.installer_is_over();
+        }
         Self {
             configured: context.config().plugins.0.contains_key("updater"),
             running: personal.and_then(|personal| Running::new(personal).ok()),
+            agents,
             pending: Mutex::new(None),
             under_way: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -131,6 +146,11 @@ impl Updates {
                 .ok_or(CommandError::UpdateNotAlone),
             None => Ok(None),
         }
+    }
+
+    /// Whether agents have something under way that the installer would cut.
+    fn agents_under_way(&self) -> bool {
+        self.agents.as_ref().is_some_and(AgentsWork::under_way)
     }
 
     fn pending(&self) -> MutexGuard<'_, Option<Offered>> {
@@ -382,6 +402,9 @@ pub enum WorkItem {
     Deletion(#[specta(type = u32)] u64),
     /// The X server the app started.
     XServer(#[specta(type = u32)] u64),
+    /// What agents have under way: a call that runs or a shell of theirs that is open, with no
+    /// telling which nor how many.
+    Agents,
 }
 
 impl From<Work> for WorkItem {
@@ -401,26 +424,31 @@ impl From<Work> for WorkItem {
     }
 }
 
-/// `work`, as the page is told of it.
-fn items(work: &[Work]) -> Vec<WorkItem> {
-    work.iter().copied().map(WorkItem::from).collect()
+/// `work`, as the page is told of it, and that of the agents if there is some.
+fn items(work: &[Work], agents: bool) -> Vec<WorkItem> {
+    work.iter()
+        .copied()
+        .map(WorkItem::from)
+        .chain(agents.then_some(WorkItem::Agents))
+        .collect()
 }
 
 /// Refused when something of `under_way` is not among what the person was told would be cut:
 /// which one, not how many, as one may have ended and another started. Told of a session that was
-/// still connecting, they were told of the forwards and the X server it brings (SSH-429).
-fn agreed(told: &[WorkItem], under_way: &[Work]) -> CmdResult<()> {
+/// still connecting, they were told of the forwards and the X server it brings (SSH-429). Of the
+/// agents' work, only that there is some.
+fn agreed(told: &[WorkItem], under_way: &[Work], agents: bool) -> CmdResult<()> {
     let known = |work: &Work| {
         told.contains(&WorkItem::from(*work))
             || work
                 .came_with()
                 .is_some_and(|life| told.contains(&WorkItem::Session(life.0)))
     };
-    if under_way.iter().all(known) {
+    if under_way.iter().all(known) && (!agents || told.contains(&WorkItem::Agents)) {
         return Ok(());
     }
     Err(CommandError::MoreUnderWay {
-        work: items(under_way),
+        work: items(under_way, agents),
     })
 }
 
@@ -436,13 +464,19 @@ fn in_sight<R: Runtime>(app: &AppHandle<R>) -> Vec<WebviewWindow<R>> {
 struct Ready<'a> {
     update: Update,
     bytes: Arc<Vec<u8>>,
-    /// The three are kept to the end, whether it is installed or not: no other copy of the app
-    /// counts, nothing that would be cut starts and no other window installs an update. That one
-    /// is the last let go: a window that asked before the others were would be told of another
-    /// copy.
+    /// All are kept to the end, whether it is installed or not: no other copy of the app counts,
+    /// nothing that would be cut starts, an agent's call included, and no other window installs an
+    /// update. That one is the last let go: a window that asked before the others were would be
+    /// told of another copy.
+    held: Held<'a>,
+    _under_way: UnderWay<'a>,
+}
+
+/// What the last look holds ([`hold`]).
+struct Held<'a> {
     alone: Option<Alone<'a>>,
     _work: Option<HeldWork>,
-    _under_way: UnderWay<'a>,
+    _agents: Option<AgentsHeld>,
 }
 
 /// Says to every window where the update is.
@@ -504,7 +538,11 @@ async fn fetch<'a, R: Runtime>(
 ) -> CmdResult<Ready<'a>> {
     let under_way = updates.start()?;
     // Asked again once it is here: these two are only to say it before the download.
-    agreed(told, &core.map(Core::under_way).unwrap_or_default())?;
+    agreed(
+        told,
+        &core.map(Core::under_way).unwrap_or_default(),
+        updates.agents_under_way(),
+    )?;
     drop(updates.alone()?);
     let Offered { update, bytes } = updates.take(version).ok_or(CommandError::UpdateGone)?;
     let bytes = match bytes {
@@ -531,12 +569,11 @@ async fn fetch<'a, R: Runtime>(
             }
         },
     };
-    match hold(updates, core, told) {
-        Ok((alone, work)) => Ok(Ready {
+    match hold(updates, core, told).await {
+        Ok(held) => Ok(Ready {
             update,
             bytes,
-            alone,
-            _work: work,
+            held,
             _under_way: under_way,
         }),
         Err(error) => {
@@ -551,24 +588,47 @@ async fn fetch<'a, R: Runtime>(
 }
 
 /// The last look before anything closes: no other copy of the app is open, nor is anything under
-/// way that the person was not told of, and none of either from here on.
-fn hold<'a>(
+/// way that the person was not told of, and none of either from here on. What agents have under way
+/// is looked at, never waited for: a shell of theirs may stay open for hours.
+async fn hold<'a>(
     updates: &'a Updates,
     core: Option<&Core>,
     told: &[WorkItem],
-) -> CmdResult<(Option<Alone<'a>>, Option<HeldWork>)> {
+) -> CmdResult<Held<'a>> {
     let alone = updates.alone()?;
+    let agents = match &updates.agents {
+        // A call that was starting did not end doing so: the person is told of it, and by the time
+        // they answer it has.
+        Some(agents) => Some(agents.hold().await.ok_or_else(|| {
+            let work = core.map(Core::under_way).unwrap_or_default();
+            CommandError::MoreUnderWay {
+                work: items(&work, true),
+            }
+        })?),
+        None => None,
+    };
     let work = core.map(Core::hold_new_work);
-    if let Some(work) = &work {
-        agreed(told, work.under_way())?;
-    }
-    Ok((alone, work))
+    agreed(
+        told,
+        work.as_ref().map(HeldWork::under_way).unwrap_or_default(),
+        agents.as_ref().is_some_and(AgentsHeld::under_way),
+    )?;
+    Ok(Held {
+        alone,
+        _work: work,
+        _agents: agents,
+    })
 }
 
 /// On Windows the updater calls this once the installer is ready to start, and then ends the app
-/// without its exit: what quitting does is done here.
+/// without its exit: what quitting does is done here. What holds the agents' calls ends with the app,
+/// before the installer closes their servers: a mark holds them until then.
 fn quit_for_the_installer<R: Runtime>(app: &AppHandle<R>) {
-    app.state::<Updates>().closed.store(true, Ordering::SeqCst);
+    let updates = app.state::<Updates>();
+    updates.closed.store(true, Ordering::SeqCst);
+    if let Some(agents) = &updates.agents {
+        agents.installer_starts();
+    }
     crate::as_it_ends(app);
     app.cleanup_before_exit();
 }
@@ -605,7 +665,7 @@ pub async fn install<R: Runtime>(
             // waited for, as `restart` does, but without its sleep: this thread may be the only
             // one that serves what the exit waits for, on a computer with one processor, and the
             // app would hang there (SSH-429).
-            drop(ready.alone);
+            drop(ready.held.alone);
             app.request_restart();
             std::future::pending().await
         }
@@ -615,6 +675,9 @@ pub async fn install<R: Runtime>(
             closed: false,
         },
     };
+    if let Some(agents) = &updates.agents {
+        agents.installer_is_over();
+    }
     for window in in_sight {
         let _ = window.show();
     }
@@ -644,8 +707,12 @@ pub async fn check_for_update(
 
 /// What installing an update would cut.
 #[command]
-pub async fn work_under_way(sessions: State<'_, Option<Sessions>>) -> CmdResult<Vec<WorkItem>> {
-    Ok(core(&sessions).map_or_else(|_| Vec::new(), |core| items(&core.under_way())))
+pub async fn work_under_way(
+    updates: State<'_, Updates>,
+    sessions: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<WorkItem>> {
+    let work = core(&sessions).map_or_else(|_| Vec::new(), |core| core.under_way());
+    Ok(items(&work, updates.agents_under_way()))
 }
 
 /// Installs the update the last check offered, cutting what the person was `told` of; the app
@@ -1075,7 +1142,7 @@ mod tests {
 
     /// What the page is told now.
     fn told(core: &Core) -> Vec<WorkItem> {
-        items(&core.under_way())
+        items(&core.under_way(), false)
     }
 
     /// A core, a device for its sessions, and the folder of both.
@@ -1281,13 +1348,15 @@ mod tests {
             Work::Change(Change::Deletion, StartId(1)),
             Work::XServer(StartId(1), None),
         ];
-        assert_eq!(agreed(&items(&work), &work), Ok(()));
+        assert_eq!(agreed(&items(&work, false), &work, false), Ok(()));
         for missing in 0..work.len() {
-            let mut told = items(&work);
+            let mut told = items(&work, false);
             told.remove(missing);
             assert_eq!(
-                agreed(&told, &work),
-                Err(CommandError::MoreUnderWay { work: items(&work) }),
+                agreed(&told, &work, false),
+                Err(CommandError::MoreUnderWay {
+                    work: items(&work, false)
+                }),
                 "without {:?}",
                 work[missing]
             );
@@ -1306,18 +1375,18 @@ mod tests {
         let x_server = Work::XServer(StartId(4), Some(life));
         let of_nobody = Work::Forward(ForwardId(5), None);
         let told = [WorkItem::Session(4)];
-        assert_eq!(agreed(&told, &[session, forward, x_server]), Ok(()));
+        assert_eq!(agreed(&told, &[session, forward, x_server], false), Ok(()));
         // The session has ended since, and its tab is open.
-        assert_eq!(agreed(&told, &[forward]), Ok(()));
+        assert_eq!(agreed(&told, &[forward], false), Ok(()));
         for (told, under_way) in [
             (&told[..], vec![session, of_nobody]),
             (&[WorkItem::Session(5)][..], vec![forward]),
             // Nor by a number that is another kind's.
             (&[WorkItem::Forward(5)][..], vec![x_server]),
         ] {
-            let work = items(&under_way);
+            let work = items(&under_way, false);
             assert_eq!(
-                agreed(told, &under_way),
+                agreed(told, &under_way, false),
                 Err(CommandError::MoreUnderWay { work })
             );
         }
@@ -1436,6 +1505,281 @@ mod tests {
         }
         open_session(&core, &device);
         until_live(&core, 2);
+    }
+
+    // ── What agents have under way (SSH-428) ─────────────────────────────────────────────────
+
+    /// Its whole name, for the test binary to run it alone.
+    const AGENTS_SERVER: &str = "update::tests::stand_in_agents_server";
+
+    /// The agents' server of the tests below, which run it: another process over the folder it is
+    /// given, where an agent runs a command on the server `silent` until the process is ended.
+    #[test]
+    #[ignore = "the stand-in agents' server of the tests of an update, run by them"]
+    fn stand_in_agents_server() {
+        let args: Vec<String> = std::env::args().collect();
+        let Some(at) = args.iter().position(|arg| arg == AGENTS_SERVER) else {
+            return;
+        };
+        let folder = Path::new(&args[at + 1]);
+        let _ = run_as_an_agent(folder);
+    }
+
+    /// What came of a command that an agent runs on the server `silent` of `folder`.
+    fn run_as_an_agent(folder: &Path) -> Result<(), String> {
+        tauri::async_runtime::block_on(async {
+            let core = a_core(folder);
+            core.tell_agents_work(folder);
+            let audit = spelaionssh_store::Store::open(folder.join("ssh/state.db"))
+                .await
+                .unwrap();
+            core.agent_run_command(
+                &audit,
+                "an agent",
+                spelaionssh_config::ConnectionKey::personal(spelaionssh_config::ConnectionId::new(
+                    "silent",
+                )),
+                "sleep 600",
+                spelaionssh_core::agents::CommandLimits::default(),
+                spelaionssh_core::approval::Withdrawal::never(),
+            )
+            .await
+            .map(drop)
+            .map_err(|error| error.to_string())
+        })
+    }
+
+    /// A process that a test started, ended with it.
+    struct Process(std::process::Child);
+
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The agents of a computer, and the app that looks at what they do as it does on Windows,
+    /// on any system.
+    struct Agents {
+        folder: spelaionssh_testing::Folder,
+        core: Core,
+        /// It takes a connection and says nothing: a command on it stays under way.
+        silent: std::net::TcpListener,
+    }
+
+    impl Agents {
+        fn new() -> Self {
+            let (folder, core, silent) = a_computer();
+            let (servers, ssh) = (folder.path().join("servers"), folder.path().join("ssh"));
+            std::fs::create_dir_all(&servers).unwrap();
+            std::fs::create_dir_all(&ssh).unwrap();
+            std::fs::write(
+                servers.join("silent.toml"),
+                format!(
+                    "schema_version = 1\nhost = \"127.0.0.1\"\nport = {}\nuser = \"u\"\n\
+                     connect_timeout = 120\n",
+                    silent.local_addr().unwrap().port()
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                ssh.join("agents.toml"),
+                "schema_version = 1\n\n[[access]]\nserver = \"silent\"\nrun_commands = true\n",
+            )
+            .unwrap();
+            Self {
+                folder,
+                core,
+                silent,
+            }
+        }
+
+        /// An update offered by the app that looks at them.
+        fn offer(&self) -> Offer {
+            let mut offer = Offer::new(None);
+            offer.updates.agents = Some(AgentsWork::new(self.folder.path()));
+            offer
+        }
+
+        fn under_way(&self) -> bool {
+            AgentsWork::new(self.folder.path()).under_way()
+        }
+
+        /// An agent's command under way, in a process of its own.
+        fn work(&self) -> (Process, std::net::TcpStream) {
+            let mut program = std::process::Command::new(std::env::current_exe().unwrap());
+            program
+                .arg(AGENTS_SERVER)
+                .arg(self.folder.path())
+                .args(["--exact", "--include-ignored", "--quiet"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null());
+            // CREATE_NO_WINDOW: a console of its own would be on the person's screen.
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut program, 0x0800_0000);
+            let process = Process(program.spawn().unwrap());
+            (process, self.reached())
+        }
+
+        /// The connection that an agent's command makes.
+        fn reached(&self) -> std::net::TcpStream {
+            self.silent.set_nonblocking(true).unwrap();
+            for _ in 0..6000 {
+                if let Ok((connection, _)) = self.silent.accept() {
+                    return connection;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("no agent's command reached the server");
+        }
+
+        fn until_nothing_is_under_way(&self) {
+            for _ in 0..4000 {
+                if !self.under_way() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("the agents' work is still under way");
+        }
+    }
+
+    #[test]
+    fn what_an_agent_runs_is_asked_about_and_never_waited_for() {
+        let agents = Agents::new();
+        let offer = agents.offer();
+        let (process, _connection) = agents.work();
+        let asked = [WorkItem::Agents];
+        // Not told of it: before the download.
+        assert_eq!(
+            refusal(offer.accept(&agents.core, &[])),
+            CommandError::MoreUnderWay {
+                work: asked.to_vec()
+            }
+        );
+        // Told of it, it is cut, however long it would go on.
+        let since = std::time::Instant::now();
+        let ready = offer.download(&agents.core, &asked, || {});
+        assert_eq!(downloaded(&ready), Ok(PROBE));
+        assert!(since.elapsed() < Duration::from_secs(20), "it waited");
+        // It is still there: only the installer ends it.
+        assert!(agents.under_way());
+        drop(ready);
+        drop(process);
+        agents.until_nothing_is_under_way();
+        assert!(offer.accept(&agents.core, &[]).is_err_and(|error| {
+            // Nothing to ask about any more: what stops it is that the update was taken above.
+            !matches!(error, CommandError::MoreUnderWay { .. })
+        }));
+    }
+
+    #[test]
+    fn what_an_agent_starts_during_the_download_is_asked_about_with_the_rest() {
+        let agents = Agents::new();
+        let offer = agents.offer();
+        let device = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        open_session(&agents.core, &device);
+        until_live(&agents.core, 1);
+        let mut work = told(&agents.core);
+        let mut started = None;
+        let error = refusal(offer.download(&agents.core, &work, || {
+            started = Some(agents.work());
+        }));
+        work.push(WorkItem::Agents);
+        assert_eq!(error, CommandError::MoreUnderWay { work: work.clone() });
+        // Told of it, it goes on with what it downloaded.
+        assert_eq!(downloaded(&offer.accept(&agents.core, &work)), Ok(PROBE));
+    }
+
+    #[test]
+    fn no_call_of_an_agent_starts_from_the_last_look_until_the_installation_is_over() {
+        let agents = Agents::new();
+        let offer = agents.offer();
+        let ready = offer.download(&agents.core, &[], || {});
+        assert_eq!(downloaded(&ready), Ok(PROBE));
+        let refused = run_as_an_agent(agents.folder.path()).unwrap_err();
+        assert!(refused.contains("an update of SpelaionSSH"), "{refused}");
+        // It was not installed: agents work again.
+        drop(ready);
+        let (_process, _connection) = agents.work();
+        assert!(agents.under_way());
+    }
+
+    /// Nor when the person is asked again: what agents do is held only once they agreed to all.
+    #[test]
+    fn agents_go_on_when_the_person_is_asked_again() {
+        let agents = Agents::new();
+        let offer = agents.offer();
+        let device = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let error = refusal(offer.download(&agents.core, &[], || {
+            open_session(&agents.core, &device);
+        }));
+        assert!(matches!(error, CommandError::MoreUnderWay { .. }));
+        let (_process, _connection) = agents.work();
+        assert!(agents.under_way());
+    }
+
+    #[test]
+    fn a_call_that_does_not_end_starting_is_asked_about() {
+        let agents = Agents::new();
+        let offer = agents.offer();
+        // As one that is past the gate and never shares the work.
+        let gate =
+            std::fs::File::create(agents.folder.path().join("ssh/agents-gate.lock")).unwrap();
+        gate.try_lock_shared().unwrap();
+        let error = refusal(offer.download(&agents.core, &[], || {}));
+        assert_eq!(
+            error,
+            CommandError::MoreUnderWay {
+                work: vec![WorkItem::Agents]
+            }
+        );
+    }
+
+    /// The updater ends the app as it starts the installer, and its locks go with it.
+    #[test]
+    fn agents_are_kept_out_once_the_app_ends_for_the_installer() {
+        let agents = Agents::new();
+        let offer = agents.offer();
+        let ready = offer.download(&agents.core, &[], || {});
+        assert_eq!(downloaded(&ready), Ok(PROBE));
+        drop(ready);
+        let Offer { app, updates, .. } = offer;
+        app.manage(updates);
+        app.manage(None::<Sessions>);
+        quit_for_the_installer(app.handle());
+        let refused = run_as_an_agent(agents.folder.path()).unwrap_err();
+        assert!(refused.contains("an update of SpelaionSSH"), "{refused}");
+
+        // The installer did not start: agents work again.
+        let updates = app.state::<Updates>();
+        updates.keep(Some(offered("0.2.0", PROBE_SIGNATURE)));
+        updates.pending().as_mut().unwrap().bytes = Some(Arc::new(PROBE.to_vec()));
+        let error = tauri::async_runtime::block_on(install(
+            app.handle(),
+            &updates,
+            &Windows::default(),
+            Some(&agents.core),
+            "0.2.0",
+            &[],
+        ))
+        .unwrap_err();
+        assert!(
+            matches!(error, CommandError::UpdateFailed { closed: true, .. }),
+            "{error:?}"
+        );
+        let (_process, _connection) = agents.work();
+        assert!(agents.under_way());
+    }
+
+    /// Only the Windows installer closes the agents' servers.
+    #[test]
+    fn agents_are_looked_at_on_windows_alone() {
+        let folder = spelaionssh_testing::folder();
+        let context = tauri::test::mock_context(tauri::test::noop_assets());
+        let updates = Updates::new::<tauri::test::MockRuntime>(&context, Some(folder.path()));
+        assert_eq!(updates.agents.is_some(), cfg!(windows));
     }
 
     // ── The end on Windows (SSH-429) ─────────────────────────────────────────────────────────

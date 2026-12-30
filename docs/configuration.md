@@ -314,6 +314,7 @@ spelaion/
     ├── running.lock            empty: how the app knows whether another copy is open
     ├── agents-work.lock        empty: how the app knows that an agent is doing something
     ├── agents-gate.lock        empty: no agent's call starts while an update is installed
+    ├── agents-installer        on Windows, the time the update's installer started; soon removed
     └── state.db                the audit, the windows to restore, recent and pinned servers
 ```
 

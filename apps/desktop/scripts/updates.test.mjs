@@ -1,7 +1,7 @@
 // The page's logic of the app's updates that needs no window (src/updates.ts, SSH-76).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byKind, checksOnStart, closable, megabytes, notInstalled, offered, percent, progressed } from "../src/updates.ts";
+import { byKind, checksOnStart, closable, megabytes, notInstalled, offered, percent, progressed, xServerComesBack } from "../src/updates.ts";
 
 const available = { kind: "available", current: "0.2.0", version: "0.2.1", notes: "Fixes", date: null };
 
@@ -37,9 +37,16 @@ test("what it would cut is counted by kind, in one order, without the kinds that
   const work = [{ kind: "edit", id: 1 }, { kind: "session", id: 1 }, { kind: "transfer", id: 9 }, { kind: "session", id: 2 }];
   assert.deepEqual(byKind(work), [{ kind: "session", count: 2 }, { kind: "transfer", count: 1 }, { kind: "edit", count: 1 }]);
   assert.deepEqual(byKind([{ kind: "run", id: 1 }, { kind: "forward", id: 1 }]), [{ kind: "forward", count: 1 }, { kind: "run", count: 1 }]);
-  const short = ["publicKey", "startupFile", "container", "deletion", "xServer"];
+  const short = ["publicKey", "startupFile", "container", "deletion", "xServer", "agents"];
   assert.deepEqual(byKind([...short].reverse().map((kind) => ({ kind, id: 1 }))), short.map((kind) => ({ kind, count: 1 })));
   assert.deepEqual(byKind([]), []);
+});
+
+test("the X server is said to start again only when it is cut and the settings start it with the app", () => {
+  const work = [{ kind: "session", id: 1 }, { kind: "xServer", id: 1 }];
+  assert.equal(xServerComesBack(work, "withApp"), true);
+  for (const start of ["firstSession", "never", null]) assert.equal(xServerComesBack(work, start), false);
+  assert.equal(xServerComesBack([{ kind: "session", id: 1 }, { kind: "agents" }], "withApp"), false);
 });
 
 test("something the person was not told of is asked about again, saying so", () => {
