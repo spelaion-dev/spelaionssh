@@ -313,8 +313,12 @@ pub struct KeychainInteraction {
     inner: Arc<dyn Interaction>,
     keychain: Arc<dyn Keychain>,
     remember_in: Vec<Option<String>>,
+    still_theirs: StillTheirs,
     failures: Mutex<Vec<KeychainError>>,
 }
+
+/// Whether the files still have, at a hop (0-based), the server a password was typed for.
+type StillTheirs = Box<dyn Fn(usize) -> bool + Send + Sync>;
 
 impl KeychainInteraction {
     /// `remember_in` is [`ReadSecrets::remember_in`].
@@ -327,8 +331,19 @@ impl KeychainInteraction {
             inner,
             keychain,
             remember_in,
+            still_theirs: Box::new(|_| true),
             failures: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Remembers a hop's password only while `still_theirs` says so of it. The person may answer
+    /// long after the files were read: by then the entry may be another server's.
+    pub fn only_while(
+        mut self,
+        still_theirs: impl Fn(usize) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.still_theirs = Box::new(still_theirs);
+        self
     }
 
     /// The writes that failed so far, taken.
@@ -394,6 +409,10 @@ impl Interaction for KeychainInteraction {
         let Some(entry) = self.entry(hop) else {
             return;
         };
+        // Not a failure to tell: it is asked again, for the server that is there now.
+        if !(self.still_theirs)(hop) {
+            return;
+        }
         if let Err(error) = remember(self.keychain.as_ref(), entry, password) {
             self.failures
                 .lock()

@@ -35,8 +35,9 @@ use crate::output::RecentOutput;
 use crate::pacing::{self, Typing};
 use crate::route::{self, Plan};
 use crate::routes::{Asker, BeforeRun, Opened, Routes, Step, Unavailable};
+use crate::saved_secrets::read_theirs;
 use crate::screen::ScreenCopy;
-use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
+use crate::secrets::{Keychain, KeychainInteraction, Programs};
 use crate::server_figures::panes::Seat;
 use crate::session::{
     ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LifeId,
@@ -454,8 +455,12 @@ impl Actor {
             Err(failure) => return Some(SessionState::Failed { failure: *failure }),
         };
         // A password typed for a hop whose reference is the keychain is remembered there, once
-        // the server accepted it.
-        let remembering = Arc::new(KeychainInteraction::new(interaction, keychain, remember_in));
+        // the server accepted it, if the files still have that server there.
+        let (folder, opened) = (personal.to_path_buf(), connection.clone());
+        let remembering = Arc::new(
+            KeychainInteraction::new(interaction, keychain, remember_in)
+                .only_while(move |hop| crate::saved_secrets::is_still_at(&folder, &opened, hop)),
+        );
         let interaction: Arc<dyn Interaction> = remembering.clone();
         match plan {
             Plan::Connection { route } => {
@@ -941,13 +946,7 @@ impl Actor {
             programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
-            read_secrets_with(
-                &owned,
-                &personal,
-                keychain.as_ref(),
-                &|name| std::env::var(name).ok(),
-                programs.as_ref(),
-            )
+            read_theirs(&owned, &personal, keychain.as_ref(), programs.as_ref())
         })
         .await
         .map_err(|_| {

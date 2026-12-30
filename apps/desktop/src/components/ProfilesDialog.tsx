@@ -65,12 +65,16 @@ export function ProfilesDialog({ onClose }: { onClose: () => void }) {
     setView({ kind: "list" });
     void reload();
   };
+  /** What the keychain may still have of a profile that was changed or deleted. */
+  const sayLeft = (entries: readonly string[]) => {
+    if (entries.length > 0) setNotice(t("left.unusedPasswords", { entries: entries.join(", ") }));
+  };
 
   switch (view.kind) {
     case "new":
-      return <ProfileEditor mode={{ kind: "new" }} initial={EMPTY_PROFILE} onDone={back} />;
+      return <ProfileEditor mode={{ kind: "new" }} initial={EMPTY_PROFILE} onLeft={sayLeft} onDone={back} />;
     case "edit":
-      return <ProfileEditor mode={{ kind: "edit", name: view.name, usedBy: view.usedBy }} initial={view.form} onDone={back} />;
+      return <ProfileEditor mode={{ kind: "edit", name: view.name, usedBy: view.usedBy }} initial={view.form} onLeft={sayLeft} onDone={back} />;
     case "list":
       return (
         <Dialog title={t("profiles.title")} size="md" onCancel={onClose}>
@@ -125,7 +129,11 @@ export function ProfilesDialog({ onClose }: { onClose: () => void }) {
             </p>
           )}
           <div className="dialog-actions">
-            <button type="button" className="button dialog-actions-start" onClick={() => setView({ kind: "new" })}>
+            <button type="button" className="button dialog-actions-start" onClick={() => {
+                setNotice(null);
+                setView({ kind: "new" });
+              }}
+            >
               <Icon name="add" />
               {t("profiles.new")}
             </button>
@@ -146,7 +154,17 @@ type EditorMode = { readonly kind: "new" } | { readonly kind: "edit"; readonly n
 
 /** One profile: the program that runs first, its proxy, its hops in order (added, moved and
  *  removed), and its network options. "Test connection" saves first, then reaches each part in order. */
-function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: ProfileForm; onDone: () => void }) {
+function ProfileEditor({
+  mode,
+  initial,
+  onLeft,
+  onDone,
+}: {
+  mode: EditorMode;
+  initial: ProfileForm;
+  onLeft: (entries: readonly string[]) => void;
+  onDone: () => void;
+}) {
   const { t } = useTranslation("shell");
   const [form, setForm] = useState<ProfileForm>(initial);
   const [saved, setSaved] = useState<ProfileForm | null>(mode.kind === "edit" ? initial : null);
@@ -222,6 +240,7 @@ function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: P
       setFailure(errorText(t, "saveProfile", result.error));
       return null;
     }
+    onLeft(result.data);
     setSaved(form);
     return checked.ok.name;
   };
@@ -241,8 +260,10 @@ function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: P
   const remove = async () => {
     const result = await commands.deleteProfile(form.name.trim());
     setConfirmDelete(false);
-    if (result.status === "ok") onDone();
-    else setFailure(errorText(t, "deleteProfile", result.error));
+    if (result.status === "ok") {
+      onLeft(result.data);
+      onDone();
+    } else setFailure(errorText(t, "deleteProfile", result.error));
   };
 
   const proxyKinds: { value: ProxyKindItem; label: string }[] = [

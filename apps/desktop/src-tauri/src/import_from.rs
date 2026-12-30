@@ -531,6 +531,10 @@ pub struct ImportWrittenItem {
     pub failed: Vec<ImportFailedItem>,
     /// What earlier servers left at the paths of those written, removed before writing them.
     pub cleared: Vec<ClearedItem>,
+    /// The keychain's entries where a password of an earlier profile may still be: the profile
+    /// written there asks for its own each time.
+    #[serde(rename = "passwordsLeft")]
+    pub passwords_left: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -770,6 +774,7 @@ pub async fn import_write(
         written: shown(done.written),
         kept: shown(done.kept),
         cleared: cleared_items(&done.cleared),
+        passwords_left: done.passwords_left,
         failed: done
             .failed
             .into_iter()

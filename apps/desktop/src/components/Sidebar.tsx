@@ -606,6 +606,8 @@ export function Sidebar({
   };
   /** What was removed from the path of a connection just added. */
   const afterCleared = (cleared: readonly ClearedItem[]) => say(clearedHere(cleared, "server"), cleared);
+  /** Where the password of the server that a changed connection was may still be. */
+  const afterPasswordsLeft = (entries: readonly string[]) => fail(t("left.unusedPasswords", { entries: entries.join(", ") }));
   /** Saved while its editor stays open (to test it): the tree shows it as it is now. */
   const afterChanged = (key: ConnectionKeyItem_Serialize) => void showServer(key);
 
@@ -1181,6 +1183,7 @@ export function Sidebar({
           onSaved={afterSaved}
           onChanged={afterChanged}
           onCleared={afterCleared}
+          onPasswordsLeft={afterPasswordsLeft}
         />
       )}
       {dialog.kind === "edit" && (
@@ -1192,6 +1195,7 @@ export function Sidebar({
           onSaved={afterSaved}
           onChanged={afterChanged}
           onCleared={afterCleared}
+          onPasswordsLeft={afterPasswordsLeft}
         />
       )}
       {dialog.kind === "view" && (
@@ -1203,6 +1207,7 @@ export function Sidebar({
           onSaved={afterSaved}
           onChanged={afterChanged}
           onCleared={afterCleared}
+          onPasswordsLeft={afterPasswordsLeft}
         />
       )}
       {dialog.kind === "profiles" && <ProfilesDialog onClose={closeDialog} />}
@@ -1243,6 +1248,7 @@ export function Sidebar({
           onSaved={afterSaved}
           onChanged={afterChanged}
           onCleared={afterCleared}
+          onPasswordsLeft={afterPasswordsLeft}
         />
       )}
       {dialog.kind === "renameFolder" && (

@@ -78,6 +78,7 @@ export function writtenTexts(done: ImportWrittenItem, error: ErrorSaid): StateTe
     ...done.kept.map((path) => text("kept", { path })),
     ...done.failed.map((failed) => ({ ...text("failed", { path: failed.path }), lists: { why: [error(failed.error)] } })),
     ...clearedAtPaths(done.cleared),
+    ...(done.passwordsLeft.length > 0 ? [text("passwordsLeft", { entries: done.passwordsLeft.join(", ") })] : []),
   ];
 }
 

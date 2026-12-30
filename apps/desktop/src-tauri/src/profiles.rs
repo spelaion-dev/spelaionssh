@@ -10,8 +10,8 @@ use futures_util::future::{AbortHandle, Aborted, abortable};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    Config, PasswordRef, ProfileBefore, ProfileError, ProfileFile, ProfileHop, ProfileProxy,
-    ProfileProxyKind, ProfileWay, personal_folder, save_personal_profile,
+    Config, PasswordRef, ProfileBefore, ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind,
+    ProfileWay, personal_folder,
 };
 use spelaionssh_core::{CheckError, CheckOutcome, CheckPart, ConnectionCheck};
 use spelaionssh_desktop_macros::command;
@@ -19,6 +19,7 @@ use tauri::{State, WebviewWindow};
 
 use crate::connections::{AuthMethodItem, ConnectionKeyItem};
 use crate::error::{CmdResult, CommandError};
+use crate::folders::sessions;
 use crate::sessions::{FailureKindItem, Sessions};
 
 fn load() -> CmdResult<Config> {
@@ -186,10 +187,6 @@ impl ProfileFields {
     }
 }
 
-fn not_saved(error: ProfileError) -> CommandError {
-    crate::reasons::profile(error).into_error(crate::reasons::not_saved)
-}
-
 /// The personal folder's network profiles, sorted by name, with the servers that use each.
 #[command]
 pub async fn list_profiles() -> CmdResult<Vec<ProfileItem>> {
@@ -250,9 +247,16 @@ pub async fn profile_fields(name: String) -> CmdResult<ProfileFields> {
 }
 
 /// Saves the editor's values as the personal profile `name`: a new file, or the existing one
-/// changed only in the lines of what changed. `create` refuses a name already taken.
+/// changed only in the lines of what changed. `create` refuses a name already taken. A saved
+/// password goes with its server, never to another. The keychain's entries that the profile reads no
+/// more and may still be there.
 #[command]
-pub async fn save_profile(name: String, fields: ProfileFields, create: bool) -> CmdResult<()> {
+pub async fn save_profile(
+    name: String,
+    fields: ProfileFields,
+    create: bool,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<String>> {
     let config = load()?;
     let name = name.trim().trim_matches('/').to_owned();
     let exists = config
@@ -264,28 +268,38 @@ pub async fn save_profile(name: String, fields: ProfileFields, create: bool) -> 
             reason: crate::reasons::ReasonItem::ProfileExists { name },
         });
     }
-    let mut profile = match config.personal_profile(&name) {
+    let was = config.personal_profile(&name);
+    if exists && was.is_none() {
+        return Err(CommandError::Unreadable {
+            reason: crate::reasons::ReasonItem::ProfileDoesNotLoad { name },
+        });
+    }
+    let mut profile = match was {
         Some(profile) => profile.clone(),
-        None if exists => {
-            return Err(CommandError::Unreadable {
-                reason: crate::reasons::ReasonItem::ProfileDoesNotLoad { name },
-            });
-        }
         None => ProfileFile::new(ProfileWay::default()),
     };
     fields.apply_to(&mut profile);
-    save_personal_profile(config.personal_folder(), &name, &profile).map_err(not_saved)?;
-    Ok(())
+    let sessions = sessions(&state)?;
+    let saved = sessions.reloaded_core()?.save_profile(&name, was, &profile);
+    sessions.reloaded_core()?;
+    saved.map_err(|error| {
+        crate::reasons::profile_change(error).into_error(crate::reasons::not_saved)
+    })
 }
 
-/// Deletes the personal profile `name`, unless a server goes through it.
+/// Deletes the personal profile `name`, unless a server goes through it, with its saved passwords.
+/// The keychain's entries where one may still be.
 #[command]
-pub async fn delete_profile(name: String) -> CmdResult<()> {
-    let config = load()?;
-    config
-        .delete_personal_profile(&name)
-        .map(|_| ())
-        .map_err(|error| crate::reasons::profile(error).into_error(crate::reasons::not_deleted))
+pub async fn delete_profile(
+    name: String,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<String>> {
+    let sessions = sessions(&state)?;
+    let left = sessions.reloaded_core()?.delete_profile(&name);
+    sessions.reloaded_core()?;
+    left.map_err(|error| {
+        crate::reasons::profile_change(error).into_error(crate::reasons::not_deleted)
+    })
 }
 
 /// One part of a tested route.

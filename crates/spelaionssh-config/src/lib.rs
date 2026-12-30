@@ -69,6 +69,7 @@ mod proposals;
 mod quick;
 mod references;
 mod save;
+mod saved_secrets;
 mod schema;
 mod schemes;
 mod server_figures;
@@ -159,7 +160,7 @@ pub use profile_before_connect::{BeforeProgram, ResolvedProfileProgram};
 pub use profiles::{
     BeforeProblem, BeforeText, ProfileBefore, ProfileError, ProfileFile, ProfileHop,
     ProfileKubernetes, ProfileProxy, ProfileProxyKind, ProfileSsm, ProfileWay, TUNNELS_DIR,
-    parse_profile, save_personal_profile,
+    parse_profile, personal_profile_on_disk, save_personal_profile,
 };
 pub use proposals::{
     DestinationProblem, Inherited, ItemProblem, ItemRefusal, MAX_DESCRIPTION, MAX_FOLDER_DEPTH,
@@ -171,6 +172,7 @@ pub use proposals::{
 pub use quick::{QuickError, QuickTarget, RemoteProtocol};
 pub use references::{SecretOwner, secret_reference};
 pub use save::SaveError;
+pub use saved_secrets::{OwnPassword, PasswordChanges, PasswordPlace, password_changes};
 pub use schema::{folder_schema, server_schema};
 pub use schemes::{
     AnsiColors, SCHEMES_DIR, SYSTEM_SCHEME, Scheme, SchemeChoice, SchemeError, SchemeFile,

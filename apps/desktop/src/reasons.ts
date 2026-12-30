@@ -278,6 +278,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
     case "notSsh":
     case "puttyNeedsExport":
     case "secretsStopped":
+    case "serverChanged":
     case "keychainUnavailable":
     case "keyPathEmpty":
     case "hostKeyNotOffered":
@@ -391,6 +392,11 @@ export function reasonSaid(reason: ReasonItem): StateText {
       return { key, values: { path: reason.path } };
     case "keychainFailed":
       return { key, values: { entry: reason.entry, detail: reason.detail } };
+    case "hopPasswordLeft":
+      return { key, values: { number: String(reason.number) }, lists: { why: [reasonSaid(reason.why)] } };
+    case "proxyPasswordLeft":
+    case "serverPasswordLeft":
+      return { key, values: {}, lists: { why: [reasonSaid(reason.why)] } };
     case "keychainNotKept":
     case "notNamedSecret":
       return { key, values: { entry: reason.entry } };
@@ -466,6 +472,7 @@ export function reasonSaid(reason: ReasonItem): StateText {
         lists: { servers: reason.servers.map((server) => ({ key: "errors.asGiven", values: { detail: server } })) },
       };
     case "profileExists":
+    case "profileChanged":
     case "profileDoesNotLoad":
     case "noProfile":
     case "toolNotSetUp":

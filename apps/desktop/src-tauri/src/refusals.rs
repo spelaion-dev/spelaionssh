@@ -10,6 +10,7 @@ use spelaionssh_config::{
 };
 
 use spelaionssh_core::folders::FolderChangeError;
+use spelaionssh_core::saved_secrets::ServerSaveError;
 
 use crate::error::CommandError;
 use crate::problems::FileProblemItem;
@@ -169,6 +170,20 @@ pub fn layer_error(error: LayerError) -> CommandError {
                 file: file_text(&file),
                 detail: source.to_string(),
             })
+        }
+    }
+}
+
+/// What a command answers when a server's changes were not saved.
+pub fn server_save_error(error: ServerSaveError) -> CommandError {
+    match error {
+        ServerSaveError::Layer(error) => layer_error(error),
+        ServerSaveError::Changed { .. } => {
+            crate::reasons::not_saved(crate::reasons::ReasonItem::ServerChanged)
+        }
+        ServerSaveError::PasswordLeft { source, .. } => {
+            let why = Box::new(crate::reasons::keychain(source));
+            crate::reasons::not_saved(crate::reasons::ReasonItem::ServerPasswordLeft { why })
         }
     }
 }
