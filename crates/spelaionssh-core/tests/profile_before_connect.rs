@@ -13,9 +13,9 @@ mod passwords;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use russh::keys::PrivateKey;
@@ -31,6 +31,7 @@ use spelaionssh_core::agents::{AgentError, AuditLog, CommandLimits, FileLimits};
 use spelaionssh_core::approval::Withdrawal;
 use spelaionssh_core::files::FilesError;
 use spelaionssh_core::forwards::{Forward, ForwardId, ForwardState};
+use spelaionssh_core::secrets::{Keychain, KeychainError, SystemKeychain};
 use spelaionssh_core::tools::{ProgramMissing, ToolId, ToolState};
 use spelaionssh_core::{
     BeforeConnectProblem, CheckOutcome, CheckPart, Config, ConnectStage, ConnectionCheck,
@@ -53,9 +54,12 @@ const SAID: &str = "vpn is up, token 7391";
 // --- The stand-in program ---------------------------------------------------------------------
 
 /// Run only through a profile's arguments (`stand_in_profile <mode> <out>`), never on its own.
-/// `ok`, `fail` and `slow` add a line to `out`. `fail` ends with status 4; `slow` starts a
-/// `lingers` and sleeps past any limit; `leaves` starts one and ends well. `lingers` adds to
-/// `out`.alive until `out`.stop is there, or half a minute has gone.
+/// All but the last two add a line to `out` once they have run. `fail` ends with status 4; `waits`
+/// says in `out`.started that it began, and ends well once `out`.go is there; `slow` starts a
+/// `lingers` and sleeps past any limit; `apart` does too, with one that asked to be apart from it;
+/// `leaves` starts a `lingers` and ends well, and `leaves_later` a `later`. A `later` starts a
+/// `lingers` apart from it once `out`.go is there; a `lingers` adds to `out`.alive until `out`.stop
+/// is there, or half a minute has gone.
 #[test]
 #[ignore = "the stand-in program of these tests, run by them"]
 fn stand_in_profile() {
@@ -80,16 +84,29 @@ fn stand_in_profile() {
             std::io::stderr().flush().unwrap();
             std::process::exit(4);
         }
-        "slow" => {
-            linger(out);
+        "waits" => {
+            add(&beside(out, "started"), "started\n");
+            wait_for(&beside(out, "go"));
+            ran();
+        }
+        "slow" | "apart" => {
+            linger(out, mode == "apart");
             ran();
             println!("waiting for the vpn");
             std::io::stdout().flush().unwrap();
             std::thread::sleep(Duration::from_secs(60));
         }
         "leaves" => {
-            linger(out);
+            linger(out, false);
             ran();
+        }
+        "leaves_later" => {
+            start("later", out, false);
+            ran();
+        }
+        "later" => {
+            wait_for(&beside(out, "go"));
+            linger(out, true);
         }
         "lingers" => {
             for _ in 0..600 {
@@ -117,14 +134,42 @@ fn arguments<'a>(mode: &'a str, out: &'a str) -> [&'a str; 7] {
     ]
 }
 
-/// Starts a `lingers` that has this program's outputs, as a client started by a script does.
+/// Starts a `lingers`, and waits until it runs.
+fn linger(out: &str, apart: bool) {
+    start("lingers", out, apart);
+    wait_for(&beside(out, "alive"));
+}
+
+/// Starts a stand-in that has this program's outputs, as a client started by a script does. One
+/// `apart` asks the system not to be stopped with this one, as a service's start does.
 // Whether it outlives this one, which never waits for it, is what the tests look at.
 #[allow(clippy::zombie_processes)]
-fn linger(out: &str) {
-    std::process::Command::new(std::env::current_exe().unwrap())
-        .args(arguments("lingers", out))
-        .spawn()
-        .unwrap();
+fn start(mode: &str, out: &str, apart: bool) {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(arguments(mode, out));
+    if apart {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        #[cfg(windows)]
+        {
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+            std::os::windows::process::CommandExt::creation_flags(
+                &mut command,
+                CREATE_BREAKAWAY_FROM_JOB,
+            );
+        }
+    }
+    command.spawn().unwrap();
+}
+
+fn wait_for(file: &Path) {
+    for _ in 0..1500 {
+        if file.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("in time: {}", file.display());
 }
 
 fn add(path: &Path, text: &str) {
@@ -160,11 +205,18 @@ async fn until(what: &str, done: impl Fn() -> bool) {
     .unwrap_or_else(|_| panic!("in time: {what}"));
 }
 
-/// Whether what the program started still runs.
+/// Whether what the program started, which had run, still does.
 async fn goes_on(out: &Path) -> bool {
     let before = alive(out);
+    assert!(before > 0, "it had started another program");
     tokio::time::sleep(Duration::from_millis(600)).await;
     alive(out) > before
+}
+
+/// Waits until what the program started does more than it has: it still runs.
+async fn still_runs(out: &Path) {
+    let before = alive(out);
+    until("what it started goes on", || alive(out) > before).await;
 }
 
 // --- The server -------------------------------------------------------------------------------
@@ -292,6 +344,23 @@ fn write_profile(root: &Path, name: &str, mode: &str, time_limit: u32) {
     );
 }
 
+/// The person's only tool, `name`: the stand-in in `mode`.
+fn write_tool(root: &Path, name: &str, mode: &str, out: &Path, extra: &str) {
+    let args: Vec<String> = arguments(mode, &out.display().to_string())
+        .iter()
+        .map(|arg| format!("'{arg}'"))
+        .collect();
+    write(
+        root,
+        "ssh/tools.toml",
+        &format!(
+            "schema_version = 1\n\n[[tool]]\nname = \"{name}\"\nprogram = '{}'\nargs = [{}]\n{extra}",
+            program(),
+            args.join(", ")
+        ),
+    );
+}
+
 /// The person's servers `web` and `web2`, both through their profile `vpn`, on one SSH server.
 async fn fixture(mode: &str, time_limit: u32) -> Fixture {
     let host_key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
@@ -381,19 +450,24 @@ fn write_server(root: &Path, id: &str, port: u16, extra: &str) {
 }
 
 fn core(root: &Path) -> Core {
+    core_with(root, Arc::new(SystemKeychain))
+}
+
+fn core_with(root: &Path, keychain: Arc<dyn Keychain>) -> Core {
     let logs = SessionLogSettings {
         every_session: false,
         directory: root.join("logs").display().to_string(),
         file_name: "{name}.log".into(),
         format: LogFormat::Text,
     };
-    Core::new(
+    Core::with_keychain(
         Config::load(root, &[]).with_session_log(logs),
         KnownHosts {
             team_files: Vec::new(),
             user_file: None,
             app_file: root.join("known_hosts"),
         },
+        keychain,
     )
 }
 
@@ -404,6 +478,18 @@ impl Fixture {
 
     fn runs(&self) -> usize {
         runs(&self.out())
+    }
+
+    /// Closes every connection of the server, and waits until a session is lost for it.
+    async fn cut(&self) {
+        self.seen.cut.send_modify(|cuts| *cuts += 1);
+        until("the session is lost", || {
+            self.core
+                .sessions()
+                .iter()
+                .any(|summary| matches!(summary.state, SessionState::Disconnected { .. }))
+        })
+        .await;
     }
 
     /// Opens `id`, and follows it until it is connected or failed.
@@ -651,13 +737,65 @@ async fn a_failing_one_stops_the_session_and_says_why() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_one_is_stopped_at_its_limit_with_all_it_started() {
     let fixture = fixture("slow", 3).await;
+    let asked = Instant::now();
     let went = fixture.open("web").await;
+    let took = asked.elapsed();
     let (problem, message) = went.stopped();
     assert_eq!(problem, BeforeConnectProblem::TimedOut { seconds: 3 });
     assert!(message.contains("3 s"), "{message}");
+    assert!(
+        (Duration::from_secs(3)..Duration::from_secs(12)).contains(&took),
+        "at its limit, not {took:?} later"
+    );
     went.shows("waiting for the vpn").await;
-    assert!(alive(&fixture.out()) > 0, "it had started another program");
     assert!(!goes_on(&fixture.out()).await, "which was stopped with it");
+    assert_eq!(fixture.seen.connections(), 0);
+}
+
+/// One that the program set apart from itself on purpose, as `setsid` or a Windows program that
+/// leaves its job does, is started and goes on; and nobody is told that all of it was stopped. The
+/// same for the server's own tool that runs before connecting.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_set_apart_goes_on_and_is_not_said_to_be_stopped() {
+    let fixture = fixture("apart", 3).await;
+    let went = fixture.open("web").await;
+    let (problem, message) = went.stopped();
+    assert_eq!(problem, BeforeConnectProblem::TimedOut { seconds: 3 });
+    assert!(message.contains("may still be running"), "{message}");
+    still_runs(&fixture.out()).await;
+    std::fs::write(beside(fixture.out(), "stop"), "").unwrap();
+
+    let root = fixture.dir.path();
+    let out = root.join("tool.txt");
+    write_tool(root, "client", "apart", &out, "time_limit = 3\n");
+    write_server(
+        root,
+        "tooled",
+        fixture.port,
+        "before_connect = \"client\"\n",
+    );
+    let fixture = Fixture {
+        core: core(root),
+        ..fixture
+    };
+    let went = fixture.open("tooled").await;
+    let Some(SessionState::Failed { failure }) = went.states.last() else {
+        panic!("not failed: {:?}", went.states);
+    };
+    assert_eq!(
+        failure.kind,
+        FailureKind::BeforeConnect {
+            tool: "client".into(),
+            problem: BeforeConnectProblem::TimedOut { seconds: 3 },
+        }
+    );
+    assert!(
+        failure.message.contains("may still be running"),
+        "{}",
+        failure.message
+    );
+    still_runs(&out).await;
+    std::fs::write(beside(&out, "stop"), "").unwrap();
     assert_eq!(fixture.seen.connections(), 0);
 }
 
@@ -682,8 +820,18 @@ async fn what_one_that_ended_left_running_stays() {
     let fixture = fixture("leaves", 30).await;
     let went = fixture.open("web").await;
     went.connected();
-    assert!(goes_on(&fixture.out()).await, "a client in the background");
+    still_runs(&fixture.out()).await;
     fixture.core.close(went.session);
+    std::fs::write(beside(fixture.out(), "stop"), "").unwrap();
+}
+
+/// What it left is as free as if nothing had held it: it starts others apart from itself later.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_left_running_may_set_another_apart_later() {
+    let fixture = fixture("leaves_later", 30).await;
+    fixture.open("web").await.connected();
+    std::fs::write(beside(fixture.out(), "go"), "").unwrap();
+    until("the other one runs", || alive(&fixture.out()) > 0).await;
     std::fs::write(beside(fixture.out(), "stop"), "").unwrap();
 }
 
@@ -789,15 +937,7 @@ async fn a_lost_connection_never_runs_it_on_its_own() {
     let went = fixture.open("web").await;
     went.connected();
     let mut events = fixture.core.subscribe();
-    fixture.seen.cut.send_modify(|cuts| *cuts += 1);
-    until("the session is lost", || {
-        fixture
-            .core
-            .sessions()
-            .iter()
-            .any(|summary| matches!(summary.state, SessionState::Disconnected { .. }))
-    })
-    .await;
+    fixture.cut().await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!((fixture.runs(), fixture.seen.connections()), (1, 1));
 
@@ -859,6 +999,38 @@ async fn servers_opened_together_share_the_run_they_waited_for() {
     .await;
     assert_eq!(fixture.seen.connections(), 6);
     assert!((1..=2).contains(&fixture.runs()), "{} runs", fixture.runs());
+}
+
+/// Who asks while it runs gets no result of a run that began before: it runs again.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_asks_while_it_runs_runs_it_again() {
+    let fixture = fixture("waits", 30).await;
+    let begun = || runs(&beside(fixture.out(), "started"));
+    let later = async {
+        until("the first began", || begun() == 1).await;
+        fixture.open("web2").await
+    };
+    let release = async {
+        until("both wait for it", || {
+            let sessions = fixture.core.sessions();
+            let waits =
+                |state: &SessionState| *state == SessionState::Connecting { stage: running() };
+            sessions
+                .iter()
+                .filter(|summary| waits(&summary.state))
+                .count()
+                == 2
+        })
+        .await;
+        // The second says so just before it asks for its turn.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(begun(), 1, "one at a time");
+        std::fs::write(beside(fixture.out(), "go"), "").unwrap();
+    };
+    let (first, second, ()) = tokio::join!(fixture.open("web"), later, release);
+    first.connected();
+    second.connected();
+    assert_eq!((fixture.runs(), fixture.seen.connections()), (2, 2));
 }
 
 // --- Every other way to open a route ----------------------------------------------------------
@@ -1003,19 +1175,7 @@ async fn an_external_tool_waits_for_it() {
         let root = fixture.dir.path();
         // The tool is the stand-in too: `ok` adds a line to a file of its own.
         let seen = root.join("tool.txt");
-        let args: Vec<String> = arguments("ok", &seen.display().to_string())
-            .iter()
-            .map(|arg| format!("'{arg}'"))
-            .collect();
-        write(
-            root,
-            "ssh/tools.toml",
-            &format!(
-                "schema_version = 1\n\n[[tool]]\nname = \"viewer\"\nprogram = '{}'\nargs = [{}]\n",
-                program(),
-                args.join(", ")
-            ),
-        );
+        write_tool(root, "viewer", "ok", &seen, "");
         write_server(
             root,
             "tooled",
@@ -1048,26 +1208,88 @@ async fn an_external_tool_waits_for_it() {
 
 // --- The ways around it -----------------------------------------------------------------------
 
+/// Holds who reads the server's password once the program has run, until it is let go: the session
+/// reads it before, and the forward that starts with it, after.
+struct HoldsTheForward {
+    ran: PathBuf,
+    holds: AtomicBool,
+    lets_go: AtomicBool,
+}
+
+impl Keychain for HoldsTheForward {
+    fn available(&self) -> bool {
+        true
+    }
+    fn get(&self, _entry: &str) -> Result<Option<Secret>, KeychainError> {
+        if self.ran.exists() {
+            self.holds.store(true, Ordering::SeqCst);
+            let asked = Instant::now();
+            while !self.lets_go.load(Ordering::SeqCst) && asked.elapsed() < LIMIT {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Ok(Some(Secret::new("not used: it logs in with its key")))
+    }
+    fn set(&self, _: &str, _: &Secret) -> Result<(), KeychainError> {
+        panic!("nothing is saved");
+    }
+    fn delete(&self, _: &str) -> Result<(), KeychainError> {
+        panic!("nothing is deleted");
+    }
+}
+
 /// A forward that starts with its session goes on the session's connection. When that is gone it
 /// does not open another by running the program.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forward_that_starts_with_its_session_never_runs_it() {
-    let fixture = fixture("ok", 30).await;
-    write_server(
-        fixture.dir.path(),
-        "web",
-        fixture.port,
-        "tunnel = \"vpn\"\n[[forwards]]\ntype = \"local\"\nport = 0\nto_host = \"127.0.0.1\"\n\
-         to_port = 7777\nwith_session = true\n",
-    );
-    let fixture = Fixture {
-        core: core(fixture.dir.path()),
-        ..fixture
-    };
-    let went = fixture.open("web").await;
-    went.connected();
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!((fixture.runs(), fixture.seen.connections()), (1, 1));
+    for cut in [false, true] {
+        let fixture = fixture("ok", 30).await;
+        let root = fixture.dir.path();
+        write_server(
+            root,
+            "web",
+            fixture.port,
+            "password = { secret = \"keychain:web\" }\ntunnel = \"vpn\"\n\
+             [[forwards]]\ntype = \"local\"\nport = 0\nto_host = \"127.0.0.1\"\nto_port = 7777\n\
+             with_session = true\n",
+        );
+        let keychain = Arc::new(HoldsTheForward {
+            ran: fixture.out(),
+            holds: AtomicBool::new(false),
+            lets_go: AtomicBool::new(!cut),
+        });
+        let fixture = Fixture {
+            core: core_with(root, keychain.clone()),
+            ..fixture
+        };
+        fixture.open("web").await.connected();
+        until("the forward starts", || {
+            keychain.holds.load(Ordering::SeqCst)
+        })
+        .await;
+        if cut {
+            fixture.cut().await;
+            keychain.lets_go.store(true, Ordering::SeqCst);
+        }
+        let forwards = fixture.core.forwards();
+        until(
+            "the forward is settled",
+            || matches!(forwards.list().as_slice(), [only] if only.state != ForwardState::Opening),
+        )
+        .await;
+        match (cut, forwards.list().remove(0).state) {
+            (false, ForwardState::Listening { .. }) => {}
+            (true, ForwardState::Failed { message }) => {
+                assert!(message.contains("only something you start"), "{message}");
+            }
+            (_, state) => panic!("cut {cut}: {state:?}"),
+        }
+        assert_eq!(
+            (fixture.runs(), fixture.seen.connections()),
+            (1, 1),
+            "cut {cut}"
+        );
+    }
 }
 
 #[derive(Default)]
@@ -1247,66 +1469,101 @@ fn says_nothing_of_it(text: &str) {
     );
 }
 
-/// A team folder's server that falls back to the person's profile is not resolved, and the reason,
-/// which names the program, is not for an agent.
+/// A server whose profile's program may not run, or cannot, is not resolved. The person reads why,
+/// with the program; an agent, only that the profile runs one.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_is_not_told_the_program_a_team_server_was_refused_for() {
-    let fixture = fixture("ok", 30).await;
-    let personal = fixture.dir.path();
-    let team = spelaionssh_testing::folder();
-    write(
-        team.path(),
-        ".spelaion/servers/web.toml",
-        &format!(
-            "schema_version = 1\nhost = \"127.0.0.1\"\nport = {}\nuser = \"u\"\ntunnel = \"vpn\"\n",
-            fixture.port
-        ),
-    );
-    let folder = spelaionssh_config::team_folder_root(team.path()).unwrap();
-    Config::load(personal, std::slice::from_ref(&folder))
-        .trust_folder(&folder, &mut Saved::default())
-        .unwrap();
-    write(
-        personal,
-        AGENTS_FILE,
-        &format!(
-            "schema_version = 1\n\n[[access]]\nfolder = '{}'\nserver = \"web\"\nrun_commands = true\n",
-            folder
-        ),
-    );
-    let core = Core::new(
-        Config::load(personal, std::slice::from_ref(&folder)),
-        KnownHosts {
-            team_files: Vec::new(),
-            user_file: None,
-            app_file: personal.join("known_hosts"),
-        },
-    );
-    let theirs = ConnectionKey::in_folder(folder, ConnectionId::new("web"));
-    // The person is told which program it is.
-    let error = core
-        .open(&theirs, SIZE, Arc::new(NonInteractive))
-        .await
-        .expect_err("a repository's server never makes the person's program run");
-    assert!(error.to_string().contains(&program()), "{error}");
+async fn an_agent_is_not_told_the_program_a_server_was_refused_for() {
+    let elsewhere = if cfg!(windows) {
+        "/opt/stand_in/vpn"
+    } else {
+        "C:/stand_in/vpn.exe"
+    };
+    let vpn = |program: &str| format!("schema_version = 1\n[before]\nprogram = '{program}'\n");
+    let (theirs, mine) = (Some("stand_in_theirs"), "stand_in_mine");
+    // The program of the team folder's profile, if it has one; the person's; whose server it is;
+    // and what the person reads of it.
+    for (in_team, personal, of_team, named) in [
+        (None, Some(mine), true, mine),
+        (theirs, None, true, "stand_in_theirs"),
+        (theirs, None, false, "stand_in_theirs"),
+        (None, Some("${user.v}"), false, "before.program"),
+        (None, Some(elsewhere), false, elsewhere),
+    ] {
+        let case = format!("{in_team:?}, {personal:?}, of a team's server: {of_team}");
+        let fixture = fixture("ok", 30).await;
+        let root = fixture.dir.path();
+        let team = spelaionssh_testing::folder();
+        write(
+            team.path(),
+            ".spelaion/servers/web.toml",
+            &format!(
+                "schema_version = 1\nhost = \"127.0.0.1\"\nport = {}\nuser = \"u\"\n\
+                 tunnel = \"vpn\"\n",
+                fixture.port
+            ),
+        );
+        if let Some(program) = in_team {
+            write(team.path(), ".spelaion/tunnels/vpn.toml", &vpn(program));
+        }
+        match personal {
+            Some(program) => write(root, "tunnels/vpn.toml", &vpn(program)),
+            None => std::fs::remove_file(root.join("tunnels").join("vpn.toml")).unwrap(),
+        }
+        write(root, "user.toml", "[vars]\nv = \"stand_in/vpn\"\n");
+        let folder = spelaionssh_config::team_folder_root(team.path()).unwrap();
+        Config::load(root, std::slice::from_ref(&folder))
+            .trust_folder(&folder, &mut Saved::default())
+            .unwrap();
+        let of = if of_team {
+            format!("folder = '{folder}'\n")
+        } else {
+            String::new()
+        };
+        write(
+            root,
+            AGENTS_FILE,
+            &format!(
+                "schema_version = 1\n\n[[access]]\n{of}server = \"web\"\nrun_commands = true\n"
+            ),
+        );
+        let core = Core::new(
+            Config::load(root, std::slice::from_ref(&folder)),
+            KnownHosts {
+                team_files: Vec::new(),
+                user_file: None,
+                app_file: root.join("known_hosts"),
+            },
+        );
+        let server = if of_team {
+            ConnectionKey::in_folder(folder, ConnectionId::new("web"))
+        } else {
+            key("web")
+        };
+        let error = core
+            .open(&server, SIZE, Arc::new(NonInteractive))
+            .await
+            .expect_err("refused")
+            .to_string();
+        assert!(error.contains(named), "{case}: {error}");
 
-    let audit = Audit::default();
-    let refused = core
-        .agent_run_command(
-            &audit,
-            "test-agent 1.0",
-            theirs,
-            "uptime",
-            CommandLimits::default(),
-            Withdrawal::never(),
-        )
-        .await
-        .expect_err("refused");
-    assert!(
-        matches!(refused, AgentError::ProfileRunsProgram { .. }),
-        "{refused:?}"
-    );
-    says_nothing_of_it(&refused.to_string());
-    says_nothing_of_it(&format!("{:?}", audit.0.lock().unwrap()));
-    assert_eq!((fixture.runs(), fixture.seen.connections()), (0, 0));
+        let audit = Audit::default();
+        let refused = core
+            .agent_run_command(
+                &audit,
+                "test-agent 1.0",
+                server,
+                "uptime",
+                CommandLimits::default(),
+                Withdrawal::never(),
+            )
+            .await
+            .expect_err("refused");
+        assert!(
+            matches!(refused, AgentError::ProfileRunsProgram { .. }),
+            "{case}: {refused:?}"
+        );
+        says_nothing_of_it(&refused.to_string());
+        says_nothing_of_it(&format!("{:?}", audit.0.lock().unwrap()));
+        assert_eq!((fixture.runs(), fixture.seen.connections()), (0, 0));
+    }
 }

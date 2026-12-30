@@ -1078,7 +1078,7 @@
         "notDefined": "Not connected: {{tool}}, which runs before connecting, is not one of your tools. Define it in your ssh/tools.toml (a tool the app brings never runs before connecting).",
         "exited": "Not connected: {{tool}}, which runs before connecting, ended with exit status {{code}}. Its output is above.",
         "ended": "Not connected: {{tool}}, which runs before connecting, was ended by a signal. Its output is above.",
-        "timedOut": "Not connected: {{tool}}, which runs before connecting, did not end within {{seconds}} s and was stopped. Its output is above.",
+        "timedOut": "Not connected: {{tool}}, which runs before connecting, did not end within {{seconds}} s and was stopped. A program it started separately may still be running. Its output is above.",
         "notStopped": "Not connected: {{tool}}, which runs before connecting, did not end within {{seconds}} s and could not be stopped: it may still be running. Its output is above.",
         "notHeld": "Not connected: {{tool}}, which runs before connecting, was not run, because the system would not let the app stop it together with what it starts: {{detail}}",
         "notStarted": "Not connected: {{tool}}, which runs before connecting, could not start: {{detail}}",
@@ -1091,7 +1091,7 @@
       "profileProgram": {
         "exited": "Not connected: {{program}}, which the network profile {{profile}} runs before its route opens, ended with exit status {{code}}.",
         "ended": "Not connected: {{program}}, which the network profile {{profile}} runs before its route opens, was ended by a signal.",
-        "timedOut": "Not connected: {{program}}, which the network profile {{profile}} runs before its route opens, did not end within {{seconds}} s and was stopped.",
+        "timedOut": "Not connected: {{program}}, which the network profile {{profile}} runs before its route opens, did not end within {{seconds}} s and was stopped. A program it started separately may still be running.",
         "notStopped": "Not connected: {{program}}, which the network profile {{profile}} runs before its route opens, did not end within {{seconds}} s and could not be stopped: it may still be running.",
         "couldNotStart": "Not connected: {{program}}, which the network profile {{profile}} runs before its route opens, could not start.",
         "notStarted": "Not connected: {{program}}, which the network profile {{profile}} runs before its route opens, could not start: {{detail}}",

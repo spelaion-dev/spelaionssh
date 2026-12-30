@@ -597,7 +597,8 @@ pub enum BeforeConnectProblem {
     Exited { code: i32 },
     /// It was ended by a signal.
     Ended,
-    /// It did not end within its time limit, and was stopped.
+    /// It did not end within its time limit, and was stopped with what it started. What it set apart
+    /// from itself on purpose is not, and nothing here knows whether there is any.
     TimedOut { seconds: u32 },
     /// It did not end within its time limit, and not all of it could be stopped: it may still be
     /// running (as another user, through `sudo`).
