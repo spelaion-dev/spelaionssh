@@ -106,6 +106,18 @@ Until then, branch workflows can still request the old secrets.
 The updater public key in `apps/desktop/src-tauri/tauri.update.conf.json` has minisign key id `51BCE9748007D511`. A release without its
 matching environment key fails at signing.
 
+## Nothing kept from another run
+
+A release builds everything from nothing. CI keeps in `main` what the dependencies compile to
+(`.github/workflows/caches.yml`), and nobody signs a cache: whoever read a bad one would build with
+it. So `cache-mode: none` in `release.yml` and `update-key-check.yml` has GitHub give them no way to
+read one, whatever a step asks for. `apps/desktop/scripts/signing-workflows.test.mjs` fails when
+either loses it.
+
+The first time that `main` gets `caches.yml`, run it by hand right after the merge: Actions, Caches,
+"Run workflow", on `main`. From that moment the pushes to `dev` save no cache for Linux or Windows,
+and its schedule can take four hours or more to start: until then nobody would save them.
+
 ## The installers
 
 | System | Installer | Notes |

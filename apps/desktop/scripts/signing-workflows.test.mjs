@@ -1,6 +1,9 @@
+// What the release workflows may do and with which secrets (.github/workflows/release*.yml and
+// update-key-check.yml), what may leave a cache where they run (caches.yml), and which commits
+// .github/scripts/release-source.sh lets be released.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -15,11 +18,65 @@ function job(workflow, name) {
   return body.split(/\n  [\w-]+:\n/)[0];
 }
 
+/** What a workflow says before its jobs, and each of its jobs, without the comments. */
+function jobs(name) {
+  const [head, body] = workflow(name).replaceAll(/^ *#.*\n/gm, "").split("\njobs:\n");
+  return { head: `${head}\n`, jobs: new Map(body.split(/^  (?=[\w-]+:\n)/m).filter(Boolean).map((text) => [text.match(/^[\w-]+/)[0], text])) };
+}
+const WORKFLOWS = readdirSync(new URL("../../../.github/workflows/", import.meta.url)).map((file) => file.replace(/\.ya?ml$/, ""));
+
 test("the update key check can only run by hand on main in the signing environment", () => {
   const check = workflow("update-key-check");
   assert.match(check, /\non:\s*\n  workflow_dispatch:\s*\npermissions:/);
   assert.match(check, /\n    if: github\.ref == 'refs\/heads\/main'\n    environment: release-signing/);
   assert.match(check, /secrets\.RELEASE_UPDATE_KEY\b/);
+});
+
+test("a release reads no cache, and neither does the check of its key", () => {
+  // GitHub enforces it: what runs in them is given no way to read one, whatever its steps ask for.
+  for (const name of ["release", "update-key-check"]) {
+    const { head, jobs: all } = jobs(name);
+    assert.match(head, /^cache-mode: none$/m, name);
+    assert.ok(all.size > 0);
+    for (const [job, body] of all) {
+      assert.doesNotMatch(body, /cache-mode:/, `${name}, ${job}`);
+      assert.doesNotMatch(body, /rust-cache@|actions\/cache|^ +cache: |build-caches/m, `${name}, ${job}`);
+      // Another workflow would have a mode of its own.
+      assert.doesNotMatch(body, /^    uses: /m, `${name}, ${job}`);
+    }
+  }
+});
+
+test("only what is in dev leaves a cache in main", () => {
+  assert.ok(WORKFLOWS.includes("caches") && WORKFLOWS.includes("ci"));
+  // With these, a pull request or a comment of anybody would run in the name of `main`.
+  for (const name of WORKFLOWS) assert.doesNotMatch(jobs(name).head, /\b(?:pull_request_target|workflow_run|issue_comment|pull_request_review\w*|discussion\w*|issues)\b/, name);
+
+  const { head, jobs: all } = jobs("caches");
+  const triggers = head.split("\non:\n")[1].split(/^\w/m)[0];
+  assert.deepEqual([...triggers.matchAll(/^  (\w+):/gm)].map(([, event]) => event), ["schedule", "workflow_dispatch", "pull_request"]);
+  // By hand, it takes nothing.
+  assert.match(triggers, /^  workflow_dispatch:\n  \w/m);
+  assert.match(head, /\npermissions:\n  contents: read\n\n/);
+  assert.doesNotMatch(head, /cache-mode:/);
+  assert.deepEqual([...all.keys()], ["build"]);
+  const build = all.get("build");
+  assert.doesNotMatch(build, /permissions:|secrets|environment:|cache-mode:/);
+  assert.match(build, /^    if: github\.ref == 'refs\/heads\/main' \|\| github\.event_name == 'pull_request'$/m);
+  // Its two steps: `dev`, and what it says to build. A pull request builds itself, and saves nothing.
+  assert.equal(build.split("\n      - ").length, 3);
+  assert.match(build, /^          ref: \$\{\{ github\.event_name != 'pull_request' && 'dev' \|\| '' \}\}$/m);
+  assert.match(build, /^          persist-credentials: false$/m);
+  assert.match(build, /^          rehearsal: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  const action = readFileSync(new URL("../../../.github/actions/build-caches/action.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  // Built from nothing each time: what is in a cache does not go on to the next.
+  assert.match(action, /^        lookup-only: true$/m);
+  assert.deepEqual([...action.matchAll(/^        save(?:-if)?: (.+)$/gm)].map(([, when]) => when), ["${{ inputs.rehearsal != 'true' }}"]);
+  // The only thing in it that can save or read one.
+  assert.equal(action.match(/uses: \S*cache\S*/g).length, 1);
+  assert.doesNotMatch(action, /^ +cache: |secrets|github\.token/m);
+  // Pinned to a commit, as everything that leaves something in `main`.
+  for (const [, at] of `${workflow("caches")}${action}`.matchAll(/uses: [\w./-]+@(\S+)/g)) assert.match(at, /^[0-9a-f]{40}$/);
 });
 
 test("the tag workflow only dispatches the main workflow with the pushed tag and SHA", () => {
