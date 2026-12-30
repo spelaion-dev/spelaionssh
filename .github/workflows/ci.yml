@@ -67,11 +67,25 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      rust-caches: ${{ steps.caches.outputs.prefix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Where the Rust caches are, by the start of their key. Once `main` has caches.yml, it saves
+      # them there, where the merge queue can read them too, and no other run does: they would not
+      # fit twice in the 10 GB of the repository. Until then, the pushes to `dev` save them.
+      - id: caches
+        shell: bash
+        run: |
+          if git cat-file -e origin/main:.github/workflows/caches.yml 2> /dev/null; then
+            prefix=main-rust
+          else
+            prefix=v0-rust
+          fi
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "The Rust caches are the ones that start with $prefix."
       - id: diff
         shell: bash
         env:
@@ -166,12 +180,13 @@ jobs:
         with:
           toolchain: 1.99.1
           components: clippy
-      # The caches are saved only by pushes to `dev` and `main`; pull requests read them.
-      # GitHub keeps 10 GB per repository, and one copy per pull request pushes the useful ones
-      # out.
+      # Every run reads them. Who saves them, "What changed" says: one copy per pull request would
+      # push the useful ones out of the 10 GB. macOS keeps its own, saved by the pushes: caches.yml
+      # does not build it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          prefix-key: ${{ runner.os == 'macOS' && 'v0-rust' || needs.changes.outputs.rust-caches }}
+          save-if: ${{ github.event_name == 'push' && (runner.os == 'macOS' || needs.changes.outputs.rust-caches == 'v0-rust') }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # The configuration never reads a secret (ADR-043): the feature of `spelaion-files` that
@@ -240,7 +255,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          prefix-key: ${{ needs.changes.outputs.rust-caches }}
+          save-if: ${{ github.event_name == 'push' && needs.changes.outputs.rust-caches == 'v0-rust' }}
       - name: Build the tests
         run: cargo test --workspace --locked --no-run
       # With its Kubernetes cluster (k3s) for the Kubernetes tests, which also need the runner's
@@ -358,7 +374,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: npm
+          # Not in the merge queue: a group would save some 90 MB of its own, which no other run can read.
+          cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}
           cache-dependency-path: apps/desktop/package-lock.json
       # `npm ci` fails without a lock file or with one out of date: the build uses exactly the
       # versions committed.
@@ -419,11 +436,13 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          prefix-key: ${{ needs.changes.outputs.rust-caches }}
+          save-if: ${{ github.event_name == 'push' && needs.changes.outputs.rust-caches == 'v0-rust' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: npm
+          # Not in the merge queue: a group would save some 90 MB of its own, which no other run can read.
+          cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}
           cache-dependency-path: apps/desktop/package-lock.json
       - working-directory: apps/desktop
         run: npm ci
