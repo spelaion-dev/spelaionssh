@@ -85,8 +85,12 @@ function tunnelText(problem: TunnelProblemItem): StateText {
 export function routeProblemText(problem: RouteProblemItem): StateText {
   const key = `${I}.route.${problem.kind}`;
   switch (problem.kind) {
-    case "programBefore":
+    case "programBeforeInTeamFolder":
+    case "programBeforeForTeamServer":
+    case "programBeforeElsewhere":
       return { key, values: { program: problem.program } };
+    case "programBeforeReplaced":
+      return { key, values: {}, lists: { problem: [beforeProblemText(problem.problem)] } };
     case "ssm":
     case "kubernetes":
       return bare(key);
@@ -183,6 +187,9 @@ function connectionProblemText(problem: ConnectionProblemItem): StateText {
 function profileTextText(text: ProfileTextItem): StateText {
   const key = `${I}.profileText.${text.kind}`;
   switch (text.kind) {
+    case "beforeArg":
+      return { key, values: { number: String(text.number) } };
+    case "beforeProgram":
     case "proxyHost":
     case "proxyUser":
       return bare(key);

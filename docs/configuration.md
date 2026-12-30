@@ -184,16 +184,47 @@ A server's `tunnel` names a profile by its path under `tunnels/` without `.toml`
   waits for as long as the server tries to reach its target, as OpenSSH's does.
 - A profile that goes through AWS SSM (`[ssm]`) or Kubernetes (`[kubernetes]`) serves
   SpelaionDB only: a server that names one is refused, saying which.
-- A profile with `[before]` (`program`, `args`, `timeout`) needs a program to run before its route
-  opens, a VPN's for example. SpelaionDB runs it; this version of SpelaionSSH does not. The profile
-  loads and an edit keeps it, but a server that names it is refused, and so is the profile's own
-  test, saying which program is missing: the route is never opened as if the table were not there.
-  In a team folder, a `[before]` that a pull adds or changes is reviewed like any other field.
-- Variables are replaced in the profile's hosts, users and key paths, never in a `command`:
-  a variable never chooses a program to run. A relative path hangs from the folder the
+- A profile with `[before]` runs a program before its route opens (below).
+- Variables are replaced in the profile's hosts, users and key paths, and `${user.…}` in its
+  `[before]` (below); never in a hop's `command`. A relative path hangs from the folder the
   profile is in (your personal folder, or the repository).
 - The app edits a profile keeping every line it does not change, and adds no field to it.
   It does not delete one that a server names: it says which servers do.
+
+#### A program before the route
+
+A profile can run a program to its end before its route opens (`[before]`, ADR-046), a VPN's for
+example. It may be all the profile has. SpelaionDB runs the same table.
+
+```toml
+[before]
+program = "tailscale"      # on the PATH, an absolute path or one under your home folder (~/…)
+args = ["up", "--operator=${user.me}"]
+timeout = 30               # seconds it may take; 30 when absent, at most 600
+```
+
+- **Only your own profile, for a server of your own.** A team folder's profile that has the table is
+  refused, since a file of a repository never chooses a program to run; and so is a team folder's
+  server that goes through a profile of yours that has it, since the repository would choose when
+  it runs. Each refusal names the program and says what to do. In a team folder, a `[before]` that a
+  pull adds or changes is reviewed like any other field.
+- **A program and its arguments, never a shell.** Only `${user.…}` is replaced, each inside its own
+  argument, and the result is checked again. A name is looked up in the folders of the `PATH`,
+  never in the current one. It starts in your home folder, with no window and no input, and is
+  given nothing of the server nor any secret.
+- **It has to end with 0 within its time limit**, or nothing is opened and the error says why. At
+  the limit, or when you cancel, it is stopped with everything it started. What it leaves running
+  when it ends by itself stays.
+- **Once for each route that opens,** for whatever you start: a session, the explorer, a transfer, a
+  forward, a connection test, or a tool started on the server. A route already up does not run it
+  again, and nothing runs it again on its own. It has to be safe to run twice. Several servers of
+  the same profile opened together share a run.
+- **Never for an agent**, also while the route is up: its call is refused, without saying which
+  program it is. When an agent proposes a server that goes through the profile, the review says
+  which program would run.
+- **What it writes** is shown in the session's terminal, or with the error of what it stopped, and is
+  written to no log.
+- A server that also has a `before_connect` runs that tool first.
 
 ### `connection-types.toml`
 

@@ -1,5 +1,6 @@
-//! The person's tool that runs before a server's route connects (ADR-018, CONN-8, SSH-129,
-//! SSH-180).
+//! What runs before a server's route connects: the person's tool that the server names (ADR-018,
+//! CONN-8, SSH-129, SSH-180), here, and the program of the person's network profile (ADR-046), in
+//! [`profile`]. Both are started by [`program`], and by nothing else.
 //!
 //! A server's `before_connect` names one of the person's own tools (`ssh/tools.toml`), never a
 //! program and never one the app brings. It runs to its end, within its time limit, from its
@@ -21,15 +22,19 @@
 //! kept, in their own folder.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use spelaion_transport::Interaction;
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ToolDefinition};
-use tokio::io::AsyncReadExt;
 
+pub(crate) use self::profile::{ProfilePrograms, only_when_started};
+use self::program::Launch;
+pub(crate) use self::program::{OUTPUT_KEPT, Ran};
 use crate::session::{BeforeConnectProblem, FailureKind};
 use crate::tools::{ToolValues, tool_arguments};
+
+mod profile;
+mod program;
+mod tree;
 
 /// The most of its output an error shown as text carries (a forward's row, the explorer's
 /// message): its last lines, the ones that say why.
@@ -153,23 +158,6 @@ pub(crate) async fn prepare(
     }
 }
 
-/// The most of its output that is kept to show: the rest is dropped, and the terminal says so.
-pub(crate) const OUTPUT_KEPT: usize = 64 * 1024;
-
-/// How long its output is still read once it has exited: a program it left running may hold
-/// its output open.
-const AFTER_EXIT: Duration = Duration::from_millis(500);
-
-/// How the tool ran: its output, and whether the connection may start.
-#[derive(Debug)]
-pub(crate) struct Ran {
-    pub(crate) output: Vec<u8>,
-    /// More than [`OUTPUT_KEPT`] came.
-    pub(crate) truncated: bool,
-    /// `Err` with why the connection does not start.
-    pub(crate) result: Result<(), BeforeConnectProblem>,
-}
-
 /// The values its placeholders take: the server's own, never a secret.
 pub(crate) fn values_of(connection: &ResolvedConnection) -> ToolValues {
     let (host, port, user) = match &connection.endpoint {
@@ -187,86 +175,48 @@ pub(crate) fn values_of(connection: &ResolvedConnection) -> ToolValues {
     }
 }
 
-/// Runs the tool to its end, within its time limit. Dropping the future kills it.
+/// Runs the tool to its end, within its time limit. Dropping the future kills it, with all it
+/// started.
 pub(crate) async fn run(definition: &ToolDefinition, values: &ToolValues) -> Ran {
-    let failed = |problem: BeforeConnectProblem| Ran {
-        output: Vec::new(),
-        truncated: false,
-        result: Err(problem),
-    };
     let program = match crate::tools::find_program(&definition.program) {
         Ok(program) => program,
-        Err(missing) => return failed(BeforeConnectProblem::ProgramMissing { missing }),
+        Err(missing) => return Ran::not_run(BeforeConnectProblem::ProgramMissing { missing }),
     };
-    let arguments = match tool_arguments(&definition.args, values) {
-        Ok(arguments) => arguments,
-        Err(problem) => return failed(BeforeConnectProblem::Arguments { problem }),
+    let args = match tool_arguments(&definition.args, values) {
+        Ok(args) => args,
+        Err(problem) => return Ran::not_run(BeforeConnectProblem::Arguments { problem }),
     };
-    let mut command = tokio::process::Command::new(&program);
-    command
-        .args(&arguments)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    // Its output is shown in the terminal: no console window of its own.
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            return failed(BeforeConnectProblem::DidNotStart {
-                program: program.display().to_string(),
-                detail: error.to_string(),
-            });
-        }
-    };
-    let kept = Arc::new(Mutex::new(Kept::default()));
-    let mut readers = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        readers.push(tokio::spawn(read_into(stdout, kept.clone())));
-    }
-    if let Some(stderr) = child.stderr.take() {
-        readers.push(tokio::spawn(read_into(stderr, kept.clone())));
-    }
-    let limit = Duration::from_secs(u64::from(definition.time_limit));
-    let result = match tokio::time::timeout(limit, child.wait()).await {
-        Ok(Ok(status)) if status.success() => Ok(()),
-        Ok(Ok(status)) => Err(match status.code() {
-            Some(code) => BeforeConnectProblem::Exited { code },
-            None => BeforeConnectProblem::Ended,
-        }),
-        Ok(Err(error)) => Err(BeforeConnectProblem::NotStarted {
-            detail: error.to_string(),
-        }),
-        Err(_) => {
-            let _ = child.kill().await;
-            Err(BeforeConnectProblem::TimedOut {
-                seconds: definition.time_limit,
-            })
-        }
-    };
-    let _ = tokio::time::timeout(AFTER_EXIT, async {
-        for reader in &mut readers {
-            let _ = reader.await;
-        }
+    program::run(Launch {
+        program,
+        args,
+        folder: None,
+        time_limit: definition.time_limit,
     })
-    .await;
-    for reader in &readers {
-        reader.abort();
-    }
-    let kept = std::mem::take(&mut *kept.lock().unwrap_or_else(PoisonError::into_inner));
-    Ran {
-        output: kept.bytes,
-        truncated: kept.truncated,
-        result,
-    }
+    .await
 }
 
 /// A failure of the before-connect stage in English, for the session's `message` (the window
 /// words it from its kind).
 pub(crate) fn failure_message(kind: &FailureKind) -> String {
-    let FailureKind::BeforeConnect { tool, problem } = kind else {
+    let (what, runs, problem) = if let FailureKind::BeforeConnect { tool, problem } = kind {
+        (
+            format!("the tool `{tool}` that runs before connecting"),
+            format!("runs your tool `{tool}` before connecting"),
+            problem,
+        )
+    } else if let FailureKind::ProfileProgram {
+        profile,
+        program,
+        problem,
+    } = kind
+    {
+        (
+            format!("`{program}`, which your network profile `{profile}` runs before its route,"),
+            // Without the program: it is also what an agent would read.
+            format!("goes through your network profile `{profile}`, which runs a program first"),
+            problem,
+        )
+    } else {
         return "the team folder asked to run one of your tools before connecting, and it was \
                 not let: the connection did not start"
             .into();
@@ -282,6 +232,13 @@ pub(crate) fn failure_message(kind: &FailureKind) -> String {
         BeforeConnectProblem::TimedOut { seconds } => {
             format!("did not end within {seconds} s, and was stopped")
         }
+        BeforeConnectProblem::NotStopped { seconds } => {
+            format!("did not end within {seconds} s, and may still be running")
+        }
+        BeforeConnectProblem::NotHeld { detail } => format!(
+            "was not run: the system did not let it be held together with what it starts, to stop \
+             it at its time limit: {detail}"
+        ),
         BeforeConnectProblem::NotStarted { detail } => format!("could not start: {detail}"),
         BeforeConnectProblem::ProgramMissing { missing } => format!("could not start: {missing}"),
         BeforeConnectProblem::DidNotStart { program, detail } => {
@@ -290,8 +247,7 @@ pub(crate) fn failure_message(kind: &FailureKind) -> String {
         BeforeConnectProblem::Arguments { problem } => format!("could not start: {problem}"),
         BeforeConnectProblem::OnlyWhenStarted { connection } => {
             return format!(
-                "{connection} runs your tool `{tool}` before connecting, which only something \
-                 you start does: open it yourself first"
+                "{connection} {runs}, which only something you start does: open it yourself first"
             );
         }
         BeforeConnectProblem::AnswerNotKept { detail } => {
@@ -301,28 +257,7 @@ pub(crate) fn failure_message(kind: &FailureKind) -> String {
             format!("cannot be checked: your answers to team folders do not load: {detail}")
         }
     };
-    format!("the tool `{tool}` that runs before connecting {why}: the connection did not start")
-}
-
-#[derive(Default)]
-struct Kept {
-    bytes: Vec<u8>,
-    truncated: bool,
-}
-
-async fn read_into(mut from: impl tokio::io::AsyncRead + Unpin, kept: Arc<Mutex<Kept>>) {
-    let mut buffer = [0u8; 4096];
-    while let Ok(read) = from.read(&mut buffer).await {
-        if read == 0 {
-            break;
-        }
-        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let room = OUTPUT_KEPT.saturating_sub(kept.bytes.len());
-        if read > room {
-            kept.truncated = true;
-        }
-        kept.bytes.extend_from_slice(&buffer[..read.min(room)]);
-    }
+    format!("{what} {why}: the connection did not start")
 }
 
 /// The tool's output as the terminal shows it: UTF-8 (anything else replaced), each line ended

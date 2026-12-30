@@ -35,6 +35,7 @@ use crate::inherit::{Field, InheritedServer, inherit};
 use crate::invalid::{ServerProblem, TunnelProblem};
 use crate::model::{ServerFile, parse_folder, parse_server};
 use crate::problem::FileProblem;
+use crate::profile_before_connect::ServerOf;
 use crate::profiles::{self, ProfileFile, TUNNELS_DIR, find_profiles, route_of};
 use crate::team_snippets::TEAM_SNIPPETS_DIR;
 use crate::types::{TypesLayer, load_types, resolve_type};
@@ -542,7 +543,15 @@ impl Check {
         let mut stand_in = profile.clone();
         stand_in.set_way(way);
         Some(
-            route_of(&stand_in, &self.repository, Some(&self.layer), name).map_err(|problems| {
+            route_of(
+                &stand_in,
+                &self.repository,
+                Some(&self.layer),
+                ServerOf::Team(&self.layer),
+                name,
+                None,
+            )
+            .map_err(|problems| {
                 problems
                     .into_iter()
                     .map(|problem| ServerProblem::Route {

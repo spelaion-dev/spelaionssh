@@ -18,6 +18,10 @@
 //! it run here, before each connection of its route opens, for something the person started
 //! ([`BeforeRun`]): the explorer, a transfer, a forward. A route already up does not run it
 //! again. The app's own work and an agent's call never open such a route.
+//!
+//! The program of the person's network profile (`[before]`, ADR-046) runs here too, after that
+//! tool and only for what the person started: before the first connection of a route opens, not
+//! while one that serves is up, so a second connection does not run it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -31,6 +35,7 @@ use spelaion_transport::{
 use spelaionssh_config::{ConnectionKey, ResolvedConnection};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::before_connect::{ProfilePrograms, Ran, only_when_started};
 use crate::server_figures::NoFigures;
 use crate::server_figures::loan::{Borrowed, Loan};
 use crate::typed::TypedPasswords;
@@ -50,7 +55,8 @@ pub(crate) enum Asker {
 }
 
 /// Whether a server's tool that runs before connecting (ADR-018) runs when a connection of its
-/// route must open for a request. A connection already up never runs it again.
+/// route must open for a request. A connection already up never runs it again. The program of the
+/// person's network profile (ADR-046) runs with the first two, and only for [`Asker::Person`].
 #[derive(Debug, Clone)]
 pub(crate) enum BeforeRun {
     /// Something the person started: it runs, and a team folder's first ask goes to the person
@@ -81,7 +87,8 @@ pub(crate) enum Unavailable {
     /// Every connection of the route is full, and no second one was opened: the person said
     /// no, or it was the app's own work, which never asks.
     Refused(Refusal),
-    /// The server's tool that runs before connecting stopped the connection (ADR-018).
+    /// What runs before connecting stopped the connection: the server's tool (ADR-018), or the
+    /// program of the person's network profile (ADR-046).
     BeforeConnect(Box<crate::before_connect::Stopped>),
     /// The core is closing: nothing more connects.
     Closing,
@@ -213,6 +220,8 @@ pub(crate) struct Routes {
     known_hosts: KnownHosts,
     /// Passwords typed at a hop's prompt, kept while a connection they logged in is up.
     typed: TypedPasswords,
+    /// The programs of the person's network profiles that run now, for every route.
+    profile_programs: ProfilePrograms,
     actors: Arc<Mutex<HashMap<ConnectionKey, mpsc::UnboundedSender<Request>>>>,
 }
 
@@ -221,8 +230,15 @@ impl Routes {
         Self {
             known_hosts,
             typed: TypedPasswords::new(),
+            profile_programs: ProfilePrograms::default(),
             actors: Arc::default(),
         }
+    }
+
+    /// What runs the programs of the person's network profiles: also for a route that no actor
+    /// here opens (a Telnet device's, a connection test's, a tool's).
+    pub(crate) fn profile_programs(&self) -> &ProfilePrograms {
+        &self.profile_programs
     }
 
     /// The passwords typed and kept for every route (ADR-025).
@@ -239,7 +255,7 @@ impl Routes {
     /// A session channel on `connection`'s server, for `asker`. If a connection must open, it
     /// opens with `route` (its secrets read by the caller), dropped once the request is
     /// answered. Connecting goes through `interaction`, which is also asked before a second
-    /// connection; each part of a route that starts is sent to `stages`. Dropping the future
+    /// connection; each step of one that opens is sent to `watch`. Dropping the future
     /// abandons the request, and a connection still being opened for it is abandoned too.
     pub(crate) async fn session(
         &self,
@@ -250,7 +266,7 @@ impl Routes {
         interaction: Arc<dyn Interaction>,
         watch: Watch,
     ) -> Result<Opened, Unavailable> {
-        let Watch { stages, log } = watch;
+        let Watch { steps, log } = watch;
         let (reply, answer) = oneshot::channel();
         let wanted = Wanted {
             connection: connection.clone(),
@@ -258,7 +274,7 @@ impl Routes {
             asker,
             before,
             interaction,
-            stages,
+            steps,
             log,
         };
         let request = Request::Session {
@@ -288,7 +304,7 @@ impl Routes {
             asker,
             before,
             interaction,
-            stages: None,
+            steps: None,
             log: None,
         };
         let request = Request::Hold {
@@ -328,6 +344,7 @@ impl Routes {
                     RouteActor {
                         known_hosts: self.known_hosts.clone(),
                         typed: self.typed.clone(),
+                        profile_programs: self.profile_programs.clone(),
                         connections: Vec::new(),
                         next_id: 0,
                         myself: sender.downgrade(),
@@ -378,16 +395,36 @@ struct Wanted {
     /// Whether the server's tool that runs before connecting runs if a connection must open.
     before: BeforeRun,
     interaction: Arc<dyn Interaction>,
-    stages: Option<mpsc::UnboundedSender<RouteStage>>,
+    steps: Option<mpsc::UnboundedSender<Step>>,
     /// Told what each hop does when a connection is opened for it (the connection log).
     log: Option<TransportLog>,
 }
 
-/// Who follows a connection opened for a request: each part of the route as it starts, and
-/// what each hop does (a session's stages and its connection log). Nobody, by default.
+impl Wanted {
+    fn tell(&self, step: Step) {
+        if let Some(steps) = &self.steps {
+            let _ = steps.send(step);
+        }
+    }
+}
+
+/// What a connection being opened does.
+#[derive(Debug)]
+pub(crate) enum Step {
+    /// The program of its network profile runs, or a run of it that serves is waited for.
+    Program { profile: String, program: String },
+    /// That program ended well: how, with what it wrote, to show to who opened the route and to
+    /// keep nowhere.
+    ProgramEnded(Ran),
+    /// A part of the route starts.
+    Route(RouteStage),
+}
+
+/// Who follows a connection opened for a request: each step of it, and what each hop does (a
+/// session's stages and its connection log). Nobody, by default.
 #[derive(Default)]
 pub(crate) struct Watch {
-    pub(crate) stages: Option<mpsc::UnboundedSender<RouteStage>>,
+    pub(crate) steps: Option<mpsc::UnboundedSender<Step>>,
     pub(crate) log: Option<TransportLog>,
 }
 
@@ -483,6 +520,7 @@ fn same_route(one: &ResolvedConnection, other: &ResolvedConnection) -> bool {
 struct RouteActor {
     known_hosts: KnownHosts,
     typed: TypedPasswords,
+    profile_programs: ProfilePrograms,
     connections: Vec<Pooled>,
     /// The [`Pooled::id`] of the next connection.
     next_id: u64,
@@ -680,11 +718,48 @@ impl RouteActor {
         }
     }
 
+    /// The program of `wanted`'s network profile (ADR-046), before the first connection of its
+    /// route: not while one that serves is up. The actor waits for it, as for the server's tool:
+    /// two requests made together share one run. Abandoning the request stops it.
+    async fn profile_program(&self, wanted: &Wanted) -> Result<(), Unavailable> {
+        let Some(program) = &wanted.connection.route.before else {
+            return Ok(());
+        };
+        if self
+            .connections
+            .iter()
+            .any(|pooled| pooled.serves(&wanted.connection))
+        {
+            return Ok(());
+        }
+        match (wanted.asker, &wanted.before) {
+            (Asker::Person, BeforeRun::Runs { .. } | BeforeRun::Ran) => {}
+            (Asker::Person, BeforeRun::Never) | (Asker::App | Asker::Agent { .. }, _) => {
+                return Err(Unavailable::BeforeConnect(only_when_started(
+                    program,
+                    &wanted.connection.name,
+                )));
+            }
+        }
+        wanted.tell(Step::Program {
+            profile: program.profile.clone(),
+            program: program.written.clone(),
+        });
+        let ran = self
+            .profile_programs
+            .run(program)
+            .await
+            .map_err(Unavailable::BeforeConnect)?;
+        wanted.tell(Step::ProgramEnded(ran));
+        Ok(())
+    }
+
     /// Opens a connection of the route. Every hop and every host key is checked again. For a
     /// person's request on a saved entry, a password typed for another connection of the same
     /// hop answers its prompt, and one typed now is kept while this connection is up.
     async fn connect(&self, wanted: &Wanted) -> Result<Connection, Unavailable> {
         before_connecting(wanted).await?;
+        self.profile_program(wanted).await?;
         let (interaction, login) = match serves_typed(wanted) {
             true => {
                 let login = self.typed.login();
@@ -699,10 +774,10 @@ impl RouteActor {
             }
             false => (wanted.interaction.clone(), None),
         };
-        let stages = wanted.stages.clone();
+        let steps = wanted.steps.clone();
         let observer = move |stage: RouteStage| {
-            if let Some(stages) = &stages {
-                let _ = stages.send(stage);
+            if let Some(steps) = &steps {
+                let _ = steps.send(Step::Route(stage));
             }
         };
         let log = wanted.log.clone();

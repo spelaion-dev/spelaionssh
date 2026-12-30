@@ -55,7 +55,7 @@ export function TextField({
       {lines === undefined ? (
         <input {...common} inputMode={numeric ? "numeric" : undefined} onChange={(event) => onChange(event.target.value)} />
       ) : (
-        <textarea {...common} rows={lines} onChange={(event) => onChange(event.target.value)} />
+        <textarea {...common} className={`${common.className} input-lines`} rows={lines} onChange={(event) => onChange(event.target.value)} />
       )}
       {error ? (
         <p id={`${id}-error`} className="field-error">

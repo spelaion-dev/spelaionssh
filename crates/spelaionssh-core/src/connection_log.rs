@@ -121,6 +121,8 @@ impl Recorder {
                 | FailureKind::SessionRefused { .. }
                 | FailureKind::Cancelled
                 | FailureKind::BeforeConnect { .. }
+                // Without what the program wrote, which is only shown.
+                | FailureKind::ProfileProgram { .. }
                 | FailureKind::SavedContainer { .. }
                 | FailureKind::NotForwarded { .. }
                 | FailureKind::UnknownEncoding { .. }

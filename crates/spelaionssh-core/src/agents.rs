@@ -227,6 +227,13 @@ pub enum AgentError {
          person opens in SpelaionSSH does: agents cannot use it"
     )]
     RunsBeforeConnecting { id: String, tool: String },
+    /// The server goes through a network profile that runs a program before its route opens
+    /// (ADR-046), which only a connection the person opens does. Which program is not said.
+    #[error(
+        "{id} goes through a network profile that runs a program before its route opens, which only \
+         a connection the person opens in SpelaionSSH does: agents cannot use it"
+    )]
+    ProfileRunsProgram { id: String },
     /// The person has not turned on agents proposing connections (ADR-035).
     #[error(
         "agents may not propose connections: the person turns on \"Agents may propose new \
@@ -803,17 +810,36 @@ pub(crate) fn gate(
             capability: call.capability.name(),
         });
     }
-    let connection = config
-        .resolve(&call.connection)
-        .map_err(AgentError::NotResolved)?;
-    // A tool of the person's runs only for a connection they asked for (ADR-018).
+    let connection = resolved(config, &call.connection)?;
+    Ok(every.admit(connection, access.approve_in_app))
+}
+
+/// `key` resolved for an agent: refused when something runs before it connects, whether or not its
+/// route is up. A tool of the person's (ADR-018) and the program of their network profile (ADR-046)
+/// run only for a connection they asked for.
+pub(crate) fn resolved(
+    config: &Config,
+    key: &ConnectionKey,
+) -> Result<ResolvedConnection, AgentError> {
+    let id = || key.id.to_string();
+    let connection = match config.resolve(key) {
+        Ok(connection) => connection,
+        // One the person has to change names the program: not for an agent.
+        Err(error) if error.is_about_a_profiles_program() => {
+            return Err(AgentError::ProfileRunsProgram { id: id() });
+        }
+        Err(error) => return Err(AgentError::NotResolved(error)),
+    };
     if let Some(before) = &connection.before_connect {
         return Err(AgentError::RunsBeforeConnecting {
-            id,
+            id: id(),
             tool: before.name.clone(),
         });
     }
-    Ok(every.admit(connection, access.approve_in_app))
+    if connection.route.before.is_some() {
+        return Err(AgentError::ProfileRunsProgram { id: id() });
+    }
+    Ok(connection)
 }
 
 /// Whether `now` is the server the person was `asked` about: everything it resolves to, so a

@@ -109,7 +109,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { proposeAsAnAgent, startAgent } from "./agent.mjs";
 import { cdp, webdriver } from "./drivers.mjs";
@@ -727,6 +727,74 @@ async function socks4Profile(page) {
   await page.clickButton("Cancel");
   await page.clickButton("Done");
   await page.waitFor("the profiles closed", `!document.querySelector('dialog[open]')`);
+}
+
+/** SSH-405: a network profile of only a program that runs before its route, written in the editor.
+ *  The stand-in is this Node, running a script that writes down each run and what it was given, and
+ *  ends as the step says. The server is a port nothing listens on: ended badly, the program stops
+ *  the opening before any connection; ended well, the opening goes on, and fails for the server. */
+async function profileProgram(page) {
+  const script = join(dirs.top, "before-route.mjs");
+  const out = join(dirs.top, "before-route.jsonl");
+  const ends = join(dirs.top, "before-route.code");
+  const server = join(dirs.personal, "servers", "before-route.toml");
+  writeFileSync(
+    script,
+    'import { appendFileSync, readFileSync } from "node:fs";\nconst [out, ends, ...given] = process.argv.slice(2);\nappendFileSync(out, JSON.stringify(given) + "\\n");\nconsole.log("the stand-in VPN ran");\nprocess.exitCode = Number(readFileSync(ends, "utf8"));\n',
+  );
+  const runs = () => (existsSync(out) ? readFileSync(out, "utf8").trim().split("\n") : []);
+  await page.clickButton("Network profiles…", { label: true });
+  await page.waitForDialog("A network profile is a route");
+  await page.clickButton("New profile…");
+  await page.waitForDialog("New network profile");
+  await page.fill("Name", "smoke/vpn");
+  await page.clickButton("Remove hop 1", { label: true });
+  const first = await page.mark("the program's checkbox", `[...document.querySelectorAll('dialog[open] .check-field')].find((l) => l.textContent.trim() === 'Run a program first')?.querySelector('input')`);
+  await driver.evaluate(`document.querySelector(${JSON.stringify(first)}).click()`);
+  await page.fill("Program", process.execPath);
+  await page.fill("Time limit (s)", "20");
+  const args = await page.field("Arguments");
+  await driver.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(args)});
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, ${JSON.stringify([script, out, ends, "--name=two words", "", "$HOME; exit"].join("\n"))});
+    e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.accessible("the profile editor with a program that runs first");
+  await page.shot("56-profile-before");
+  await page.clickButton("Create profile");
+  await page.waitForDialog(`runs ${process.execPath}`);
+  await page.clickButton("Done");
+  await page.waitFor("the profiles closed", `!document.querySelector('dialog[open]')`);
+
+  // A port nothing listens on: opened to be told a free one, then closed.
+  const port = await new Promise((done, fail) => {
+    const listener = createServer().once("error", fail);
+    listener.listen(0, "127.0.0.1", () => {
+      const { port } = listener.address();
+      listener.close(() => done(port));
+    });
+  });
+  writeFileSync(server, `schema_version = 1\nname = "Smoke before"\nhost = "127.0.0.1"\nport = ${port}\nuser = "ops"\ntunnel = "smoke/vpn"\n`);
+  try {
+    writeFileSync(ends, "3");
+    await page.open("Smoke before");
+    await page.waitForStatus("which the network profile smoke/vpn runs before its route opens, ended with exit status 3.");
+    await page.waitFor("what the program wrote, in the terminal", `[...document.querySelectorAll('.tab-panel:not([hidden]) .xterm-rows > div')].some((r) => r.textContent.trim() === 'the stand-in VPN ran')`);
+    await page.shot("56b-profile-before-failed");
+    if (runs().length !== 1) throw new Error(`the program ran ${runs().length} times for one opening`);
+    const given = JSON.stringify(["--name=two words", "", "$HOME; exit"]);
+    if (runs()[0] !== given) throw new Error(`the program was given ${runs()[0]}`);
+    await page.closeTab("Smoke before");
+    writeFileSync(ends, "0");
+    await page.open("Smoke before");
+    await page.waitFor(
+      "the opening going on to the server, which nothing answers for",
+      `(() => { const t = document.querySelector('.tab-panel:not([hidden]) .session-status')?.innerText ?? ''; return t.includes('Could not reach') && t; })()`,
+    );
+    if (runs().length !== 2) throw new Error(`the program ran ${runs().length} times for two openings`);
+    await page.closeTab("Smoke before");
+  } finally {
+    rmSync(server, { force: true });
+  }
+  await page.waitFor("the server gone from the tree", `![...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.startsWith('Smoke before'))`);
 }
 
 /** SSH-279: on a login whose `~/.profile` has no snippet (the step's own `rm`, typed as the
@@ -7602,6 +7670,12 @@ function steps() {
       name: "a network profile of a SOCKS4 proxy has a user id and no password (SSH-316)",
       run: async (page) => {
         await socks4Profile(page);
+      },
+    },
+    {
+      name: "a network profile's program runs before its route, and stops it when it ends badly (SSH-405)",
+      run: async (page) => {
+        await profileProgram(page);
       },
     },
     {

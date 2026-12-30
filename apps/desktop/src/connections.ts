@@ -713,6 +713,9 @@ export function checkStepText(step: CheckStep): {
   const part = step.part;
   let partText: { key: string; values: Record<string, string> };
   switch (part.kind) {
+    case "program":
+      partText = { key: "check.program", values: { program: part.program } };
+      break;
     case "proxy":
       partText = { key: "check.proxy", values: { address: `${part.host}:${part.port}` } };
       break;
@@ -730,10 +733,17 @@ export function checkStepText(step: CheckStep): {
   const outcome = step.outcome;
   switch (outcome.kind) {
     case "reached":
-      return { part: partText, outcome: { key: "check.reached", values: {} } };
+      return { part: partText, outcome: { key: part.kind === "program" ? "check.ran" : "check.reached", values: {} } };
     case "failed":
-      // Worded as a session that did not connect is (SSH-153): its kind and values.
-      return { part: partText, outcome: { key: "check.failed", values: {}, lists: { detail: [failureText(outcome.failure)] } } };
+      // Worded as a session that did not connect is (SSH-153): its kind and values. With what the
+      // profile's program wrote, which nothing else shows here.
+      return {
+        part: partText,
+        outcome: {
+          ...(step.said == null ? { key: "check.failed", values: {} } : { key: "check.failedSaid", values: { said: step.said } }),
+          lists: { detail: [failureText(outcome.failure)] },
+        },
+      };
     case "notTried":
       return { part: partText, outcome: { key: "check.notTried", values: {} } };
     default: {

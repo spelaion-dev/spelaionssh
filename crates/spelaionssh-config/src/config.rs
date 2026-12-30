@@ -13,8 +13,8 @@ use crate::clusters::{
 use crate::folder::{self, SERVERS_DIR, TEAM_DIR, invalid_id, server_path};
 use crate::inherit::{Field, InheritedServer, inherit};
 use crate::invalid::{
-    ConnectionProblem, InvalidConnection, InvalidProfile, Section, ServerProblem, TunnelProblem,
-    VariableLabel, VariableProblem,
+    ConnectionProblem, InvalidConnection, InvalidProfile, ProfileText, Section, ServerProblem,
+    TunnelProblem, VariableLabel, VariableProblem,
 };
 use crate::left::clearing;
 use crate::model::PasswordRef;
@@ -23,6 +23,7 @@ use crate::model::{
 };
 use crate::open_folders::is_read_only;
 use crate::problem::FileProblem;
+use crate::profile_before_connect::{self, ServerOf};
 use crate::profiles::{self, ProfileError, ProfileFile, TUNNELS_DIR, find_profiles};
 use crate::save::{self, SaveError};
 use crate::server_figures::{FiguresState, FiguresTarget, load_server_figures};
@@ -962,24 +963,21 @@ impl Config {
         {
             match self.find_profile(key.folder.as_ref(), name) {
                 Ok(found) => {
-                    let mut way = found.profile.way_as_written();
-                    for (field, text) in profiles::texts_mut(&mut way) {
-                        let label = VariableLabel::Profile {
-                            name: name.to_owned(),
-                            text: field,
-                        };
-                        if let Some(value) = replacer.replace(label, None, text) {
-                            *text = value;
-                        }
-                    }
-                    let mut profile = found.profile.clone();
-                    profile.set_way(way);
+                    let server = ServerOf::from(key.folder.as_ref());
+                    let (profile, before) = profile_before_connect::with_variables(
+                        found.profile,
+                        found.layer.as_ref(),
+                        server,
+                        &mut |field, text| replacer.replace(profile_label(name, field), None, text),
+                    );
                     route = Some(
                         profiles::route_of(
                             &profile,
                             &found.base,
                             found.layer.as_ref(),
+                            server,
                             &found.name,
+                            before.as_ref(),
                         )
                         .map_err(|problems| {
                             problems
@@ -1975,8 +1973,8 @@ impl Config {
             .ok_or_else(|| ProfileResolveError::NotFound {
                 name: name.to_owned(),
             })?;
-        let mut profile = match &entry.state {
-            Ok(profile) => profile.clone(),
+        let profile = match &entry.state {
+            Ok(profile) => profile,
             Err(problem) => {
                 return Err(ProfileResolveError::Invalid {
                     problem: InvalidProfile::DoesNotLoad(Box::new(problem.clone())),
@@ -1989,16 +1987,12 @@ impl Config {
             missing: Vec::new(),
             problems: Vec::new(),
         };
-        let mut way = profile.way_as_written();
-        for (field, text) in profiles::texts_mut(&mut way) {
-            let label = VariableLabel::Profile {
-                name: name.to_owned(),
-                text: field,
-            };
-            if let Some(value) = replacer.replace(label, None, text) {
-                *text = value;
-            }
-        }
+        let (profile, before) = profile_before_connect::with_variables(
+            profile,
+            None,
+            ServerOf::Person,
+            &mut |field, text| replacer.replace(profile_label(name, field), None, text),
+        );
         if !replacer.missing.is_empty() {
             return Err(ProfileResolveError::MissingVariables {
                 names: replacer.missing,
@@ -2012,14 +2006,19 @@ impl Config {
                 },
             });
         }
-        profile.set_way(way);
-        profiles::route_of(&profile, &self.personal, None, &entry.name).map_err(|problems| {
-            ProfileResolveError::Invalid {
-                problem: InvalidProfile::Route {
-                    file: entry.file.clone(),
-                    problems,
-                },
-            }
+        profiles::route_of(
+            &profile,
+            &self.personal,
+            None,
+            ServerOf::Person,
+            &entry.name,
+            before.as_ref(),
+        )
+        .map_err(|problems| ProfileResolveError::Invalid {
+            problem: InvalidProfile::Route {
+                file: entry.file.clone(),
+                problems,
+            },
         })
     }
 
@@ -2742,6 +2741,14 @@ struct FoundRoute<'a> {
     /// Its team folder; `None` for the personal one.
     layer: Option<FolderRoot>,
     name: String,
+}
+
+/// The text `text` of the network profile `name`, as a problem of its variables names it.
+fn profile_label(name: &str, text: ProfileText) -> VariableLabel {
+    VariableLabel::Profile {
+        name: name.to_owned(),
+        text,
+    }
 }
 
 /// Replaces the variables of one text value after another, gathering the missing `${user.…}`
@@ -3637,6 +3644,7 @@ mod tests {
             certificate: None,
         };
         let through_proxy = ResolvedRoute {
+            before: None,
             proxy: Some(ResolvedProxy {
                 kind: ProxyKind::Socks5,
                 host: "proxy".into(),
@@ -3647,6 +3655,7 @@ mod tests {
             hops: vec![hop.clone()],
         };
         let by_command = ResolvedRoute {
+            before: None,
             proxy: None,
             hops: vec![ResolvedHop {
                 command: Some("connect-somehow %h %p".into()),
@@ -3655,6 +3664,7 @@ mod tests {
             }],
         };
         let direct = ResolvedRoute {
+            before: None,
             proxy: None,
             hops: vec![hop],
         };

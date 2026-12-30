@@ -94,6 +94,43 @@ function savedContainerText(problem: SavedContainerProblemItem): StateText {
   }
 }
 
+/** Why the program of the person's network profile stopped a connection (ADR-046). Where its output
+ *  is depends on who opened the route, so nothing here says it. */
+function profileProgramText(kind: Extract<FailureKindItem, { kind: "profileProgram" }>): StateText {
+  const { profile, program, problem } = kind;
+  const values = { profile, program };
+  const key = (name: string) => `session.failure.profileProgram.${name}`;
+  switch (problem.kind) {
+    case "exited":
+      return { key: key("exited"), values: { ...values, code: String(problem.code) } };
+    case "ended":
+      return { key: key("ended"), values };
+    case "timedOut":
+    case "notStopped":
+      return { key: key(problem.kind), values: { ...values, seconds: String(problem.seconds) } };
+    case "notStarted":
+    case "notHeld":
+      return { key: key(problem.kind), values: { ...values, detail: problem.detail } };
+    case "didNotStart":
+      return { key: key("notStarted"), values: { ...values, detail: `${problem.program}: ${problem.detail}` } };
+    case "programMissing":
+      return { key: key("why"), values, lists: { why: [programMissingText(problem.missing)] } };
+    case "onlyWhenStarted":
+      return { key: key("onlyWhenStarted"), values: { ...values, connection: problem.connection } };
+    // Only of a tool of the person's: a profile's program has no name to look up, no values of the
+    // server and no team folder to answer for.
+    case "notDefined":
+    case "arguments":
+    case "answerNotKept":
+    case "answersUnreadable":
+      return { key: key("couldNotStart"), values };
+    default: {
+      const unknown: never = problem;
+      return unknown;
+    }
+  }
+}
+
 /** Why a session did not connect, worded from its kind and values (SSH-178): only what a server
  *  or the system said stays in its own words, inside a sentence of ours. */
 export function failureText(kind: FailureKindItem): StateText {
@@ -151,6 +188,8 @@ export function failureText(kind: FailureKindItem): StateText {
       const problem = kind.problem;
       const tool = kind.tool;
       switch (problem.kind) {
+        case "notStopped":
+          return { key: "session.failure.beforeConnect.notStopped", values: { tool, seconds: String(problem.seconds) } };
         case "notDefined":
         case "ended":
           return { key: `session.failure.beforeConnect.${problem.kind}`, values: { tool } };
@@ -159,6 +198,7 @@ export function failureText(kind: FailureKindItem): StateText {
         case "timedOut":
           return { key: "session.failure.beforeConnect.timedOut", values: { tool, seconds: String(problem.seconds) } };
         case "notStarted":
+        case "notHeld":
         case "answerNotKept":
         case "answersUnreadable":
           return { key: `session.failure.beforeConnect.${problem.kind}`, values: { tool, detail: problem.detail } };
@@ -179,6 +219,8 @@ export function failureText(kind: FailureKindItem): StateText {
         }
       }
     }
+    case "profileProgram":
+      return profileProgramText(kind);
     case "savedContainer":
       return savedContainerText(kind.problem);
     case "notForwarded":
@@ -227,6 +269,8 @@ export function stateText(state: SessionStateItem): StateText {
       switch (stage.kind) {
         case "beforeConnect":
           return { key: "session.beforeConnect", values: { tool: stage.tool } };
+        case "profileProgram":
+          return { key: "session.profileProgram", values: { profile: stage.profile, program: stage.program } };
         case "proxy":
           return { key: "session.connectingProxy", values: {} };
         case "hop":
@@ -306,6 +350,7 @@ export function refusedKey(state: SessionStateItem): {
     case "sessionRefused":
     case "cancelled":
     case "beforeConnect":
+    case "profileProgram":
     case "savedContainer":
     case "notForwarded":
     case "unknownEncoding":

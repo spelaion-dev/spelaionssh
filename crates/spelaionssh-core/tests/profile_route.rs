@@ -206,6 +206,7 @@ fn outcomes(check: &spelaionssh_core::ConnectionCheck) -> Vec<(String, &'static 
         .iter()
         .map(|step| {
             let part = match &step.part {
+                CheckPart::Program { program, .. } => format!("program {program}"),
                 CheckPart::Proxy { host, .. } => format!("proxy {host}"),
                 CheckPart::Hop { number, host, .. } => format!("hop {number} {host}"),
                 CheckPart::Server { host, .. } => format!("server {host}"),
@@ -418,18 +419,18 @@ async fn a_changed_host_key_fails_its_part_of_the_test_and_is_never_offered() {
     );
 }
 
-/// A profile that needs a program before its route (`[before]`, SSH-398), which nothing here runs:
-/// every way of opening a server through it, and its own test, end before a single connection is
-/// made. Alone in the file it leaves the direct route, so the target itself is what listens here.
+/// A profile that needs a program before its route (`[before]`, SSH-398), which is not on this
+/// machine: every way of opening a server through it, and its own test, end before a single
+/// connection is made, to its first hop either. Alone in the file it leaves the direct route, so
+/// the target itself is what listens here.
 #[tokio::test]
-async fn nothing_connects_through_a_profile_that_needs_a_program_first() {
-    use spelaionssh_core::TerminalSize;
-    use spelaionssh_core::forwards::Forward;
+async fn nothing_connects_while_the_program_its_profile_needs_first_does_not_run() {
+    use spelaionssh_core::forwards::{Forward, ForwardState};
+    use spelaionssh_core::{SessionState, TerminalSize};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let before =
-        "schema_version = 1\n[before]\nprogram = \"vpn\"\nargs = [\"--key\", \"hunter2\"]\n";
+    let before = "schema_version = 1\n[before]\nprogram = \"no-such-vpn\"\nargs = [\"--key\", \"hunter2\"]\n";
     let hop = format!("[[hops]]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\n");
     for profile in [before.to_owned(), format!("{before}{hop}")] {
         let dir = spelaionssh_testing::folder();
@@ -450,30 +451,49 @@ async fn nothing_connects_through_a_profile_that_needs_a_program_first() {
             to_port: 7777,
         };
         let size = TerminalSize { cols: 80, rows: 24 };
-        let refused = [
-            core.open(&key, size, ui()).await.unwrap_err().to_string(),
-            core.check_connection(&key, ui())
-                .await
-                .unwrap_err()
-                .to_string(),
-            core.check_profile("route", ui())
-                .await
-                .unwrap_err()
-                .to_string(),
-            core.open_files(&key, ui()).await.err().unwrap().to_string(),
-            core.open_forward(&key, forward, ui())
-                .await
-                .unwrap_err()
-                .to_string(),
-        ];
+        let session = core.open(&key, size, ui()).await.expect("it resolves");
+        let forward = core
+            .open_forward(&key, forward, ui())
+            .await
+            .expect("it resolves");
+        let mut refused = vec![core.open_files(&key, ui()).await.err().unwrap().to_string()];
+        for check in [
+            core.check_connection(&key, ui()).await.expect("it is run"),
+            core.check_profile("route", ui()).await.expect("it is run"),
+        ] {
+            let (first, rest) = check.steps.split_first().expect("the program");
+            let spelaionssh_core::CheckOutcome::Failed { message, .. } = &first.outcome else {
+                panic!("{check:?}")
+            };
+            refused.push(message.clone());
+            assert!(
+                rest.iter()
+                    .all(|step| step.outcome == spelaionssh_core::CheckOutcome::NotTried),
+                "{check:?}"
+            );
+        }
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while refused.len() < 5 {
+                refused.truncate(3);
+                for summary in core.sessions().iter().filter(|s| s.session == session) {
+                    if let SessionState::Failed { failure, .. } = &summary.state {
+                        refused.push(failure.message.clone());
+                    }
+                }
+                if let Some(ForwardState::Failed { message }) = core.forwards().state(forward) {
+                    refused.push(message);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the session and the forward fail in time");
         for message in refused {
             assert!(
-                message.contains("the program `vpn` to run before its route opens")
-                    && !message.contains("hunter2"),
+                message.contains("no-such-vpn") && !message.contains("hunter2"),
                 "{message}"
             );
         }
-        assert!(core.sessions().is_empty());
         let connected = tokio::time::timeout(Duration::from_millis(300), listener.accept()).await;
         assert!(connected.is_err(), "something connected: {connected:?}");
     }

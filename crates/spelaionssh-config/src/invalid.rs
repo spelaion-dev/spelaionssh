@@ -11,6 +11,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use spelaion_files::before::BeforeProblem;
 use spelaion_files::reference::ReferenceProblem;
 
 use crate::problem::FileProblem;
@@ -329,12 +330,26 @@ pub enum TunnelProblem {
 /// Why a network profile that loads cannot be a server's route. `hop` counts from 1.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RouteProblem {
-    /// Its `[before]`: the program as written, never its arguments.
+    /// A team folder's profile has a `[before]`: the program as written, never its arguments.
     #[error(
-        "it needs the program `{program}` to run before its route opens (`[before]`), and this \
-         version of SpelaionSSH does not run it: a server cannot use it"
+        "it needs the program `{program}` to run before its route opens (`[before]`), and a team \
+         folder's file never chooses a program to run: a server cannot use it. Write the profile, \
+         and a server that goes through it, in your own folder"
     )]
-    ProgramBefore { program: String },
+    ProgramBeforeInTeamFolder { program: String },
+    /// A team folder's server names a personal profile that has a `[before]`.
+    #[error(
+        "your network profile runs the program `{program}` before its route opens (`[before]`), \
+         and a team folder's server never makes a program of yours run: add the server to your own \
+         folder to go through it"
+    )]
+    ProgramBeforeForTeamServer { program: String },
+    /// The `[before]` is not valid once its variables are replaced. Never what a value says.
+    #[error("once the variables of its `[before]` are replaced, {0}")]
+    ProgramBeforeReplaced(BeforeProblem),
+    /// The `[before]` names a path of another system: the program as written.
+    #[error("`before.program` is not a path on this system: `{program}`")]
+    ProgramBeforeElsewhere { program: String },
     #[error(
         "it goes through AWS SSM (`[ssm]`), which SpelaionSSH does not speak: a server cannot \
          use it"
@@ -364,6 +379,28 @@ pub enum RouteProblem {
     HopCommandInTeamFolder { hop: usize },
     #[error("hop {hop}: only the first hop can be reached by a command")]
     HopCommandNotFirst { hop: usize },
+}
+
+impl RouteProblem {
+    /// Whether it is about the program the profile runs before its route.
+    pub(crate) fn is_about_the_program_before(&self) -> bool {
+        match self {
+            Self::ProgramBeforeInTeamFolder { .. }
+            | Self::ProgramBeforeForTeamServer { .. }
+            | Self::ProgramBeforeReplaced(_)
+            | Self::ProgramBeforeElsewhere { .. } => true,
+            Self::Ssm
+            | Self::Kubernetes
+            | Self::ProxyPassword(_)
+            | Self::HopNoHost { .. }
+            | Self::HopNoUser { .. }
+            | Self::HopPortZero { .. }
+            | Self::HopNoAuth { .. }
+            | Self::HopPassword { .. }
+            | Self::HopCommandInTeamFolder { .. }
+            | Self::HopCommandNotFirst { .. } => false,
+        }
+    }
 }
 
 /// Why a secret reference (`password = { secret = "…" }`) cannot be one, as this product says it.
@@ -434,6 +471,10 @@ pub enum ProfileText {
     HopUser { hop: usize },
     /// `hop <n>'s identity_file`.
     HopIdentityFile { hop: usize },
+    /// `before.program`.
+    BeforeProgram,
+    /// An argument of `before.args`, counted from 1.
+    BeforeArg { number: usize },
 }
 
 impl fmt::Display for ProfileText {
@@ -444,6 +485,8 @@ impl fmt::Display for ProfileText {
             ProfileText::HopHost { hop } => write!(f, "hop {hop}'s host"),
             ProfileText::HopUser { hop } => write!(f, "hop {hop}'s user"),
             ProfileText::HopIdentityFile { hop } => write!(f, "hop {hop}'s identity_file"),
+            ProfileText::BeforeProgram => f.write_str("before.program"),
+            ProfileText::BeforeArg { number } => write!(f, "before.args, argument {number}"),
         }
     }
 }

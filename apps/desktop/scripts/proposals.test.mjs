@@ -79,6 +79,7 @@ test("every kind of flag reads whole in each language, with where it is set when
     { kind: "noType" },
     { kind: "typeCannotBeTold" },
     { kind: "missingVariable", name: "region" },
+    { kind: "runsProfileProgram", profile: "vpn/office", program: "tailscale" },
   ];
   for (const locale of LOCALES) {
     const t = translator(locale);
@@ -89,6 +90,8 @@ test("every kind of flag reads whole in each language, with where it is set when
     }
     assert.ok(sayText(t, flagText(flags[7])).includes("8080, 5432"));
     assert.ok(sayText(t, flagText(flags[9])).includes("db (team)"));
+    const program = sayText(t, flagText(flags.at(-1)));
+    assert.ok(program.includes("vpn/office") && program.includes("tailscale"), program);
   }
 });
 

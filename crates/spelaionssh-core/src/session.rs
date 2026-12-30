@@ -58,6 +58,9 @@ pub enum SessionKind {
 pub enum ConnectStage {
     /// Running the person's tool that runs to its end before the session connects (ADR-018).
     BeforeConnect { tool: String },
+    /// Running the program of the person's network profile before its route opens, or waiting for
+    /// a run of it that serves (ADR-046). The program is as the profile's file writes it.
+    ProfileProgram { profile: String, program: String },
     /// Reaching the route's proxy.
     Proxy,
     /// Connecting to and authenticating on a hop: `index` is 0-based, `total` counts every
@@ -123,6 +126,14 @@ pub enum FailureKind {
     /// output is in the terminal.
     BeforeConnect {
         tool: String,
+        problem: BeforeConnectProblem,
+    },
+    /// The program of the person's network profile stopped the connection (ADR-046): its output is
+    /// in the terminal, or with the error. The program is as the profile's file writes it, never
+    /// its arguments.
+    ProfileProgram {
+        profile: String,
+        program: String,
         problem: BeforeConnectProblem,
     },
     /// A container saved as a connection could not be opened on its host (SSH-96).
@@ -575,7 +586,8 @@ impl std::fmt::Display for SavedContainerProblem {
     }
 }
 
-/// How the person's tool that runs before connecting stopped the connection (ADR-018).
+/// How what runs before connecting stopped the connection: the person's tool (ADR-018), or the
+/// program of their network profile (ADR-046).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BeforeConnectProblem {
@@ -587,6 +599,12 @@ pub enum BeforeConnectProblem {
     Ended,
     /// It did not end within its time limit, and was stopped.
     TimedOut { seconds: u32 },
+    /// It did not end within its time limit, and not all of it could be stopped: it may still be
+    /// running (as another user, through `sudo`).
+    NotStopped { seconds: u32 },
+    /// It was not run: the system did not let it be held together with what it starts, to stop
+    /// them all at the time limit. `detail` is the system's words.
+    NotHeld { detail: String },
     /// It could not start; `detail` is the system's words.
     NotStarted { detail: String },
     /// Its program is not on this machine (SSH-236).

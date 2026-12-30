@@ -44,6 +44,8 @@ export function flagText(flag: ReviewFlag): StateText {
       return from(flag, {}, "command");
     case "beforeConnect":
       return from(flag, { tool: flag.tool }, "beforeConnect");
+    case "runsProfileProgram":
+      return text("flag.runsProfileProgram", { profile: flag.profile, program: flag.program });
     case "forwardsWithSession":
       return from(flag, { ports: flag.ports.join(", ") }, "forwardsWithSession");
     case "toolOpens":
@@ -78,6 +80,12 @@ function summaryOf(flag: ReviewFlag): { readonly group: string; readonly key: st
       return { group: `password ${flag.reference}`, key: "password", values: { reference: flag.reference } };
     case "beforeConnect":
       return { group: `beforeConnect ${flag.tool}`, key: "beforeConnect", values: { tool: flag.tool } };
+    case "runsProfileProgram":
+      return {
+        group: `runsProfileProgram ${flag.profile}`,
+        key: "runsProfileProgram",
+        values: { profile: flag.profile, program: flag.program },
+      };
     case "toolOpens":
       return { group: `toolOpens ${flag.tool}`, key: "toolOpens", values: { tool: flag.tool } };
     case "unknownProfile":

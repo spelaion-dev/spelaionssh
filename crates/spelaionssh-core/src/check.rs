@@ -1,6 +1,7 @@
 //! "Test connection" (ROUTE-5): each part of a server's route, or of a network profile alone,
-//! reached in order on a connection of its own, and each part's result. Nothing is opened on
-//! the server: an SSH server is logged in to and closed, a Telnet device is connected to and
+//! reached in order on a connection of its own, and each part's result. The program of the person's
+//! network profile runs first, as before any route of it (ADR-046). Nothing is opened on the
+//! server: an SSH server is logged in to and closed, a Telnet device is connected to and
 //! closed, and a profile's last hop is logged in to and closed.
 //!
 //! The questions it raises (an unknown host key, a password) go to whoever asked, as when a
@@ -10,15 +11,23 @@
 use std::sync::{Arc, Mutex};
 
 use spelaion_transport::{Interaction, KnownHosts, RouteSpec, RouteStage, Target, TransportError};
-use spelaionssh_config::{NetworkOptions, ResolvedConnection, ResolvedEndpoint, ResolvedRoute};
+use spelaionssh_config::{
+    NetworkOptions, ResolvedConnection, ResolvedEndpoint, ResolvedProfileProgram, ResolvedRoute,
+};
 
 use crate::actor::failure_kind;
+use crate::before_connect::ProfilePrograms;
 use crate::route::{self, Plan, RouteSecrets};
 use crate::session::FailureKind;
 
 /// One part of a route, in the order the test reaches them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckPart {
+    /// The program the network profile runs before its route opens, as its file writes it.
+    Program {
+        profile: String,
+        program: String,
+    },
     Proxy {
         host: String,
         port: u16,
@@ -55,6 +64,9 @@ pub enum CheckOutcome {
 pub struct CheckStep {
     pub part: CheckPart,
     pub outcome: CheckOutcome,
+    /// The last of what the profile's program wrote, when it stopped the test: its own words, for
+    /// the person who tests and to be kept nowhere.
+    pub said: Option<String>,
 }
 
 /// The result of a connection test: every part of the route, in order.
@@ -74,6 +86,8 @@ impl ConnectionCheck {
 
 /// What a test connects to: what the transport is asked for, and the parts it reports.
 pub(crate) struct Subject {
+    /// What runs first; not among `parts`.
+    program: Option<ResolvedProfileProgram>,
     parts: Vec<CheckPart>,
     kind: SubjectKind,
 }
@@ -120,11 +134,15 @@ pub(crate) fn of_connection(connection: &ResolvedConnection, secrets: RouteSecre
         Plan::Connection { route } => SubjectKind::Connection(route),
         Plan::Stream { route, target } => SubjectKind::Stream(route, target),
     };
-    Subject { parts, kind }
+    Subject {
+        program: connection.route.before.clone(),
+        parts,
+        kind,
+    }
 }
 
-/// A network profile's test: its proxy and its hops, the last hop logged in to. A profile of a
-/// proxy alone checks the proxy.
+/// A network profile's test: its program, its proxy and its hops, the last hop logged in to. A
+/// profile of a proxy alone checks the proxy, and one of a program alone, the program.
 pub(crate) fn of_profile(
     route: &ResolvedRoute,
     network: NetworkOptions,
@@ -148,17 +166,69 @@ pub(crate) fn of_profile(
         legacy_algorithms: false,
     };
     Subject {
+        program: route.before.clone(),
         parts,
         kind: SubjectKind::Connection(spec),
     }
 }
 
-/// Runs the test: each part is reached in order, and the first that fails is the last one.
+/// Runs the test: each part is reached in order, and the first that fails is the last one. Dropping
+/// the future stops it, the profile's program too.
 pub(crate) async fn run(
     subject: Subject,
     known_hosts: &KnownHosts,
+    programs: &ProfilePrograms,
     interaction: Arc<dyn Interaction>,
 ) -> ConnectionCheck {
+    let Some(program) = &subject.program else {
+        return ConnectionCheck {
+            steps: reach(subject, known_hosts, interaction).await,
+        };
+    };
+    let step = |outcome, said| CheckStep {
+        part: CheckPart::Program {
+            profile: program.profile.clone(),
+            program: program.written.clone(),
+        },
+        outcome,
+        said,
+    };
+    let (first, rest) = match programs.run(program).await {
+        Ok(_) => (
+            step(CheckOutcome::Reached, None),
+            reach(subject, known_hosts, interaction).await,
+        ),
+        Err(stopped) => {
+            let failed = CheckOutcome::Failed {
+                message: crate::before_connect::failure_message(&stopped.kind),
+                kind: stopped.kind.clone(),
+            };
+            let not_tried = |part| CheckStep {
+                part,
+                outcome: CheckOutcome::NotTried,
+                said: None,
+            };
+            (
+                step(failed, stopped.output_tail()),
+                subject.parts.into_iter().map(not_tried).collect(),
+            )
+        }
+    };
+    ConnectionCheck {
+        steps: std::iter::once(first).chain(rest).collect(),
+    }
+}
+
+/// Reaches the parts of the route, in order.
+async fn reach(
+    subject: Subject,
+    known_hosts: &KnownHosts,
+    interaction: Arc<dyn Interaction>,
+) -> Vec<CheckStep> {
+    if subject.parts.is_empty() {
+        // A profile of a program alone: there is nothing to reach.
+        return Vec::new();
+    }
     // The transport counts the proxy apart and the hops from 0: the part of each stage.
     let started: Arc<Mutex<Option<RouteStage>>> = Arc::new(Mutex::new(None));
     let observer = {
@@ -221,7 +291,7 @@ pub(crate) async fn run(
     let failure = result
         .err()
         .map(|error| (failure_kind(&error), error.to_string()));
-    let steps = subject
+    subject
         .parts
         .into_iter()
         .enumerate()
@@ -238,8 +308,11 @@ pub(crate) async fn run(
                 },
                 Some(_) => CheckOutcome::NotTried,
             };
-            CheckStep { part, outcome }
+            CheckStep {
+                part,
+                outcome,
+                said: None,
+            }
         })
-        .collect();
-    ConnectionCheck { steps }
+        .collect()
 }

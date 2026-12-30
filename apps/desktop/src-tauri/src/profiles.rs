@@ -10,8 +10,8 @@ use futures_util::future::{AbortHandle, Aborted, abortable};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    Config, PasswordRef, ProfileError, ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind,
-    ProfileWay, personal_folder, save_personal_profile,
+    Config, PasswordRef, ProfileBefore, ProfileError, ProfileFile, ProfileHop, ProfileProxy,
+    ProfileProxyKind, ProfileWay, personal_folder, save_personal_profile,
 };
 use spelaionssh_core::{CheckError, CheckOutcome, CheckPart, ConnectionCheck};
 use spelaionssh_desktop_macros::command;
@@ -32,6 +32,8 @@ fn load() -> CmdResult<Config> {
 pub struct ProfileItem {
     /// Its path under `tunnels/` without `.toml`: what a server's network profile names.
     pub name: String,
+    /// The program it runs before its route opens, as its file writes it.
+    pub before: Option<String>,
     /// Its proxy's `host:port`, when it starts with one.
     pub proxy: Option<String>,
     /// Its hops' hosts, in order.
@@ -76,15 +78,26 @@ pub struct HopFields {
     pub command: Option<String>,
 }
 
+/// The program that runs before the route opens (`[before]`, ADR-046) as the editor shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct BeforeFields {
+    pub program: String,
+    /// Each its own text, never a line of shell.
+    pub args: Vec<String>,
+    /// Its time limit, in seconds.
+    pub timeout: Option<u32>,
+}
+
 /// What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
-/// route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
-/// `[before]`, whose program it does not run, are kept as the file has them.
+/// route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
+/// the file has them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileFields {
     pub connect_timeout: Option<u32>,
     pub keepalive_interval: Option<u32>,
     pub keepalive_count: Option<u32>,
+    pub before: Option<BeforeFields>,
     pub proxy: Option<ProxyFields>,
     pub hops: Vec<HopFields>,
 }
@@ -102,6 +115,11 @@ impl ProfileFields {
             connect_timeout: profile.connect_timeout,
             keepalive_interval: profile.keepalive_interval,
             keepalive_count: profile.keepalive_count,
+            before: profile.before.as_ref().map(|before| BeforeFields {
+                program: before.program.clone(),
+                args: before.args.clone(),
+                timeout: before.timeout,
+            }),
             proxy: way.proxy.as_ref().map(|proxy| ProxyFields {
                 kind: match proxy.kind {
                     ProfileProxyKind::Socks5 => ProxyKindItem::Socks5,
@@ -134,6 +152,11 @@ impl ProfileFields {
         profile.connect_timeout = self.connect_timeout;
         profile.keepalive_interval = self.keepalive_interval;
         profile.keepalive_count = self.keepalive_count;
+        profile.before = self.before.map(|before| ProfileBefore {
+            program: before.program.trim().to_owned(),
+            args: before.args,
+            timeout: before.timeout,
+        });
         let mut way = profile.way_as_written();
         way.proxy = self.proxy.map(|proxy| ProfileProxy {
             kind: match proxy.kind {
@@ -186,6 +209,7 @@ pub async fn list_profiles() -> CmdResult<Vec<ProfileItem>> {
                     let way = profile.way_as_written();
                     ProfileItem {
                         name: summary.name,
+                        before: profile.before.as_ref().map(|before| before.program.clone()),
                         proxy: way
                             .proxy
                             .as_ref()
@@ -197,6 +221,7 @@ pub async fn list_profiles() -> CmdResult<Vec<ProfileItem>> {
                 }
                 Err(problem) => ProfileItem {
                     name: summary.name,
+                    before: None,
                     proxy: None,
                     hops: Vec::new(),
                     problem: Some((&problem).into()),
@@ -267,6 +292,11 @@ pub async fn delete_profile(name: String) -> CmdResult<()> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CheckPartItem {
+    /// The program the network profile runs before its route opens.
+    Program {
+        profile: String,
+        program: String,
+    },
     Proxy {
         host: String,
         port: u16,
@@ -298,6 +328,8 @@ pub enum CheckOutcomeItem {
 pub struct CheckStepItem {
     pub part: CheckPartItem,
     pub outcome: CheckOutcomeItem,
+    /// The last of what the profile's program wrote when it stopped the test, as it wrote it.
+    pub said: Option<String>,
 }
 
 /// The steps of a test, for the page.
@@ -306,7 +338,11 @@ fn steps_of(check: ConnectionCheck) -> Vec<CheckStepItem> {
         .steps
         .into_iter()
         .map(|step| CheckStepItem {
+            said: step.said,
             part: match step.part {
+                CheckPart::Program { profile, program } => {
+                    CheckPartItem::Program { profile, program }
+                }
                 CheckPart::Proxy { host, port } => CheckPartItem::Proxy { host, port },
                 CheckPart::Hop { number, host, port } => CheckPartItem::Hop {
                     number: u32::try_from(number).unwrap_or(u32::MAX),

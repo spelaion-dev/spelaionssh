@@ -34,6 +34,7 @@
 # Which program runs before a session connects, and the person's tools: a repository's file can
 # never choose a program to run.
 /crates/**/*before_connect*                 @petilolz @frglez
+/crates/spelaionssh-core/src/before_connect/  @petilolz @frglez
 /crates/spelaionssh-config/src/tools.rs     @petilolz @frglez
 
 # Agent access, the audit and the MCP server (ADR-011).

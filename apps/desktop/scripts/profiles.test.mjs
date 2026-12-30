@@ -1,7 +1,7 @@
 // The network profile editor's logic that needs no window (src/profiles.ts, SSH-36).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_PROFILE, NEW_HOP, NEW_PROXY, profileFieldsOf, profileFormOf, proxyHasPassword } from "../src/profiles.ts";
+import { EMPTY_PROFILE, NEW_BEFORE, NEW_HOP, NEW_PROXY, profileFieldsOf, profileFormOf, proxyHasPassword } from "../src/profiles.ts";
 
 const hop = (host, extra = {}) => ({ ...NEW_HOP, host, user: "ana", ...extra });
 
@@ -20,6 +20,7 @@ test("a profile of a proxy and two hops saves what was typed, in order", () => {
         connectTimeout: 20,
         keepaliveInterval: null,
         keepaliveCount: null,
+        before: null,
         proxy: { kind: "socks5", host: "proxy.corp", port: 1080, user: "u", password: "prompt" },
         hops: [
           { host: "b1", port: 2222, user: "ana", auth: ["agent"], identityFile: "~/.ssh/k", password: null, command: null },
@@ -45,6 +46,31 @@ test("only the first hop keeps a command", () => {
   assert.equal(ok.fields.hops[1].command, null);
 });
 
+test("a program that runs before the route is a profile by itself, each line one argument", () => {
+  const alone = { ...EMPTY_PROFILE, name: "vpn", hops: [] };
+  const saved = (before) => profileFieldsOf({ ...alone, before: { ...NEW_BEFORE, ...before } });
+  assert.deepEqual(saved({ program: " tailscale ", args: "up\n --operator=${user.me} \n$HOME; exit" }).ok.fields.before, {
+    program: "tailscale",
+    args: ["up", " --operator=${user.me} ", "$HOME; exit"],
+    timeout: null,
+  });
+  assert.equal(saved({ program: "a", timeout: "600" }).ok.fields.before.timeout, 600);
+  assert.deepEqual(saved({}), { problem: { field: "beforeProgram" } });
+  for (const timeout of ["0", "601", "1.5", "x"]) {
+    assert.deepEqual(saved({ program: "a", timeout }), { problem: { field: "beforeTimeout" } }, timeout);
+  }
+});
+
+test("no argument of a program is lost or made in the editor, an empty one either", () => {
+  for (const args of [[], [""], ["", ""], ["a"], ["a", ""], ["", "a"], ["a", "", "b", ""]]) {
+    const fields = profileFieldsOf({ ...EMPTY_PROFILE, name: "vpn", hops: [], before: { ...NEW_BEFORE, program: "a" } }).ok.fields;
+    const form = profileFormOf("vpn", { ...fields, before: { program: "a", args, timeout: null } });
+    assert.deepEqual(profileFieldsOf(form).ok.fields.before.args, args, JSON.stringify(args));
+  }
+  const typed = (args) => profileFieldsOf({ ...EMPTY_PROFILE, name: "vpn", hops: [], before: { ...NEW_BEFORE, program: "a", args } });
+  assert.deepEqual(typed("up\n").ok.fields.before.args, ["up"], "the end of the last line is not an argument");
+});
+
 test("each field to fix is named, a hop's by its place", () => {
   const ok = { ...EMPTY_PROFILE, name: "p", hops: [hop("a")] };
   for (const name of ["", "a b", "../x", "a//b", "/a"]) {
@@ -67,6 +93,7 @@ test("a profile's file reads into the form and back unchanged", () => {
     connectTimeout: 20,
     keepaliveInterval: 0,
     keepaliveCount: null,
+    before: { program: "~/bin/vpn", args: ["up", "--name=two words"], timeout: 45 },
     proxy: { kind: "http", host: "p", port: 3128, user: null, password: null },
     hops: [{ host: "b1", port: null, user: "ana", auth: ["key", "agent"], identityFile: null, password: "keychain", command: null }],
   };

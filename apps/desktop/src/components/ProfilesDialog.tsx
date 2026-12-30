@@ -6,9 +6,11 @@ import { commands } from "../bindings";
 import { movedStep } from "../connections";
 import { errorText } from "../errorText";
 import {
+  type BeforeForm,
   defaultProxyPort,
   EMPTY_PROFILE,
   type HopForm,
+  NEW_BEFORE,
   NEW_HOP,
   NEW_PROXY,
   type ProfileForm,
@@ -92,7 +94,11 @@ export function ProfilesDialog({ onClose }: { onClose: () => void }) {
                     <span className="profile-route">
                       {profile.problem !== null
                         ? t("profiles.broken", { detail: problemText(t, profile.problem) })
-                        : [...(profile.proxy ? [t("profiles.proxyPart", { address: profile.proxy })] : []), ...profile.hops].join(" → ")}
+                        : [
+                            ...(profile.before !== null ? [t("profiles.beforePart", { program: profile.before })] : []),
+                            ...(profile.proxy ? [t("profiles.proxyPart", { address: profile.proxy })] : []),
+                            ...profile.hops,
+                          ].join(" → ")}
                     </span>
                     {profile.usedBy.length > 0 && (
                       <span className="profile-used">{t("profiles.usedBy", { count: profile.usedBy.length })}</span>
@@ -138,8 +144,8 @@ export function ProfilesDialog({ onClose }: { onClose: () => void }) {
 
 type EditorMode = { readonly kind: "new" } | { readonly kind: "edit"; readonly name: string; readonly usedBy: readonly string[] };
 
-/** One profile: its proxy, its hops in order (added, moved and removed), and its network
- *  options. "Test connection" saves first, then reaches each part in order. */
+/** One profile: the program that runs first, its proxy, its hops in order (added, moved and
+ *  removed), and its network options. "Test connection" saves first, then reaches each part in order. */
 function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: ProfileForm; onDone: () => void }) {
   const { t } = useTranslation("shell");
   const [form, setForm] = useState<ProfileForm>(initial);
@@ -157,6 +163,7 @@ function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: P
     setForm((current) => ({ ...current, ...next }));
     setProblem(null);
   };
+  const setBefore = (next: Partial<BeforeForm>) => form.before && change({ before: { ...form.before, ...next } });
   const setHop = (index: number, next: Partial<HopForm>) =>
     change({ hops: form.hops.map((hop, i) => (i === index ? { ...hop, ...next } : hop)) });
 
@@ -172,6 +179,10 @@ function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: P
         return t("editor.keepaliveIntervalInvalid");
       case "keepaliveCount":
         return t("editor.keepaliveCountInvalid");
+      case "beforeProgram":
+        return t("tools.programRequired");
+      case "beforeTimeout":
+        return t("profiles.beforeTimeoutInvalid");
       case "proxyHost":
       case "hopHost":
         return t("connectionDialog.hostRequired");
@@ -274,6 +285,57 @@ function ProfileEditor({ mode, initial, onDone }: { mode: EditorMode; initial: P
         {mode.kind === "edit" && mode.usedBy.length > 0 && (
           <p className="field-help">{t("profiles.usedByList", { servers: mode.usedBy.join(", ") })}</p>
         )}
+
+        <section className="editor-group" aria-labelledby={field("before-title")}>
+          <h3 id={field("before-title")} className="editor-group-title">
+            {t("profiles.before")}
+          </h3>
+          <label className="check-field">
+            <input
+              type="checkbox"
+              className="checkbox"
+              checked={form.before !== null}
+              onChange={(event) => change({ before: event.target.checked ? NEW_BEFORE : null })}
+            />
+            <span>{t("profiles.runBefore")}</span>
+          </label>
+          {form.before !== null && (
+            <>
+              <p className="field-help">{t("profiles.beforeHelp")}</p>
+              <div className="field-row">
+                <TextField
+                  className="field field-grow"
+                  id={field("beforeProgram")}
+                  label={t("tools.program")}
+                  value={form.before.program}
+                  onChange={(program) => setBefore({ program })}
+                  help={t("tools.programHelp")}
+                  error={problemOf("beforeProgram")}
+                  code
+                />
+                <TextField
+                  className="field field-port"
+                  id={field("beforeTimeout")}
+                  label={t("tools.timeLimit")}
+                  value={form.before.timeout}
+                  placeholder="30"
+                  onChange={(timeout) => setBefore({ timeout })}
+                  error={problemOf("beforeTimeout")}
+                  numeric
+                />
+              </div>
+              <TextField
+                id={field("beforeArgs")}
+                label={t("tools.args")}
+                value={form.before.args}
+                onChange={(args) => setBefore({ args })}
+                help={t("profiles.beforeArgsHelp")}
+                lines={3}
+                code
+              />
+            </>
+          )}
+        </section>
 
         <section className="editor-group" aria-labelledby={field("proxy-title")}>
           <h3 id={field("proxy-title")} className="editor-group-title">

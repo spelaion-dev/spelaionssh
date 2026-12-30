@@ -296,6 +296,26 @@ test("each step of a connection test names its part and how it went", () => {
   assert.equal(text({ kind: "server", host: "s", port: 22 }, { kind: "notTried" }).outcome.key, "check.notTried");
 });
 
+test("the step of a profile's program says that it ended, or why not and what it wrote", () => {
+  const part = { kind: "program", profile: "vpn", program: "vpn-up" };
+  assert.deepEqual(checkStepText({ part, outcome: { kind: "reached" }, said: null }), {
+    part: { key: "check.program", values: { program: "vpn-up" } },
+    outcome: { key: "check.ran", values: {} },
+  });
+  const failure = { kind: "profileProgram", profile: "vpn", program: "vpn-up", problem: { kind: "exited", code: 3 } };
+  const detail = [{ key: "session.failure.profileProgram.exited", values: { profile: "vpn", program: "vpn-up", code: "3" } }];
+  assert.deepEqual(checkStepText({ part, outcome: { kind: "failed", failure }, said: "no route" }).outcome, {
+    key: "check.failedSaid",
+    values: { said: "no route" },
+    lists: { detail },
+  });
+  assert.deepEqual(checkStepText({ part, outcome: { kind: "failed", failure }, said: null }).outcome, {
+    key: "check.failed",
+    values: {},
+    lists: { detail },
+  });
+});
+
 test("each open adds an active tab; closing the active one activates its neighbour", () => {
   let tabs = opened(NO_TABS, server("a", "A", "a.example"), 1);
   tabs = opened(tabs, server("b", "B"), 2);

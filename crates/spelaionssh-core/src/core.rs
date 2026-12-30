@@ -1168,7 +1168,7 @@ impl Core {
         .map_err(|_| CheckError::SecretsStopped)?
         .map_err(CheckError::Secrets)?;
         let subject = check::of_connection(&connection, read.secrets);
-        Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
+        Ok(self.run_check(subject, interaction).await)
     }
 
     /// Tests the personal network profile `name` alone: its proxy and its hops in order, the
@@ -1204,7 +1204,22 @@ impl Core {
         .map_err(|_| CheckError::SecretsStopped)?
         .map_err(|error| CheckError::Secrets(error.without_output()))?;
         let subject = check::of_profile(&route, network, read.secrets);
-        Ok(check::run(subject, self.shared.routes.known_hosts(), interaction).await)
+        Ok(self.run_check(subject, interaction).await)
+    }
+
+    async fn run_check(
+        &self,
+        subject: check::Subject,
+        interaction: Arc<dyn Interaction>,
+    ) -> ConnectionCheck {
+        let routes = &self.shared.routes;
+        check::run(
+            subject,
+            routes.known_hosts(),
+            routes.profile_programs(),
+            interaction,
+        )
+        .await
     }
 
     /// Every `known_hosts` the core checks servers against, line by line (SSH-132): the app's
@@ -1851,6 +1866,7 @@ impl Core {
                 way,
                 interaction,
                 personal: self.shared.personal_folder(),
+                profile_programs: self.shared.routes.profile_programs().clone(),
             },
         ))
     }
@@ -1924,6 +1940,12 @@ impl Core {
             forward.clone(),
             by,
         )?;
+        // One that starts with a session goes on the connection its session has: it never makes a
+        // program run to open another.
+        let before = match by {
+            StartedBy::Itself => self.person_before(),
+            StartedBy::Session(_) => crate::routes::BeforeRun::Never,
+        };
         match self
             .shared
             .routes
@@ -1931,7 +1953,7 @@ impl Core {
                 &connection,
                 route,
                 crate::routes::Asker::Person,
-                self.person_before(),
+                before,
                 interaction,
             )
             .await

@@ -243,13 +243,28 @@ const reasons = [
         kind: "route",
         file: "/p/ssh/networks/vpn.toml",
         problems: [
-          { kind: "programBefore", program: "tailscale" },
+          { kind: "programBeforeInTeamFolder", program: "tailscale" },
           { kind: "hopNoHost", hop: 2 },
           { kind: "hopPortZero", hop: 3 },
         ],
       },
     },
     ["/p/ssh/networks/vpn.toml", "tailscale", "[before]", "2", "3"],
+  ],
+  [
+    {
+      kind: "invalidProfile",
+      problem: {
+        kind: "route",
+        file: "/p/ssh/networks/vpn.toml",
+        problems: [
+          { kind: "programBeforeForTeamServer", program: "tailscale" },
+          { kind: "programBeforeReplaced", problem: { kind: "tooLong", text: "args", max: 4000 } },
+          { kind: "programBeforeElsewhere", program: "C:/vpn/up.exe" },
+        ],
+      },
+    },
+    ["/p/ssh/networks/vpn.toml", "tailscale", "[before]", "before.args", "4000", "before.program", "C:/vpn/up.exe"],
   ],
   [{ kind: "profileNotValid", problem: { kind: "keepaliveCount", max: 100 } }, ["100"]],
   [{ kind: "profileNotValid", problem: { kind: "empty", value: "ssmTarget" } }, ["ssm.target"]],

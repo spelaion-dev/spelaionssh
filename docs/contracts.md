@@ -1231,6 +1231,30 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
 - **Agents:** `agent_call` refuses a server with `before_connect` (`AgentError::
   RunsBeforeConnecting`), audited like any refusal.
 
+#### A network profile's program
+
+In code: `ResolvedRoute::before` (`ResolvedProfileProgram { profile, written, program, args,
+time_limit }`), `ConnectStage::ProfileProgram { profile, program }`, `FailureKind::ProfileProgram
+{ profile, program, problem }`, `CheckPart::Program` and `ReviewFlag::RunsProfileProgram` (ADR-046,
+SSH-405).
+
+- **The configuration says whether it may run.** `ResolvedRoute::before` is only there when the
+  profile and the server are both the person's own. The other cases do not resolve:
+  `RouteProblem::{ProgramBeforeInTeamFolder, ProgramBeforeForTeamServer}`. What the variables leave
+  is checked again (`ProgramBeforeReplaced`).
+- **The route's actor runs it**, after the server's own tool and before the first connection of the
+  route: not while one that serves is up. Only for `Asker::Person` with `BeforeRun::Runs` or `Ran`;
+  anything else is `Unavailable::BeforeConnect` with `BeforeConnectProblem::OnlyWhenStarted`. The
+  routes no actor opens run it themselves: a Telnet device's session, a connection test and a
+  started tool.
+- **One run at a time for each profile** (`Routes::profile_programs`). Who was already waiting when a
+  run began shares its result.
+- **It and what it starts are one:** they are stopped together at the time limit, and when the future
+  is dropped. The server's tool runs through the same code.
+- **Agents:** every gate resolves through `agents::resolved`, which refuses such a server
+  (`AgentError::ProfileRunsProgram`) without naming the program, also when it is refused to the
+  person with a reason that names it.
+
 ## Secrets
 
 - The configuration gives a `SecretRef`; the core reads it when connecting, into a `Secret`,
