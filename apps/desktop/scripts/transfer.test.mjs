@@ -14,5 +14,7 @@ test("every state and outcome has its text, with its reason", () => {
   assert.equal(previewText(t, { kind: "new" }), "shell:transfer.new");
   assert.match(previewText(t, { kind: "refused", reason: "runs a program" }), /runs a program/);
   for (const kind of ["imported", "replaced", "skipped"]) assert.equal(outcomeText(t, { kind }), `shell:transfer.${kind}`);
-  assert.match(outcomeText(t, { kind: "failed", reason: "locked" }), /locked/);
+  assert.match(outcomeText(t, { kind: "failed", reason: "locked", passwordsLeft: [] }), /transfer\.failed .*locked/);
+  // One that may remain is named, and it is not said that nothing changed.
+  assert.match(outcomeText(t, { kind: "failed", reason: "locked", passwordsLeft: ["~/tunnel/jump/1/password"] }), /transfer\.failedLeaving .*locked.*tunnel\/jump\/1/);
 });

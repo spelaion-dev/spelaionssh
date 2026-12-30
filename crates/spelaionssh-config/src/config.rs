@@ -667,14 +667,21 @@ impl Config {
         })
     }
 
-    /// What the server `key` would be with `server` as its file, or why a folder file above it
-    /// does not load; `None` when there is no such server.
+    /// What the server `key` would be with `server` as its file, or why that cannot be told: a
+    /// folder file above it does not load, or there is no such server.
     pub(crate) fn inherited_if(
         &self,
         key: &ConnectionKey,
         server: &ServerFile,
-    ) -> Option<Result<InheritedServer, InvalidConnection>> {
-        Some(self.inherit(self.entry(key)?, server))
+    ) -> Result<InheritedServer, ResolveError> {
+        let entry = self
+            .entry(key)
+            .ok_or_else(|| ResolveError::NotFound { key: key.clone() })?;
+        self.inherit(entry, server)
+            .map_err(|problem| ResolveError::Invalid {
+                key: key.clone(),
+                problem,
+            })
     }
 
     /// The text of the server `key`'s file as it is now; `None` when it cannot be read.

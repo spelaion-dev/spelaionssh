@@ -414,7 +414,10 @@ fn a_keychain_that_fails_halfway_through_an_item_leaves_it_as_it_was() {
     };
     let report = import(&file, &Secret::new(PASS), new.path(), &new_keychain, &[]).unwrap();
     let web = report.iter().find(|item| item.name == "web").unwrap();
-    assert!(matches!(web.outcome, ImportOutcome::Failed(_)), "{web:?}");
+    assert!(
+        matches!(web.outcome, ImportOutcome::Failed { .. }),
+        "{web:?}"
+    );
     // Its file is not written, and no message holds a secret.
     assert!(read(new.path(), "servers/web.toml").is_none());
     assert!(!format!("{report:?}").contains("secret"));
@@ -459,7 +462,10 @@ fn a_secret_written_before_a_failure_gets_its_old_value_back() {
     )
     .unwrap();
     let two = report.iter().find(|item| item.name == "two").unwrap();
-    assert!(matches!(two.outcome, ImportOutcome::Failed(_)), "{two:?}");
+    assert!(
+        matches!(two.outcome, ImportOutcome::Failed { .. }),
+        "{two:?}"
+    );
     // Hop 1 was written, then put back as it was; the profile's file is not written.
     assert_eq!(
         new_keychain.value("~/tunnel/two/1/password").as_deref(),
@@ -717,11 +723,11 @@ fn a_server_below_a_folder_file_that_is_refused_or_not_written_is_not_imported()
     )
     .unwrap();
     assert!(
-        matches!(outcome_of(&report, "prod"), ImportOutcome::Failed(_)),
+        matches!(outcome_of(&report, "prod"), ImportOutcome::Failed { .. }),
         "{report:?}"
     );
     assert!(
-        matches!(outcome_of(&report, "prod/a"), ImportOutcome::Failed(_)),
+        matches!(outcome_of(&report, "prod/a"), ImportOutcome::Failed { .. }),
         "{report:?}"
     );
     assert!(read(mine.path(), "servers/prod/a.toml").is_none());

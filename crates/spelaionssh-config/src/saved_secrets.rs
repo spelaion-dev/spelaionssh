@@ -13,7 +13,7 @@ use spelaion_files::reference::SecretReference;
 use crate::inherit::InheritedServer;
 use crate::{
     Config, ConnectionKey, PasswordRef, ProfileFile, ProfileHop, ProfileProxy, Protocol,
-    SecretOwner, ServerFile,
+    ResolveError, SecretOwner, ServerFile,
 };
 
 const SSH_PORT: u16 = 22;
@@ -195,6 +195,25 @@ pub enum OwnPassword {
     Unused,
 }
 
+/// All that a server's own file says of whom the password at its path is sent to, and if it is read.
+fn written(
+    server: &ServerFile,
+) -> (
+    Option<Protocol>,
+    &str,
+    Option<u16>,
+    Option<&str>,
+    Option<&PasswordRef>,
+) {
+    (
+        server.protocol,
+        &server.host,
+        server.port,
+        server.user.as_deref(),
+        server.password.as_ref(),
+    )
+}
+
 /// Whom the password saved at a server's path is sent to; `None` when it is not read.
 fn reads_own(server: &InheritedServer) -> Option<SentTo> {
     let server = server.server();
@@ -218,15 +237,25 @@ impl Config {
     }
 
     /// What saving `server` as `key` does to the password saved at its path, with what both take
-    /// from the folders above. When that cannot be told, it is another server's.
-    pub fn own_password_after(&self, key: &ConnectionKey, server: &ServerFile) -> OwnPassword {
-        let (Ok(was), Some(Ok(now))) = (self.inherited(key), self.inherited_if(key, server)) else {
-            return OwnPassword::Another;
-        };
+    /// from the folders above. An error when that cannot be told, because one of those files does
+    /// not load: then nothing is saved, for a password would go to another server or be lost.
+    pub fn own_password_after(
+        &self,
+        key: &ConnectionKey,
+        server: &ServerFile,
+    ) -> Result<OwnPassword, ResolveError> {
+        // What says whom it is sent to is as it was: whatever the folders add is the same to both.
+        if self
+            .server(key)
+            .is_some_and(|was| written(was) == written(server))
+        {
+            return Ok(OwnPassword::Stays);
+        }
+        let (was, now) = (self.inherited(key)?, self.inherited_if(key, server)?);
         match (reads_own(&was), reads_own(&now)) {
-            (was, Some(now)) if was.as_ref() != Some(&now) => OwnPassword::Another,
-            (Some(_), None) => OwnPassword::Unused,
-            (Some(_), Some(_)) | (None, None) | (None, Some(_)) => OwnPassword::Stays,
+            (was, Some(now)) if was.as_ref() != Some(&now) => Ok(OwnPassword::Another),
+            (Some(_), None) => Ok(OwnPassword::Unused),
+            (Some(_), Some(_)) | (None, None) | (None, Some(_)) => Ok(OwnPassword::Stays),
         }
     }
 }

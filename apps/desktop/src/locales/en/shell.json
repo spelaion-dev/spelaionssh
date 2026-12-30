@@ -1436,6 +1436,7 @@
     "notTried": "Not tried"
   },
   "profiles": {
+    "passwordsLost": "The system keychain did not move the saved password of these hops, so it is asked for again: {{hops}}.",
     "manage": "Network profiles…",
     "title": "Network profiles",
     "intro": "A network profile is a route: a program to run first and a proxy, both optional, then the jump servers in order. Servers name it, and SpelaionDB uses the same files.",
@@ -2063,6 +2064,7 @@
     "imported": "Imported",
     "replaced": "Replaced",
     "skipped": "Kept as it was",
+    "failedLeaving": "Not imported: {{reason}}. The system keychain may still have a password of this file's in the place of another server's. Delete it there: {{entries}}.",
     "failed": "Not imported, nothing changed: {{reason}}"
   },
   "updates": {

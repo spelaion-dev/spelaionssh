@@ -337,20 +337,23 @@ or an old password stays behind for another server. The older names come from
 `spelaionssh_config::old_entries`; one it does not give is not touched. `tests/keychain_names.rs`
 tries to get around it, and its tests of folders inside one another run only on Linux and macOS.
 
-`src/saved_secrets.rs` (SSH-446): a saved password is only used for the server it was saved for.
-`Core::{save_profile, delete_profile, save_server}` do what the configuration's `password_changes`
-and `own_password_after` say, in this order: remove what is at a place that gets another server
-(or write nothing), write the file, take the password of a hop that changed its place to the new
-one, remove what nothing reads. Stopped anywhere, a password is asked again and never sent to
-another server; keep that order. The file is looked at again after the keychain, which may have
-waited for the person, and no lock is held meanwhile. `is_still_at` is asked before a typed password
-is remembered (`KeychainInteraction::only_while`): it reads the files again. `read_theirs` does too,
-after reading the passwords of a connection resolved before a question or an approval: one of
-another server by then is not used. An encrypted import has ADR-023's order, its passwords
-before its file, so stopping it between the two leaves them with the server on disk: another order
-needs another ADR. When a step fails, `write_whole` puts back what each entry held, or empties it, or
-names it; `ImportedItem::passwords_left` are those that nothing reads now. `tests/saved_secrets.rs` tries every way a place gets
-another server.
+`src/saved_secrets.rs` (SSH-446): editing a server or a network profile leaves no saved password
+with another server. `Core::{save_profile, delete_profile, save_server}` do what the
+configuration's `password_changes` and `own_password_after` say, in this order: remove what is at a
+place that gets another server (or write nothing), write the file, take the password of a hop that
+changed its place to the new one (`ProfileSaved::passwords_lost` when it does not go), remove what
+nothing reads. What cannot be told, because a file above the server does not load, is refused.
+Stopped anywhere, a password is asked again and never sent to another server; keep that order. The
+file is looked at again after the keychain, which may have waited for the person, and no lock is
+held meanwhile. `is_still_at` is asked before a typed password is remembered
+(`KeychainInteraction::only_while`): it reads the files again. `read_theirs` does too, after
+reading the passwords of a connection resolved before a question or an approval: one of another
+server by then is not used. An encrypted import has ADR-023's order, its passwords before its file,
+so stopping it between the two leaves them with the server on disk: another order needs another
+ADR. When a step fails, `write_whole` puts back what each entry held, or empties it, or answers it
+(`ImportOutcome::Failed`); `ImportedItem::passwords_left` are those that nothing reads now.
+`tests/saved_secrets.rs` tries every way a place gets another server. The keychain read of sessions
+and agents is seen from an HTTP proxy of the test's own, so it needs no Docker.
 
 `src/secrets.rs` (SSH-34): `read_secrets` reads the references (the keychain, `env:`) in the
 transport's hop order; an empty keychain entry is left to be asked and noted in

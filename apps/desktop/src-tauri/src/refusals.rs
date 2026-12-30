@@ -178,6 +178,9 @@ pub fn layer_error(error: LayerError) -> CommandError {
 pub fn server_save_error(error: ServerSaveError) -> CommandError {
     match error {
         ServerSaveError::Layer(error) => layer_error(error),
+        ServerSaveError::Unknown { source, .. } => {
+            crate::reasons::resolve(*source).into_error(crate::reasons::not_saved)
+        }
         ServerSaveError::Changed { .. } => {
             crate::reasons::not_saved(crate::reasons::ReasonItem::ServerChanged)
         }

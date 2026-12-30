@@ -88,8 +88,15 @@ pub enum ImportOutcomeItem {
     Imported,
     Replaced,
     Skipped,
-    Refused { reason: String },
-    Failed { reason: String },
+    Refused {
+        reason: String,
+    },
+    Failed {
+        reason: String,
+        /// The entries where the keychain may still have a password of the file's.
+        #[serde(rename = "passwordsLeft")]
+        passwords_left: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -204,7 +211,13 @@ pub async fn import_connections(
                 ImportOutcome::Replaced => ImportOutcomeItem::Replaced,
                 ImportOutcome::Skipped => ImportOutcomeItem::Skipped,
                 ImportOutcome::Refused(reason) => ImportOutcomeItem::Refused { reason },
-                ImportOutcome::Failed(reason) => ImportOutcomeItem::Failed { reason },
+                ImportOutcome::Failed {
+                    why,
+                    passwords_left,
+                } => ImportOutcomeItem::Failed {
+                    reason: why,
+                    passwords_left,
+                },
             },
         })
         .collect())

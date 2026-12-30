@@ -7,16 +7,25 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use async_trait::async_trait;
 use spelaionssh_config::{
-    ConnectionId, ConnectionImport, FolderRoot, ImportedProfile, ItemKind, LayerError,
-    LeftPassword, PasswordPlace, PasswordRef, ProfileFile, open_team_folder, open_team_folders,
-    parse_profile, personal_profile_on_disk, server_password_entry,
+    AGENTS_FILE, ConnectionId, ConnectionImport, FolderRoot, ImportedProfile, ItemKind, LayerError,
+    LeftPassword, PasswordPlace, PasswordRef, ProfileFile, ServerFile, open_team_folder,
+    open_team_folders, parse_profile, personal_profile_on_disk, server_password_entry,
 };
-use spelaionssh_core::saved_secrets::{ProfileChangeError, ServerSaveError};
+use spelaionssh_core::agents::{AuditLog, CommandLimits, FileLimits};
+use spelaionssh_core::approval::Withdrawal;
+use spelaionssh_core::saved_secrets::{ProfileChangeError, ProfileSaved, ServerSaveError};
 use spelaionssh_core::secrets::{Keychain, KeychainError, read_secrets};
 use spelaionssh_core::transfer::{Cost, ImportOutcome, export, import};
-use spelaionssh_core::{Config, ConnectionKey, Core, KnownHosts, Secret};
+use spelaionssh_core::{
+    Config, ConnectionKey, Core, CoreEvent, KnownHosts, NonInteractive, Secret, SessionState,
+    TerminalSize,
+};
+use spelaionssh_store::AuditEntry;
+use tokio::io::AsyncReadExt;
 
 const OWN: &str = "password = { secret = \"keychain\" }\n";
 const PASS: &str = "correct horse battery staple";
@@ -38,6 +47,10 @@ struct MemoryKeychain {
     takes_none: Mutex<bool>,
     /// What happens while it is asked to delete: the person may take their time to answer it.
     on_delete: Mutex<Option<Meanwhile>>,
+    /// Does not say what this one holds.
+    hides: Mutex<Option<String>>,
+    /// What happens while it is asked for one.
+    on_get: Mutex<Option<Meanwhile>>,
     /// Takes this many values and no more.
     takes: Mutex<Option<usize>>,
     /// Then it deletes none either.
@@ -57,6 +70,13 @@ impl Keychain for MemoryKeychain {
     }
     fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
         assert!(self.available(), "asked with no keychain");
+        let meanwhile = self.on_get.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
+        if self.hides.lock().unwrap().as_deref() == Some(entry) {
+            return Err(failed(entry));
+        }
         let entries = self.entries.lock().unwrap();
         Ok(entries.get(entry).cloned().map(Secret::new))
     }
@@ -172,7 +192,7 @@ impl Fixture {
         personal_profile_on_disk(self.personal.path(), "jump").unwrap()
     }
 
-    fn save(&self, parts: &[String]) -> Result<Vec<String>, ProfileChangeError> {
+    fn save(&self, parts: &[String]) -> Result<ProfileSaved, ProfileChangeError> {
         self.core
             .save_profile("jump", self.now().as_ref(), &profile(parts))
     }
@@ -227,7 +247,7 @@ impl Fixture {
     fn server(
         &self,
         key: &ConnectionKey,
-        change: impl FnOnce(&mut spelaionssh_config::ServerFile),
+        change: impl FnOnce(&mut ServerFile),
     ) -> Result<LeftPassword, ServerSaveError> {
         self.reload();
         let mut server = self.load().server(key).unwrap().clone();
@@ -248,7 +268,7 @@ fn a_hop_that_is_another_server_does_not_get_the_password_of_the_one_before() {
         let fx = Fixture::with_profile(&[hop("a", OWN), hop("b", OWN)]);
         let left = fx.save(&[now, hop("b", OWN)]).unwrap();
         fx.assert_none_is_anothers();
-        assert_eq!(left, Vec::<String>::new());
+        assert_eq!(left, ProfileSaved::default());
         assert_eq!(fx.holds().into_keys().collect::<Vec<_>>(), [at_hop(2)]);
     }
 }
@@ -313,11 +333,28 @@ fn a_password_goes_with_its_hop() {
 }
 
 #[test]
-fn a_password_the_keychain_does_not_take_to_its_new_place_is_asked_again() {
+fn a_password_that_does_not_go_with_its_hop_is_asked_again_and_said() {
+    use PasswordPlace::Hop;
+    let changed = [hop("b", OWN), hop("a", OWN)];
     let fx = Fixture::with_profile(&[hop("a", OWN), hop("b", OWN)]);
     *fx.keychain.takes_none.lock().unwrap() = true;
-    fx.save(&[hop("b", OWN), hop("a", OWN)]).unwrap();
+    let saved = fx.save(&changed).unwrap();
+    assert_eq!(saved.passwords_lost, [Hop(0), Hop(1)]);
     assert_eq!(fx.holds(), BTreeMap::new());
+
+    // It does not say what one of them holds: the other goes.
+    let fx = Fixture::with_profile(&[hop("a", OWN), hop("b", OWN), hop("c", OWN)]);
+    *fx.keychain.hides.lock().unwrap() = Some(at_hop(1));
+    let shifted = [hop("x", OWN), hop("a", OWN), hop("b", OWN)];
+    let saved = fx.save(&shifted).unwrap();
+    assert_eq!(saved.passwords_lost, [Hop(1)]);
+    assert_eq!(fx.holds().into_keys().collect::<Vec<_>>(), [at_hop(3)]);
+    fx.assert_none_is_anothers();
+
+    // None was saved: there is nothing to say.
+    let fx = Fixture::with_profile(&[hop("a", OWN), hop("b", OWN)]);
+    fx.keychain.entries.lock().unwrap().clear();
+    assert_eq!(fx.save(&changed).unwrap(), ProfileSaved::default());
 }
 
 #[test]
@@ -420,7 +457,7 @@ fn with_no_keychain_no_server_is_changed_that_reads_it() {
     ));
     assert_eq!(fx.now(), file);
     // The way out is to read it no more, and what may remain is told.
-    let left = fx.save(&[hop("b", "")]).unwrap();
+    let left = fx.save(&[hop("b", "")]).unwrap().passwords_left;
     assert_eq!(left, [at_hop(1)]);
     fx.assert_none_is_anothers();
 }
@@ -608,31 +645,32 @@ fn an_encrypted_file_that_fails_halfway_leaves_no_password_of_its_own_or_says_wh
         let fx = Fixture::with_profile(&mine);
         *fx.keychain.takes.lock().unwrap() = Some(takes);
         *fx.keychain.locks.lock().unwrap() = locks;
-        let ImportOutcome::Failed(why) = import_over(&fx, &file).0 else {
+        let ImportOutcome::Failed {
+            why,
+            passwords_left,
+        } = import_over(&fx, &file).0
+        else {
             panic!("imported");
         };
         assert_eq!(fx.now(), Some(profile(&mine)));
-        (fx, why)
+        // No password is in what is said.
+        assert!(!why.contains("u x 22"), "{why}");
+        (fx, passwords_left)
     };
     // Nothing was changed, and nothing is said to remain.
     for locks in [false, true] {
-        let (fx, why) = failed_with(0, locks);
+        let (fx, left) = failed_with(0, locks);
         assert_eq!(fx.holds().len(), 2);
         fx.assert_none_is_anothers();
-        assert!(!why.contains("may still have"), "{why}");
+        assert_eq!(left, Vec::<String>::new());
     }
     // The first was changed, and does not go back: it is asked.
-    let (fx, why) = failed_with(1, false);
+    let (fx, left) = failed_with(1, false);
     assert_eq!(fx.holds().into_keys().collect::<Vec<_>>(), [at_hop(2)]);
     fx.assert_none_is_anothers();
-    assert!(!why.contains("may still have"), "{why}");
-    // Nor can it be deleted: it is named, and no password is in what is said.
-    let (_, why) = failed_with(1, true);
-    assert!(
-        why.ends_with(&format!("Delete it there: {}", at_hop(1))),
-        "{why}"
-    );
-    assert!(!why.contains("u x 22"), "{why}");
+    assert_eq!(left, Vec::<String>::new());
+    // Nor can it be deleted: it is named.
+    assert_eq!(failed_with(1, true).1, [at_hop(1)]);
 }
 
 #[test]
@@ -680,7 +718,7 @@ fn with_server() -> (Fixture, ConnectionKey) {
 
 #[test]
 fn a_server_that_is_another_does_not_get_the_password_of_the_one_before() {
-    type Change = fn(&mut spelaionssh_config::ServerFile);
+    type Change = fn(&mut ServerFile);
     let changes: [Change; 3] = [
         |server| server.host = "other.lan".into(),
         |server| server.port = Some(2222),
@@ -714,6 +752,42 @@ fn a_server_that_changes_while_the_keychain_is_asked_is_not_written_over() {
     let now = std::fs::read_to_string(fx.personal.path().join("servers/web.toml")).unwrap();
     assert_eq!(now, third);
     assert_eq!(fx.sends(&key), None);
+}
+
+/// Whether it is another server depends on a file that does not load: its password is not lost, nor
+/// given to whoever it may be. What does not say who it is can be changed.
+#[test]
+fn a_server_below_a_folder_file_that_does_not_load_keeps_its_password() {
+    let fx = Fixture::new();
+    let folder = "servers/lab/_folder.toml";
+    put(
+        fx.personal.path(),
+        folder,
+        "schema_version = 1\nuser = \"u\"\n",
+    );
+    let text = "schema_version = 1\nhost = \"web.lan\"\npassword = { secret = \"keychain\" }\n";
+    put(fx.personal.path(), "servers/lab/web.toml", text);
+    let key = mine("lab/web");
+    let entry = server_password_entry(&key);
+    fx.hold(&entry, "web's");
+    put(fx.personal.path(), folder, "schema_version = 1\nuser = ");
+
+    let renamed = fx.server(&key, |server| server.name = Some("Web".into()));
+    assert_eq!(renamed.unwrap(), LeftPassword::None);
+    assert_eq!(fx.holds()[&entry], "web's");
+    let changes: [fn(&mut ServerFile); 3] = [
+        |server| server.host = "other.lan".into(),
+        |server| server.user = Some("root".into()),
+        |server| server.password = None,
+    ];
+    for change in changes {
+        let refused = fx.server(&key, change);
+        assert!(matches!(refused, Err(ServerSaveError::Unknown { .. })));
+        assert_eq!(fx.holds()[&entry], "web's");
+    }
+    let now = fx.load().server(&key).unwrap().clone();
+    assert_eq!((now.host.as_str(), now.user), ("web.lan", None));
+    assert_eq!(now.name.as_deref(), Some("Web"));
 }
 
 /// What a server takes from the folders above it is part of who it is.
@@ -815,4 +889,126 @@ fn a_team_server_that_is_another_loses_the_password_under_the_older_names_too() 
     assert_eq!(saved.unwrap(), LeftPassword::Removed);
     assert_eq!(fx.sends(&key), None);
     assert_eq!(fx.holds(), BTreeMap::new());
+}
+
+/// What an HTTP proxy hears: the user and password of each connection, as they are sent.
+struct Proxy {
+    port: u16,
+    heard: Arc<Mutex<Vec<String>>>,
+}
+
+impl Proxy {
+    /// One that hangs up on whoever greets it.
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hears = heard.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut said = Vec::new();
+                while !said.ends_with(b"\r\n\r\n") {
+                    match socket.read_u8().await {
+                        Ok(byte) => said.push(byte),
+                        Err(_) => break,
+                    }
+                }
+                hears.lock().unwrap().push(String::from_utf8(said).unwrap());
+            }
+        });
+        Self { port, heard }
+    }
+
+    /// Whether anyone sent it `u` and the password that was saved.
+    fn got_the_saved_one(&self) -> bool {
+        // `u:saved`, in base64.
+        let heard = self.heard.lock().unwrap();
+        heard.iter().any(|said| said.contains("Basic dTpzYXZlZA=="))
+    }
+}
+
+struct NoAudit;
+
+#[async_trait]
+impl AuditLog for NoAudit {
+    async fn append(&self, _entry: AuditEntry) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Opens {
+    Session,
+    AgentsCommand,
+    AgentsFiles,
+}
+
+/// Whether the password saved for the proxy of `web` is sent when `opens` is, and the profile's
+/// files are changed by `meanwhile` while the keychain is asked for it.
+async fn sends_the_proxys(opens: Opens, meanwhile: Option<&str>) -> bool {
+    let listens = Proxy::start().await;
+    let parts = |user: &str| [proxy("http", "127.0.0.1", listens.port, user)];
+    let fx = Fixture::with_profile(&parts("u"));
+    fx.hold(AT_PROXY, "saved");
+    put(fx.personal.path(), "servers/web.toml", THROUGH_JUMP);
+    put(
+        fx.personal.path(),
+        AGENTS_FILE,
+        "schema_version = 1\n\n[[access]]\nserver = \"web\"\nrun_commands = true\nread_files = true\n",
+    );
+    fx.reload();
+    if let Some(user) = meanwhile {
+        let path = fx.personal.path().join("tunnels/jump.toml");
+        let text = format!("schema_version = 1\n{}", parts(user).concat());
+        *fx.keychain.on_get.lock().unwrap() =
+            Some(Box::new(move || std::fs::write(path, text).unwrap()));
+    }
+    let web = mine("web");
+    match opens {
+        Opens::Session => {
+            let mut events = fx.core.subscribe();
+            let size = TerminalSize { cols: 80, rows: 24 };
+            let person = Arc::new(NonInteractive);
+            let session = fx.core.open(&web, size, person).await.unwrap();
+            let over = async {
+                loop {
+                    if let CoreEvent::SessionChanged { session: id, state } =
+                        events.recv().await.unwrap()
+                        && id == session
+                        && matches!(state, SessionState::Failed { .. })
+                    {
+                        break;
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), over)
+                .await
+                .unwrap();
+        }
+        Opens::AgentsCommand => {
+            let limits = CommandLimits::default();
+            let ran =
+                fx.core
+                    .agent_run_command(&NoAudit, "a", web, "id", limits, Withdrawal::never());
+            assert!(ran.await.is_err());
+        }
+        Opens::AgentsFiles => {
+            let limits = FileLimits::default();
+            let listed = fx
+                .core
+                .agent_list_directory(&NoAudit, "a", web, "/", limits);
+            assert!(listed.await.is_err());
+        }
+    }
+    listens.got_the_saved_one()
+}
+
+/// Sessions and agents, each by its own way to the keychain.
+#[tokio::test]
+async fn nobody_connects_with_the_password_of_a_server_that_is_another_by_then() {
+    for opens in [Opens::Session, Opens::AgentsCommand, Opens::AgentsFiles] {
+        assert!(sends_the_proxys(opens, None).await, "{opens:?}");
+        assert!(sends_the_proxys(opens, Some("u")).await, "{opens:?}");
+        assert!(!sends_the_proxys(opens, Some("other")).await, "{opens:?}");
+    }
 }
