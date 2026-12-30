@@ -15,9 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 use spelaion_transport::{Interaction, KnownHosts, KnownHostsError, KnownHostsListing};
 
 use crate::check::{self, ConnectionCheck};
-use crate::secrets::{
-    Keychain, Programs, SystemKeychain, SystemPrograms, read_route_secrets_with, read_secrets_with,
-};
+use crate::routes::RouteToOpen;
+use crate::secrets::{Keychain, NotRead, Programs, SecretsReader, SystemKeychain, SystemPrograms};
 use spelaionssh_config::{
     Config, ConnectionKey, ProfileResolveError, QuickTarget, ResolveError, ResolvedConnection,
     ResolvedEndpoint,
@@ -1177,26 +1176,12 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(CheckError::Resolve)?;
-        let (owned, personal, keychain, programs) = (
-            connection.clone(),
-            self.personal(),
-            self.shared.keychain.clone(),
-            self.shared.programs.clone(),
-        );
-        let read = tokio::task::spawn_blocking(move || {
-            read_secrets_with(
-                &owned,
-                &personal,
-                keychain.as_ref(),
-                &|name| std::env::var(name).ok(),
-                programs.as_ref(),
-            )
+        let subject = check::of_connection(&connection);
+        self.run_check(subject, interaction, async |reader| {
+            let read = reader.of(&connection).await?;
+            Ok(check::connection_reached(&connection, read.secrets))
         })
         .await
-        .map_err(|_| CheckError::SecretsStopped)?
-        .map_err(CheckError::Secrets)?;
-        let subject = check::of_connection(&connection, read.secrets);
-        Ok(self.run_check(subject, interaction).await)
     }
 
     /// Tests the personal network profile `name` alone: its proxy and its hops in order, the
@@ -1213,40 +1198,42 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve_personal_profile(name)
             .map_err(CheckError::Profile)?;
-        let (owned, personal, keychain, programs) = (
-            route.clone(),
-            self.personal(),
-            self.shared.keychain.clone(),
-            self.shared.programs.clone(),
-        );
-        let read = tokio::task::spawn_blocking(move || {
-            read_route_secrets_with(
-                &owned,
-                &personal,
-                keychain.as_ref(),
-                &|name| std::env::var(name).ok(),
-                programs.as_ref(),
-            )
+        let subject = check::of_profile(&route);
+        self.run_check(subject, interaction, async |reader| {
+            let read = reader
+                .of_profile(name, &route)
+                .await
+                .map_err(NotRead::without_output)?;
+            Ok(check::profile_reached(&route, network, read.secrets))
         })
         .await
-        .map_err(|_| CheckError::SecretsStopped)?
-        .map_err(|error| CheckError::Secrets(error.without_output()))?;
-        let subject = check::of_profile(&route, network, read.secrets);
-        Ok(self.run_check(subject, interaction).await)
     }
 
+    /// Runs the test of `subject`. `reads` makes what it reaches, with its passwords read, once
+    /// what runs first has ended well.
     async fn run_check(
         &self,
         subject: check::Subject,
         interaction: Arc<dyn Interaction>,
-    ) -> ConnectionCheck {
+        reads: impl AsyncFnOnce(SecretsReader) -> Result<check::Reached, NotRead>,
+    ) -> Result<ConnectionCheck, CheckError> {
         let routes = &self.shared.routes;
         let person = check::Person {
             folder: &self.personal(),
             programs: routes.profile_programs(),
-            interaction,
+            interaction: interaction.clone(),
         };
-        check::run(subject, routes.known_hosts(), person).await
+        let begun = match check::begin(subject, &person).await {
+            Ok(begun) => begun,
+            Err(ended) => return Ok(ended),
+        };
+        let reached = reads(self.secrets_reader())
+            .await
+            .map_err(|why| match why {
+                NotRead::Failed(error) => CheckError::Secrets(error),
+                NotRead::Stopped => CheckError::SecretsStopped,
+            })?;
+        Ok(check::reach_all(begun, reached, routes.known_hosts(), interaction).await)
     }
 
     /// Every `known_hosts` the core checks servers against, line by line (SSH-132): the app's
@@ -1538,18 +1525,12 @@ impl Core {
         .map(|files| files.told_in(self.shared.starts.clone()))
     }
 
-    /// `key` resolved, and its route with its secrets read: what opening a channel on its
-    /// connection needs when it has none yet.
+    /// `key` resolved, and its route: what opening a channel on its connection needs when it has
+    /// none yet.
     pub(crate) async fn connection_and_route(
         &self,
         key: &ConnectionKey,
-    ) -> Result<
-        (
-            spelaionssh_config::ResolvedConnection,
-            spelaion_transport::RouteSpec,
-        ),
-        Unopened,
-    > {
+    ) -> Result<(spelaionssh_config::ResolvedConnection, RouteToOpen), Unopened> {
         self.route_of(key, true).await
     }
 
@@ -1558,13 +1539,7 @@ impl Core {
     pub(crate) async fn shell_connection_and_route(
         &self,
         key: &ConnectionKey,
-    ) -> Result<
-        (
-            spelaionssh_config::ResolvedConnection,
-            spelaion_transport::RouteSpec,
-        ),
-        Unopened,
-    > {
+    ) -> Result<(spelaionssh_config::ResolvedConnection, RouteToOpen), Unopened> {
         self.route_of(key, false).await
     }
 
@@ -1577,13 +1552,7 @@ impl Core {
         &self,
         key: &ConnectionKey,
         files_port: bool,
-    ) -> Result<
-        (
-            spelaionssh_config::ResolvedConnection,
-            spelaion_transport::RouteSpec,
-        ),
-        Unopened,
-    > {
+    ) -> Result<(spelaionssh_config::ResolvedConnection, RouteToOpen), Unopened> {
         let mut connection = self
             .shared
             .config
@@ -1598,30 +1567,39 @@ impl Core {
         {
             server.port = port;
         }
-        let (owned, personal, keychain, programs) = (
-            connection.clone(),
-            self.personal(),
-            self.shared.keychain.clone(),
-            self.shared.programs.clone(),
-        );
-        let read = tokio::task::spawn_blocking(move || {
-            read_secrets_with(
-                &owned,
-                &personal,
-                keychain.as_ref(),
-                &|name| std::env::var(name).ok(),
-                programs.as_ref(),
-            )
-        })
-        .await
-        .map_err(|_| Unopened::Unreached(crate::Unreached::secrets_stopped()))?
-        .map_err(|error| Unopened::Unreached(crate::Unreached::secrets(&error)))?;
-        let crate::route::Plan::Connection { route } =
-            crate::route::plan(&connection, read.secrets)
-        else {
-            return Err(Unopened::NotSsh);
-        };
+        let route = self
+            .route_to_open(&connection)
+            .await
+            .map_err(|why| Unopened::Unreached(crate::Unreached::not_read(&why)))?
+            .ok_or(Unopened::NotSsh)?;
         Ok((connection, route))
+    }
+
+    /// What reads the passwords of a connection's route.
+    fn secrets_reader(&self) -> SecretsReader {
+        SecretsReader {
+            personal: self.personal(),
+            keychain: self.shared.keychain.clone(),
+            programs: self.shared.programs.clone(),
+        }
+    }
+
+    /// `connection`'s route, for something the person started: its passwords read now, or once what
+    /// runs before connecting has ended well. `None` for a Telnet device.
+    async fn route_to_open(
+        &self,
+        connection: &ResolvedConnection,
+    ) -> Result<Option<RouteToOpen>, NotRead> {
+        use crate::route::{Plan, RouteSecrets, plan, runs_first, with_secrets};
+        let Plan::Connection { route } = plan(connection, RouteSecrets::default()) else {
+            return Ok(None);
+        };
+        let reader = self.secrets_reader();
+        if runs_first(connection) {
+            return Ok(Some(RouteToOpen::unread(route, reader, None)));
+        }
+        let read = reader.of(connection).await?;
+        Ok(Some(with_secrets(route, read.secrets).into()))
     }
 
     /// "Install on a server" (AUTH-9, SSH-136): adds the public key `public_line` to the login
@@ -1714,7 +1692,7 @@ impl Core {
     pub(crate) async fn person_channel(
         &self,
         connection: &spelaionssh_config::ResolvedConnection,
-        route: spelaion_transport::RouteSpec,
+        route: RouteToOpen,
         interaction: Arc<dyn Interaction>,
     ) -> Result<crate::routes::Opened, NotOpened> {
         self.shared
@@ -1781,7 +1759,13 @@ impl Core {
             .await
             .map_err(|unavailable| match unavailable {
                 crate::routes::Unavailable::Failed(error) => agent_says(&error),
-                crate::routes::Unavailable::BeforeConnect(stopped) => stopped.described(),
+                crate::routes::Unavailable::BeforeConnect(stopped) => {
+                    stopped.described().to_string()
+                }
+                // Never what a password program wrote, as above.
+                crate::routes::Unavailable::NotRead(_) => {
+                    "the route's passwords were not read".to_owned()
+                }
                 crate::routes::Unavailable::Closing => "the core is closing".to_owned(),
                 crate::routes::Unavailable::Refused(refused) => format!(
                     "{}; the server takes no more sessions now, held by other calls or \
@@ -1842,38 +1826,26 @@ impl Core {
             let port = tool.port.ok_or_else(|| StartToolError::NoPort {
                 name: name.to_owned(),
             })?;
-            let (owned, personal, keychain, programs) = (
-                connection.clone(),
-                self.personal(),
-                self.shared.keychain.clone(),
-                self.shared.programs.clone(),
-            );
-            let read = tokio::task::spawn_blocking(move || {
-                read_secrets_with(
-                    &owned,
-                    &personal,
-                    keychain.as_ref(),
-                    &|name| std::env::var(name).ok(),
-                    programs.as_ref(),
-                )
-            })
-            .await
-            .map_err(|_| StartToolError::SecretsStopped)?
-            .map_err(StartToolError::Secrets)?;
-            // The route's jump servers, and the server's port as the stream's target: the
-            // server itself needs no SSH (ADR-018).
-            let (spec, host) = match crate::route::plan(&connection, read.secrets) {
-                crate::route::Plan::Connection { mut route } => {
-                    let server = route.hops.pop().ok_or(StartToolError::NoHops)?;
-                    // The server's own switch is not for its jump servers (ADR-019).
-                    route.legacy_algorithms = false;
-                    (route, server.host)
-                }
-                crate::route::Plan::Stream { route, target } => (route, target.host),
+            use crate::route::{RouteSecrets, runs_first, tunnel};
+            if tunnel(&connection, RouteSecrets::default()).is_none() {
+                return Err(StartToolError::NoHops);
+            }
+            let secrets = if runs_first(&connection) {
+                None
+            } else {
+                let read =
+                    self.secrets_reader()
+                        .of(&connection)
+                        .await
+                        .map_err(|why| match why {
+                            NotRead::Failed(error) => StartToolError::Secrets(error),
+                            NotRead::Stopped => StartToolError::SecretsStopped,
+                        })?;
+                Some(read.secrets)
             };
             crate::tools::Way::Route {
-                spec: Box::new(spec),
-                target: spelaion_transport::Target { host, port },
+                secrets,
+                port,
                 known_hosts: crate::route::known_hosts_for(
                     self.shared.routes.known_hosts(),
                     &connection,
@@ -1893,6 +1865,7 @@ impl Core {
                 interaction,
                 personal: self.shared.personal_folder(),
                 profile_programs: self.shared.routes.profile_programs().clone(),
+                secrets_reader: self.secrets_reader(),
             },
         ))
     }
@@ -1937,29 +1910,14 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .resolve(key)
             .map_err(OpenForwardError::Resolve)?;
-        let (owned, personal, keychain, programs) = (
-            connection.clone(),
-            self.personal(),
-            self.shared.keychain.clone(),
-            self.shared.programs.clone(),
-        );
-        let read = tokio::task::spawn_blocking(move || {
-            read_secrets_with(
-                &owned,
-                &personal,
-                keychain.as_ref(),
-                &|name| std::env::var(name).ok(),
-                programs.as_ref(),
-            )
-        })
-        .await
-        .map_err(|_| OpenForwardError::SecretsStopped)?
-        .map_err(OpenForwardError::Secrets)?;
-        let crate::route::Plan::Connection { route } =
-            crate::route::plan(&connection, read.secrets)
-        else {
-            return Err(OpenForwardError::Telnet);
-        };
+        let route = self
+            .route_to_open(&connection)
+            .await
+            .map_err(|why| match why {
+                NotRead::Failed(error) => OpenForwardError::Secrets(error),
+                NotRead::Stopped => OpenForwardError::SecretsStopped,
+            })?
+            .ok_or(OpenForwardError::Telnet)?;
         let forwards = self.shared.forwards.clone();
         let id = forwards.opening(
             crate::forwards::ForwardOwner::Connection(key.clone()),
@@ -1988,21 +1946,21 @@ impl Core {
             Err(crate::routes::Unavailable::Failed(error)) => forwards.set(
                 id,
                 crate::forwards::ForwardState::Failed {
-                    message: error.to_string(),
+                    message: error.to_string().into(),
                 },
             ),
             Err(crate::routes::Unavailable::Refused(refused)) => {
                 forwards.set(
                     id,
                     crate::forwards::ForwardState::Failed {
-                        message: refused.message,
+                        message: refused.message.into(),
                     },
                 );
             }
             Err(crate::routes::Unavailable::Closing) => forwards.set(
                 id,
                 crate::forwards::ForwardState::Failed {
-                    message: crate::Unreached::closing().to_string(),
+                    message: crate::Unreached::closing().to_string().into(),
                 },
             ),
             // With the tool's output: the forward's row shows it.
@@ -2010,6 +1968,12 @@ impl Core {
                 id,
                 crate::forwards::ForwardState::Failed {
                     message: stopped.described(),
+                },
+            ),
+            Err(crate::routes::Unavailable::NotRead(why)) => forwards.set(
+                id,
+                crate::forwards::ForwardState::Failed {
+                    message: why.for_person(),
                 },
             ),
         }
@@ -2087,7 +2051,7 @@ impl Core {
         crate::files::Files::open(
             self.shared.routes.clone(),
             connection.clone(),
-            route,
+            route.into(),
             Arc::new(spelaion_transport::NonInteractive),
             None,
             self.agent_asker(),

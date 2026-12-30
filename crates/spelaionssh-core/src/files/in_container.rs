@@ -174,12 +174,12 @@ fn says_no_shell(stderr: &str) -> bool {
 
 impl Files {
     /// Opens the files of the container `opener` names, on its host's connection, which these
-    /// files hold while open (logging in with `route`, its secrets read, when there is none).
+    /// files hold while open (logging in with `route` when there is none).
     /// The host's login shell is probed first (ADR-022): the commands carry a quoted script and
     /// quoted paths. Then the container is asked which programs it lacks.
     pub(super) async fn in_container(
         opener: Opener,
-        route: spelaion_transport::RouteSpec,
+        route: crate::routes::RouteToOpen,
         name_encoding: &'static encoding_rs::Encoding,
     ) -> Result<Files, FilesError> {
         let Some(inside) = opener.inside.clone() else {
@@ -209,6 +209,9 @@ impl Files {
                 Unavailable::Refused(refused) => FilesError::NoFreeSession(refused.message),
                 Unavailable::BeforeConnect(stopped) => {
                     FilesError::Unavailable(crate::Unreached::stopped(&stopped))
+                }
+                Unavailable::NotRead(why) => {
+                    FilesError::Unavailable(crate::Unreached::not_read(&why))
                 }
                 Unavailable::Closing => FilesError::Unavailable(crate::Unreached::closing()),
             })?;

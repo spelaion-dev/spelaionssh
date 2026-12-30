@@ -23,9 +23,9 @@ use std::path::Path;
 use spelaion_transport::Secret;
 use spelaionssh_config::{
     Config, ConnectionKey, LayerError, LeftPassword, OwnPassword, PasswordPlace, ProfileError,
-    ProfileFile, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, SecretRef,
-    ServerFile, password_changes, personal_profile_on_disk, save_personal_profile,
-    server_password_entry,
+    ProfileFile, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy,
+    ResolvedRoute, SecretRef, ServerFile, password_changes, personal_profile_on_disk,
+    save_personal_profile, server_password_entry,
 };
 
 use crate::Core;
@@ -33,8 +33,8 @@ use crate::entries;
 use crate::left::forget;
 use crate::route::RouteSecrets;
 use crate::secrets::{
-    Keychain, KeychainError, Programs, ReadSecrets, SecretError, keychain_said, read_secrets_with,
-    remember,
+    Keychain, KeychainError, Programs, ReadSecrets, SecretError, keychain_said,
+    read_route_secrets_with, read_secrets_with, remember,
 };
 
 /// Why a network profile was not saved or deleted. Its file is as it was.
@@ -202,44 +202,69 @@ fn forget_unused(
         .collect()
 }
 
-/// Whom a hop's password is sent to, and where it is read.
-fn hop_of(connection: &ResolvedConnection, hop: usize) -> Option<&ResolvedHop> {
-    match (&connection.endpoint, connection.route.hops.get(hop)) {
-        (_, Some(jump)) => Some(jump),
-        (ResolvedEndpoint::Ssh { server }, None) if hop == connection.route.hops.len() => {
-            Some(server)
+/// Whom the passwords of a route are sent to, and where each is read.
+struct Recipients {
+    proxy: Option<ResolvedProxy>,
+    /// In the transport's order: the jump servers, then the server itself for SSH.
+    hops: Vec<ResolvedHop>,
+}
+
+impl Recipients {
+    /// Those of a route alone.
+    fn of_route(route: &ResolvedRoute) -> Self {
+        Self {
+            proxy: route.proxy.clone(),
+            hops: route.hops.clone(),
         }
-        (ResolvedEndpoint::Ssh { .. } | ResolvedEndpoint::Telnet { .. }, None) => None,
     }
-}
 
-/// The connection `opened` as the files have it now. They are read again: a change of them that is
-/// under way, or another program's, is not in what the core loaded.
-fn as_it_is_now(personal: &Path, opened: &ResolvedConnection) -> Option<ResolvedConnection> {
-    Config::load_now(personal).resolve(&opened.key).ok()
-}
-
-/// Whether `now` has the same server at the hop `hop` (0-based) as `opened`, with its password read
-/// from the same place.
-fn is_same(opened: &ResolvedConnection, now: &ResolvedConnection, hop: usize) -> bool {
-    match (hop_of(opened, hop), hop_of(now, hop)) {
-        (Some(opened), Some(now)) => {
-            opened.host == now.host
-                && opened.port == now.port
-                && opened.user == now.user
-                && opened.password == now.password
+    fn of(connection: &ResolvedConnection) -> Self {
+        let mut all = Self::of_route(&connection.route);
+        match &connection.endpoint {
+            ResolvedEndpoint::Ssh { server } => all.hops.push(server.clone()),
+            ResolvedEndpoint::Telnet { .. } => {}
         }
-        (Some(_) | None, None) | (None, Some(_)) => false,
+        all
+    }
+
+    /// Those of the connection `opened` as the files have it now. They are read again: a change of
+    /// them that is under way, or another program's, is not in what the core loaded.
+    fn now(personal: &Path, opened: &ResolvedConnection) -> Option<Self> {
+        let now = Config::load_now(personal).resolve(&opened.key).ok()?;
+        Some(Self::of(&now))
+    }
+
+    /// [`Self::now`], of the person's network profile `name` alone.
+    fn profiles_now(personal: &Path, name: &str) -> Option<Self> {
+        let (now, _) = Config::load_now(personal)
+            .resolve_personal_profile(name)
+            .ok()?;
+        Some(Self::of_route(&now))
+    }
+
+    /// Whether `now` has the same server at the hop `hop` (0-based), with its password read from
+    /// the same place.
+    fn is_same(&self, now: &Self, hop: usize) -> bool {
+        match (self.hops.get(hop), now.hops.get(hop)) {
+            (Some(opened), Some(now)) => {
+                opened.host == now.host
+                    && opened.port == now.port
+                    && opened.user == now.user
+                    && opened.password == now.password
+            }
+            (Some(_) | None, None) | (None, Some(_)) => false,
+        }
     }
 }
 
 /// Whether the hop `hop` that `opened` logs in to is still the one that the files have there.
 pub(crate) fn is_still_at(personal: &Path, opened: &ResolvedConnection, hop: usize) -> bool {
-    as_it_is_now(personal, opened).is_some_and(|now| is_same(opened, &now, hop))
+    Recipients::now(personal, opened).is_some_and(|now| Recipients::of(opened).is_same(&now, hop))
 }
 
 /// The secrets of `opened`, read as [`read_secrets_with`] does, less those that are of another
-/// server by now. For a connection resolved a while ago: before a question, or an agent's approval.
+/// server by now. For a connection resolved a while ago: before a question, an agent's approval or
+/// what runs before connecting.
 pub(crate) fn read_theirs(
     opened: &ResolvedConnection,
     personal: &Path,
@@ -248,35 +273,57 @@ pub(crate) fn read_theirs(
 ) -> Result<ReadSecrets, SecretError> {
     let environment = |name: &str| std::env::var(name).ok();
     let mut read = read_secrets_with(opened, personal, keychain, &environment, programs)?;
-    keep_only_theirs(personal, opened, &mut read.secrets);
+    let now = || Recipients::now(personal, opened);
+    keep_only_theirs(&Recipients::of(opened), now, &mut read.secrets);
+    Ok(read)
+}
+
+/// [`read_theirs`], of `opened`, the route of the person's network profile `name` alone.
+pub(crate) fn read_profiles(
+    name: &str,
+    opened: &ResolvedRoute,
+    personal: &Path,
+    keychain: &dyn Keychain,
+    programs: &dyn Programs,
+) -> Result<ReadSecrets, SecretError> {
+    let environment = |name: &str| std::env::var(name).ok();
+    let mut read = read_route_secrets_with(opened, personal, keychain, &environment, programs)?;
+    let now = || Recipients::profiles_now(personal, name);
+    keep_only_theirs(&Recipients::of_route(opened), now, &mut read.secrets);
     Ok(read)
 }
 
 /// Of the `secrets` just read for `opened`, drops those of the keychain at a place where the files
-/// have another server by now: they are of that one, and `opened`'s is asked. Its files may have
-/// changed since it was resolved, while the person was asked something. Looked at after reading,
-/// because a change removes the entry before it writes the file.
-fn keep_only_theirs(personal: &Path, opened: &ResolvedConnection, secrets: &mut RouteSecrets) {
+/// have another server by `now`: they are of that one, and `opened`'s is asked. Its files may have
+/// changed since it was resolved, while the person was asked something or a program ran. Looked at
+/// after reading, because a change removes the entry before it writes the file.
+fn keep_only_theirs(
+    opened: &Recipients,
+    now: impl FnOnce() -> Option<Recipients>,
+    secrets: &mut RouteSecrets,
+) {
     let saved = |password: Option<&SecretRef>| matches!(password, Some(SecretRef::Keychain { .. }));
-    let hops = opened.route.hops.len();
-    let mut read: Vec<(usize, &mut Option<Secret>)> = secrets.hops.iter_mut().enumerate().collect();
-    read.push((hops, &mut secrets.server));
-    read.retain(|(hop, secret)| {
-        secret.is_some() && saved(hop_of(opened, *hop).and_then(|hop| hop.password.as_ref()))
-    });
-    let proxy = opened.route.proxy.as_ref();
+    // The server's is the last one, if it has any.
+    let read = secrets.hops.iter_mut().chain([&mut secrets.server]);
+    let read: Vec<_> = read
+        .zip(&opened.hops)
+        .enumerate()
+        .filter(|(_, (secret, hop))| secret.is_some() && saved(hop.password.as_ref()))
+        .map(|(number, (secret, _))| (number, secret))
+        .collect();
+    let proxy = opened.proxy.as_ref();
     let from_proxy =
         secrets.proxy.is_some() && saved(proxy.and_then(|proxy| proxy.password.as_ref()));
     if read.is_empty() && !from_proxy {
         return;
     }
-    let now = as_it_is_now(personal, opened);
+    let now = now();
     for (hop, secret) in read {
-        if !now.as_ref().is_some_and(|now| is_same(opened, now, hop)) {
+        if !now.as_ref().is_some_and(|now| opened.is_same(now, hop)) {
             *secret = None;
         }
     }
-    if from_proxy && now.is_none_or(|now| now.route.proxy.as_ref() != proxy) {
+    if from_proxy && now.is_none_or(|now| now.proxy.as_ref() != proxy) {
         secrets.proxy = None;
     }
 }
@@ -454,7 +501,8 @@ mod tests {
                 hops: opened.route.hops.iter().map(|_| secret()).collect(),
                 server: secret(),
             };
-            keep_only_theirs(personal, opened, &mut secrets);
+            let now = || Recipients::now(personal, opened);
+            keep_only_theirs(&Recipients::of(opened), now, &mut secrets);
             (
                 secrets.proxy.is_some(),
                 secrets.hops.iter().map(Option::is_some).collect::<Vec<_>>(),

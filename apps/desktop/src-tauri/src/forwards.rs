@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{ForwardEntry, personal_folder};
+use spelaionssh_core::Said;
 use spelaionssh_core::forwards::{
     Forward, ForwardEvent, ForwardId, ForwardOwner, ForwardState, ForwardSummary, KubeTarget,
 };
@@ -32,7 +33,8 @@ pub enum ForwardStateItem {
         port: u32,
     },
     Failed {
-        message: String,
+        #[specta(type = String)]
+        message: Said,
     },
     Stopped,
 }
@@ -365,6 +367,15 @@ mod tests {
             .unwrap(),
             serde_json::json!({"kind": "failed", "message": "port 8080 is in use"})
         );
+        // What a program wrote is for the page alone.
+        let failed = ForwardStateItem::from(ForwardState::Failed {
+            message: Said::by_a_program("7391"),
+        });
+        assert_eq!(
+            serde_json::to_value(&failed).unwrap(),
+            serde_json::json!({"kind": "failed", "message": "7391"})
+        );
+        assert!(!format!("{failed:?}").contains("7391"), "{failed:?}");
         assert_eq!(
             serde_json::to_value(ForwardStateItem::from(ForwardState::Listening {
                 port: 1080

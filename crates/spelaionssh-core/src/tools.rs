@@ -12,11 +12,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use spelaion_transport::{Route, RouteSpec, Target};
+use spelaion_transport::{Route, Target};
 use spelaionssh_config::{ConnectionKey, ResolvedConnection, ResolvedTool, ToolDefinition};
 use tokio::sync::mpsc;
 
 use crate::forwards::{Forward, ForwardId, ForwardState, Forwards, StartedBy};
+use crate::route::RouteSecrets;
+use crate::said::Said;
+use crate::secrets::SecretsReader;
 
 /// A started tool, for as long as the app runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,7 +39,7 @@ pub enum ToolState {
         code: Option<i32>,
     },
     Failed {
-        message: String,
+        message: Said,
     },
 }
 
@@ -440,12 +443,14 @@ fn announce(state: &mut State, id: ToolId, next: ToolState) {
     });
 }
 
-/// How the tool reaches the server: straight, or through the route to `target`.
+/// How the tool reaches the server: straight, or through the route to its `port`.
 pub(crate) enum Way {
     Direct,
     Route {
-        spec: Box<RouteSpec>,
-        target: Target,
+        /// Its passwords; `None` to read them once what runs before connecting has ended well.
+        secrets: Option<RouteSecrets>,
+        /// The server's.
+        port: u16,
         known_hosts: spelaion_transport::KnownHosts,
     },
 }
@@ -466,6 +471,7 @@ pub(crate) struct Launch {
     pub(crate) personal: PathBuf,
     /// What runs the program of the person's network profile (ADR-046).
     pub(crate) profile_programs: crate::before_connect::ProfilePrograms,
+    pub(crate) secrets_reader: SecretsReader,
 }
 
 /// Starts a tool: its forward first when it goes through the route, then its program.
@@ -482,7 +488,7 @@ pub(crate) fn start(tools: &Tools, forwards: &Forwards, launch: Launch) -> ToolI
     id
 }
 
-async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> Result<(), String> {
+async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> Result<(), Said> {
     let Launch {
         key,
         connection,
@@ -493,6 +499,7 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         interaction,
         personal,
         profile_programs,
+        secrets_reader,
     } = launch;
     // The server's tool that runs before connecting (ADR-018, SSH-180): before the route
     // opens, or before the program reaches the server straight. Stopping the tool kills it.
@@ -527,11 +534,21 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
     // The forward, when the tool goes through the route: listening before the program starts.
     let mut forward: Option<(ForwardId, tokio::task::JoinHandle<()>)> = None;
     if let Way::Route {
-        spec,
-        target,
+        secrets,
+        port,
         known_hosts,
     } = way
     {
+        let secrets = match secrets {
+            Some(secrets) => secrets,
+            None => {
+                let read = secrets_reader.of(&connection).await;
+                read.map_err(|why| why.for_person())?.secrets
+            }
+        };
+        let (spec, host) = crate::route::tunnel(&connection, secrets)
+            .ok_or_else(|| StartToolError::NoHops.to_string())?;
+        let target = Target { host, port };
         let route = Route::connect_observed(&spec, &known_hosts, interaction, &|_| {})
             .await
             .map_err(|error| format!("the route to {server_host} could not be opened: {error}"))?;
@@ -583,7 +600,7 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         Ok(arguments) => arguments,
         Err(problem) => {
             close_forward(&forward);
-            return Err(problem.to_string());
+            return Err(problem.to_string().into());
         }
     };
     // From a list of arguments: no shell reads them. Killed if the person stops the tool.
@@ -598,7 +615,7 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         Ok(child) => child,
         Err(error) => {
             close_forward(&forward);
-            return Err(format!("{} could not start: {error}", program.display()));
+            return Err(format!("{} could not start: {error}", program.display()).into());
         }
     };
     tools.set(

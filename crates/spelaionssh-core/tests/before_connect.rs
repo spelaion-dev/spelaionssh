@@ -268,7 +268,7 @@ fn failure(went: &Went) -> (ConnectStage, FailureKind, String) {
         Some(SessionState::Failed { failure }) => (
             failure.stage.clone(),
             failure.kind.clone(),
-            failure.message.clone(),
+            failure.message.to_string(),
         ),
         other => panic!("not failed: {other:?}, {:?}", went.states),
     }

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use spelaion_files::secret_programs;
 use spelaionssh_config::ConnectionKey;
 
+use crate::said::Said;
+
 /// A session of this run of the core. Never reused, and it stays the same across a
 /// reconnect asked by the person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -505,7 +507,7 @@ pub enum SecretFailure {
         whose: SecretWhose,
         program: SecretProgram,
         how: ProgramHow,
-        output: Option<String>,
+        output: Option<Said>,
     },
 }
 
@@ -695,7 +697,7 @@ pub struct StoredKey {
 pub struct Failure {
     pub stage: ConnectStage,
     pub kind: FailureKind,
-    pub message: String,
+    pub message: Said,
 }
 
 /// A session as [`crate::Core::sessions`] lists it: what [`crate::CoreEvent::SessionOpened`]

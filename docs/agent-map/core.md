@@ -93,11 +93,13 @@ once per connection of the route (`BeforeRun` travels in `Wanted`; `Files` keeps
 `Opener`); `tools::run` runs it before a started tool's route or program. Each shows
 `Stopped::described()` where it shows its error (`tests/before_connect_routes.rs`).
 SSH-405: `src/before_connect/` has what runs a program, for both the tool and a network profile's
-`[before]`: `tree.rs` holds a program with all it starts (a job object on Windows, a process group
-on Unix), `program.rs` runs one to its end within its limit, and `profile.rs` finds a profile's
+`[before]`: `tree.rs` holds a program with all it starts (a job object on Windows, a session of its
+own on Unix), `program.rs` runs one to its end within its limit, and `profile.rs` finds a profile's
 program and runs it once for those who wait. `RouteActor::profile_program` runs it before the first
-connection of a route, only for `Asker::Person`; `Actor::live_telnet`, `check::run` and `tools::run`
-open routes with no actor and run it themselves. `routes::Step` tells a session what its route's
+connection of a route, only for `Asker::Person`; `Actor::live` (for a Telnet device), `check::begin`
+and `tools::run` open routes with no actor and run it themselves. SSH-444: the route's passwords are
+read after it and after the server's tool (`routes::RouteToOpen`, `secrets::SecretsReader`,
+`route::runs_first`), and what a program wrote goes in a `Said` (`src/said.rs`), never a `String`. `routes::Step` tells a session what its route's
 opening does (`tests/profile_before_connect.rs`, which needs no Docker).
 
 The servers at hand (SSH-137, `src/at_hand.rs`): `AtHand` opens the personal state file and
@@ -349,8 +351,10 @@ Stopped anywhere, a password is asked again and never sent to another server; ke
 file is looked at again after the keychain, which may have waited for the person, and no lock is
 held meanwhile. `is_still_at` is asked before a typed password is remembered
 (`KeychainInteraction::only_while`): it reads the files again. `read_theirs` does too, after
-reading the passwords of a connection resolved before a question or an approval: one of another
-server by then is not used. An encrypted import has ADR-023's order, its passwords before its file,
+reading the passwords of a connection resolved before a question, an approval or what runs before
+connecting, and `read_profiles` for the test of a profile alone: one of another server by then is
+not used. Everything the person opens reads them through `secrets::SecretsReader`, which calls
+these two. An encrypted import has ADR-023's order, its passwords before its file,
 so stopping it between the two leaves them with the server on disk: another order needs another
 ADR. When a step fails, `write_whole` puts back what each entry held, or empties it, or answers it
 (`ImportOutcome::Failed`); `ImportedItem::passwords_left` are those that nothing reads now.
@@ -853,7 +857,8 @@ spelaionssh-core --test secrets the_system_keychain -- --nocapture` must pass wi
   the connection (`Lost`).
 - The second connection's question names the server, its user and the limit
   (`Connection::another_connection`).
-- Each session reads its route's secrets as it opens (the keychain included, SSH-34) and hands
+- Each session reads its route's secrets as it opens (the keychain included, SSH-34), or leaves
+  that to the route actor when something runs before connecting (SSH-444), and hands
   the route to the route actor with its request, which connects with it only if it must and
   drops it, with its secrets, once the request is answered. The interaction it hands over is
   the session's `KeychainInteraction`, so a password typed for a new connection is

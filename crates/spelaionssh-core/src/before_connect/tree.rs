@@ -2,10 +2,12 @@
 //! its time limit, or when the person cancels. Killing only the program would leave a client it
 //! started trying to connect.
 //!
-//! On Unix it leads a process group of its own, which is killed. On Windows it is in a job object
-//! from before it runs, and closing the job ends every process in it. **Nothing is stopped by a
-//! number that may be another program's by then**: a group is killed only while its leader has not
-//! been collected.
+//! On Unix it leads a session of its own, and with it a process group, which is killed. A new
+//! session has no terminal: a program that asks there for a password (`sudo`) ends at once, instead
+//! of waiting, out of sight, on the terminal the app was started from. On Windows it is in a job
+//! object from before it runs, and closing the job ends every process in it. **Nothing is stopped
+//! by a number that may be another program's by then**: a group is killed only while its leader has
+//! not been collected.
 //!
 //! **What it set apart from itself on purpose is not stopped**: what left the group (`setsid`), or
 //! asked Windows to be out of the job (`CREATE_BREAKAWAY_FROM_JOB`), as what starts a service does.
@@ -19,7 +21,8 @@ use std::io;
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use tokio::process::{Child, Command};
+use process_wrap::tokio::ChildWrapper;
+use tokio::process::Command;
 
 /// How long what was stopped is given to be gone.
 const STOP_WAIT: Duration = Duration::from_secs(5);
@@ -40,7 +43,7 @@ pub(super) enum NotStarted {
 
 /// A started program with all it starts. Dropped before the program ends, all of it is stopped.
 pub(super) struct Tree {
-    child: Child,
+    child: Box<dyn ChildWrapper>,
     /// Ends every process in it when closed. `None` once closed, or left.
     #[cfg(windows)]
     job: Option<win32job::Job>,
@@ -48,12 +51,18 @@ pub(super) struct Tree {
 
 impl Tree {
     /// Starts `command`, with no window of its own.
-    pub(super) fn start(command: &mut Command) -> Result<Self, NotStarted> {
+    pub(super) fn start(mut command: Command) -> Result<Self, NotStarted> {
         command.kill_on_drop(true);
         #[cfg(unix)]
         {
-            command.process_group(0);
-            let child = command.spawn().map_err(NotStarted::System)?;
+            use process_wrap::tokio::{CommandWrap, ProcessSession};
+
+            let child = CommandWrap::from(command)
+                .wrap(ProcessSession)
+                .spawn()
+                .map_err(NotStarted::System)?;
+            // The program alone: the wrapper around it would also wait for what it leaves running.
+            let child = child.into_inner();
             Ok(Self { child })
         }
         #[cfg(windows)]
@@ -66,7 +75,7 @@ impl Tree {
             // On an error the program, which never ran, is killed with its child, dropped here.
             let job = held(&child).map_err(NotStarted::NotHeld)?;
             Ok(Self {
-                child,
+                child: Box::new(child),
                 job: Some(job),
             })
         }
@@ -74,13 +83,13 @@ impl Tree {
 
     /// Its outputs, to be read apart.
     pub(super) fn outputs(&mut self) -> Vec<File> {
-        let stdout = self.child.stdout.take().map(|output| {
+        let stdout = self.child.stdout().take().map(|output| {
             #[cfg(unix)]
             return output.into_owned_fd();
             #[cfg(windows)]
             output.into_owned_handle()
         });
-        let stderr = self.child.stderr.take().map(|output| {
+        let stderr = self.child.stderr().take().map(|output| {
             #[cfg(unix)]
             return output.into_owned_fd();
             #[cfg(windows)]
@@ -164,10 +173,8 @@ impl Drop for Tree {
 /// Puts `child`, not running yet, in a job that ends all of its processes when closed, and lets it
 /// run. A process that asks to be out of the job is.
 #[cfg(windows)]
-fn held(child: &Child) -> io::Result<win32job::Job> {
+fn held(child: &tokio::process::Child) -> io::Result<win32job::Job> {
     use std::os::windows::io::AsRawHandle;
-
-    use process_wrap::tokio::ChildWrapper;
 
     let mut ends_with_it = win32job::ExtendedLimitInfo::new();
     ends_with_it.limit_kill_on_job_close().limit_breakaway_ok();

@@ -9,7 +9,7 @@ use spelaionssh_core::tools::{ArgumentProblem, ProgramMissing};
 use spelaionssh_core::{
     AlgorithmFailure, CertificateFailure, ChannelAsked, ChannelStepFailure, ConnectFailure,
     HopCommandFailure, HopFailure, HostLineFailure, KeyFailure, KeychainFailure,
-    LegacySwitchFailure, ProgramHow, RouteFailure, SecretFailure, SecretProgram, SecretWhose,
+    LegacySwitchFailure, ProgramHow, RouteFailure, Said, SecretFailure, SecretProgram, SecretWhose,
 };
 
 use crate::sessions::FailedHopItem;
@@ -477,7 +477,8 @@ pub enum SecretFailureItem {
         whose: SecretWhoseItem,
         program: SecretProgramItem,
         how: ProgramHowItem,
-        output: Option<String>,
+        #[specta(type = Option<String>)]
+        output: Option<Said>,
     },
 }
 

@@ -24,7 +24,10 @@ palette) lists the profiles, each with how many servers go through it. **New pro
   twice. At its time limit, or when you cancel, it is stopped with what it started, unless that was
   started separately on purpose. What it leaves running when it ends well goes on, also once you
   close the app, but then gets an error if it still writes to the program's output, and may end
-  because of it. Only your own servers can go through such a profile: not a team folder's, and not an
+  because of it. What you open through the same profile while it runs waits for that run and shares
+  its result. The route's passwords are read after it, so a command that gives one can need the VPN.
+  On Linux and macOS it cannot ask for anything in a terminal: a `sudo` that needs a password fails
+  at once. Only your own servers can go through such a profile: not a team folder's, and not an
   agent. What it writes is shown in the tab and kept in no log.
 - **Proxy:** **Start the route through a proxy**, then its **Type** (**SOCKS5**,
   **SOCKS4** or **HTTP CONNECT**), host, port, and optionally a **Proxy user** and a **Password

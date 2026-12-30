@@ -1,11 +1,14 @@
 # ADR-046: The program of a personal network profile runs before its route opens; a team folder's does not
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
+- **Accepted by the owners:** 2026-12-30 (@petilolz, and @frglez by approving the pull request that
+  brought it)
 - **Builds on:** SpelaionDB's ADR-076 (the `[before]` table and how its program runs), ADR-006
   (routes), ADR-011 and ADR-035 (agents), ADR-014 (trust), ADR-017 (the files shared with
   SpelaionDB), ADR-018 (only the person chooses a program), ADR-021 (a server's connections) and
   ADR-023 (the encrypted export)
+- **Amended by:** ADR-047 (who shares a run of the program, and what waits for it)
 - **Decides:** SSH-405
 
 ## Context

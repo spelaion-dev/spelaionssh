@@ -10,6 +10,7 @@ use specta::Type;
 use spelaionssh_config::{
     Config, ConnectionKey, OwnTool, ToolDefinition, personal_folder, read_own_tools, save_own_tools,
 };
+use spelaionssh_core::Said;
 use spelaionssh_core::tools::{
     ToolAvailability, ToolEvent, ToolId, ToolState, ToolSummary, tool_availability,
 };
@@ -35,15 +36,12 @@ pub enum ToolStateItem {
     /// Its route and its forward are being opened.
     Starting,
     /// Its program runs; `forward` is the forward that carries it, when there is one.
-    Running {
-        forward: Option<ForwardIdItem>,
-    },
+    Running { forward: Option<ForwardIdItem> },
     /// Its program ended with this exit code (`null`: stopped, or a code the system has not).
-    Ended {
-        code: Option<i32>,
-    },
+    Ended { code: Option<i32> },
     Failed {
-        message: String,
+        #[specta(type = String)]
+        message: Said,
     },
 }
 

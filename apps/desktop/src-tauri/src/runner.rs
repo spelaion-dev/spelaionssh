@@ -266,7 +266,8 @@ pub enum NotReachedItem {
     /// tool that runs before connecting printed when it stopped it.
     Unreached {
         failure: Box<FailureKindItem>,
-        said: Option<String>,
+        #[specta(type = Option<String>)]
+        said: Option<spelaionssh_core::Said>,
     },
     /// The server took no more sessions on its connection.
     NoFreeSession { detail: String },
@@ -288,7 +289,7 @@ impl From<NotReached> for NotReachedItem {
             },
             NotReached::Unreached(unreached) => NotReachedItem::Unreached {
                 failure: failure(&unreached),
-                said: unreached.said().map(str::to_owned),
+                said: unreached.said().cloned(),
             },
             NotReached::NoFreeSession { said } => NotReachedItem::NoFreeSession { detail: said },
             NotReached::NoTerminal(unreached) => NotReachedItem::NoTerminal {

@@ -478,11 +478,11 @@ async fn nothing_connects_while_the_program_its_profile_needs_first_does_not_run
                 refused.truncate(3);
                 for summary in core.sessions().iter().filter(|s| s.session == session) {
                     if let SessionState::Failed { failure, .. } = &summary.state {
-                        refused.push(failure.message.clone());
+                        refused.push(failure.message.to_string());
                     }
                 }
                 if let Some(ForwardState::Failed { message }) = core.forwards().state(forward) {
-                    refused.push(message);
+                    refused.push(message.to_string());
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }

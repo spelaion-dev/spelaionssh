@@ -76,7 +76,7 @@ pub(super) async fn run(launch: Launch) -> Ran {
     if let Some(folder) = &launch.folder {
         command.current_dir(folder);
     }
-    let mut tree = match Tree::start(&mut command) {
+    let mut tree = match Tree::start(command) {
         Ok(tree) => tree,
         Err(NotStarted::System(error)) => {
             return Ran::not_run(BeforeConnectProblem::DidNotStart {

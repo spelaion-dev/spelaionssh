@@ -87,7 +87,7 @@ impl View {
 
     /// The message the session failed with.
     async fn failure(&self) -> String {
-        self.failed().await.message
+        self.failed().await.message.into()
     }
 
     /// The failure the session ended in.

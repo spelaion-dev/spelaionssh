@@ -296,7 +296,7 @@ fn a_command_that_fails_says_so_and_never_shows_what_it_printed() {
     assert!(for_person.ends_with(": not logged in"), "{for_person}");
     // Neither what it printed (the password, if it had worked) nor the command itself, which
     // a password may have been typed into.
-    for said in [&message, &for_person, &format!("{error:?}")] {
+    for said in [&*message, &*for_person, &format!("{error:?}")] {
         assert!(!said.contains("hunter2"), "{said}");
     }
 
@@ -362,8 +362,8 @@ fn a_command_that_never_ends_is_stopped_and_says_so() {
     assert!(started.elapsed() < Duration::from_secs(30));
     let shell = if cfg!(windows) { "cmd" } else { "sh" };
     assert_eq!(
-        error.for_person(),
-        format!(
+        *error.for_person(),
+        *format!(
             "hop 1 (h): the password's command failed: {shell} did not finish within 2 seconds \
              and was stopped"
         )

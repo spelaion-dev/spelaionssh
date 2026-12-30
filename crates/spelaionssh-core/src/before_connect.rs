@@ -26,9 +26,10 @@ use std::path::Path;
 use spelaion_transport::Interaction;
 use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ToolDefinition};
 
-pub(crate) use self::profile::{ProfilePrograms, only_when_started};
+pub(crate) use self::profile::{Asked, ProfilePrograms, only_when_started};
 use self::program::Launch;
 pub(crate) use self::program::{OUTPUT_KEPT, Ran};
+use crate::said::Said;
 use crate::session::{BeforeConnectProblem, FailureKind};
 use crate::tools::{ToolValues, tool_arguments};
 
@@ -51,18 +52,18 @@ pub(crate) struct Stopped {
 impl Stopped {
     /// In English, and with the last of the tool's output: for an action that shows its error
     /// as text (the explorer, a transfer, a forward, a tool).
-    pub(crate) fn described(&self) -> String {
+    pub(crate) fn described(&self) -> Said {
         let message = failure_message(&self.kind);
-        let Some((said, tail)) = self.tail() else {
-            return message;
-        };
-        format!("{message}; {said}:\n{tail}")
+        match self.tail() {
+            None => message.into(),
+            Some((said, tail)) => Said::then(format!("{message}; {said}:\n"), &tail),
+        }
     }
 
     /// The last of what it printed, when it ran and printed something (SSH-236): its own
     /// words, for the window to show after its sentence.
-    pub(crate) fn output_tail(&self) -> Option<String> {
-        self.tail().map(|(_, tail)| tail)
+    pub(crate) fn output_tail(&self) -> Option<Said> {
+        self.tail().map(|(_, tail)| Said::by_a_program(tail))
     }
 
     /// How much of its output is shown, and that output's end.
@@ -314,5 +315,36 @@ mod tests {
             result: Ok(()),
         };
         assert!(for_the_terminal(&ran).is_empty());
+    }
+
+    /// Stopped at its limit, what it had set apart may go on; and one the system did not stop may
+    /// itself. Neither is said to be gone.
+    #[test]
+    fn what_may_still_be_running_is_said_to_be() {
+        for (problem, says) in [
+            (
+                BeforeConnectProblem::TimedOut { seconds: 2 },
+                "was stopped (a program it started separately may still be running)",
+            ),
+            (
+                BeforeConnectProblem::NotStopped { seconds: 2 },
+                "did not end within 2 s, and may still be running",
+            ),
+        ] {
+            for kind in [
+                FailureKind::BeforeConnect {
+                    tool: "vpn".into(),
+                    problem: problem.clone(),
+                },
+                FailureKind::ProfileProgram {
+                    profile: "vpn".into(),
+                    program: "openvpn".into(),
+                    problem: problem.clone(),
+                },
+            ] {
+                let message = failure_message(&kind);
+                assert!(message.contains(says), "{message}");
+            }
+        }
     }
 }

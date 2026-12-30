@@ -544,6 +544,7 @@ impl Kubectl {
         let (task_forwards, program) = (forwards.clone(), program.clone());
         let task = tokio::spawn(async move {
             let message = forward_until_it_ends(&task_forwards, id, &mut command, &program).await;
+            let message = message.into();
             task_forwards.set(id, ForwardState::Failed { message });
         });
         forwards.attach(id, task.abort_handle());

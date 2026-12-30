@@ -33,9 +33,11 @@ use spelaion_transport::{
     SessionChannel, ToolBeforeConnecting, TransportError,
 };
 use spelaionssh_config::{ConnectionKey, ResolvedConnection};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OnceCell, mpsc, oneshot};
 
-use crate::before_connect::{ProfilePrograms, Ran, only_when_started};
+use crate::before_connect::{Asked, ProfilePrograms, Ran, only_when_started};
+use crate::route::with_secrets;
+use crate::secrets::{KeychainInteraction, NotRead, SecretsReader};
 use crate::server_figures::NoFigures;
 use crate::server_figures::loan::{Borrowed, Loan};
 use crate::typed::TypedPasswords;
@@ -79,6 +81,66 @@ pub(crate) struct Opened {
     pub(crate) lease: Lease,
 }
 
+/// The route a request connects with, if a connection must open for it. A clone is of the same
+/// request: its passwords are read once.
+#[derive(Clone)]
+pub(crate) enum RouteToOpen {
+    /// With its passwords read, or to be asked.
+    Ready(RouteSpec),
+    /// Its passwords are read once what runs before connecting has ended well, by the route's
+    /// actor: what gives them may need it (ADR-047).
+    Unread(Arc<Unread>),
+}
+
+/// A route whose passwords are not read yet.
+pub(crate) struct Unread {
+    /// With no passwords.
+    route: RouteSpec,
+    reader: SecretsReader,
+    /// The session's interaction, told where a password typed is remembered.
+    remembering: Option<Arc<KeychainInteraction>>,
+    read: OnceCell<RouteSpec>,
+}
+
+impl From<RouteSpec> for RouteToOpen {
+    fn from(route: RouteSpec) -> Self {
+        Self::Ready(route)
+    }
+}
+
+impl RouteToOpen {
+    /// `route`, which has no passwords: `reader` reads them.
+    pub(crate) fn unread(
+        route: RouteSpec,
+        reader: SecretsReader,
+        remembering: Option<Arc<KeychainInteraction>>,
+    ) -> Self {
+        Self::Unread(Arc::new(Unread {
+            route,
+            reader,
+            remembering,
+            read: OnceCell::new(),
+        }))
+    }
+
+    /// With its passwords: `connection`'s, whose route it is.
+    async fn read(&self, connection: &ResolvedConnection) -> Result<&RouteSpec, NotRead> {
+        match self {
+            Self::Ready(route) => Ok(route),
+            Self::Unread(unread) => {
+                let reading = || async {
+                    let read = unread.reader.of(connection).await?;
+                    if let Some(remembering) = &unread.remembering {
+                        remembering.remembers_in(read.remember_in);
+                    }
+                    Ok(with_secrets(unread.route.clone(), read.secrets))
+                };
+                unread.read.get_or_try_init(reading).await
+            }
+        }
+    }
+}
+
 /// Why no session channel was opened.
 #[derive(Debug)]
 pub(crate) enum Unavailable {
@@ -90,6 +152,8 @@ pub(crate) enum Unavailable {
     /// What runs before connecting stopped the connection: the server's tool (ADR-018), or the
     /// program of the person's network profile (ADR-046).
     BeforeConnect(Box<crate::before_connect::Stopped>),
+    /// The passwords of the route, read after that, were not.
+    NotRead(NotRead),
     /// The core is closing: nothing more connects.
     Closing,
 }
@@ -253,14 +317,15 @@ impl Routes {
     }
 
     /// A session channel on `connection`'s server, for `asker`. If a connection must open, it
-    /// opens with `route` (its secrets read by the caller), dropped once the request is
-    /// answered. Connecting goes through `interaction`, which is also asked before a second
-    /// connection; each step of one that opens is sent to `watch`. Dropping the future
-    /// abandons the request, and a connection still being opened for it is abandoned too.
+    /// opens with `route` (its secrets read by the caller, or once what runs first has ended
+    /// well), dropped once the request is answered. Connecting goes through `interaction`,
+    /// which is also asked before a second connection; each step of one that opens is sent to
+    /// `watch`. Dropping the future abandons the request, and a connection still being opened
+    /// for it is abandoned too.
     pub(crate) async fn session(
         &self,
         connection: &ResolvedConnection,
-        route: RouteSpec,
+        route: impl Into<RouteToOpen>,
         asker: Asker,
         before: BeforeRun,
         interaction: Arc<dyn Interaction>,
@@ -270,7 +335,8 @@ impl Routes {
         let (reply, answer) = oneshot::channel();
         let wanted = Wanted {
             connection: connection.clone(),
-            route,
+            route: route.into(),
+            program: self.ask_program(connection),
             asker,
             before,
             interaction,
@@ -292,7 +358,7 @@ impl Routes {
     pub(crate) async fn hold(
         &self,
         connection: &ResolvedConnection,
-        route: RouteSpec,
+        route: impl Into<RouteToOpen>,
         asker: Asker,
         before: BeforeRun,
         interaction: Arc<dyn Interaction>,
@@ -300,7 +366,8 @@ impl Routes {
         let (reply, answer) = oneshot::channel();
         let wanted = Wanted {
             connection: connection.clone(),
-            route,
+            route: route.into(),
+            program: self.ask_program(connection),
             asker,
             before,
             interaction,
@@ -329,6 +396,13 @@ impl Routes {
             return false;
         }
         answer.await.unwrap_or(false)
+    }
+
+    /// The program of `connection`'s network profile, asked for now: a request waits for its turn
+    /// in the route's actor, and what runs meanwhile serves it.
+    fn ask_program(&self, connection: &ResolvedConnection) -> Option<Asked> {
+        let program = connection.route.before.as_ref()?;
+        Some(self.profile_programs.ask(program))
     }
 
     fn actor(&self, key: &ConnectionKey) -> mpsc::UnboundedSender<Request> {
@@ -389,8 +463,10 @@ enum Request {
 
 struct Wanted {
     connection: ResolvedConnection,
-    /// The route to connect with, its secrets read.
-    route: RouteSpec,
+    /// The route to connect with.
+    route: RouteToOpen,
+    /// The program of its network profile, asked for with the request.
+    program: Option<Asked>,
     asker: Asker,
     /// Whether the server's tool that runs before connecting runs if a connection must open.
     before: BeforeRun,
@@ -475,14 +551,14 @@ impl Pooled {
 }
 
 /// The server's tool that runs before connecting (ADR-018), as `wanted.before` says, before a
-/// connection of its route opens. The actor waits for it, as for a question to the person:
-/// two requests made together share one run. Abandoning the request kills it.
-async fn before_connecting(wanted: &Wanted) -> Result<(), Unavailable> {
+/// connection of its route opens: whether it ran now. The actor waits for it, as for a question to
+/// the person: two requests made together share one run. Abandoning the request kills it.
+async fn before_connecting(wanted: &Wanted) -> Result<bool, Unavailable> {
     let Some(before) = &wanted.connection.before_connect else {
-        return Ok(());
+        return Ok(false);
     };
     match &wanted.before {
-        BeforeRun::Ran => Ok(()),
+        BeforeRun::Ran => Ok(false),
         BeforeRun::Never => Err(Unavailable::BeforeConnect(Box::new(
             crate::before_connect::Stopped {
                 kind: crate::session::FailureKind::BeforeConnect {
@@ -500,7 +576,7 @@ async fn before_connecting(wanted: &Wanted) -> Result<(), Unavailable> {
             wanted.interaction.as_ref(),
         )
         .await
-        .map(drop)
+        .map(|ran| ran.is_some())
         .map_err(Unavailable::BeforeConnect),
     }
 }
@@ -720,9 +796,11 @@ impl RouteActor {
 
     /// The program of `wanted`'s network profile (ADR-046), before the first connection of its
     /// route: not while one that serves is up. The actor waits for it, as for the server's tool:
-    /// two requests made together share one run. Abandoning the request stops it.
-    async fn profile_program(&self, wanted: &Wanted) -> Result<(), Unavailable> {
-        let Some(program) = &wanted.connection.route.before else {
+    /// two requests made together share one run. Not one that ended before the server's tool did,
+    /// if that `tool_ran` now. Abandoning the request stops it.
+    async fn profile_program(&self, wanted: &Wanted, tool_ran: bool) -> Result<(), Unavailable> {
+        let (Some(program), Some(asked)) = (&wanted.connection.route.before, &wanted.program)
+        else {
             return Ok(());
         };
         if self
@@ -745,12 +823,17 @@ impl RouteActor {
             profile: program.profile.clone(),
             program: program.written.clone(),
         });
-        let ran = self
-            .profile_programs
-            .run(program)
-            .await
-            .map_err(Unavailable::BeforeConnect)?;
+        let ran = match tool_ran {
+            true => self.profile_programs.run(program).await,
+            false => asked.run().await,
+        }
+        .map_err(Unavailable::BeforeConnect)?;
         wanted.tell(Step::ProgramEnded(ran));
+        // Its passwords may take a while to be read, with nothing else to tell.
+        wanted.tell(Step::Route(match wanted.connection.route.proxy {
+            Some(_) => RouteStage::Proxy,
+            None => RouteStage::Hop(0),
+        }));
         Ok(())
     }
 
@@ -758,8 +841,13 @@ impl RouteActor {
     /// person's request on a saved entry, a password typed for another connection of the same
     /// hop answers its prompt, and one typed now is kept while this connection is up.
     async fn connect(&self, wanted: &Wanted) -> Result<Connection, Unavailable> {
-        before_connecting(wanted).await?;
-        self.profile_program(wanted).await?;
+        let tool_ran = before_connecting(wanted).await?;
+        self.profile_program(wanted, tool_ran).await?;
+        let route = wanted
+            .route
+            .read(&wanted.connection)
+            .await
+            .map_err(Unavailable::NotRead)?;
         let (interaction, login) = match serves_typed(wanted) {
             true => {
                 let login = self.typed.login();
@@ -784,7 +872,7 @@ impl RouteActor {
         // A connection that does not open drops its login here, and with it whatever only
         // it would have kept.
         let connection = spelaion_transport::connect_logged(
-            &wanted.route,
+            route,
             &crate::route::known_hosts_for(&self.known_hosts, &wanted.connection),
             interaction,
             observer,
