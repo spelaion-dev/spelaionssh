@@ -42,7 +42,8 @@ palette) lists the profiles, each with how many servers go through it. **New pro
 
 The app writes only the profile's own fields and keeps every line it does not change, because
 SpelaionDB reads the file too. **Delete…** removes the file for both products; a profile a
-server goes through is not deleted, and its editor lists the servers that use it.
+server goes through is not deleted, and its editor lists the servers that use it. The passwords
+saved for its hops and its proxy go with it.
 
 A Telnet device can be reached through the same hops and proxies.
 
@@ -89,6 +90,13 @@ When a password is asked, **Remember it in the system keychain once the server a
 keeps it there. A password you typed is also kept in memory while a connection it logged in is
 up, so the same server's other connections (its files on another port, a second connection)
 do not ask again. **Settings → Keys and agents → Lock keys** forgets them.
+
+A password saved with `keychain` is only for the server it was saved for. Change the host, port or
+user of a server or a hop, or those or the type of a proxy, and it is forgotten: the new one asks. A
+hop that only changes its place in the route keeps its own. If the keychain does not forget one that
+would go to another server, nothing is saved and the app says which. One that nothing uses any more
+and may still be there is named too, for you to delete it in the keychain. A `keychain:<name>` entry
+is yours, and stays.
 
 A value that differs per person in a team folder (a user name, a key's path) is a variable, and
 a password the team's servers share is a named secret: see [Teams](teams.md#variables-and-named-secrets).

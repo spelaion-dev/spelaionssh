@@ -350,6 +350,20 @@ async fn the_interaction_offers_to_remember_only_where_the_keychain_is_the_refer
 
     // No keychain: nothing offered. A keychain that does not keep it: the failure is kept for
     // the window, and holds no value.
+    // Of a hop that is another server by now, it is not.
+    let changed = KeychainInteraction::new(
+        person.clone(),
+        keychain.clone(),
+        vec![None, Some("ssh~/web/password".into())],
+    )
+    .only_while(|hop| hop != 1);
+    changed.remember_password(1, &Secret::new("not kept")).await;
+    assert_eq!(
+        keychain.value("ssh~/web/password").as_deref(),
+        Some(PASSWORD)
+    );
+    assert!(changed.failures().is_empty());
+
     let missing = KeychainInteraction::new(
         person.clone(),
         MemoryKeychain::new(Behaviour::Missing),
@@ -640,6 +654,60 @@ async fn a_session_remembers_an_accepted_password_or_says_it_did_not() {
         }
         core.close(session);
     }
+}
+
+/// Answers the password once the server's file says another user.
+struct Slow {
+    dir: PathBuf,
+}
+
+#[async_trait]
+impl Interaction for Slow {
+    async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+        false
+    }
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        self.ask_password(request)
+            .await
+            .map(|answer| answer.password)
+    }
+
+    async fn ask_password(&self, _request: &SecretRequest) -> Option<PasswordAnswer> {
+        let file = self.dir.join("servers/web.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let other = text.replace(env::SSH_USER, "another");
+        assert_ne!(other, text);
+        std::fs::write(&file, other).unwrap();
+        Some(PasswordAnswer {
+            password: Secret::new(env::SSH_PASSWORD),
+            remember: true,
+        })
+    }
+}
+
+/// A password typed for a server whose entry is another's by the time it is accepted is not
+/// saved there: the session goes on.
+#[tokio::test]
+async fn a_password_typed_while_its_server_became_another_is_not_remembered() {
+    use spelaionssh_core::{Core, TerminalSize};
+    let dir = spelaionssh_testing::folder();
+    let Some((host, port, known)) = target(dir.path()) else {
+        return;
+    };
+    personal_server(dir.path(), "web", &host, port);
+    let keychain = MemoryKeychain::new(Behaviour::Works);
+    let core = Core::with_keychain(Config::load(dir.path(), &[]), known, keychain.clone());
+    let mut events = core.subscribe();
+    let person = Arc::new(Slow {
+        dir: dir.path().to_path_buf(),
+    });
+    let key = ConnectionKey::personal(ConnectionId::new("web"));
+    let size = TerminalSize { cols: 80, rows: 24 };
+    let session = core.open(&key, size, person).await.unwrap();
+    until_connected(&mut events, session).await;
+    assert_eq!(keychain.value("ssh~/web/password"), None);
+    core.close(session);
 }
 
 /// Says yes to everything it is asked and keeps passphrases: what a wrapper must hand on.

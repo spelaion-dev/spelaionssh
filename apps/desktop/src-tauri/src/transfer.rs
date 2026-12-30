@@ -98,6 +98,9 @@ pub struct ImportedItemView {
     pub outcome: ImportOutcomeItem,
     /// What an earlier server left at the path of a new one, removed before writing it.
     pub cleared: Vec<ClearedItem>,
+    /// The keychain's entries that nothing uses now and may still be there.
+    #[serde(rename = "passwordsLeft")]
+    pub passwords_left: Vec<String>,
 }
 
 fn count(n: usize) -> u32 {
@@ -191,6 +194,7 @@ pub async fn import_connections(
         .into_iter()
         .map(|item| ImportedItemView {
             cleared: cleared_for(&item.name, item.cleared),
+            passwords_left: item.passwords_left,
             item: ItemRef {
                 kind: item.kind.into(),
                 name: item.name,

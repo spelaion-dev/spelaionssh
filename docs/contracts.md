@@ -129,6 +129,16 @@ Rules:
   `Core::access_left` lists the access given where there is no server (`LeftPlace::NoServer`), or
   in a team folder that cannot be read now (`Unavailable`); only `Core::remove_left_access` removes
   it, exactly as the person was shown it.
+- **A saved password is only for the server it was saved for** (SEC-1). An entry `keychain` names a
+  place, and a change of the files can put another server there: another host, port or user, or
+  another kind of proxy. An adapter asks `Core::{save_server, save_profile, delete_profile}`, never
+  `Config` nor `save_personal_profile`. What is at a place that gets another server is removed
+  before the file is written, or nothing is written (`ServerSaveError::PasswordLeft`,
+  `ProfileChangeError::PasswordLeft`); the password of a hop that only changes its place goes with
+  it. What nothing reads any more is removed last, and what may remain is answered. A password typed
+  meanwhile is remembered only if the files still have its server there. A profile that an encrypted
+  file replaces follows it too, in ADR-023's order (its passwords, then its file), and an imported one: where the keychain does not remove what an
+  earlier one left, it is written to ask (`ImportWritten::passwords_left`).
 - **A team's `known_hosts` comes as the person trusted it**: `ResolvedConnection::
   team_known_hosts` holds each trusted folder's file as text, every entry not trusted left
   out (ADR-014, SSH-86). The core hands it to the transport as it is, and nothing reads a

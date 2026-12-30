@@ -318,6 +318,12 @@ fn outcome(done: &ImportWritten) -> String {
     for (path, why) in &done.failed {
         text.push_str(&format!("not written: {}: {why}\n", path.display()));
     }
+    for entry in &done.passwords_left {
+        text.push_str(&format!(
+            "the system keychain may still have a password of an earlier network profile at \
+             {entry}: the one written asks for its own each time\n"
+        ));
+    }
     for at in &done.cleared {
         let id = at.path.id();
         if at.cleared.agents {

@@ -11,7 +11,7 @@ use spelaion_transport::Secret;
 use spelaionssh_config::{
     Accepted, Cleared, ClusterFile, ClusterKey, ConnectionImport, ConnectionKey, Created,
     FolderRoot, ImportWritten, ItemReview, LayerError, LeftAccess, LeftAccessError, LeftPassword,
-    SavedPasswords, ServerFile, TrustError, save_import, server_password_entry,
+    PasswordPlace, SavedPasswords, ServerFile, TrustError, save_import, server_password_entry,
 };
 
 use crate::Core;
@@ -77,6 +77,10 @@ impl SavedPasswords for KeychainPasswords<'_> {
             // One that is not kept is asked for again, as any the keychain loses.
             let _ = remember(self.keychain, &server_password_entry(&key), &secret);
         }
+    }
+
+    fn remove_from_profile(&mut self, profile: &str, place: PasswordPlace) -> bool {
+        entries::forget(self.keychain, &self.personal, &place.entry(profile)).is_ok()
     }
 }
 

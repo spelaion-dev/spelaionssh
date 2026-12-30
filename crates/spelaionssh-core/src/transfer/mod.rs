@@ -24,10 +24,12 @@ use spelaion_transport::Secret;
 use spelaionssh_config::{
     CheckedItem, Cleared, Config, ConnectionId, ConnectionKey, ItemKind, ItemText, PasswordRef,
     Protocol, SecretOwner, SecretRef, TransferFileError, check_item, create_server_item,
-    personal_item_exists, secret_reference, used_item, write_item,
+    password_changes, personal_item_exists, personal_profile_on_disk, secret_reference, used_item,
+    write_item,
 };
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::entries;
 use crate::left::KeychainPasswords;
 use crate::secrets::{Keychain, KeychainError, keychain_said, remember};
 pub use crate::transfer::sealed::{Cost, MIN_PASSPHRASE_CHARS, SealError};
@@ -126,6 +128,9 @@ pub struct ImportedItem {
     pub outcome: ImportOutcome,
     /// What an earlier server left at the path of one that is new, removed before writing it.
     pub cleared: Cleared,
+    /// The keychain's entries that the item it replaced read, that nothing reads now, and that the
+    /// keychain may still have.
+    pub passwords_left: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,7 +140,7 @@ pub enum ImportOutcome {
     /// One of that name is here, and the person did not choose to replace it.
     Skipped,
     Refused(String),
-    /// A step failed; what it changed was put back.
+    /// A step failed; what it changed was put back, or the reason says what may remain.
     Failed(String),
 }
 
@@ -325,6 +330,9 @@ struct Planned {
     write: Vec<(String, Secret)>,
     /// The item's own entries the file carries no value for: cleared on import.
     clear: Vec<String>,
+    /// The entries of the item it replaces that the new one does not read: removed once it is
+    /// written. One that stays harms nobody, and is told.
+    unused: Vec<String>,
     /// A server's host, as written.
     host: Option<String>,
     /// A server that forwards the person's agent.
@@ -367,6 +375,7 @@ fn plan(
             refused: None,
             write: Vec::new(),
             clear: Vec::new(),
+            unused: Vec::new(),
             host: None,
             forwards_agent: false,
         };
@@ -454,6 +463,12 @@ fn plan(
                         None => plan.clear.push(entry),
                     }
                 }
+                let was = personal_profile_on_disk(personal, &doc.name).ok().flatten();
+                let unused = password_changes(was.as_ref(), Some(&profile)).unused;
+                plan.unused = unused
+                    .into_iter()
+                    .map(|place| place.entry(&doc.name))
+                    .collect();
             }
             Ok(_) => {}
         }
@@ -483,6 +498,8 @@ fn plan(
         }
         planned.push(plan);
     }
+    // The person's files as they are, read when a server would be replaced.
+    let mut here: Option<Config> = None;
     for doc in &document.servers {
         let mut plan = take(ItemKind::Server, doc);
         if plan.refused.is_none()
@@ -549,6 +566,16 @@ fn plan(
                 }
             }
         }
+        let own = server_owner(&doc.name).own_entry();
+        if plan.exists
+            && here
+                .get_or_insert_with(|| Config::load(personal, &[]))
+                .reads_own_password(&ConnectionKey::personal(ConnectionId::new(&doc.name)))
+            && !plan.clear.contains(&own)
+            && !plan.write.iter().any(|(entry, _)| *entry == own)
+        {
+            plan.unused.push(own);
+        }
         planned.push(plan);
     }
     Ok(planned)
@@ -597,6 +624,7 @@ pub fn import(
     let mut unwritten: Vec<String> = Vec::new();
     for plan in planned {
         let mut cleared = Cleared::default();
+        let mut passwords_left = Vec::new();
         let outcome = if let Some(why) = plan.refused {
             ImportOutcome::Refused(why)
         } else if plan.exists && !replaces(replace, plan.kind, &plan.item.name) {
@@ -614,6 +642,12 @@ pub fn import(
             match write_planned(&plan, personal, keychain) {
                 Ok(done) => {
                     cleared = done;
+                    passwords_left = plan
+                        .unused
+                        .iter()
+                        .filter(|entry| entries::forget(keychain, personal, entry).is_err())
+                        .cloned()
+                        .collect();
                     if plan.exists {
                         ImportOutcome::Replaced
                     } else {
@@ -631,6 +665,7 @@ pub fn import(
             name: plan.item.name,
             outcome,
             cleared,
+            passwords_left,
         });
     }
     Ok(report)
@@ -666,8 +701,10 @@ fn write_planned(
     .map(|()| Cleared::default())
 }
 
-/// Writes an item's secrets, then its file; when a step fails, every entry changed gets its
-/// old value back (or is deleted when it had none), and the file is not written.
+/// Writes an item's secrets, then its file (ADR-023); when a step fails, every entry changed gets
+/// its old value back (or is deleted when it had none), and the file is not written. One that does
+/// not get it back is deleted, and asked: it would hold a password of the server that the file
+/// brought, where the one on disk has another. The error names those that are not deleted either.
 fn write_whole(
     write: &[(String, Secret)],
     clear: &[String],
@@ -675,12 +712,20 @@ fn write_whole(
     file: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let mut changed: Vec<(String, Option<Secret>)> = Vec::new();
-    let undo = |changed: &[(String, Option<Secret>)]| {
-        for (entry, old) in changed.iter().rev() {
-            let _ = match old {
-                Some(old) => remember(keychain, entry, old),
-                None => keychain.delete(entry),
-            };
+    let undo = |changed: &[(String, Option<Secret>)], why: String| {
+        let stuck: Vec<&str> = changed
+            .iter()
+            .rev()
+            .filter(|(entry, old)| !undone(keychain, entry, old.as_ref()))
+            .map(|(entry, _)| entry.as_str())
+            .collect();
+        match stuck.is_empty() {
+            true => why,
+            false => format!(
+                "{why}; the keychain may still have a password of the file's, which would go to \
+                 another server. Delete it there: {}",
+                stuck.join(", ")
+            ),
         }
     };
     let steps = write
@@ -689,14 +734,12 @@ fn write_whole(
         .chain(clear.iter().map(|entry| (entry, None)));
     for (entry, value) in steps {
         if !keychain.available() {
-            undo(&changed);
-            return Err(keychain_said(&KeychainError::Unavailable));
+            return Err(undo(&changed, keychain_said(&KeychainError::Unavailable)));
         }
         let old = match keychain.get(entry) {
             Ok(old) => old,
             Err(error) => {
-                undo(&changed);
-                return Err(error.to_string());
+                return Err(undo(&changed, error.to_string()));
             }
         };
         let done = match value {
@@ -705,15 +748,24 @@ fn write_whole(
         };
         changed.push((entry.clone(), old));
         if let Err(error) = done {
-            undo(&changed);
-            return Err(error.to_string());
+            return Err(undo(&changed, error.to_string()));
         }
     }
     if let Err(why) = file() {
-        undo(&changed);
-        return Err(why);
+        return Err(undo(&changed, why));
     }
     Ok(())
+}
+
+/// Puts `entry` back as it was, or empties it. Whether it holds nothing but what it held.
+fn undone(keychain: &dyn Keychain, entry: &str, old: Option<&Secret>) -> bool {
+    let is_back = old.is_some_and(|old| remember(keychain, entry, old).is_ok());
+    is_back
+        || keychain.get(entry).is_ok_and(|now| {
+            // Never changed, or nothing there.
+            now.as_ref().map(Secret::expose) == old.map(Secret::expose) || now.is_none()
+        })
+        || keychain.delete(entry).is_ok()
 }
 
 /// Writes a sealed file whole, so a file that is there is never half written.

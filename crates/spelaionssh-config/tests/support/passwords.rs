@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use spelaionssh_config::{ConnectionKey, LeftPassword, SavedPasswords};
+use spelaionssh_config::{ConnectionKey, LeftPassword, PasswordPlace, SavedPasswords};
 
 #[derive(Debug, Default)]
 pub struct Saved {
@@ -32,5 +32,9 @@ impl SavedPasswords for Saved {
         if self.taken.remove(server) {
             self.at.insert(server.clone());
         }
+    }
+
+    fn remove_from_profile(&mut self, _: &str, _: PasswordPlace) -> bool {
+        !self.refuses
     }
 }

@@ -28,7 +28,7 @@ use crate::open_folders::open_team_folders;
 use crate::server_figures::{self, FiguresTarget};
 use crate::{
     AgentAccess, AgentTarget, AgentsWriteError, ClusterFile, ClusterKey, Config, ConnectionKey,
-    FolderRoot, LayerError, ServerFile, TrustError,
+    FolderRoot, LayerError, PasswordPlace, ServerFile, TrustError,
 };
 
 /// The path of a server or a cluster entry in its layer: what agent access is written by.
@@ -74,13 +74,17 @@ pub enum LeftPassword {
     MayRemain,
 }
 
-/// The passwords saved for servers by their paths: the core's, over the keychain.
+/// The passwords saved for servers by their paths, and for a network profile's by their places:
+/// the core's, over the keychain.
 pub trait SavedPasswords {
     /// Removes the password saved at `server`'s path.
     fn remove(&mut self, server: &ConnectionKey) -> LeftPassword;
     /// Puts back the one [`remove`](Self::remove) took from `server`'s path: the new server was
     /// not written after all.
     fn put_back(&mut self, server: &ConnectionKey);
+    /// Removes the password saved at `place` of the personal network profile `profile`, which is
+    /// new. Whether none is there now: one that may be is of an earlier profile of its name.
+    fn remove_from_profile(&mut self, profile: &str, place: PasswordPlace) -> bool;
 }
 
 /// What was left at a path and removed from it.
@@ -315,6 +319,9 @@ impl SavedPasswords for NoPassword {
         LeftPassword::None
     }
     fn put_back(&mut self, _: &ConnectionKey) {}
+    fn remove_from_profile(&mut self, _: &str, _: PasswordPlace) -> bool {
+        true
+    }
 }
 
 /// What is at a path of a folder that is read, beside what the configuration lists.

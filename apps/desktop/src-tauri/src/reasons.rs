@@ -13,8 +13,9 @@ use serde::Serialize;
 use specta::Type;
 use spelaionssh_config::{
     AddedKeysError, ClientFileError, ClientFileShape, ClusterError, FolderRoot, OpenFolderError,
-    ProfileError, ProfileResolveError, QuickError, ResolveError, SchemeError, SettingProblem,
-    SettingsError, ShortcutProblem, ToolsWriteError, TransferFileError, TrustError, UserFileError,
+    PasswordPlace, ProfileError, ProfileResolveError, QuickError, ResolveError, SchemeError,
+    SettingProblem, SettingsError, ShortcutProblem, ToolsWriteError, TransferFileError, TrustError,
+    UserFileError,
 };
 use spelaionssh_core::agents::AgentAccessError;
 use spelaionssh_core::containers::{ContainerError, ContainerNameProblem};
@@ -23,6 +24,7 @@ use spelaionssh_core::forwards::OpenForwardError;
 use spelaionssh_core::kube::{KubeError, KubeName, KubectlMissing, OpenAllError};
 use spelaionssh_core::local_files::LocalFilesError;
 use spelaionssh_core::onboarding::OnboardingError;
+use spelaionssh_core::saved_secrets::ProfileChangeError;
 use spelaionssh_core::secrets::KeychainError;
 use spelaionssh_core::tools::{ProgramMissing, StartToolError};
 use spelaionssh_core::transfer::{SealError, TransferError};
@@ -287,6 +289,22 @@ pub enum ReasonItem {
     KeychainNotKept {
         entry: String,
     },
+    /// The server's file changed while it was being saved.
+    ServerChanged,
+    /// The hop `number` of a profile (from 1) would be given a password saved for another server,
+    /// which the keychain did not remove: why.
+    HopPasswordLeft {
+        number: u32,
+        why: Box<ReasonItem>,
+    },
+    /// The same, of a profile's proxy.
+    ProxyPasswordLeft {
+        why: Box<ReasonItem>,
+    },
+    /// The same, of a server.
+    ServerPasswordLeft {
+        why: Box<ReasonItem>,
+    },
 
     // Keys.
     /// A key file's path is empty.
@@ -448,6 +466,10 @@ pub enum ReasonItem {
     },
     /// There is a profile of that name already.
     ProfileExists {
+        name: String,
+    },
+    /// The profile changed while it was being saved.
+    ProfileChanged {
         name: String,
     },
     /// The profile's file does not load.
@@ -1066,6 +1088,26 @@ pub fn profile(error: ProfileError) -> Reasoned {
             detail,
         }
         .into(),
+    }
+}
+
+/// A network profile not saved or deleted by the core, with its passwords.
+pub fn profile_change(error: ProfileChangeError) -> Reasoned {
+    match error {
+        ProfileChangeError::Profile(error) => profile(error),
+        ProfileChangeError::Exists { name } => ReasonItem::ProfileExists { name }.into(),
+        ProfileChangeError::Changed { name } => ReasonItem::ProfileChanged { name }.into(),
+        ProfileChangeError::PasswordLeft { place, source, .. } => {
+            let why = Box::new(keychain(source));
+            match place {
+                PasswordPlace::Proxy => ReasonItem::ProxyPasswordLeft { why },
+                PasswordPlace::Hop(hop) => ReasonItem::HopPasswordLeft {
+                    number: small(hop + 1),
+                    why,
+                },
+            }
+            .into()
+        }
     }
 }
 
@@ -2511,6 +2553,37 @@ mod tests {
             })),
             CommandError::ChangedSinceShown {
                 item: "servers/web.toml".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_password_of_another_server_names_whose_it_is_and_why_it_is_there() {
+        let left = |place| {
+            reason(profile_change(ProfileChangeError::PasswordLeft {
+                name: "bastion".into(),
+                place,
+                source: KeychainError::Unavailable,
+            }))
+        };
+        let why = || Box::new(ReasonItem::KeychainUnavailable);
+        assert_eq!(
+            left(PasswordPlace::Hop(1)),
+            ReasonItem::HopPasswordLeft {
+                number: 2,
+                why: why()
+            }
+        );
+        assert_eq!(
+            left(PasswordPlace::Proxy),
+            ReasonItem::ProxyPasswordLeft { why: why() }
+        );
+        assert_eq!(
+            reason(profile_change(ProfileChangeError::Changed {
+                name: "bastion".into()
+            })),
+            ReasonItem::ProfileChanged {
+                name: "bastion".into()
             }
         );
     }

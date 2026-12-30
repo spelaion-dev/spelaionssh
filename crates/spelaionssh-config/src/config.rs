@@ -667,6 +667,21 @@ impl Config {
         })
     }
 
+    /// What the server `key` would be with `server` as its file, or why a folder file above it
+    /// does not load; `None` when there is no such server.
+    pub(crate) fn inherited_if(
+        &self,
+        key: &ConnectionKey,
+        server: &ServerFile,
+    ) -> Option<Result<InheritedServer, InvalidConnection>> {
+        Some(self.inherit(self.entry(key)?, server))
+    }
+
+    /// The text of the server `key`'s file as it is now; `None` when it cannot be read.
+    pub fn server_text(&self, key: &ConnectionKey) -> Option<String> {
+        std::fs::read_to_string(&self.entry(key)?.file).ok()
+    }
+
     /// The folder files above `entry`, from `servers/` down, applied to its file; or why one
     /// of them does not load.
     fn inherit(
@@ -2048,7 +2063,8 @@ impl Config {
     }
 
     /// Deletes the personal network profile `name`, unless a server names it: then it is
-    /// refused, naming them. Returns the file deleted.
+    /// refused, naming them. Returns the file deleted. Its saved passwords are the core's to
+    /// forget: only `Core::delete_profile` calls this.
     pub fn delete_personal_profile(&self, name: &str) -> Result<PathBuf, ProfileError> {
         let file = profiles::profile_path(&self.personal, name)?;
         let servers = self.servers_naming_profile(name);
@@ -2379,7 +2395,9 @@ impl Config {
 
     /// Saves `server` as `key`, which is there already, in its layer, keeping its comments and
     /// order. In a team folder, the snapshot of what was written is recorded. A new one is
-    /// [`create_server`](Self::create_server)'s: with no file at its path this is refused.
+    /// [`create_server`](Self::create_server)'s: with no file at its path this is refused. The
+    /// password saved at its path may be of the server it was: only `Core::save_server` calls this,
+    /// by [`own_password_after`](Self::own_password_after).
     pub fn save_server(
         &self,
         key: &ConnectionKey,

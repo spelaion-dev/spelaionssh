@@ -308,6 +308,12 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   snapshot, so a server that comes back as it was keeps its access. `access_left` lists the paths
   with access and no file, looked for on disk; a team folder that is closed or out of reach is
   `Unavailable`, never one with no servers. `remove_left_access` looks again under the lock.
+- `saved_secrets.rs` (SSH-446): what a change of the files does to the passwords saved by place, for
+  the core to do over the keychain. `password_changes` compares two states of a profile, and
+  `Config::own_password_after` a server as it is and as it would be, with its folders' defaults. The
+  same server is the same host, port (22 with none) and user, as written, and a proxy's kind too. A
+  new field that decides whom a password is sent to goes there (`SentTo`). Changing a folder's
+  defaults or a variable's value does not pass through it yet.
 - Writing in any layer (SSH-88): `Config::save_server` (an existing server's; a new one is
   `create_server`'s), and `delete_server` and `move_server`
   (in `folders.rs`), take a `ConnectionKey`. In a team folder they need it open, not read-only

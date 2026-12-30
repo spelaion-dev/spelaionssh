@@ -13,6 +13,7 @@ use crate::left::{NotFree, create};
 use crate::profiles::ProfileError;
 use crate::profiles::{ProfileFile, profile_path, save_personal_profile};
 use crate::save::{SaveError, save_server};
+use crate::saved_secrets::{PasswordPlace, asking_at, password_changes};
 use crate::{
     AgentsWriteError, ClearedAt, ConnectionId, ConnectionKey, IdProblem, ItemPath, SERVERS_DIR,
     SavedPasswords, ServerFile,
@@ -702,6 +703,9 @@ pub struct ImportWritten {
     pub failed: Vec<(PathBuf, ImportWriteError)>,
     /// What an earlier server left at the path of one written, removed before writing it.
     pub cleared: Vec<ClearedAt>,
+    /// The keychain's entries where a password of an earlier profile may still be. The profile
+    /// written there asks for its own each time, so none is sent to its server.
+    pub passwords_left: Vec<String>,
 }
 
 /// Why a file of an import was not written.
@@ -753,7 +757,9 @@ impl From<AgentsWriteError> for NotWritten {
 /// Writes `import` into the personal folder `personal`: its profiles in `tunnels/`, its servers
 /// in `servers/`. A file that is already there is kept and listed, never replaced; a server
 /// whose profile could not be written is not written either. Each server starts with none of what
-/// an earlier one left at its path (ADR-040), or is not written; the others go on.
+/// an earlier one left at its path (ADR-040), or is not written; the others go on. A profile starts
+/// with no saved password of an earlier one of its name: where the keychain does not remove it, its
+/// own is asked each time.
 pub fn save_import(
     personal: &Path,
     import: &ConnectionImport,
@@ -775,8 +781,19 @@ pub fn save_import(
             done.kept.push(file);
             continue;
         }
-        match save_personal_profile(personal, &imported.name, &imported.profile) {
-            Ok(file) => done.written.push(file),
+        // One saved for an earlier profile of this name would be sent to another server.
+        let may_remain: Vec<PasswordPlace> = password_changes(None, Some(&imported.profile))
+            .another
+            .into_iter()
+            .filter(|place| !passwords.remove_from_profile(&imported.name, *place))
+            .collect();
+        let profile = asking_at(imported.profile.clone(), &may_remain);
+        match save_personal_profile(personal, &imported.name, &profile) {
+            Ok(file) => {
+                done.written.push(file);
+                done.passwords_left
+                    .extend(may_remain.iter().map(|place| place.entry(&imported.name)));
+            }
             Err(error) => {
                 missing_profiles.insert(imported.name.as_str());
                 done.failed.push((file, error.into()));

@@ -55,7 +55,8 @@ export type ConnectionDialogMode =
  *
  *  `onChanged` is told when the file was saved and the editor stays open (to test it);
  *  `onSaved` when it was saved and the editor closes; `onCleared` before either, when a new
- *  connection was saved, what was removed from its path first (ADR-040). */
+ *  connection was saved, what was removed from its path first (ADR-040);
+ *  `onPasswordsLeft` then too, where the keychain may still have the password of what it was. */
 export function ConnectionDialog({
   mode,
   initial,
@@ -64,6 +65,7 @@ export function ConnectionDialog({
   onSaved,
   onChanged,
   onCleared,
+  onPasswordsLeft,
 }: {
   mode: ConnectionDialogMode;
   initial: Form;
@@ -74,6 +76,7 @@ export function ConnectionDialog({
   onSaved: (key: ConnectionKeyItem_Serialize) => void;
   onChanged: (key: ConnectionKeyItem_Serialize) => void;
   onCleared: (cleared: readonly ClearedItem[]) => void;
+  onPasswordsLeft: (entries: readonly string[]) => void;
 }) {
   const { t, i18n } = useTranslation("shell");
   const [form, setForm] = useState<Form>(initial);
@@ -237,6 +240,7 @@ export function ConnectionDialog({
         return null;
       }
       savedKey = key;
+      if (edited.data.length > 0) onPasswordsLeft(edited.data);
     }
     setKey(savedKey);
     setSaved(form);

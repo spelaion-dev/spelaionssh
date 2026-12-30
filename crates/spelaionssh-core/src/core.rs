@@ -1752,11 +1752,10 @@ impl Core {
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
-            read_secrets_with(
+            crate::saved_secrets::read_theirs(
                 &owned,
                 &personal,
                 keychain.as_ref(),
-                &|name| std::env::var(name).ok(),
                 programs.as_ref(),
             )
         })
@@ -2070,11 +2069,10 @@ impl Core {
             self.shared.programs.clone(),
         );
         let read = tokio::task::spawn_blocking(move || {
-            read_secrets_with(
+            crate::saved_secrets::read_theirs(
                 &owned,
                 &personal,
                 keychain.as_ref(),
-                &|name| std::env::var(name).ok(),
                 programs.as_ref(),
             )
         })

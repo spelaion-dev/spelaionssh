@@ -1992,6 +1992,7 @@ export default function App({ initial }: { initial: SettingsState_Serialize | nu
             const said = clearedHere(cleared, "server").map((line) => sayText(t, line));
             if (said.length > 0) setTreeSaid({ tone: clearedTone(cleared), text: said.join(" ") });
           }}
+          onPasswordsLeft={(entries) => setTreeSaid({ tone: "failure", text: t("left.unusedPasswords", { entries: entries.join(", ") }) })}
           onSaved={(key) => {
             const saving = savingQuick;
             setSavingQuick(null);

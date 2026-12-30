@@ -23,9 +23,10 @@ export const commands = {
 	addConnection: (fields: ConnectionFields_Deserialize, team: string | null) => typedError<AddedConnectionItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("add_connection", { fields, team })),
 	/**
 	 *  Saves the dialog's values into a connection's file, in its layer, keeping its comments and
-	 *  whatever else it says.
+	 *  whatever else it says. The password saved for it is forgotten when it is another server now; its
+	 *  entry when it is not read any more and the keychain may still hold it.
 	 */
-	editConnection: (key: ConnectionKeyItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("edit_connection", { key, fields })),
+	editConnection: (key: ConnectionKeyItem_Deserialize, fields: ConnectionFields_Deserialize) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("edit_connection", { key, fields })),
 	/**  Saves a copy of a connection under `name`, in the same layer, with everything else it says. */
 	duplicateConnection: (key: ConnectionKeyItem_Deserialize, name: string) => typedError<AddedConnectionItem_Serialize, CommandError_Serialize>(__TAURI_INVOKE("duplicate_connection", { key, name })),
 	/**
@@ -73,11 +74,16 @@ export const commands = {
 	profileFields: (name: string) => typedError<ProfileFields_Serialize, CommandError_Serialize>(__TAURI_INVOKE("profile_fields", { name })),
 	/**
 	 *  Saves the editor's values as the personal profile `name`: a new file, or the existing one
-	 *  changed only in the lines of what changed. `create` refuses a name already taken.
+	 *  changed only in the lines of what changed. `create` refuses a name already taken. A saved
+	 *  password goes with its server, never to another. The keychain's entries that the profile reads no
+	 *  more and may still be there.
 	 */
-	saveProfile: (name: string, fields: ProfileFields_Deserialize, create: boolean) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("save_profile", { name, fields, create })),
-	/**  Deletes the personal profile `name`, unless a server goes through it. */
-	deleteProfile: (name: string) => typedError<null, CommandError_Serialize>(__TAURI_INVOKE("delete_profile", { name })),
+	saveProfile: (name: string, fields: ProfileFields_Deserialize, create: boolean) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("save_profile", { name, fields, create })),
+	/**
+	 *  Deletes the personal profile `name`, unless a server goes through it, with its saved passwords.
+	 *  The keychain's entries where one may still be.
+	 */
+	deleteProfile: (name: string) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("delete_profile", { name })),
 	/**
 	 *  Tests a connection (ROUTE-5): each part of its route in order, its questions asked in this
 	 *  window. The files are read again first. `null` when the window cancelled it.
@@ -3390,6 +3396,11 @@ export type ImportWrittenItem_Deserialize = {
 	failed: ImportFailedItem_Deserialize[],
 	/**  What earlier servers left at the paths of those written, removed before writing them. */
 	cleared: ClearedItem[],
+	/**
+	 *  The keychain's entries where a password of an earlier profile may still be: the profile
+	 *  written there asks for its own each time.
+	 */
+	passwordsLeft: string[],
 };
 
 /**  What an import wrote. */
@@ -3402,6 +3413,11 @@ export type ImportWrittenItem_Serialize = {
 	failed: ImportFailedItem_Serialize[],
 	/**  What earlier servers left at the paths of those written, removed before writing them. */
 	cleared: ClearedItem[],
+	/**
+	 *  The keychain's entries where a password of an earlier profile may still be: the profile
+	 *  written there asks for its own each time.
+	 */
+	passwordsLeft: string[],
 };
 
 export type ImportedItemView = {
@@ -3409,6 +3425,8 @@ export type ImportedItemView = {
 	outcome: ImportOutcomeItem,
 	/**  What an earlier server left at the path of a new one, removed before writing it. */
 	cleared: ClearedItem[],
+	/**  The keychain's entries that nothing uses now and may still be there. */
+	passwordsLeft: string[],
 };
 
 /**  A value a server takes from a folder above it, for the editor to show as inherited. */
@@ -4781,6 +4799,17 @@ export type ReasonItem_Deserialize =
 { kind: "keychainFailed"; entry: string; detail: string } | 
 /**  The keychain accepted a value and does not hold it afterwards. */
 { kind: "keychainNotKept"; entry: string } | 
+/**  The server's file changed while it was being saved. */
+{ kind: "serverChanged" } | 
+/**
+ *  The hop `number` of a profile (from 1) would be given a password saved for another server,
+ *  which the keychain did not remove: why.
+ */
+{ kind: "hopPasswordLeft"; number: number; why: ReasonItem_Deserialize } | 
+/**  The same, of a profile's proxy. */
+{ kind: "proxyPasswordLeft"; why: ReasonItem_Deserialize } | 
+/**  The same, of a server. */
+{ kind: "serverPasswordLeft"; why: ReasonItem_Deserialize } | 
 /**  A key file's path is empty. */
 { kind: "keyPathEmpty" } | 
 /**  A file is there already: nothing was written over it. */
@@ -4842,6 +4871,8 @@ export type ReasonItem_Deserialize =
 { kind: "profileInUse"; name: string; servers: string[] } | 
 /**  There is a profile of that name already. */
 { kind: "profileExists"; name: string } | 
+/**  The profile changed while it was being saved. */
+{ kind: "profileChanged"; name: string } | 
 /**  The profile's file does not load. */
 { kind: "profileDoesNotLoad"; name: string } | 
 /**  There is no profile of that name in the personal folder. */
@@ -5014,6 +5045,17 @@ export type ReasonItem_Serialize =
 { kind: "keychainFailed"; entry: string; detail: string } | 
 /**  The keychain accepted a value and does not hold it afterwards. */
 { kind: "keychainNotKept"; entry: string } | 
+/**  The server's file changed while it was being saved. */
+{ kind: "serverChanged" } | 
+/**
+ *  The hop `number` of a profile (from 1) would be given a password saved for another server,
+ *  which the keychain did not remove: why.
+ */
+{ kind: "hopPasswordLeft"; number: number; why: ReasonItem_Serialize } | 
+/**  The same, of a profile's proxy. */
+{ kind: "proxyPasswordLeft"; why: ReasonItem_Serialize } | 
+/**  The same, of a server. */
+{ kind: "serverPasswordLeft"; why: ReasonItem_Serialize } | 
 /**  A key file's path is empty. */
 { kind: "keyPathEmpty" } | 
 /**  A file is there already: nothing was written over it. */
@@ -5075,6 +5117,8 @@ export type ReasonItem_Serialize =
 { kind: "profileInUse"; name: string; servers: string[] } | 
 /**  There is a profile of that name already. */
 { kind: "profileExists"; name: string } | 
+/**  The profile changed while it was being saved. */
+{ kind: "profileChanged"; name: string } | 
 /**  The profile's file does not load. */
 { kind: "profileDoesNotLoad"; name: string } | 
 /**  There is no profile of that name in the personal folder. */

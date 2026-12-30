@@ -230,6 +230,9 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
                     {sayText(t, line)}
                   </span>
                 ))}
+                {item.passwordsLeft.length > 0 && (
+                  <span className="transfer-host">{t("left.unusedPasswords", { entries: item.passwordsLeft.join(", ") })}</span>
+                )}
               </li>
             ))}
           </ul>

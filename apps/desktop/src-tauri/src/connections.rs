@@ -15,10 +15,10 @@ use specta::Type;
 use spelaionssh_config::{
     AuthMethod, BuiltInType, ClusterKey, Config, ConnectionId, ConnectionKey, EnvironmentBadge,
     EnvironmentName, Field, FieldChange, FilesProtocol, FilesSection, FolderListing, FolderRoot,
-    FolderTrust, InheritedServer, ItemPath, ItemReview, KnockProtocol, KnockStep, Listing,
-    OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile, SessionSection,
+    FolderTrust, InheritedServer, ItemPath, ItemReview, KnockProtocol, KnockStep, LeftPassword,
+    Listing, OpenFolderError, PasswordRef, Protocol, ReviewItem, ServerFile, SessionSection,
     TerminalSection, Tone, TrustError, UnreadFiles, open_team_folder_entries, open_team_folders,
-    personal_folder,
+    personal_folder, server_password_entry,
 };
 use spelaionssh_desktop_macros::command;
 use tauri::State;
@@ -27,7 +27,7 @@ use crate::error::{CmdResult, CommandError};
 use crate::folders::sessions;
 use crate::left::{ClearedItem, cleared_for, cleared_items};
 use crate::problems::FileProblemItem;
-use crate::refusals::{ids, layer_error, server_change_error};
+use crate::refusals::{ids, layer_error, server_change_error, server_save_error};
 use crate::sessions::Sessions;
 
 /// What identifies a connection: its team folder (`null` for a personal one) and its id, the
@@ -1196,15 +1196,25 @@ pub async fn add_connection(
 }
 
 /// Saves the dialog's values into a connection's file, in its layer, keeping its comments and
-/// whatever else it says.
+/// whatever else it says. The password saved for it is forgotten when it is another server now; its
+/// entry when it is not read any more and the keychain may still hold it.
 #[command]
-pub async fn edit_connection(key: ConnectionKeyItem, fields: ConnectionFields) -> CmdResult<()> {
+pub async fn edit_connection(
+    key: ConnectionKeyItem,
+    fields: ConnectionFields,
+    state: State<'_, Option<Sessions>>,
+) -> CmdResult<Vec<String>> {
     let config = load()?;
     let key = ConnectionKey::from(key);
     let mut server = own_server(&config, &key)?;
     fields.apply_to(&mut server);
-    config.save_server(&key, &server).map_err(layer_error)?;
-    Ok(())
+    let sessions = sessions(&state)?;
+    let password = sessions.reloaded_core()?.save_server(&key, &server);
+    sessions.reloaded_core()?;
+    Ok(match password.map_err(server_save_error)? {
+        LeftPassword::MayRemain => vec![server_password_entry(&key)],
+        LeftPassword::Removed | LeftPassword::None => Vec::new(),
+    })
 }
 
 /// Saves a copy of a connection under `name`, in the same layer, with everything else it says.

@@ -254,10 +254,33 @@ pub(crate) fn profile_file(personal: &Path, name: &str) -> Result<PathBuf, crate
     Ok(path)
 }
 
+/// What the personal profile `name` says on disk now; `None` when it has no file.
+pub fn personal_profile_on_disk(
+    personal: &Path,
+    name: &str,
+) -> Result<Option<ProfileFile>, ProfileError> {
+    let file = profile_path(personal, name)?;
+    match std::fs::read_to_string(&file) {
+        Ok(text) => parse_profile(&file, &text)
+            .map(Some)
+            .map_err(ProfileError::Refused),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(source) => Err(ProfileError::Io { file, source }),
+    }
+}
+
 /// Saves `profile` as `name` in the personal folder's `tunnels/`. An existing file keeps its
 /// comments, its order and every value that did not change: only the lines of what changed
 /// change, so SpelaionDB still reads it. A file that does not load is never rewritten. Returns
-/// the file.
+/// the file. Its places may have passwords saved for the servers of before
+/// ([`password_changes`](crate::password_changes)): who calls this has seen to them.
 pub fn save_personal_profile(
     personal: &Path,
     name: &str,

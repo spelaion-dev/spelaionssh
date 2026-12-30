@@ -28,7 +28,8 @@ directory, login commands, files, forwards: SSH-120, SSH-121, SSH-123, SSH-73,
 SSH-67) are not there, and what the editor does not show is
 kept as the file says it. The network profiles (SSH-36): a list and an editor (`ProfilesDialog`),
 from the side panel's header or a server's Route section, writing SpelaionDB's file through the
-configuration (its SSM and Kubernetes tables kept). "Run a program first" is
+core (`Core::{save_profile, delete_profile}`: its SSM and Kubernetes tables kept, its saved
+passwords with it; what the keychain may still have is said in the list). "Run a program first" is
 its `[before]` (SSH-405). "Test connection" in either editor saves
 first, then shows each part of the route in order (`test_connection`, `test_profile`; the
 window's own test is cancelled with `cancel_test` or by closing the editor). Opening one opens a
@@ -768,7 +769,7 @@ only for the personal folder and hides host, route, session, files and forwards 
   `CommandError::TeamFolderUntrusted` and `TeamFolderChanged`, so the tab says where to act.
 - Saving where the person chooses (SSH-88): `add_connection(fields, team)`,
   `edit_connection` and `duplicate_connection` (same layer) work in any layer, a new one through the
-  core's `create_server` and an edit through the configuration's `save_server`; `delete_connection` and `move_connection(key, folder, team)`
+  core's `create_server` and an edit through its `save_server`; `delete_connection` and `move_connection(key, folder, team)`
   through the core's `delete_server` and `move_server` (SSH-314), which take along or remove what
   names the server by its path. They answer what did not follow, which the side panel says
   (`sayNotFollowed`, as for a folder); a refusal is `server_change_error`'s. `layer_error` (`refusals.rs`) turns a

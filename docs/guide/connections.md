@@ -163,7 +163,8 @@ access is turned off and the app says so. A copy never has any ([Agents](agents.
 
 If the system keychain does not move a saved password, the app says so and asks for it again. If
 it does not remove one from the place a server left, the app names that place: delete the entry in
-the keychain, or a server put there later is given that password.
+the keychain, or a server put there later is given that password. A server that you edit into
+another one asks for its password again: see [Logging in](routes.md#logging-in).
 
 ## The server editor
 
