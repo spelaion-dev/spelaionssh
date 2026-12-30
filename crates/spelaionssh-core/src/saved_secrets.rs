@@ -17,14 +17,14 @@
 //! The keychain may wait for the person: no lock is held while it is asked, and the file is looked
 //! at again after it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use spelaion_transport::Secret;
 use spelaionssh_config::{
     Config, ConnectionKey, LayerError, LeftPassword, OwnPassword, PasswordPlace, ProfileError,
-    ProfileFile, ResolvedConnection, ResolvedEndpoint, ResolvedHop, SecretRef, ServerFile,
-    open_team_folders, password_changes, personal_profile_on_disk, save_personal_profile,
+    ProfileFile, ResolveError, ResolvedConnection, ResolvedEndpoint, ResolvedHop, SecretRef,
+    ServerFile, password_changes, personal_profile_on_disk, save_personal_profile,
     server_password_entry,
 };
 
@@ -66,6 +66,12 @@ pub enum ProfileChangeError {
 pub enum ServerSaveError {
     #[error(transparent)]
     Layer(#[from] LayerError),
+    /// Whether it is another server cannot be told: a file above it does not load.
+    #[error("whether {key} is another server now cannot be told, so nothing was saved: {source}")]
+    Unknown {
+        key: ConnectionKey,
+        source: Box<ResolveError>,
+    },
     #[error("{key} changed while it was being saved: open it again")]
     Changed { key: ConnectionKey },
     /// The keychain did not remove the password saved at its path, which would be sent to the
@@ -81,15 +87,25 @@ pub enum ServerSaveError {
     },
 }
 
+/// A network profile saved, and what the keychain did not do of its passwords.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileSaved {
+    /// Where a server is that only changed its place, and whose saved password did not go with it:
+    /// it is asked again.
+    pub passwords_lost: Vec<PasswordPlace>,
+    /// The entries that the profile reads no more and may still be there.
+    pub passwords_left: Vec<String>,
+}
+
 /// Saves `now` as the personal profile `name`, which said `was` when it was read (`None`: there was
-/// none). The entries that nothing reads now and that the keychain may still have.
+/// none).
 fn save_profile(
     keychain: &dyn Keychain,
     personal: &Path,
     name: &str,
     was: Option<&ProfileFile>,
     now: &ProfileFile,
-) -> Result<Vec<String>, ProfileChangeError> {
+) -> Result<ProfileSaved, ProfileChangeError> {
     let says = |file: Option<&ProfileFile>| {
         personal_profile_on_disk(personal, name).is_ok_and(|disk| disk.as_ref() == file)
     };
@@ -104,14 +120,22 @@ fn save_profile(
 
     // Read before any is removed: two can change places.
     let mut held: BTreeMap<PasswordPlace, Secret> = BTreeMap::new();
+    // One that cannot be read is removed all the same, and asked.
+    let mut unread: BTreeSet<PasswordPlace> = BTreeSet::new();
     let from = changes.moved.iter().map(|(from, _)| from);
     if keychain.available() {
         for place in changes.another.iter().chain(from) {
-            // One that cannot be read is removed all the same, and asked.
-            if !held.contains_key(place)
-                && let Ok(Some(secret)) = entries::look(keychain, personal, &place.entry(name))
-            {
-                held.insert(*place, secret);
+            if held.contains_key(place) {
+                continue;
+            }
+            match entries::look(keychain, personal, &place.entry(name)) {
+                Ok(Some(secret)) => {
+                    held.insert(*place, secret);
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    unread.insert(*place);
+                }
             }
         }
     }
@@ -147,15 +171,20 @@ fn save_profile(
         return Err(error.into());
     }
 
-    for (from, to) in &changes.moved {
-        // One that the keychain does not take is asked again.
-        if let Some(secret) = held.get(from)
-            && says(Some(now))
-        {
-            let _ = remember(keychain, &to.entry(name), secret);
-        }
-    }
-    Ok(forget_unused(keychain, personal, name, &changes.unused))
+    // One that does not go with its server is asked again, and said.
+    let follows = |from: &PasswordPlace, to: &PasswordPlace| match held.get(from) {
+        Some(secret) => says(Some(now)) && remember(keychain, &to.entry(name), secret).is_ok(),
+        None => !unread.contains(from),
+    };
+    let moved = changes.moved.iter();
+    let passwords_lost = moved
+        .filter(|(from, to)| !follows(from, to))
+        .map(|(_, to)| *to)
+        .collect();
+    Ok(ProfileSaved {
+        passwords_lost,
+        passwords_left: forget_unused(keychain, personal, name, &changes.unused),
+    })
 }
 
 /// Removes what is at `places` of the profile `name`, which nothing reads now; the entries where
@@ -187,8 +216,7 @@ fn hop_of(connection: &ResolvedConnection, hop: usize) -> Option<&ResolvedHop> {
 /// The connection `opened` as the files have it now. They are read again: a change of them that is
 /// under way, or another program's, is not in what the core loaded.
 fn as_it_is_now(personal: &Path, opened: &ResolvedConnection) -> Option<ResolvedConnection> {
-    let teams = open_team_folders(personal).ok()?;
-    Config::load(personal, &teams).resolve(&opened.key).ok()
+    Config::load_now(personal).resolve(&opened.key).ok()
 }
 
 /// Whether `now` has the same server at the hop `hop` (0-based) as `opened`, with its password read
@@ -257,13 +285,13 @@ fn keep_only_theirs(personal: &Path, opened: &ResolvedConnection, secrets: &mut 
 impl Core {
     /// Saves `now` as the personal network profile `name`, which said `was` when it was read
     /// (`None`: it is new). A password goes with its server to its new place, and is asked again for
-    /// another server. The entries that the profile reads no more and the keychain may still have.
+    /// another server.
     pub fn save_profile(
         &self,
         name: &str,
         was: Option<&ProfileFile>,
         now: &ProfileFile,
-    ) -> Result<Vec<String>, ProfileChangeError> {
+    ) -> Result<ProfileSaved, ProfileChangeError> {
         save_profile(self.keychain(), &self.personal(), name, was, now)
     }
 
@@ -288,7 +316,12 @@ impl Core {
     ) -> Result<LeftPassword, ServerSaveError> {
         let (keychain, personal) = (self.keychain(), self.personal());
         let entry = server_password_entry(key);
-        let own = self.with_config(|config| config.own_password_after(key, server));
+        let own = self
+            .with_config(|config| config.own_password_after(key, server))
+            .map_err(|source| ServerSaveError::Unknown {
+                key: key.clone(),
+                source: Box::new(source),
+            })?;
         let save = || self.with_config(|config| config.save_server(key, server));
         let look = || match keychain.available() {
             true => entries::look(keychain, &personal, &entry).ok().flatten(),
@@ -430,6 +463,13 @@ mod tests {
         };
         let opened = resolve();
         assert_eq!(kept(&opened), (true, vec![true], true));
+        // A list of team folders that does not load says nothing of the person's own servers.
+        let list = personal.join(spelaionssh_config::OPEN_FOLDERS_FILE);
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(&list, "not = a list").unwrap();
+        assert!(spelaionssh_config::open_team_folders(personal).is_err());
+        assert_eq!(kept(&opened), (true, vec![true], true));
+        assert!(is_still_at(personal, &opened, 0) && is_still_at(personal, &opened, 1));
         write(personal, &HOP.replace("jump", "other"), SERVER);
         assert_eq!(kept(&opened), (true, vec![false], true));
         write(personal, HOP, &SERVER.replace("web", "other"));

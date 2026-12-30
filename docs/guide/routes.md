@@ -91,12 +91,18 @@ keeps it there. A password you typed is also kept in memory while a connection i
 up, so the same server's other connections (its files on another port, a second connection)
 do not ask again. **Settings → Keys and agents → Lock keys** forgets them.
 
-A password saved with `keychain` is only for the server it was saved for. Change the host, port or
-user of a server or a hop, or those or the type of a proxy, and it is forgotten: the new one asks. A
-hop that only changes its place in the route keeps its own. If the keychain does not forget one that
-would go to another server, nothing is saved and the app says which. One that nothing uses any more
-and may still be there is named too, for you to delete it in the keychain. A `keychain:<name>` entry
-is yours, and stays.
+When you change a server or a network profile in the app, a password saved with `keychain` stays
+only with the server it was saved for. Change the host, port or user of a server or a hop, or those
+or the type of a proxy, and it is forgotten: the new one asks. A hop that only changes its place in
+the route keeps its own, or the app says that it will be asked again. If the keychain does not
+forget one that would go to another server, nothing is saved and the app says which; nor is
+anything saved when a file above the server does not load, and so whether it is another cannot be
+told. One that nothing uses any more and may still be there is named too, for you to delete it in
+the keychain. A `keychain:<name>` entry is yours, and stays.
+
+This covers a server or a network profile that you change in the app. It does not cover files
+changed outside the app, nor a change of a folder's defaults or of a variable: after one of those,
+delete the saved password in the keychain if the server is another.
 
 A value that differs per person in a team folder (a user name, a key's path) is a variable, and
 a password the team's servers share is a named secret: see [Teams](teams.md#variables-and-named-secrets).

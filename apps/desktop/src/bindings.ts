@@ -75,10 +75,9 @@ export const commands = {
 	/**
 	 *  Saves the editor's values as the personal profile `name`: a new file, or the existing one
 	 *  changed only in the lines of what changed. `create` refuses a name already taken. A saved
-	 *  password goes with its server, never to another. The keychain's entries that the profile reads no
-	 *  more and may still be there.
+	 *  password goes with its server, never to another.
 	 */
-	saveProfile: (name: string, fields: ProfileFields_Deserialize, create: boolean) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("save_profile", { name, fields, create })),
+	saveProfile: (name: string, fields: ProfileFields_Deserialize, create: boolean) => typedError<ProfileSavedItem, CommandError_Serialize>(__TAURI_INVOKE("save_profile", { name, fields, create })),
 	/**
 	 *  Deletes the personal profile `name`, unless a server goes through it, with its saved passwords.
 	 *  The keychain's entries where one may still be.
@@ -3277,7 +3276,9 @@ export type ImportNoteItem_Serialize = {
 	reason: NoteReasonItem,
 };
 
-export type ImportOutcomeItem = { kind: "imported" } | { kind: "replaced" } | { kind: "skipped" } | { kind: "refused"; reason: string } | { kind: "failed"; reason: string };
+export type ImportOutcomeItem = { kind: "imported" } | { kind: "replaced" } | { kind: "skipped" } | { kind: "refused"; reason: string } | { kind: "failed"; reason: string; 
+/**  The entries where the keychain may still have a password of the file's. */
+passwordsLeft: string[] };
 
 /**  Why a path of an OpenSSH `config` is not imported. */
 export type ImportPathProblemItem = "environmentVariable" | "token";
@@ -4488,6 +4489,14 @@ export type ProfileItem_Serialize = {
 
 /**  Why a network profile is not one its file can hold. */
 export type ProfileProblemItem = { kind: "before"; problem: BeforeProblemItem } | { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "kubernetesResource" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "socks4Password" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
+
+/**  A profile saved, and what the keychain did not do of its passwords. */
+export type ProfileSavedItem = {
+	/**  The hops (from 1) that only changed their place, and whose saved password did not go along. */
+	hopsAskedAgain: number[],
+	/**  The entries that nothing uses now and may still be there. */
+	passwordsLeft: string[],
+};
 
 /**  A text value of a network profile. A hop counts from 1. */
 export type ProfileTextItem = { kind: "beforeProgram" } | 

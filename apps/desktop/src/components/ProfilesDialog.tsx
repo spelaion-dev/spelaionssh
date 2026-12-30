@@ -1,7 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { problemText } from "../problems";
-import type { ProfileItem_Serialize, ProxyKindItem } from "../bindings";
+import type { ProfileItem_Serialize, ProfileSavedItem, ProxyKindItem } from "../bindings";
 import { commands } from "../bindings";
 import { movedStep } from "../connections";
 import { errorText } from "../errorText";
@@ -65,9 +65,13 @@ export function ProfilesDialog({ onClose }: { onClose: () => void }) {
     setView({ kind: "list" });
     void reload();
   };
-  /** What the keychain may still have of a profile that was changed or deleted. */
-  const sayLeft = (entries: readonly string[]) => {
-    if (entries.length > 0) setNotice(t("left.unusedPasswords", { entries: entries.join(", ") }));
+  /** What the keychain did not do of a profile's passwords, which was changed or deleted. */
+  const sayLeft = ({ hopsAskedAgain, passwordsLeft }: ProfileSavedItem) => {
+    const said = [
+      ...(hopsAskedAgain.length > 0 ? [t("profiles.passwordsLost", { hops: hopsAskedAgain.join(", ") })] : []),
+      ...(passwordsLeft.length > 0 ? [t("left.unusedPasswords", { entries: passwordsLeft.join(", ") })] : []),
+    ];
+    if (said.length > 0) setNotice(said.join(" "));
   };
 
   switch (view.kind) {
@@ -162,7 +166,7 @@ function ProfileEditor({
 }: {
   mode: EditorMode;
   initial: ProfileForm;
-  onLeft: (entries: readonly string[]) => void;
+  onLeft: (saved: ProfileSavedItem) => void;
   onDone: () => void;
 }) {
   const { t } = useTranslation("shell");
@@ -261,7 +265,7 @@ function ProfileEditor({
     const result = await commands.deleteProfile(form.name.trim());
     setConfirmDelete(false);
     if (result.status === "ok") {
-      onLeft(result.data);
+      onLeft({ hopsAskedAgain: [], passwordsLeft: result.data });
       onDone();
     } else setFailure(errorText(t, "deleteProfile", result.error));
   };

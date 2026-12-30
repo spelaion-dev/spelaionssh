@@ -10,8 +10,8 @@ use futures_util::future::{AbortHandle, Aborted, abortable};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaionssh_config::{
-    Config, PasswordRef, ProfileBefore, ProfileFile, ProfileHop, ProfileProxy, ProfileProxyKind,
-    ProfileWay, personal_folder,
+    Config, PasswordPlace, PasswordRef, ProfileBefore, ProfileFile, ProfileHop, ProfileProxy,
+    ProfileProxyKind, ProfileWay, personal_folder,
 };
 use spelaionssh_core::{CheckError, CheckOutcome, CheckPart, ConnectionCheck};
 use spelaionssh_desktop_macros::command;
@@ -246,17 +246,26 @@ pub async fn profile_fields(name: String) -> CmdResult<ProfileFields> {
     }
 }
 
+/// A profile saved, and what the keychain did not do of its passwords.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileSavedItem {
+    /// The hops (from 1) that only changed their place, and whose saved password did not go along.
+    pub hops_asked_again: Vec<u32>,
+    /// The entries that nothing uses now and may still be there.
+    pub passwords_left: Vec<String>,
+}
+
 /// Saves the editor's values as the personal profile `name`: a new file, or the existing one
 /// changed only in the lines of what changed. `create` refuses a name already taken. A saved
-/// password goes with its server, never to another. The keychain's entries that the profile reads no
-/// more and may still be there.
+/// password goes with its server, never to another.
 #[command]
 pub async fn save_profile(
     name: String,
     fields: ProfileFields,
     create: bool,
     state: State<'_, Option<Sessions>>,
-) -> CmdResult<Vec<String>> {
+) -> CmdResult<ProfileSavedItem> {
     let config = load()?;
     let name = name.trim().trim_matches('/').to_owned();
     let exists = config
@@ -282,8 +291,20 @@ pub async fn save_profile(
     let sessions = sessions(&state)?;
     let saved = sessions.reloaded_core()?.save_profile(&name, was, &profile);
     sessions.reloaded_core()?;
-    saved.map_err(|error| {
+    let saved = saved.map_err(|error| {
         crate::reasons::profile_change(error).into_error(crate::reasons::not_saved)
+    })?;
+    Ok(ProfileSavedItem {
+        hops_asked_again: saved
+            .passwords_lost
+            .into_iter()
+            .filter_map(|place| match place {
+                PasswordPlace::Hop(hop) => Some(crate::refusals::count(hop + 1)),
+                // There is one place for a proxy: its password never moves.
+                PasswordPlace::Proxy => None,
+            })
+            .collect(),
+        passwords_left: saved.passwords_left,
     })
 }
 

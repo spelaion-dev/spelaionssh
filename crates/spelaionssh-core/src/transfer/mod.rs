@@ -140,8 +140,13 @@ pub enum ImportOutcome {
     /// One of that name is here, and the person did not choose to replace it.
     Skipped,
     Refused(String),
-    /// A step failed; what it changed was put back, or the reason says what may remain.
-    Failed(String),
+    /// A step failed, and its file was not written. What it changed was put back, but for
+    /// `passwords_left`: the entries where the keychain may still have a password of the file's,
+    /// which would go to another server.
+    Failed {
+        why: String,
+        passwords_left: Vec<String>,
+    },
 }
 
 /// A password reference as written, `None` when the file says none.
@@ -634,10 +639,11 @@ pub fn import(
                 .iter()
                 .find(|folder| is_above(folder, &plan.item.name))
         {
-            ImportOutcome::Failed(format!(
+            NotWritten::from(format!(
                 "{} above it could not be written",
                 folder_label(folder)
             ))
+            .into()
         } else {
             match write_planned(&plan, personal, keychain) {
                 Ok(done) => {
@@ -654,10 +660,10 @@ pub fn import(
                         ImportOutcome::Imported
                     }
                 }
-                Err(why) => ImportOutcome::Failed(why),
+                Err(failed) => failed.into(),
             }
         };
-        if plan.kind == ItemKind::Folder && matches!(outcome, ImportOutcome::Failed(_)) {
+        if plan.kind == ItemKind::Folder && matches!(outcome, ImportOutcome::Failed { .. }) {
             unwritten.push(plan.item.name.clone());
         }
         report.push(ImportedItem {
@@ -671,6 +677,34 @@ pub fn import(
     Ok(report)
 }
 
+/// Why an item was not written, and the entries that could not be put back or emptied.
+struct NotWritten {
+    why: String,
+    passwords_left: Vec<String>,
+}
+
+impl From<String> for NotWritten {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            passwords_left: Vec::new(),
+        }
+    }
+}
+
+impl From<NotWritten> for ImportOutcome {
+    fn from(failed: NotWritten) -> Self {
+        let NotWritten {
+            why,
+            passwords_left,
+        } = failed;
+        Self::Failed {
+            why,
+            passwords_left,
+        }
+    }
+}
+
 /// Writes a planned item, its secrets and its file. A server that is new starts with nothing left
 /// at its path, its own password's entry included, whether or not it brings one; what was there is
 /// answered.
@@ -678,8 +712,9 @@ fn write_planned(
     plan: &Planned,
     personal: &Path,
     keychain: &dyn Keychain,
-) -> Result<Cleared, String> {
+) -> Result<Cleared, NotWritten> {
     if plan.kind == ItemKind::Server && !plan.exists {
+        let mut passwords_left = Vec::new();
         return create_server_item(
             personal,
             &plan.item,
@@ -688,10 +723,16 @@ fn write_planned(
                 write_whole(&plan.write, &[], keychain, || {
                     file().map(drop).map_err(|error| error.to_string())
                 })
-                .map_err(|detail| TransferFileError::Step { detail })
+                .map_err(|failed| {
+                    passwords_left = failed.passwords_left;
+                    TransferFileError::Step { detail: failed.why }
+                })
             },
         )
-        .map_err(|error| error.to_string());
+        .map_err(|error| NotWritten {
+            why: error.to_string(),
+            passwords_left,
+        });
     }
     write_whole(&plan.write, &plan.clear, keychain, || {
         write_item(personal, plan.kind, &plan.item)
@@ -704,29 +745,22 @@ fn write_planned(
 /// Writes an item's secrets, then its file (ADR-023); when a step fails, every entry changed gets
 /// its old value back (or is deleted when it had none), and the file is not written. One that does
 /// not get it back is deleted, and asked: it would hold a password of the server that the file
-/// brought, where the one on disk has another. The error names those that are not deleted either.
+/// brought, where the one on disk has another. Those that are not deleted either are answered.
 fn write_whole(
     write: &[(String, Secret)],
     clear: &[String],
     keychain: &dyn Keychain,
     file: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), NotWritten> {
     let mut changed: Vec<(String, Option<Secret>)> = Vec::new();
-    let undo = |changed: &[(String, Option<Secret>)], why: String| {
-        let stuck: Vec<&str> = changed
+    let undo = |changed: &[(String, Option<Secret>)], why: String| NotWritten {
+        why,
+        passwords_left: changed
             .iter()
             .rev()
             .filter(|(entry, old)| !undone(keychain, entry, old.as_ref()))
-            .map(|(entry, _)| entry.as_str())
-            .collect();
-        match stuck.is_empty() {
-            true => why,
-            false => format!(
-                "{why}; the keychain may still have a password of the file's, which would go to \
-                 another server. Delete it there: {}",
-                stuck.join(", ")
-            ),
-        }
+            .map(|(entry, _)| entry.clone())
+            .collect(),
     };
     let steps = write
         .iter()

@@ -50,7 +50,9 @@ export function outcomeText(t: TFunction<"shell">, outcome: ImportOutcomeItem): 
     case "refused":
       return t("shell:transfer.refused", { reason: outcome.reason });
     case "failed":
-      return t("shell:transfer.failed", { reason: outcome.reason });
+      return outcome.passwordsLeft.length > 0
+        ? t("shell:transfer.failedLeaving", { reason: outcome.reason, entries: outcome.passwordsLeft.join(", ") })
+        : t("shell:transfer.failed", { reason: outcome.reason });
     default: {
       const unknown: never = outcome;
       return unknown;
