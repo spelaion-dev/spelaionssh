@@ -36,6 +36,15 @@ with `SPELAION_TEST_REQUIRE=1`.
   - `crates/spelaionssh-config/tests/local_shell.rs: agents_never_get_a_local_shell_whatever_agents_toml_says`
 - A server agents may not use is never reached: nothing connects to it.
   - `crates/spelaionssh-core/tests/agents_run.rs: a_server_agents_may_not_use_is_never_reached`
+- A program of the person's that runs before a server connects never runs for an agent. Every call
+  to a server whose network profile has one (`[before]`, ADR-046), to its containers or to the pods
+  reached through it is refused and connects to nothing, also while the person's own session has
+  the route up, and the refusal does not say which program it is.
+  - `crates/spelaionssh-core/tests/profile_before_connect.rs: an_agent_never_makes_it_run_nor_reads_what_it_is`
+  - `crates/spelaionssh-core/tests/profile_before_connect.rs: an_agent_is_not_told_the_program_a_team_server_was_refused_for`
+  - `crates/spelaionssh-core/src/before_connect/profile.rs: only_what_the_person_started_makes_it_run`
+  - A server's own tool (`before_connect`, ADR-018):
+    - `crates/spelaionssh-core/tests/before_connect.rs: an_agents_call_to_such_a_server_is_refused_and_audited`
 - Each capability (run commands, read files, write files, interactive shells) is checked alone.
   - `crates/spelaionssh-config/tests/agents.rs: each_capability_is_turned_on_alone_for_the_server_named`
   - `crates/spelaionssh-core/tests/agents.rs: each_capability_is_checked_alone`
@@ -219,8 +228,10 @@ nothing is written until the person accepts them in the app.
 - The review shows every inherited value that sends or runs something before anything is
   written (a password reference, agent or X11 forwarding, login commands, a command, a tool
   before connecting, forwards with the session, a tool that opens), each with its folder file,
-  and flags a duplicate of the person's connections and a profile, type or variable they lack.
+  and the program that the person's network profile would run. It flags a duplicate of the
+  person's connections and a profile, type or variable they lack.
   - `crates/spelaionssh-config/tests/proposals.rs: the_review_shows_every_inherited_value_that_sends_or_runs_something`
+  - `crates/spelaionssh-config/tests/profile_before_connect.rs: a_proposal_through_such_a_profile_says_what_would_run`
   - `crates/spelaionssh-config/tests/proposals.rs: the_review_flags_duplicates_and_what_the_person_lacks`
 - Accepting writes only new files, with ids the core chose, and never replaces one. An
   accepted connection is invisible to agents until the person turns access on; its host key is

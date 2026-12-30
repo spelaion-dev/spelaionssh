@@ -8,11 +8,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use spelaionssh_config::{
-    AuthMethod, BeforeProblem, BeforeText, Config, ConnectionId, ConnectionKey, ConnectionProblem,
-    FolderRoot, InvalidConnection, InvalidProfile, PasswordRef, ProfileBefore, ProfileError,
-    ProfileProblem, ProfileProxyKind, ProfileResolveError, ProxyKind, ResolveError,
-    ResolvedConnection, ResolvedEndpoint, ResolvedHop, ResolvedProxy, RouteProblem, ServerProblem,
-    parse_profile, save_personal_profile,
+    AuthMethod, BeforeProblem, BeforeText, Config, ConnectionId, ConnectionKey, FolderRoot,
+    PasswordRef, ProfileBefore, ProfileError, ProfileProblem, ProfileProxyKind,
+    ProfileResolveError, ProxyKind, ResolveError, ResolvedConnection, ResolvedEndpoint,
+    ResolvedHop, ResolvedProxy, parse_profile, save_personal_profile,
 };
 
 fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
@@ -169,78 +168,45 @@ fn spelaiondbs_own_profiles_load_and_a_server_refuses_what_it_does_not_speak() {
             "{id}: {message}"
         );
     }
-    // A program before the route: not run here, so nothing goes through it as if it had none. Its
-    // `${user.me}`, which nobody gave, is not asked for: it is no part of what is used.
-    for (id, program) in [
-        ("vpn", "tailscale"),
-        (
-            "vpn-then-bastion",
-            "C:/Program Files/Tailscale/tailscale.exe",
-        ),
-    ] {
-        match resolve(&config, id) {
-            Err(ResolveError::Invalid {
-                problem: InvalidConnection::Problems { problems, .. },
-                ..
-            }) => assert!(
-                matches!(
-                    problems.as_slice(),
-                    [ConnectionProblem {
-                        problem: ServerProblem::Route {
-                            problem: RouteProblem::ProgramBefore { program: said },
-                            ..
-                        },
-                        ..
-                    }] if said == program
-                ),
-                "{id}: {problems:?}"
-            ),
-            other => panic!("{id}: {other:?}"),
-        }
-        let message = invalid_message(resolve(&config, id).unwrap_err());
-        assert!(
-            message.contains(&format!(
-                "the program `{program}` to run before its route opens"
-            )) && message.contains("a server cannot use it")
-                && !message.contains("operator"),
-            "{id}: {message}"
-        );
-        // Nor is its own test, which opens the route.
-        match config.resolve_personal_profile_with(id, &|_| None) {
-            Err(ProfileResolveError::Invalid {
-                problem: InvalidProfile::Route { problems, .. },
-            }) => assert_eq!(
-                problems,
-                [RouteProblem::ProgramBefore {
-                    program: program.into()
-                }]
-            ),
-            other => panic!("{id}: {other:?}"),
-        }
-    }
+    // A program before the route goes with it (`profile_before_connect.rs` has the rest), so the
+    // value its arguments name is asked for.
+    assert!(matches!(
+        resolve(&config, "vpn"),
+        Err(ResolveError::MissingVariables { names }) if names == ["user.me"]
+    ));
+    write(dir.path(), "user.toml", "[vars]\nme = \"ana\"\n");
+    let config = Config::load(dir.path(), &[]);
+    let route = resolve(&config, "vpn").unwrap().route;
+    assert!(route.hops.is_empty() && route.proxy.is_none());
+    assert_eq!(route.before.unwrap().written, "tailscale");
 }
 
-/// What else is wrong with the profile is said with it, and a value it needs is still asked: its
-/// `[before]` hides nothing, and nothing hides it.
+/// What else is wrong with the profile is said with its program's problem: neither hides the
+/// other.
 #[test]
 fn a_program_before_the_route_is_said_with_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     write(
         dir.path(),
         "tunnels/vpn.toml",
-        "schema_version = 1\n[before]\nprogram = \"vpn\"\n[[hops]]\nhost = \"b\"\nport = 0\nuser = \"${user.name}\"\n",
+        "schema_version = 1\n[before]\nprogram = \"${user.vpn}\"\n[[hops]]\nhost = \"b\"\nport = 0\nuser = \"${user.name}\"\n",
     );
     server_through(dir.path(), "web", "vpn");
     let config = Config::load(dir.path(), &[]);
     assert!(matches!(
         resolve(&config, "web"),
-        Err(ResolveError::MissingVariables { names }) if names == ["user.name"]
+        Err(ResolveError::MissingVariables { names }) if names == ["user.vpn", "user.name"]
     ));
-    write(dir.path(), "user.toml", "[vars]\nname = \"ana\"\n");
+    write(
+        dir.path(),
+        "user.toml",
+        "[vars]\nname = \"ana\"\nvpn = \"bin/vpn\"\n",
+    );
     let config = Config::load(dir.path(), &[]);
     let message = invalid_message(resolve(&config, "web").unwrap_err());
     assert!(
-        message.contains("the program `vpn`") && message.contains("hop 1's port is 0"),
+        message.contains("once the variables of its `[before]` are replaced")
+            && message.contains("hop 1's port is 0"),
         "{message}"
     );
 }

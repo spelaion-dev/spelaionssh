@@ -887,6 +887,12 @@ button {
 .input-code {
   font-family: var(--font-code);
 }
+/* As tall as its `rows` say. */
+.input-lines {
+  height: auto;
+  padding: var(--space-sm) var(--space-md);
+  resize: vertical;
+}
 .field-help,
 .field-error {
   margin: 0;
@@ -2496,6 +2502,8 @@ button {
 }
 .check-part {
   flex: none;
+  /* A program's path leaves room for how it went. */
+  max-width: 50%;
   font-family: var(--font-code);
   font-size: var(--text-sm);
 }

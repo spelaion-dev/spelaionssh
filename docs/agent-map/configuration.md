@@ -118,9 +118,11 @@ The contract (`src/lib.rs`: `ConnectionKey`, `ResolvedConnection`, `SecretRef`,
   layer's `tunnels/`; `find_profile` applies the lookup rules (several team folders is a
   refusal; a team folder's profile waits for trust, SSH-39); `route_of` makes the contract's
   route, refusing SSM, Kubernetes, password references (SSH-83) and a command after the first
-  hop. It begins with `way_to_open`, the only thing that gives a way to open: a profile with a
-  `[before]` (SSH-398), whose program nothing here runs, is `RouteProblem::ProgramBefore`, and
-  `way_as_written` is only for what shows, checks or edits a profile. The server's variables and its profile's go through one `Replacer`, so every missing
+  hop. A profile with a `[before]` (SSH-398, SSH-405) goes through `profile_before_connect.rs`,
+  the barrier of whose program may run: `with_variables` replaces its `${user.…}` and `resolve`
+  judges it again, and `route_of` puts it in `ResolvedRoute::before` or refuses it
+  (`tests/profile_before_connect.rs`). `way_as_written` is only for what shows, checks or edits a
+  profile. The server's variables and its profile's go through one `Replacer`, so every missing
   one is asked together. `save_personal_profile` gives why a profile is refused as a
   `ProfileProblem`, found again from the shared crate's sentence (`problem_said`; its test goes
   through every reason); `delete_personal_profile`

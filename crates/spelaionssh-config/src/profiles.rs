@@ -3,13 +3,12 @@
 //! Reading one, checking it and saving it keeping every line that does not change are
 //! `spelaion-files`' (ADR-043), as SpelaionDB does them. What is here is what this product makes of
 //! one: the route of a server ([`route_of`]), which refuses the ways it does not speak, and the
-//! personal folder's names.
+//! personal folder's names. The program a profile runs first is `profile_before_connect`'s.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use spelaion_files::FileOf;
-use spelaion_files::before::BeforeNotRun;
 pub use spelaion_files::before::{BeforeProblem, BeforeText, ProfileBefore};
 use spelaion_files::edit::SaveError;
 pub(crate) use spelaion_files::profiles::find_profiles;
@@ -23,6 +22,7 @@ pub use spelaion_files::profiles::{
 
 use crate::invalid::{ProfileText, RouteProblem};
 use crate::problem::FileProblem;
+use crate::profile_before_connect::{self, ServerOf};
 use crate::{
     FolderRoot, NetworkOptions, ProfileProblem, ProfileValue, ProxyKind, ResolvedHop,
     ResolvedProxy, ResolvedRoute, SecretOwner, secret_reference,
@@ -30,25 +30,30 @@ use crate::{
 
 /// A profile, as the route of a server: the hops and proxy of the contract, and the network
 /// options its hops take. `base` is the folder its relative paths hang from (the personal
-/// folder, or a team folder's repository). Every reason it cannot be a server's route is
-/// returned together; each is about the profile's file.
+/// folder, or a team folder's repository), and `replaced` its `[before]` with the variables
+/// replaced. Every reason it cannot be a server's route is returned together; each is about the
+/// profile's file.
 pub(crate) fn route_of(
     profile: &ProfileFile,
     base: &Path,
     layer: Option<&FolderRoot>,
+    server: ServerOf<'_>,
     name: &str,
+    replaced: Option<&ProfileBefore>,
 ) -> Result<(ResolvedRoute, NetworkOptions), Vec<RouteProblem>> {
     let mut problems = Vec::new();
     let mut problem = |found: RouteProblem| problems.push(found);
-    // Nothing here runs a program first, so its route is never opened as if it had none. What else
-    // is wrong with it is said too.
-    let way = match profile.way_to_open() {
-        Ok(way) => way,
-        Err(BeforeNotRun { program }) => {
-            problem(RouteProblem::ProgramBefore { program });
-            profile.way_as_written()
-        }
-    };
+    // The route carries the program that has to run first, or is refused: it is never opened as if
+    // it had none. What else is wrong with it is said too.
+    let before = profile.before.as_ref().and_then(|written| {
+        profile_before_connect::may_run(written, layer, server)
+            .and_then(|()| {
+                profile_before_connect::resolve(name, written, replaced.unwrap_or(written))
+            })
+            .map_err(&mut problem)
+            .ok()
+    });
+    let way = profile.way_as_written();
     if way.ssm.is_some() {
         problem(RouteProblem::Ssm);
     }
@@ -143,12 +148,17 @@ pub(crate) fn route_of(
         keepalive_count: profile.keepalive_count.unwrap_or(defaults.keepalive_count),
         connect_timeout: profile.connect_timeout.unwrap_or(defaults.connect_timeout),
     };
-    Ok((ResolvedRoute { proxy, hops }, network))
+    let route = ResolvedRoute {
+        before,
+        proxy,
+        hops,
+    };
+    Ok((route, network))
 }
 
 /// SpelaionDB's `resolve_path`: `~/` is the home folder, an absolute path is itself, and a
 /// relative one hangs from `base`.
-fn resolve_path(value: &str, base: &Path) -> PathBuf {
+pub(crate) fn resolve_path(value: &str, base: &Path) -> PathBuf {
     if let Some(rest) = value
         .strip_prefix("~/")
         .or_else(|| value.strip_prefix("~\\"))

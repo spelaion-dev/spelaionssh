@@ -256,7 +256,7 @@ pub enum StartToolError {
 }
 
 #[cfg(unix)]
-fn executable(path: &Path) -> bool {
+pub(crate) fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
         .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
@@ -464,6 +464,8 @@ pub(crate) struct Launch {
     pub(crate) interaction: Arc<dyn spelaion_transport::Interaction>,
     /// The person's own folder, where a yes to that ask is kept.
     pub(crate) personal: PathBuf,
+    /// What runs the program of the person's network profile (ADR-046).
+    pub(crate) profile_programs: crate::before_connect::ProfilePrograms,
 }
 
 /// Starts a tool: its forward first when it goes through the route, then its program.
@@ -490,12 +492,21 @@ async fn run(tools: &Tools, forwards: &Forwards, id: ToolId, launch: Launch) -> 
         way,
         interaction,
         personal,
+        profile_programs,
     } = launch;
     // The server's tool that runs before connecting (ADR-018, SSH-180): before the route
     // opens, or before the program reaches the server straight. Stopping the tool kills it.
     crate::before_connect::prepare(&connection, &personal, interaction.as_ref())
         .await
         .map_err(|stopped| stopped.described())?;
+    // Then the program of its network profile (ADR-046): this route is the tool's own, also when
+    // the profile is only that program and the tool reaches the server straight.
+    if let Some(program) = &connection.route.before {
+        profile_programs
+            .run(program)
+            .await
+            .map_err(|stopped| stopped.described())?;
+    }
     let server_host = match &connection.endpoint {
         spelaionssh_config::ResolvedEndpoint::Ssh { server } => server.host.clone(),
         spelaionssh_config::ResolvedEndpoint::Telnet { host, .. } => host.clone(),

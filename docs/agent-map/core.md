@@ -90,6 +90,13 @@ SSH-180: the ask and the run are `before_connect::prepare`, shared. The session 
 once per connection of the route (`BeforeRun` travels in `Wanted`; `Files` keeps it in its
 `Opener`); `tools::run` runs it before a started tool's route or program. Each shows
 `Stopped::described()` where it shows its error (`tests/before_connect_routes.rs`).
+SSH-405: `src/before_connect/` has what runs a program, for both the tool and a network profile's
+`[before]`: `tree.rs` holds a program with all it starts (a job object on Windows, a process group
+on Unix), `program.rs` runs one to its end within its limit, and `profile.rs` finds a profile's
+program and runs it once for those who wait. `RouteActor::profile_program` runs it before the first
+connection of a route, only for `Asker::Person`; `Actor::live_telnet`, `check::run` and `tools::run`
+open routes with no actor and run it themselves. `routes::Step` tells a session what its route's
+opening does (`tests/profile_before_connect.rs`, which needs no Docker).
 
 The servers at hand (SSH-137, `src/at_hand.rs`): `AtHand` opens the personal state file and
 keeps keys only, the pinned ones in the order they were pinned and at most `RECENT_SHOWN` recent

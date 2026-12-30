@@ -446,7 +446,20 @@ impl From<TunnelProblem> for TunnelProblemItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RouteProblemItem {
-    ProgramBefore {
+    /// A team folder's profile may not run a program (ADR-046).
+    ProgramBeforeInTeamFolder {
+        program: String,
+    },
+    /// A team folder's server may not make the person's profile run its program.
+    ProgramBeforeForTeamServer {
+        program: String,
+    },
+    /// The program or an argument cannot be used once its variables are replaced.
+    ProgramBeforeReplaced {
+        problem: BeforeProblemItem,
+    },
+    /// Where its program is cannot be told on this machine.
+    ProgramBeforeElsewhere {
         program: String,
     },
     Ssm,
@@ -481,7 +494,18 @@ pub enum RouteProblemItem {
 impl From<RouteProblem> for RouteProblemItem {
     fn from(problem: RouteProblem) -> Self {
         match problem {
-            RouteProblem::ProgramBefore { program } => Self::ProgramBefore { program },
+            RouteProblem::ProgramBeforeInTeamFolder { program } => {
+                Self::ProgramBeforeInTeamFolder { program }
+            }
+            RouteProblem::ProgramBeforeForTeamServer { program } => {
+                Self::ProgramBeforeForTeamServer { program }
+            }
+            RouteProblem::ProgramBeforeReplaced(problem) => Self::ProgramBeforeReplaced {
+                problem: problem.into(),
+            },
+            RouteProblem::ProgramBeforeElsewhere { program } => {
+                Self::ProgramBeforeElsewhere { program }
+            }
             RouteProblem::Ssm => Self::Ssm,
             RouteProblem::Kubernetes => Self::Kubernetes,
             RouteProblem::ProxyPassword(problem) => Self::ProxyPassword {
@@ -554,16 +578,31 @@ impl From<VariableLabel> for VariableLabelItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProfileTextItem {
+    BeforeProgram,
+    /// An argument of its `[before]`, counted from 1.
+    BeforeArg {
+        number: u32,
+    },
     ProxyHost,
     ProxyUser,
-    HopHost { hop: u32 },
-    HopUser { hop: u32 },
-    HopIdentityFile { hop: u32 },
+    HopHost {
+        hop: u32,
+    },
+    HopUser {
+        hop: u32,
+    },
+    HopIdentityFile {
+        hop: u32,
+    },
 }
 
 impl From<ProfileText> for ProfileTextItem {
     fn from(text: ProfileText) -> Self {
         match text {
+            ProfileText::BeforeProgram => Self::BeforeProgram,
+            ProfileText::BeforeArg { number } => Self::BeforeArg {
+                number: small(number),
+            },
             ProfileText::ProxyHost => Self::ProxyHost,
             ProfileText::ProxyUser => Self::ProxyUser,
             ProfileText::HopHost { hop } => Self::HopHost { hop: small(hop) },

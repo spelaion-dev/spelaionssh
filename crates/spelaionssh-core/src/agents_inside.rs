@@ -36,7 +36,7 @@ use crate::Core;
 use crate::agents::{
     Admitted, AgentError, AuditAction, AuditLog, Audited, Capability, CommandExit, CommandLimits,
     CommandOutput, Failure, FileContent, FileLimits, Record, Written, connection_ref, every_agent,
-    same_server,
+    resolved, same_server,
 };
 use crate::approval::{ApprovalCall, ApprovalTarget, Asking, NotApproved, Withdrawal};
 use crate::containers::{
@@ -313,14 +313,7 @@ fn container_gate(
             capability: capability.name(),
         });
     }
-    let connection = config.resolve(host).map_err(AgentError::NotResolved)?;
-    // A tool of the person's runs only for a connection they asked for (ADR-018).
-    if let Some(before) = &connection.before_connect {
-        return Err(AgentError::RunsBeforeConnecting {
-            id,
-            tool: before.name.clone(),
-        });
-    }
+    let connection = resolved(config, host)?;
     // Containers have no approval of their own: only every agent's write is asked.
     Ok(every.admit(connection, false))
 }
@@ -352,13 +345,7 @@ fn pod_gate(
         .map_err(AgentError::ClusterNotResolved)?;
     let way = match &cluster.server {
         Some(server) => {
-            let host = config.resolve(server).map_err(AgentError::NotResolved)?;
-            if let Some(before) = &host.before_connect {
-                return Err(AgentError::RunsBeforeConnecting {
-                    id: server.id.to_string(),
-                    tool: before.name.clone(),
-                });
-            }
+            let host = resolved(config, server)?;
             PodWay::Host(Box::new(host))
         }
         None => PodWay::Local(settings.clone()),

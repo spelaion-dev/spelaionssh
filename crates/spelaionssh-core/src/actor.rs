@@ -21,6 +21,7 @@ use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 
+use crate::before_connect::{Ran, Stopped};
 use crate::charset::Charset;
 use crate::connection_log::{self, Lines, Recorder};
 use crate::container_shell::{self, ShellMark};
@@ -33,7 +34,7 @@ use crate::login_commands::LoginCommands;
 use crate::output::RecentOutput;
 use crate::pacing::{self, Typing};
 use crate::route::{self, Plan};
-use crate::routes::{Asker, BeforeRun, Opened, Routes, Unavailable};
+use crate::routes::{Asker, BeforeRun, Opened, Routes, Step, Unavailable};
 use crate::screen::ScreenCopy;
 use crate::secrets::{Keychain, KeychainInteraction, Programs, read_secrets_with};
 use crate::server_figures::panes::Seat;
@@ -514,16 +515,12 @@ impl Actor {
         let Some(prepared) = self.while_connecting(preparing, None, 0).await else {
             return Err(None);
         };
-        // Shown, and never logged: past the session's log, which holds the server's output.
         let ran = match &prepared {
             Ok(ran) => ran.as_ref(),
             Err(stopped) => stopped.ran.as_ref(),
         };
         if let Some(ran) = ran {
-            let shown = crate::before_connect::for_the_terminal(ran);
-            if !shown.is_empty() {
-                self.emit_utf8(&shown);
-            }
+            self.show_ran(ran);
         }
         match prepared {
             Ok(_) => {
@@ -539,6 +536,42 @@ impl Actor {
                 })))
             }
         }
+    }
+
+    /// What a program that ran before connecting wrote: shown, and never logged. It goes past the
+    /// session's log, which holds the server's output.
+    fn show_ran(&mut self, ran: &Ran) {
+        let shown = crate::before_connect::for_the_terminal(ran);
+        if !shown.is_empty() {
+            self.emit_utf8(&shown);
+        }
+    }
+
+    /// Runs the program of the person's network profile (ADR-046) before a Telnet device's route,
+    /// which no route actor opens. `Err` with what stopped it, or `None` if the person closed the
+    /// session meanwhile, which stops the program.
+    async fn profile_program(
+        &mut self,
+        connection: &ResolvedConnection,
+    ) -> Result<(), Option<Box<Stopped>>> {
+        let Some(program) = &connection.route.before else {
+            return Ok(());
+        };
+        self.set_state(SessionState::Connecting {
+            stage: ConnectStage::ProfileProgram {
+                profile: program.profile.clone(),
+                program: program.written.clone(),
+            },
+        });
+        let programs = self.routes.profile_programs().clone();
+        let ran = self
+            .while_connecting(programs.run(program), None, 0)
+            .await
+            .ok_or(None)?
+            .map_err(Some)?;
+        self.show_ran(&ran);
+        self.set_state(route_state(connection));
+        Ok(())
     }
 
     /// Tells the window of every password the person asked to remember that the keychain did
@@ -565,7 +598,7 @@ impl Actor {
         before: BeforeRun,
     ) -> Option<SessionState> {
         let total = hops(connection);
-        let (stages_sender, mut stages) = mpsc::unbounded_channel();
+        let (steps_sender, mut steps) = mpsc::unbounded_channel();
         let routes = self.routes.clone();
         let (log, recording) = self.recorder.transport();
         // The route goes to the route's actor, which drops it, and its secrets, once the
@@ -577,12 +610,12 @@ impl Actor {
             before,
             interaction,
             crate::routes::Watch {
-                stages: Some(stages_sender),
+                steps: Some(steps_sender),
                 log: Some(Arc::new(log)),
             },
         );
         let opened = self
-            .while_connecting(request, Some(&mut stages), total)
+            .while_connecting(request, Some(&mut steps), total)
             .await;
         // What the connection tells from now on is other sessions' (ADR-021).
         connection_log::stop(&recording);
@@ -827,10 +860,13 @@ impl Actor {
         interaction: Arc<dyn Interaction>,
         remembering: &KeychainInteraction,
     ) -> Option<SessionState> {
+        if let Err(stopped) = self.profile_program(connection).await {
+            return stopped.map(|stopped| self.unavailable(Unavailable::BeforeConnect(stopped)));
+        }
         let total = hops(connection);
-        let (stages_sender, mut stages) = mpsc::unbounded_channel();
+        let (steps_sender, mut steps) = mpsc::unbounded_channel();
         let observer = move |stage: RouteStage| {
-            let _ = stages_sender.send(stage);
+            let _ = steps_sender.send(Step::Route(stage));
         };
         let known_hosts = crate::route::known_hosts_for(self.routes.known_hosts(), connection);
         let (log, recording) = self.recorder.transport();
@@ -843,7 +879,7 @@ impl Actor {
             log,
         );
         let opened = self
-            .while_connecting(opening, Some(&mut stages), total)
+            .while_connecting(opening, Some(&mut steps), total)
             .await;
         // The stream's own route serves this session alone; once it is up, nothing more of it
         // is the log's.
@@ -932,24 +968,31 @@ impl Actor {
     }
 
     /// Waits for `work` while still answering the core: views attach, acknowledge and resize
-    /// meanwhile, and each part of the route that starts moves the state on. `None` if the
+    /// meanwhile, and each step of opening the route moves the state on. `None` if the
     /// person closed the session first; `work` is then dropped, which abandons it.
     async fn while_connecting<F: Future>(
         &mut self,
         work: F,
-        mut stages: Option<&mut mpsc::UnboundedReceiver<RouteStage>>,
+        mut steps: Option<&mut mpsc::UnboundedReceiver<Step>>,
         total: usize,
     ) -> Option<F::Output> {
         tokio::pin!(work);
         loop {
             tokio::select! {
-                // A stage reported before `work` finished is read before its result, so a
+                // A step reported before `work` finished is read before its result, so a
                 // failure is placed on the part of the route that failed.
                 biased;
-                Some(stage) = next_stage(&mut stages) => {
-                    let stage = match stage {
-                        RouteStage::Proxy => ConnectStage::Proxy,
-                        RouteStage::Hop(index) => ConnectStage::Hop { index, total },
+                Some(step) = next_step(&mut steps) => {
+                    let stage = match step {
+                        Step::Program { profile, program } => {
+                            ConnectStage::ProfileProgram { profile, program }
+                        }
+                        Step::ProgramEnded(ran) => {
+                            self.show_ran(&ran);
+                            continue;
+                        }
+                        Step::Route(RouteStage::Proxy) => ConnectStage::Proxy,
+                        Step::Route(RouteStage::Hop(index)) => ConnectStage::Hop { index, total },
                     };
                     self.set_state(SessionState::Connecting { stage });
                 }
@@ -1641,14 +1684,11 @@ impl Actor {
     fn unavailable(&mut self, unavailable: Unavailable) -> SessionState {
         match unavailable {
             Unavailable::Failed(error) => self.failed(&error),
-            // The route's connection had gone, and the tool that runs before a new one
-            // stopped it: shown in the terminal as when the session runs it.
+            // The program of its network profile; or the route's connection had gone, and the tool
+            // that runs before a new one stopped it: shown as when the session runs it.
             Unavailable::BeforeConnect(stopped) => {
                 if let Some(ran) = &stopped.ran {
-                    let shown = crate::before_connect::for_the_terminal(ran);
-                    if !shown.is_empty() {
-                        self.emit_utf8(&shown);
-                    }
+                    self.show_ran(ran);
                 }
                 let message = crate::before_connect::failure_message(&stopped.kind);
                 self.failure(stopped.kind, message)
@@ -1702,12 +1742,10 @@ struct TelnetLink {
     negotiation: Negotiation,
 }
 
-/// The next stage reported, or never when there is nothing to report them.
-async fn next_stage(
-    stages: &mut Option<&mut mpsc::UnboundedReceiver<RouteStage>>,
-) -> Option<RouteStage> {
-    match stages {
-        Some(stages) => stages.recv().await,
+/// The next step reported, or never when there is nothing to report them.
+async fn next_step(steps: &mut Option<&mut mpsc::UnboundedReceiver<Step>>) -> Option<Step> {
+    match steps {
+        Some(steps) => steps.recv().await,
         None => std::future::pending().await,
     }
 }

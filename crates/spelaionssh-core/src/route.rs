@@ -213,6 +213,7 @@ mod tests {
             name: "web-1".into(),
             endpoint,
             route: ResolvedRoute {
+                before: None,
                 proxy: Some(ResolvedProxy {
                     kind: spelaionssh_config::ProxyKind::Socks5,
                     host: "proxy.corp".into(),

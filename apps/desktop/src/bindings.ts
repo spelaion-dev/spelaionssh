@@ -1442,12 +1442,19 @@ export type AuthMethodItem = "agent" | "key" | "password" | "keyboardInteractive
 /**  Why the key given for an authority is not its public key. */
 export type AuthorityKeyProblemItem = "notAKeyLine" | "certificate" | "typeMismatch" | "unreadable";
 
-/**  How the person's tool that runs before connecting stopped the connection. */
+/**
+ *  How what runs before connecting stopped the connection: the person's tool, or the program of
+ *  their network profile.
+ */
 export type BeforeConnectProblemItem = 
 /**  Not one of the person's own tools. */
 { kind: "notDefined" } | { kind: "exited"; code: number } | 
 /**  Ended by a signal. */
-{ kind: "ended" } | { kind: "timedOut"; seconds: number } | { kind: "notStarted"; detail: string } | 
+{ kind: "ended" } | { kind: "timedOut"; seconds: number } | 
+/**  It ran out of time, and it or something it started may still be running. */
+{ kind: "notStopped"; seconds: number } | 
+/**  The system would not hold it together with what it starts, so it did not run: its words. */
+{ kind: "notHeld"; detail: string } | { kind: "notStarted"; detail: string } | 
 /**  Its program is not on this machine. */
 { kind: "programMissing"; missing: ProgramMissingItem } | 
 /**  The system did not start its program: its words. */
@@ -1460,6 +1467,27 @@ export type BeforeConnectProblemItem =
 { kind: "answerNotKept"; detail: string } | 
 /**  The person's answers to team folders do not load. */
 { kind: "answersUnreadable"; detail: string };
+
+/**  The program that runs before the route opens (`[before]`, ADR-046) as the editor shows it. */
+export type BeforeFields = BeforeFields_Serialize | BeforeFields_Deserialize;
+
+/**  The program that runs before the route opens (`[before]`, ADR-046) as the editor shows it. */
+export type BeforeFields_Deserialize = {
+	program: string,
+	/**  Each its own text, never a line of shell. */
+	args: string[],
+	/**  Its time limit, in seconds. */
+	timeout?: number | null,
+};
+
+/**  The program that runs before the route opens (`[before]`, ADR-046) as the editor shows it. */
+export type BeforeFields_Serialize = {
+	program: string,
+	/**  Each its own text, never a line of shell. */
+	args: string[],
+	/**  Its time limit, in seconds. */
+	timeout: number | null,
+};
 
 /**  Why a profile's `[before]` is not one its file can hold. Never what was written. */
 export type BeforeProblemItem = { kind: "noProgram" } | { kind: "spacesAround" } | { kind: "relative" } | { kind: "tooManyArguments"; max: number } | { kind: "tooLong"; text: BeforeTextItem; max: number } | { kind: "hiddenCharacters"; text: BeforeTextItem } | { kind: "otherVariable"; text: BeforeTextItem } | { kind: "timeout"; max: number };
@@ -1498,18 +1526,24 @@ export type CheckOutcomeItem_Serialize = { kind: "reached" } |
 { kind: "failed"; failure: FailureKindItem_Serialize } | { kind: "notTried" };
 
 /**  One part of a tested route. */
-export type CheckPartItem = { kind: "proxy"; host: string; port: number } | { kind: "hop"; number: number; host: string; port: number } | { kind: "server"; host: string; port: number };
+export type CheckPartItem = 
+/**  The program the network profile runs before its route opens. */
+{ kind: "program"; profile: string; program: string } | { kind: "proxy"; host: string; port: number } | { kind: "hop"; number: number; host: string; port: number } | { kind: "server"; host: string; port: number };
 
 export type CheckStepItem = CheckStepItem_Serialize | CheckStepItem_Deserialize;
 
 export type CheckStepItem_Deserialize = {
 	part: CheckPartItem,
 	outcome: CheckOutcomeItem_Deserialize,
+	/**  The last of what the profile's program wrote when it stopped the test, as it wrote it. */
+	said?: string | null,
 };
 
 export type CheckStepItem_Serialize = {
 	part: CheckPartItem,
 	outcome: CheckOutcomeItem_Serialize,
+	/**  The last of what the profile's program wrote when it stopped the test, as it wrote it. */
+	said: string | null,
 };
 
 /**  What was left at the path of something new, removed before it was there. */
@@ -2024,7 +2058,12 @@ export type ConnectFailureItem_Serialize = { kind: "said"; detail: string } | { 
 /**  The part of connecting a session is on. */
 export type ConnectStageItem = 
 /**  Running the person's tool `tool` before connecting (ADR-018). */
-{ kind: "beforeConnect"; tool: string } | { kind: "proxy" } | 
+{ kind: "beforeConnect"; tool: string } | 
+/**
+ *  Running `program`, of the person's network profile `profile`, before its route opens
+ *  (ADR-046).
+ */
+{ kind: "profileProgram"; profile: string; program: string } | { kind: "proxy" } | 
 /**  `index` from 0, `total` counting the server. */
 { kind: "hop"; index: number; total: number } | { kind: "opening" };
 
@@ -2642,6 +2681,11 @@ detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } 
  *  the terminal.
  */
 { kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | 
+/**
+ *  The program that the person's network profile runs before its route opens stopped the
+ *  connection (ADR-046).
+ */
+{ kind: "profileProgram"; profile: string; program: string; problem: BeforeConnectProblemItem } | 
 /**  A container saved as a connection was not opened on its host (SSH-96). */
 { kind: "savedContainer"; problem: SavedContainerProblemItem } | 
 /**  The hop before `hop` could not open the channel that reaches it. */
@@ -2681,6 +2725,11 @@ detail: string } | { kind: "sessionRefused"; hop: FailedHopItem; open: number } 
  *  the terminal.
  */
 { kind: "beforeConnect"; tool: string; problem: BeforeConnectProblemItem } | 
+/**
+ *  The program that the person's network profile runs before its route opens stopped the
+ *  connection (ADR-046).
+ */
+{ kind: "profileProgram"; profile: string; program: string; problem: BeforeConnectProblemItem } | 
 /**  A container saved as a connection was not opened on its host (SSH-96). */
 { kind: "savedContainer"; problem: SavedContainerProblemItem } | 
 /**  The hop before `hop` could not open the channel that reaches it. */
@@ -4351,33 +4400,35 @@ export type ProblemReasonItem_Serialize = { kind: "couldNotRead"; detail: string
 
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
- *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
- *  `[before]`, whose program it does not run, are kept as the file has them.
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
+ *  the file has them.
  */
 export type ProfileFields = ProfileFields_Serialize | ProfileFields_Deserialize;
 
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
- *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
- *  `[before]`, whose program it does not run, are kept as the file has them.
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
+ *  the file has them.
  */
 export type ProfileFields_Deserialize = {
 	connectTimeout?: number | null,
 	keepaliveInterval?: number | null,
 	keepaliveCount?: number | null,
+	before?: BeforeFields_Deserialize | null,
 	proxy?: ProxyFields_Deserialize | null,
 	hops: HopFields_Deserialize[],
 };
 
 /**
  *  What the profile editor shows and saves: every field of SpelaionDB's file that a shell's
- *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, and its
- *  `[before]`, whose program it does not run, are kept as the file has them.
+ *  route uses. Its AWS SSM and Kubernetes tables, which SpelaionSSH does not speak, are kept as
+ *  the file has them.
  */
 export type ProfileFields_Serialize = {
 	connectTimeout: number | null,
 	keepaliveInterval: number | null,
 	keepaliveCount: number | null,
+	before: BeforeFields_Serialize | null,
 	proxy: ProxyFields_Serialize | null,
 	hops: HopFields_Serialize[],
 };
@@ -4389,6 +4440,8 @@ export type ProfileItem = ProfileItem_Serialize | ProfileItem_Deserialize;
 export type ProfileItem_Deserialize = {
 	/**  Its path under `tunnels/` without `.toml`: what a server's network profile names. */
 	name: string,
+	/**  The program it runs before its route opens, as its file writes it. */
+	before?: string | null,
 	/**  Its proxy's `host:port`, when it starts with one. */
 	proxy?: string | null,
 	/**  Its hops' hosts, in order. */
@@ -4403,6 +4456,8 @@ export type ProfileItem_Deserialize = {
 export type ProfileItem_Serialize = {
 	/**  Its path under `tunnels/` without `.toml`: what a server's network profile names. */
 	name: string,
+	/**  The program it runs before its route opens, as its file writes it. */
+	before: string | null,
 	/**  Its proxy's `host:port`, when it starts with one. */
 	proxy: string | null,
 	/**  Its hops' hosts, in order. */
@@ -4417,7 +4472,9 @@ export type ProfileItem_Serialize = {
 export type ProfileProblemItem = { kind: "before"; problem: BeforeProblemItem } | { kind: "kubernetesWithOthers" } | { kind: "kubernetesSshSettings" } | { kind: "kubernetesResource" } | { kind: "empty"; value: ProfileValueItem } | { kind: "hiddenCharacters"; value: ProfileValueItem } | { kind: "noWay" } | { kind: "ssmAndProxy" } | { kind: "commandAndSsm" } | { kind: "ssmNoTarget" } | { kind: "proxyNoHost" } | { kind: "proxyPort" } | { kind: "proxyPasswordWithoutUser" } | { kind: "socks4Password" } | { kind: "commandAndProxy" } | { kind: "keepaliveInterval"; max: number } | { kind: "keepaliveCount"; max: number } | { kind: "connectTimeout"; max: number };
 
 /**  A text value of a network profile. A hop counts from 1. */
-export type ProfileTextItem = { kind: "proxyHost" } | { kind: "proxyUser" } | { kind: "hopHost"; hop: number } | { kind: "hopUser"; hop: number } | { kind: "hopIdentityFile"; hop: number };
+export type ProfileTextItem = { kind: "beforeProgram" } | 
+/**  An argument of its `[before]`, counted from 1. */
+{ kind: "beforeArg"; number: number } | { kind: "proxyHost" } | { kind: "proxyUser" } | { kind: "hopHost"; hop: number } | { kind: "hopUser"; hop: number } | { kind: "hopIdentityFile"; hop: number };
 
 /**  A value of a network profile, as its file writes it. */
 export type ProfileValueItem = "kubernetesContext" | "kubernetesNamespace" | "kubernetesResource" | "kubernetesKubeconfig" | "kubernetesKubectl" | "ssmTarget" | "ssmRegion" | "ssmProfile" | "ssmAws";
@@ -5344,6 +5401,8 @@ export type ReviewFlagItem_Deserialize =
 { kind: "password"; reference: string; from?: string | null } | { kind: "agentForwarding"; from?: string | null } | { kind: "x11"; from?: string | null } | { kind: "loginCommands"; count: number; from?: string | null } | { kind: "command"; from?: string | null } | 
 /**  One of the person's tools runs before it connects. */
 { kind: "beforeConnect"; tool: string; from?: string | null } | 
+/**  The person's network profile it goes through runs a program before its route opens. */
+{ kind: "runsProfileProgram"; profile: string; program: string } | 
 /**  Forwards that start with its sessions, by the port each listens on. */
 { kind: "forwardsWithSession"; ports: number[]; from?: string | null } | 
 /**  A tool that opens when it is opened. */
@@ -5367,6 +5426,8 @@ export type ReviewFlagItem_Serialize =
 { kind: "password"; reference: string; from: string | null } | { kind: "agentForwarding"; from: string | null } | { kind: "x11"; from: string | null } | { kind: "loginCommands"; count: number; from: string | null } | { kind: "command"; from: string | null } | 
 /**  One of the person's tools runs before it connects. */
 { kind: "beforeConnect"; tool: string; from: string | null } | 
+/**  The person's network profile it goes through runs a program before its route opens. */
+{ kind: "runsProfileProgram"; profile: string; program: string } | 
 /**  Forwards that start with its sessions, by the port each listens on. */
 { kind: "forwardsWithSession"; ports: number[]; from: string | null } | 
 /**  A tool that opens when it is opened. */
@@ -5512,7 +5573,15 @@ export type RouteFailureItem = { kind: "noHops" } | { kind: "connectionNeedsHop"
  *  Why a network profile is not a route a server can use. A hop counts from 1. `program` is the one
  *  its `[before]` names, as the file writes it: never its arguments.
  */
-export type RouteProblemItem = { kind: "programBefore"; program: string } | { kind: "ssm" } | { kind: "kubernetes" } | { kind: "proxyPassword"; problem: SecretReferenceProblemItem } | { kind: "hopNoHost"; hop: number } | { kind: "hopNoUser"; hop: number } | { kind: "hopPortZero"; hop: number } | { kind: "hopNoAuth"; hop: number } | { kind: "hopPassword"; hop: number; problem: SecretReferenceProblemItem } | { kind: "hopCommandInTeamFolder"; hop: number } | { kind: "hopCommandNotFirst"; hop: number };
+export type RouteProblemItem = 
+/**  A team folder's profile may not run a program (ADR-046). */
+{ kind: "programBeforeInTeamFolder"; program: string } | 
+/**  A team folder's server may not make the person's profile run its program. */
+{ kind: "programBeforeForTeamServer"; program: string } | 
+/**  The program or an argument cannot be used once its variables are replaced. */
+{ kind: "programBeforeReplaced"; problem: BeforeProblemItem } | 
+/**  Where its program is cannot be told on this machine. */
+{ kind: "programBeforeElsewhere"; program: string } | { kind: "ssm" } | { kind: "kubernetes" } | { kind: "proxyPassword"; problem: SecretReferenceProblemItem } | { kind: "hopNoHost"; hop: number } | { kind: "hopNoUser"; hop: number } | { kind: "hopPortZero"; hop: number } | { kind: "hopNoAuth"; hop: number } | { kind: "hopPassword"; hop: number; problem: SecretReferenceProblemItem } | { kind: "hopCommandInTeamFolder"; hop: number } | { kind: "hopCommandNotFirst"; hop: number };
 
 /**  A run changed, told to every window: the one that shows it reads it again. */
 export type RunChanged = {

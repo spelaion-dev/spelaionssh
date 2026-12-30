@@ -149,6 +149,12 @@ pub enum ConnectStageItem {
     BeforeConnect {
         tool: String,
     },
+    /// Running `program`, of the person's network profile `profile`, before its route opens
+    /// (ADR-046).
+    ProfileProgram {
+        profile: String,
+        program: String,
+    },
     Proxy,
     /// `index` from 0, `total` counting the server.
     Hop {
@@ -166,6 +172,9 @@ impl From<ConnectStage> for ConnectStageItem {
     fn from(stage: ConnectStage) -> Self {
         match stage {
             ConnectStage::BeforeConnect { tool } => Self::BeforeConnect { tool },
+            ConnectStage::ProfileProgram { profile, program } => {
+                Self::ProfileProgram { profile, program }
+            }
             ConnectStage::Proxy => Self::Proxy,
             ConnectStage::Hop { index, total } => Self::Hop {
                 index: small(index),
@@ -270,6 +279,13 @@ pub enum FailureKindItem {
         tool: String,
         problem: BeforeConnectProblemItem,
     },
+    /// The program that the person's network profile runs before its route opens stopped the
+    /// connection (ADR-046).
+    ProfileProgram {
+        profile: String,
+        program: String,
+        problem: BeforeConnectProblemItem,
+    },
     /// A container saved as a connection was not opened on its host (SSH-96).
     SavedContainer {
         problem: SavedContainerProblemItem,
@@ -321,7 +337,8 @@ pub enum FailureKindItem {
     },
 }
 
-/// How the person's tool that runs before connecting stopped the connection.
+/// How what runs before connecting stopped the connection: the person's tool, or the program of
+/// their network profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum BeforeConnectProblemItem {
@@ -334,6 +351,14 @@ pub enum BeforeConnectProblemItem {
     Ended,
     TimedOut {
         seconds: u32,
+    },
+    /// It ran out of time, and it or something it started may still be running.
+    NotStopped {
+        seconds: u32,
+    },
+    /// The system would not hold it together with what it starts, so it did not run: its words.
+    NotHeld {
+        detail: String,
     },
     NotStarted {
         detail: String,
@@ -443,6 +468,8 @@ impl From<BeforeConnectProblem> for BeforeConnectProblemItem {
             BeforeConnectProblem::Exited { code } => Self::Exited { code },
             BeforeConnectProblem::Ended => Self::Ended,
             BeforeConnectProblem::TimedOut { seconds } => Self::TimedOut { seconds },
+            BeforeConnectProblem::NotStopped { seconds } => Self::NotStopped { seconds },
+            BeforeConnectProblem::NotHeld { detail } => Self::NotHeld { detail },
             BeforeConnectProblem::NotStarted { detail } => Self::NotStarted { detail },
             BeforeConnectProblem::ProgramMissing { missing } => Self::ProgramMissing {
                 missing: missing.into(),
@@ -568,6 +595,15 @@ impl From<FailureKind> for FailureKindItem {
             FailureKind::Cancelled => Self::Cancelled,
             FailureKind::BeforeConnect { tool, problem } => Self::BeforeConnect {
                 tool,
+                problem: problem.into(),
+            },
+            FailureKind::ProfileProgram {
+                profile,
+                program,
+                problem,
+            } => Self::ProfileProgram {
+                profile,
+                program,
                 problem: problem.into(),
             },
             FailureKind::SavedContainer { problem } => Self::SavedContainer {

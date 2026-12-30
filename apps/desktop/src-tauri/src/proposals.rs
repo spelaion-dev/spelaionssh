@@ -200,6 +200,11 @@ pub enum ReviewFlagItem {
         tool: String,
         from: Option<String>,
     },
+    /// The person's network profile it goes through runs a program before its route opens.
+    RunsProfileProgram {
+        profile: String,
+        program: String,
+    },
     /// Forwards that start with its sessions, by the port each listens on.
     ForwardsWithSession {
         ports: Vec<u16>,
@@ -284,6 +289,10 @@ impl ReviewFlagItem {
                     tool: tool.clone(),
                     from: from_text(from),
                 },
+            },
+            ReviewFlag::RunsProfileProgram { profile, program } => Self::RunsProfileProgram {
+                profile: profile.clone(),
+                program: program.clone(),
             },
             ReviewFlag::SameHostAndPort(key) => Self::SameHostAndPort {
                 connection: key.into(),

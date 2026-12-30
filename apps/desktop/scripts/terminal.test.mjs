@@ -364,6 +364,20 @@ const FAILURES = [
   { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "didNotStart", program: "openvpn", detail: "Access is denied. (os error 5)" } },
   { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "arguments", problem: { kind: "becomesOption", argument: "-x" } } },
   { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "onlyWhenStarted", connection: "web" } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "notStopped", seconds: 60 } },
+  { kind: "beforeConnect", tool: "vpn-up", problem: { kind: "notHeld", detail: "Access is denied. (os error 5)" } },
+  ...[
+    { kind: "exited", code: 3 },
+    { kind: "ended" },
+    { kind: "timedOut", seconds: 30 },
+    { kind: "notStopped", seconds: 30 },
+    { kind: "notStarted", detail: "Access is denied. (os error 5)" },
+    { kind: "notHeld", detail: "Access is denied. (os error 5)" },
+    { kind: "programMissing", missing: { kind: "notOnPath", program: "openvpn" } },
+    { kind: "didNotStart", program: "openvpn", detail: "Access is denied. (os error 5)" },
+    { kind: "onlyWhenStarted", connection: "web" },
+    { kind: "notDefined" },
+  ].map((problem) => ({ kind: "profileProgram", profile: "office", program: "openvpn", problem })),
 ];
 
 /** A `t` over a locale's texts that fails on a key it lacks and leaves no placeholder. */

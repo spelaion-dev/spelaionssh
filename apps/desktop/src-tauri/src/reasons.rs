@@ -2081,7 +2081,7 @@ mod tests {
             problem: InvalidProfile::Route {
                 file: PathBuf::from("/p/ssh/networks/vpn.toml"),
                 problems: vec![
-                    RouteProblem::ProgramBefore {
+                    RouteProblem::ProgramBeforeInTeamFolder {
                         program: "tailscale".into(),
                     },
                     RouteProblem::HopNoHost { hop: 2 },
@@ -2097,7 +2097,7 @@ mod tests {
                 problem: InvalidProfileItem::Route {
                     file: "/p/ssh/networks/vpn.toml".into(),
                     problems: vec![
-                        crate::invalid::RouteProblemItem::ProgramBefore {
+                        crate::invalid::RouteProblemItem::ProgramBeforeInTeamFolder {
                             program: "tailscale".into(),
                         },
                         crate::invalid::RouteProblemItem::HopNoHost { hop: 2 },

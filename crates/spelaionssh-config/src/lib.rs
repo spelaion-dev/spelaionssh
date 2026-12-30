@@ -63,6 +63,7 @@ mod model;
 mod naming;
 mod old_entries;
 mod open_folders;
+mod profile_before_connect;
 mod profiles;
 mod proposals;
 mod quick;
@@ -154,6 +155,7 @@ pub use open_folders::{
     set_team_folder_read_only, team_folder_root,
 };
 // The files the Spelaion products share: their formats, checks and errors (ADR-043).
+pub use profile_before_connect::{BeforeProgram, ResolvedProfileProgram};
 pub use profiles::{
     BeforeProblem, BeforeText, ProfileBefore, ProfileError, ProfileFile, ProfileHop,
     ProfileKubernetes, ProfileProxy, ProfileProxyKind, ProfileSsm, ProfileWay, TUNNELS_DIR,
@@ -681,6 +683,10 @@ pub struct ResolvedProxy {
 /// (ADR-006). The server itself is not here: it is the [`ResolvedEndpoint`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ResolvedRoute {
+    /// The program its network profile runs before the route opens (ADR-046). **A route that has
+    /// one is never opened without it**, and only the person's own server through their own
+    /// profile has one.
+    pub before: Option<ResolvedProfileProgram>,
     pub proxy: Option<ResolvedProxy>,
     pub hops: Vec<ResolvedHop>,
 }
@@ -853,6 +859,24 @@ pub enum ResolveError {
     /// one ([`Config::resolve_local`]), and has no files, forwards or agent access.
     #[error("{key} is a shell of this computer, not a server")]
     LocalShell { key: ConnectionKey },
+}
+
+impl ResolveError {
+    /// Whether the program its network profile runs before its route (ADR-046) is a reason it was
+    /// not resolved: such a reason may name the program, which an agent is not told.
+    pub fn is_about_a_profiles_program(&self) -> bool {
+        let ResolveError::Invalid {
+            problem: InvalidConnection::Problems { problems, .. },
+            ..
+        } = self
+        else {
+            return false;
+        };
+        problems.iter().any(|found| match &found.problem {
+            ServerProblem::Route { problem, .. } => problem.is_about_the_program_before(),
+            _ => false,
+        })
+    }
 }
 
 #[cfg(test)]

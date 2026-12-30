@@ -828,6 +828,9 @@ pub enum ReviewFlag {
     SameName(ConnectionKey),
     /// It names a network profile the person does not have.
     UnknownProfile(String),
+    /// Its network profile, the person's own, runs a program before its route opens (ADR-046):
+    /// the program as its file writes it, never its arguments.
+    RunsProfileProgram { profile: String, program: String },
     /// It names an environment type the person does not have.
     UnknownType(String),
     /// No environment type: neither it nor a folder above names one.
@@ -1077,9 +1080,20 @@ impl Config {
             .as_deref()
             .map(str::trim)
             .filter(|tunnel| !tunnel.is_empty())
-            && !self.profile_found(tunnel)
         {
-            flags.push(ReviewFlag::UnknownProfile(tunnel.to_owned()));
+            if !self.profile_found(tunnel) {
+                flags.push(ReviewFlag::UnknownProfile(tunnel.to_owned()));
+            }
+            // By its name, not by what resolves: a value it still needs hides nothing.
+            if let Some(before) = self
+                .personal_profile(tunnel)
+                .and_then(|profile| profile.before.as_ref())
+            {
+                flags.push(ReviewFlag::RunsProfileProgram {
+                    profile: tunnel.to_owned(),
+                    program: before.program.clone(),
+                });
+            }
         }
 
         let environment_type = match merged.env.as_deref() {

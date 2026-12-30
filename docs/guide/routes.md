@@ -17,13 +17,19 @@ palette) lists the profiles, each with how many servers go through it. **New pro
 
 - **Name:** its file under `tunnels/`, without `.toml`; `/` makes folders. A profile that
   exists keeps its name, since servers name it.
+- **Before the route opens:** **Run a program first**, for example one that brings your VPN up: its
+  **Program**, its **Arguments**, one per line, and its **Time limit (s)** (30 when empty, at most
+  600). It has to end well within that time, or nothing is opened and the tab says why. It runs each
+  time the route opens, not for a second tab on a route already open, so it has to be safe to run
+  twice. Only your own servers can go through such a profile: not a team folder's, and not an
+  agent. What it writes is shown in the tab and kept in no log.
 - **Proxy:** **Start the route through a proxy**, then its **Type** (**SOCKS5**,
   **SOCKS4** or **HTTP CONNECT**), host, port, and optionally a **Proxy user** and a **Password
   reference**. SOCKS4 has no password, only a **Proxy user ID**, and cannot reach an IPv6
   address. With no hops, the proxy reaches the server directly.
 - **Hops:** each **Hop N** with its host, port, user, the methods to log in with, tried in
   order, a private key file and a password reference: every hop logs in on its own. **Add
-  hop** adds one at the end. A route needs a proxy or a hop.
+  hop** adds one at the end. A route needs a program to run first, a proxy or a hop.
 - **Command to reach it:** optional, for a hop the app does not reach by itself, as OpenSSH's
   `ProxyCommand`: a program whose input and output are the connection to that hop, `%h` being
   its host and `%p` its port. Not with a proxy. Variables are never replaced in it, and a team
@@ -47,8 +53,9 @@ cannot knock, and such a server is refused.
 
 ### Testing a route
 
-**Test connection**, in a server's editor or a profile's, saves the changes first, then reaches
-the proxy, each hop and the server in order. Each line says **Reached**, **Failed:** with the
+**Test connection**, in a server's editor or a profile's, saves the changes first, then runs the
+profile's program and reaches the proxy, each hop and the server in order. Each line says
+**Reached** (a program, **Ended well**), **Failed:** with the
 reason, or **Not tried**. **Cancel test** stops it.
 
 While a session connects, its tab says where it is ("Connecting to hop 2 of 3…"). A failure

@@ -4,6 +4,7 @@
 // only what the person typed.
 import type {
   AuthMethodItem,
+  BeforeFields,
   HopFields_Deserialize,
   ProfileFields_Deserialize,
   ProfileFields_Serialize,
@@ -31,11 +32,21 @@ export type ProxyForm = {
   readonly password: string;
 };
 
+/** The program that runs before the route opens (ADR-046). */
+export type BeforeForm = {
+  readonly program: string;
+  /** One argument per line. */
+  readonly args: string;
+  readonly timeout: string;
+};
+
 export type ProfileForm = {
   readonly name: string;
   readonly connectTimeout: string;
   readonly keepaliveInterval: string;
   readonly keepaliveCount: string;
+  /** `null`: nothing runs before the route opens. */
+  readonly before: BeforeForm | null;
   /** `null`: the route starts at its first hop. */
   readonly proxy: ProxyForm | null;
   readonly hops: readonly HopForm[];
@@ -54,11 +65,14 @@ export const NEW_HOP: HopForm = {
 
 export const NEW_PROXY: ProxyForm = { kind: "socks5", host: "", port: "", user: "", password: "" };
 
+export const NEW_BEFORE: BeforeForm = { program: "", args: "", timeout: "" };
+
 export const EMPTY_PROFILE: ProfileForm = {
   name: "",
   connectTimeout: "",
   keepaliveInterval: "",
   keepaliveCount: "",
+  before: null,
   proxy: null,
   hops: [NEW_HOP],
 };
@@ -95,6 +109,17 @@ export function proxyHasPassword(kind: ProxyKindItem): boolean {
 
 const number = (value: number | null) => (value === null ? "" : String(value));
 
+/** Arguments as lines, and back: an empty line is an empty argument, so that a file that has one
+ *  is saved as it was. The end of the last line is not a line more. */
+function linesOf(args: readonly string[]): string {
+  return args.join("\n") + (args.at(-1) === "" ? "\n" : "");
+}
+function argsOf(lines: string): string[] {
+  const args = lines.split(/\r?\n/);
+  if (args.at(-1) === "") args.pop();
+  return args;
+}
+
 /** The form for profile `name` as its file says it. */
 export function profileFormOf(name: string, fields: ProfileFields_Serialize): ProfileForm {
   return {
@@ -102,6 +127,10 @@ export function profileFormOf(name: string, fields: ProfileFields_Serialize): Pr
     connectTimeout: number(fields.connectTimeout),
     keepaliveInterval: number(fields.keepaliveInterval),
     keepaliveCount: number(fields.keepaliveCount),
+    before:
+      fields.before === null
+        ? null
+        : { program: fields.before.program, args: linesOf(fields.before.args), timeout: number(fields.before.timeout) },
     proxy:
       fields.proxy === null
         ? null
@@ -124,9 +153,11 @@ export function profileFormOf(name: string, fields: ProfileFields_Serialize): Pr
   };
 }
 
-/** A field to change before saving: the profile's own, the proxy's, or one hop's (from 0). */
+/** A field to change before saving: the profile's own, its program's, the proxy's, or one hop's
+ *  (from 0). */
 export type ProfileProblem =
   | { readonly field: "name" | "connectTimeout" | "keepaliveInterval" | "keepaliveCount" }
+  | { readonly field: "beforeProgram" | "beforeTimeout" }
   | { readonly field: "proxyHost" | "proxyPort" }
   | { readonly field: "hops" }
   | { readonly field: "hopHost" | "hopPort" | "hopUser" | "hopAuth"; readonly hop: number };
@@ -147,8 +178,8 @@ function said(value: string): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
-/** What the form saves, with its name, or the first field to change. A route needs a proxy or
- *  a hop; the configuration checks the rest as SpelaionDB does. */
+/** What the form saves, with its name, or the first field to change. A route needs a program to
+ *  run first, a proxy or a hop; the configuration checks the rest as SpelaionDB does. */
 export function profileFieldsOf(
   form: ProfileForm,
 ): { readonly ok: { readonly name: string; readonly fields: ProfileFields_Deserialize } } | { readonly problem: ProfileProblem } {
@@ -167,6 +198,13 @@ export function profileFieldsOf(
     if (Number.isNaN(value)) return { problem: { field } };
     numbers[field] = value;
   }
+  let before: BeforeFields | null = null;
+  if (form.before !== null) {
+    if (form.before.program.trim() === "") return { problem: { field: "beforeProgram" } };
+    const timeout = wholeNumber(form.before.timeout, 1, 600);
+    if (Number.isNaN(timeout)) return { problem: { field: "beforeTimeout" } };
+    before = { program: form.before.program.trim(), args: argsOf(form.before.args), timeout };
+  }
   let proxy: ProfileFields_Deserialize["proxy"] = null;
   if (form.proxy !== null) {
     if (form.proxy.host.trim() === "") return { problem: { field: "proxyHost" } };
@@ -180,7 +218,7 @@ export function profileFieldsOf(
       password: proxyHasPassword(form.proxy.kind) ? said(form.proxy.password) : null,
     };
   }
-  if (form.proxy === null && form.hops.length === 0) return { problem: { field: "hops" } };
+  if (form.before === null && form.proxy === null && form.hops.length === 0) return { problem: { field: "hops" } };
   const hops: HopFields_Deserialize[] = [];
   for (const [index, hop] of form.hops.entries()) {
     if (hop.host.trim() === "") return { problem: { field: "hopHost", hop: index } };
@@ -207,6 +245,7 @@ export function profileFieldsOf(
         connectTimeout: numbers.connectTimeout ?? null,
         keepaliveInterval: numbers.keepaliveInterval ?? null,
         keepaliveCount: numbers.keepaliveCount ?? null,
+        before,
         proxy,
         hops,
       },
