@@ -259,6 +259,8 @@ struct Seen {
     cut: watch::Sender<usize>,
     /// How many sessions each of its connections takes; 0 for as many as asked.
     takes: AtomicUsize,
+    /// The passwords it was sent.
+    passwords: Mutex<Vec<String>>,
 }
 
 impl Seen {
@@ -286,7 +288,8 @@ impl russh::server::Handler for Ssh {
         Ok(Auth::Accept)
     }
 
-    async fn auth_password(&mut self, _user: &str, _password: &str) -> Result<Auth, Self::Error> {
+    async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
+        self.seen.passwords.lock().unwrap().push(password.into());
         Ok(Auth::Accept)
     }
 
@@ -525,6 +528,34 @@ fn write_vaulted(root: &Path, port: u16, extra: &str) {
         "servers/vaulted.toml",
         &server.replace("auth = [\"key\"]", "auth = [\"password\"]"),
     );
+}
+
+/// A hop that a profile's file ends with, logged in to as `u` with `password`.
+fn hop(port: u16, password: &str) -> String {
+    format!(
+        "[[hops]]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"u\"\nauth = [\"password\"]\n\
+         {password}"
+    )
+}
+
+/// A Telnet device through the profile `vpn`.
+fn write_device(root: &Path, port: u16, extra: &str) {
+    write(
+        root,
+        "servers/device.toml",
+        &format!(
+            "schema_version = 1\nprotocol = \"telnet\"\nhost = \"127.0.0.1\"\nport = {port}\n\
+             tunnel = \"vpn\"\n{extra}"
+        ),
+    );
+}
+
+/// Makes `file` log in as another user than `u`: it is another server's then.
+fn change_user(file: &Path) {
+    let text = std::fs::read_to_string(file).unwrap();
+    let changed = text.replace("user = \"u\"", "user = \"another\"");
+    assert_ne!(changed, text);
+    std::fs::write(file, changed).unwrap();
 }
 
 /// The explorer tries nothing else with a server that has no SFTP.
@@ -1192,6 +1223,30 @@ async fn who_asks_while_it_runs_waits_for_no_other_run() {
     assert_eq!((fixture.runs(), fixture.seen.connections()), (2, 0));
 }
 
+/// Who runs it for the others may give up: the next one that waits runs it.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_gives_up_leaves_its_turn_to_who_waits() {
+    let fixture = fixture("waits", 30).await;
+    let started = beside(fixture.out(), "started");
+    let first = fixture
+        .core
+        .open(&key("web"), SIZE, Arc::new(NonInteractive))
+        .await
+        .expect("it resolves");
+    until("it runs", || started.exists()).await;
+    let give_up = async {
+        // Time for the other to wait for the first one's run.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(runs(&started), 1);
+        fixture.core.close(first);
+        until("who waited runs it", || runs(&started) == 2).await;
+        std::fs::write(beside(fixture.out(), "go"), "").unwrap();
+    };
+    let ((_, state), ()) = tokio::join!(fixture.forward("web2"), give_up);
+    assert!(matches!(state, ForwardState::Listening { .. }), "{state:?}");
+    assert_eq!(fixture.runs(), 1, "the first one's was stopped");
+}
+
 /// The server's own tool ends before the profile's program runs, since it may be what the program
 /// needs: a run that ended meanwhile, for another server, does not serve it.
 #[tokio::test(flavor = "multi_thread")]
@@ -1303,21 +1358,12 @@ async fn a_hops_password_is_read_after_the_profiles_program() {
         let root = fixture.dir.path();
         let viewer = root.join("viewer.txt");
         write_tool(root, "viewer", "ok", &viewer, "");
-        let hop = format!(
-            "[[hops]]\nhost = \"127.0.0.1\"\nport = {}\nuser = \"u\"\nauth = [\"password\"]\n\
-             {FROM_THE_VAULT}",
-            fixture.port
+        add(
+            &root.join("tunnels").join("vpn.toml"),
+            &hop(fixture.port, FROM_THE_VAULT),
         );
-        add(&root.join("tunnels").join("vpn.toml"), &hop);
-        write(
-            root,
-            "servers/device.toml",
-            &format!(
-                "schema_version = 1\nprotocol = \"telnet\"\nhost = \"127.0.0.1\"\nport = {}\n\
-                 tunnel = \"vpn\"\n[[tools]]\nname = \"viewer\"\nport = 5900\n",
-                fixture.port
-            ),
-        );
+        let tools = "[[tools]]\nname = \"viewer\"\nport = 5900\n";
+        write_device(root, fixture.port, tools);
         let vault = Vault::behind(&[fixture.out()]);
         let fixture = Fixture {
             core: core_with(root, &[], Arc::new(SystemKeychain), vault.clone()),
@@ -1408,6 +1454,125 @@ async fn a_password_not_read_after_it_stops_the_opening() {
     assert_eq!((fixture.runs(), fixture.seen.connections()), (4, 0));
 }
 
+/// The test of a profile alone says which password was not read, and not what its command wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profiles_test_does_not_say_what_a_password_command_wrote() {
+    let fixture = fixture("ok", 30).await;
+    let root = fixture.dir.path();
+    add(
+        &root.join("tunnels").join("vpn.toml"),
+        &hop(fixture.port, FROM_THE_VAULT),
+    );
+    let vault = Vault::behind(&[root.join("never")]);
+    let core = core_with(root, &[], Arc::new(SystemKeychain), vault.clone());
+    let error = core
+        .check_profile("vpn", Arc::new(NonInteractive))
+        .await
+        .expect_err("not tested");
+    let CheckError::Secrets(why) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(vault.asked.load(Ordering::SeqCst), 1);
+    let said = format!("{error} {error:?} {}", &*why.for_person());
+    assert!(!said.contains("no route to the vault"), "{said}");
+}
+
+/// The explorer as another user connects more than once until it opens: the password is asked for
+/// once all the same, since what gives it may ask the person each time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_is_read_once_for_all_the_connections_of_an_opening() {
+    let fixture = fixture("ok", 30).await;
+    let root = fixture.dir.path();
+    write_vaulted(root, fixture.port, "tunnel = \"vpn\"\n");
+    let vault = Vault::behind(&[fixture.out()]);
+    let core = core_with(root, &[], Arc::new(SystemKeychain), vault.clone());
+    let opened = core
+        .open_files_as(&key("vaulted"), "other", Arc::new(NonInteractive))
+        .await;
+    // The server's `sudo` ends at once.
+    assert!(matches!(opened, Err(FilesError::Failed { .. })));
+    assert!(
+        fixture.seen.connections() > 1,
+        "it connected more than once"
+    );
+    assert_eq!(vault.asked.load(Ordering::SeqCst), 1);
+}
+
+/// Everything that reads the password of a hop of the profile `vpn` once its program has ended.
+#[derive(Debug, Clone, Copy)]
+enum Opens {
+    Session,
+    Forward,
+    Explorer,
+    Test,
+    TestOfTheProfile,
+    Telnet,
+}
+
+impl Fixture {
+    /// Does it, until it opened or failed.
+    async fn tries(&self, opens: Opens) {
+        let (web, nobody) = (key("web"), Arc::new(NonInteractive));
+        match opens {
+            Opens::Session => drop(self.open("web").await),
+            Opens::Telnet => drop(self.open("device").await),
+            Opens::Forward => drop(self.forward("web").await),
+            Opens::Explorer => drop(self.core.open_files(&web, nobody).await),
+            Opens::Test => drop(self.core.check_connection(&web, nobody).await.unwrap()),
+            Opens::TestOfTheProfile => drop(self.core.check_profile("vpn", nobody).await.unwrap()),
+        }
+    }
+}
+
+/// The program may take minutes. A hop that the person makes another meanwhile, whose password they
+/// save too, is not the one that is connected to: it is never sent the new one's password.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hop_never_gets_the_password_of_the_one_that_took_its_place_meanwhile() {
+    for opens in [
+        Opens::Session,
+        Opens::Forward,
+        Opens::Explorer,
+        Opens::Test,
+        Opens::TestOfTheProfile,
+        Opens::Telnet,
+    ] {
+        for changed in [false, true] {
+            let fixture = fixture("waits", 30).await;
+            let root = fixture.dir.path();
+            let profile = root.join("tunnels").join("vpn.toml");
+            let saved = "password = { secret = \"keychain:hop\" }\n";
+            add(&profile, &hop(fixture.port, saved));
+            write_device(root, fixture.port, "");
+            let keychain = Arc::new(Memory::default());
+            let holds = |password: &str| {
+                *keychain.0.lock().unwrap() = vec![("hop".to_owned(), password.to_owned())];
+            };
+            holds("the first one's");
+            let fixture = Fixture {
+                core: core_with(root, &[], keychain.clone(), Arc::new(NoPrograms)),
+                ..fixture
+            };
+            let meanwhile = async {
+                let started = beside(fixture.out(), "started");
+                until("the program runs", || started.exists()).await;
+                if changed {
+                    change_user(&profile);
+                    holds("the other's");
+                }
+                std::fs::write(beside(fixture.out(), "go"), "").unwrap();
+            };
+            tokio::join!(fixture.tries(opens), meanwhile);
+            let sent = fixture.seen.passwords.lock().unwrap().clone();
+            if changed {
+                assert!(sent.is_empty(), "{opens:?}: {sent:?}");
+            } else {
+                assert!(!sent.is_empty(), "{opens:?}");
+                assert!(sent.iter().all(|sent| sent == "the first one's"));
+            }
+        }
+    }
+}
+
 /// A keychain in memory, with nothing in it.
 #[derive(Default)]
 struct Memory(Mutex<Vec<(String, String)>>);
@@ -1431,8 +1596,11 @@ impl Keychain for Memory {
     }
 }
 
-/// Types a password, and asks for it to be remembered.
-struct Types;
+/// Types a password, and asks for it to be remembered; the server's file, if there is one here,
+/// says another user by then.
+struct Types {
+    meanwhile: Option<PathBuf>,
+}
 
 #[async_trait]
 impl Interaction for Types {
@@ -1455,6 +1623,9 @@ impl Interaction for Types {
             ),
             "{request:?}"
         );
+        if let Some(file) = &self.meanwhile {
+            change_user(file);
+        }
         Some(PasswordAnswer {
             password: Secret::new("typed"),
             remember: true,
@@ -1463,9 +1634,15 @@ impl Interaction for Types {
 }
 
 /// A password typed for a server whose program runs first is offered to be remembered, and is, as
-/// for any other.
+/// for any other: only while the file still has that server.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_password_typed_after_it_is_remembered() {
+    for changes in [false, true] {
+        a_password_is_typed(changes).await;
+    }
+}
+
+async fn a_password_is_typed(changes: bool) {
     let fixture = fixture("ok", 30).await;
     let root = fixture.dir.path();
     let server = server(
@@ -1478,13 +1655,20 @@ async fn a_password_typed_after_it_is_remembered() {
         "servers/typed.toml",
         &server.replace("auth = [\"key\"]", "auth = [\"password\"]"),
     );
+    let meanwhile = changes.then(|| root.join("servers").join("typed.toml"));
     let keychain = Arc::new(Memory::default());
     let fixture = Fixture {
         core: core_with(root, &[], keychain.clone(), Arc::new(NoPrograms)),
         ..fixture
     };
-    let went = fixture.open_asking("typed", Arc::new(Types)).await;
+    let went = fixture
+        .open_asking("typed", Arc::new(Types { meanwhile }))
+        .await;
     went.connected();
+    if changes {
+        assert!(keychain.0.lock().unwrap().is_empty());
+        return;
+    }
     assert_eq!(
         *keychain.0.lock().unwrap(),
         [("mine".to_owned(), "typed".to_owned())]
@@ -1538,15 +1722,7 @@ fn in_no_debug(what: &impl std::fmt::Debug) {
 async fn a_telnet_device_waits_for_it_too() {
     for (mode, connections) in [("ok", 1), ("fail", 0)] {
         let fixture = fixture(mode, 30).await;
-        write(
-            fixture.dir.path(),
-            "servers/device.toml",
-            &format!(
-                "schema_version = 1\nprotocol = \"telnet\"\nhost = \"127.0.0.1\"\nport = {}\n\
-                 tunnel = \"vpn\"\n",
-                fixture.port
-            ),
-        );
+        write_device(fixture.dir.path(), fixture.port, "");
         let fixture = Fixture {
             core: core(fixture.dir.path()),
             ..fixture
