@@ -270,8 +270,9 @@ The clients start SpelaionSSH's own program with `mcp`, which is the server and 
 It works with the app closed. The path written is where the app is now: **if you move the app,
 or delete the AppImage for one with another name, the clients cannot start it** until you open
 the app from its new place and press **Update configuration** on each. An update from inside the
-app keeps its place. When the app runs from a temporary copy (a macOS app opened from where it
-was downloaded, for example) no client can be set up: move it to Applications and open it there.
+app keeps its place. When the app runs from a place that will not last (on macOS, opened from
+the disk image it was downloaded in, or from where it was downloaded) no client can be set up:
+move it to Applications and open it there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agents-configuration-dark.png">

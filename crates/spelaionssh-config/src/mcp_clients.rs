@@ -229,13 +229,13 @@ impl ClientHomes {
 }
 
 /// The path a client can start this app by, now and after a restart. `None` when there is none:
-/// the app runs from a copy the system made for this once.
+/// the app runs from a copy the system made for this once, or from the image it was downloaded in.
 ///
 /// - An AppImage runs from a folder that is another one at every start: its own file is what
 ///   lasts (`$APPIMAGE`). Both variables are inherited by what an AppImage starts, so they count
 ///   only when `exe` is inside `$APPDIR`: another program's AppImage is never written.
 /// - macOS runs an app just downloaded from a random folder (`AppTranslocation`) until it is
-///   moved.
+///   moved, and one opened in its disk image is there only until the image is ejected.
 /// - Linux says ` (deleted)` after the path of a program replaced by an update while it runs:
 ///   the new one is at the same path.
 pub fn lasting_program(
@@ -251,10 +251,31 @@ pub fn lasting_program(
     if appdir.is_some_and(|folder| folder.is_absolute() && exe.starts_with(folder)) {
         return lasting(appimage?);
     }
-    if exe.iter().any(|part| part == "AppTranslocation") {
+    if not_moved_since_downloaded(exe) {
         return None;
     }
     lasting(exe).or_else(|| lasting(Path::new(exe.to_str()?.strip_suffix(" (deleted)")?)))
+}
+
+/// Whether macOS has `exe` only for now, by its path: in the random folder it runs a downloaded
+/// app from, or in the disk image of the download. An image's volume is called as its app (a
+/// second one open is `SpelaionSSH 1`): an app in a volume of any other name is on another disk,
+/// and stays.
+fn not_moved_since_downloaded(exe: &Path) -> bool {
+    let parts: Vec<&str> = exe.iter().filter_map(|part| part.to_str()).collect();
+    let in_its_image = matches!(parts.as_slice(), [_, "Volumes", volume, app, ..]
+        if app.strip_suffix(".app").is_some_and(|app| is_volume_of(volume, app)));
+    in_its_image || parts.contains(&"AppTranslocation")
+}
+
+/// Whether macOS calls `volume` the image of `app`: by its name, with a number when that was taken.
+fn is_volume_of(volume: &str, app: &str) -> bool {
+    volume.strip_prefix(app).is_some_and(|rest| {
+        rest.is_empty()
+            || rest.strip_prefix(' ').is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+            })
+    })
 }
 
 /// What a client runs to start our server.
@@ -1328,5 +1349,33 @@ mod tests {
             without_comments("[\"a#b\".'c#d'] # tok-1\n# tok-2\r\nkey = "),
             "[\"a#b\".'c#d'] # …\n# …\nkey = "
         );
+    }
+
+    /// By their paths alone: a test cannot make a folder in `/Volumes`.
+    #[test]
+    fn an_app_in_the_image_it_was_downloaded_in_does_not_last_and_one_on_another_disk_does() {
+        let program = "SpelaionSSH.app/Contents/MacOS/spelaionssh-desktop";
+        for gone in [
+            "/Volumes/SpelaionSSH",
+            "/Volumes/SpelaionSSH 1",
+            "/Volumes/SpelaionSSH 12",
+            "/private/var/folders/x/T/AppTranslocation/1F/d",
+        ] {
+            let exe = Path::new(gone).join(program);
+            assert!(not_moved_since_downloaded(&exe), "{gone}");
+        }
+        for stays in [
+            "/Applications",
+            "/Users/ann/Applications",
+            "/Volumes/Work",
+            "/Volumes/Work/Applications",
+            "/Volumes/SpelaionSSH disk",
+            "/Volumes/SpelaionSSH2",
+            "/Volumes/SpelaionSSH/Applications",
+            "/Users/ann/Volumes/SpelaionSSH",
+        ] {
+            let exe = Path::new(stays).join(program);
+            assert!(!not_moved_since_downloaded(&exe), "{stays}");
+        }
     }
 }
