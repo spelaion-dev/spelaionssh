@@ -211,7 +211,9 @@ timeout = 30               # seconds it may take; 30 when absent, at most 600
 - **A program and its arguments, never a shell.** Only `${user.…}` is replaced, each inside its own
   argument, and the result is checked again. A name is looked up in the folders of the `PATH`,
   never in the current one. It starts in your home folder, with no window and no input, and is
-  given nothing of the server nor any secret.
+  given nothing of the server nor any secret. On Linux and macOS it has no terminal either: a `sudo`
+  that needs a password fails at once, so give it a rule with no password in `sudoers` or a
+  graphical helper (`sudo -A` with `SUDO_ASKPASS`).
 - **It has to end with 0 within its time limit**, or nothing is opened and the error says why. At
   the limit, or when you cancel, it is stopped with what it started, but for what runs as another
   user (`sudo`) or was set apart from it on purpose (`setsid`, or a program that leaves its job on
@@ -221,8 +223,10 @@ timeout = 30               # seconds it may take; 30 when absent, at most 600
   of it. One that has to last should write to a file, or nowhere.
 - **Once for each route that opens,** for whatever you start: a session, the explorer, a transfer, a
   forward, a connection test, or a tool started on the server. A route already up does not run it
-  again, and nothing runs it again on its own. It has to be safe to run twice. Several servers of
-  the same profile opened together share a run.
+  again, and nothing runs it again on its own. It has to be safe to run twice. What you open through
+  the same profile while it runs shares that run, and its result (ADR-047).
+- **The route's passwords are read once it has ended well,** so a command that gives one (`cmd:`,
+  `op://`) can need the VPN.
 - **Never for an agent**, also while the route is up: its call is refused, without saying which
   program it is. When an agent proposes a server that goes through the profile, the review says
   which program would run.
@@ -1361,7 +1365,7 @@ time_limit = 60            # seconds it may run before connecting; 60 when absen
   (it is stopped) or cannot start, the connection does not start. Its output is shown in the
   session's terminal, and never written to the session's log. Closing the session stops it. What it
   started is stopped or left running as [a network profile's program](#a-program-before-the-route)
-  says.
+  says, and like it, it has no terminal, and the route's passwords are read once it has ended well.
 - **From a team folder:** the first time a team folder asks for a given tool of yours, you are
   asked. A yes is kept in `ssh/before-connect.toml` in your personal folder, by the folder and
   the tool, and that folder is not asked about that tool again; a no is not kept, so the next
@@ -1460,12 +1464,12 @@ variable never chooses what it names. `description` and `tags` are shown as writ
 | `op://…` | 1Password, read with its command |
 | `cmd:<command>` | A command's output: your team's secret manager |
 
-The app reads the value when it connects and keeps it only in memory. `op://` and `cmd:` run a
-program: only from your personal files, never from a team folder's, trusted or not (a repository's
-file never chooses a program to run, nor does a profile hop's `command`). One that has not ended
-after 30 seconds is stopped, with everything it started. A command's output is never shown, nor the
-command itself when it fails: only how it ended and what it said on its error output. Variables are
-not replaced in a reference: it is read as written.
+The app reads the value when it connects, after whatever runs before connecting, and keeps it only
+in memory. `op://` and `cmd:` run a program: only from your personal files, never from a team
+folder's, trusted or not (a repository's file never chooses a program to run, nor does a profile
+hop's `command`). One that has not ended after 30 seconds is stopped, with everything it started. A
+command's output is never shown, nor the command itself when it fails: only how it ended and what it
+said on its error output. Variables are not replaced in a reference: it is read as written.
 
 Which keychain entry a reference reads, all in the keychain service `Spelaion`, shared with
 SpelaionDB:

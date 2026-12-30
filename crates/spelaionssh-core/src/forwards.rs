@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::routes::Held;
+use crate::said::Said;
 use crate::session::LifeId;
 use crate::under_way::UpdateInstalling;
 
@@ -133,7 +134,7 @@ pub enum ForwardState {
     /// (remote).
     Listening { port: u32 },
     /// It could not listen, or its connection ended. Nothing reopens it.
-    Failed { message: String },
+    Failed { message: Said },
     /// Stopped by the person.
     Stopped,
 }
@@ -315,6 +316,7 @@ impl Forwards {
                 state = ended.ended() => Err(format!("the connection ended: {state:?}")),
             };
             if let Err(message) = result {
+                let message = message.into();
                 forwards.set(id, ForwardState::Failed { message });
             }
             drop(lease);

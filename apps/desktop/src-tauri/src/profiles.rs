@@ -13,7 +13,7 @@ use spelaionssh_config::{
     Config, PasswordPlace, PasswordRef, ProfileBefore, ProfileFile, ProfileHop, ProfileProxy,
     ProfileProxyKind, ProfileWay, personal_folder,
 };
-use spelaionssh_core::{CheckError, CheckOutcome, CheckPart, ConnectionCheck};
+use spelaionssh_core::{CheckError, CheckOutcome, CheckPart, ConnectionCheck, Said};
 use spelaionssh_desktop_macros::command;
 use tauri::{State, WebviewWindow};
 
@@ -369,7 +369,8 @@ pub struct CheckStepItem {
     pub outcome: CheckOutcomeItem,
     /// The last of what the tool or the profile's program wrote when it stopped the test, as it
     /// wrote it.
-    pub said: Option<String>,
+    #[specta(type = Option<String>)]
+    pub said: Option<Said>,
 }
 
 /// The steps of a test, for the page.

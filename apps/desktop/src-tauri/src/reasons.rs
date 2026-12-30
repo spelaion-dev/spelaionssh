@@ -30,7 +30,7 @@ use spelaionssh_core::tools::{ProgramMissing, StartToolError};
 use spelaionssh_core::transfer::{SealError, TransferError};
 use spelaionssh_core::{
     AgentError, AuthorityKeyProblem, CheckError, GroupError, HostsProblem, KdfSetting,
-    KeyFileError, KnownHostsError, PersonAction, StoreError,
+    KeyFileError, KnownHostsError, PersonAction, Said, StoreError,
 };
 
 use crate::connections::EnvironmentNameItem;
@@ -614,7 +614,8 @@ pub enum ReasonItem {
     /// the tool that runs before connecting printed when it stopped it.
     HostUnavailable {
         failure: Box<FailureKindItem>,
-        said: Option<String>,
+        #[specta(type = Option<String>)]
+        said: Option<Said>,
     },
     EngineNotHere {
         engine: String,
@@ -682,7 +683,8 @@ pub enum ReasonItem {
     /// the last of what the tool that runs before connecting printed when it stopped it.
     FilesUnavailable {
         failure: Box<FailureKindItem>,
-        said: Option<String>,
+        #[specta(type = Option<String>)]
+        said: Option<Said>,
     },
     /// The server could not be reached, for a reason only the person settles in the app.
     FilesNeedPerson {
@@ -1510,7 +1512,7 @@ pub fn container(error: ContainerError) -> Reasoned {
     match error {
         ContainerError::Unavailable(unreached) => ReasonItem::HostUnavailable {
             failure: Box::new(unreached.kind().clone().into()),
-            said: unreached.said().map(str::to_owned),
+            said: unreached.said().cloned(),
         }
         .into(),
         ContainerError::Kube(error) => kube(*error),
@@ -1598,7 +1600,7 @@ pub fn kube(error: KubeError) -> Reasoned {
         .into(),
         KubeError::HostUnavailable { unreached } => ReasonItem::HostUnavailable {
             failure: Box::new(unreached.kind().clone().into()),
-            said: unreached.said().map(str::to_owned),
+            said: unreached.said().cloned(),
         }
         .into(),
         KubeError::HostFull { message } => ReasonItem::NoFreeSession { detail: message }.into(),
@@ -1669,7 +1671,7 @@ pub fn files(error: FilesError) -> Reasoned {
         FilesError::UpdateInstalling(_) => ReasonItem::UpdateInstalling.into(),
         FilesError::Unavailable(unreached) => ReasonItem::FilesUnavailable {
             failure: Box::new(unreached.kind().clone().into()),
-            said: unreached.said().map(str::to_owned),
+            said: unreached.said().cloned(),
         }
         .into(),
         FilesError::Unresolved(error) => resolve(error),

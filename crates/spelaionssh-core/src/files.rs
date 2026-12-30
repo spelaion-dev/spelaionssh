@@ -27,14 +27,14 @@ use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::{Config as SftpConfig, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use spelaion_transport::{
-    ConnectionState, HopProblem, Interaction, ProgramEnd, RouteSpec, Secret, TransportError,
+    ConnectionState, HopProblem, Interaction, ProgramEnd, Secret, TransportError,
 };
 use spelaionssh_config::{FilesProtocol, ResolvedConnection, ResolvedEndpoint};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{OnceCell, mpsc, watch};
 
 use crate::route::{self, Plan, RouteSecrets};
-use crate::routes::{Asker, BeforeRun, Lease, Routes, Unavailable};
+use crate::routes::{Asker, BeforeRun, Lease, RouteToOpen, Routes, Unavailable};
 use crate::under_way::{Change, Starts, Work};
 
 mod for_agent;
@@ -513,14 +513,14 @@ struct Channel {
 impl Opener {
     /// A route with no secrets read: for channels after the first, on a connection that is up
     /// (a connection that is not is opened asking the person).
-    fn route(&self) -> Result<RouteSpec, FilesError> {
+    fn route(&self) -> Result<RouteToOpen, FilesError> {
         match route::plan(&self.connection, RouteSecrets::default()) {
-            Plan::Connection { route } => Ok(route),
+            Plan::Connection { route } => Ok(route.into()),
             Plan::Stream { .. } => Err(FilesError::NotSsh),
         }
     }
 
-    async fn channel(&self, route: RouteSpec, asker: Asker) -> Result<Channel, FilesError> {
+    async fn channel(&self, route: RouteToOpen, asker: Asker) -> Result<Channel, FilesError> {
         if let How::Sudo { user, password } = &self.how {
             return self.sudo_channel(route, asker, user, password).await;
         }
@@ -561,7 +561,7 @@ impl Opener {
     /// A session channel of the route, as `asker`'s work.
     async fn session(
         &self,
-        route: RouteSpec,
+        route: RouteToOpen,
         asker: Asker,
     ) -> Result<crate::routes::Opened, FilesError> {
         self.routes
@@ -588,6 +588,9 @@ impl Opener {
                 Unavailable::BeforeConnect(stopped) => {
                     FilesError::Unavailable(crate::Unreached::stopped(&stopped))
                 }
+                Unavailable::NotRead(why) => {
+                    FilesError::Unavailable(crate::Unreached::not_read(&why))
+                }
                 Unavailable::Closing => FilesError::Unavailable(crate::Unreached::closing()),
             })
     }
@@ -602,7 +605,7 @@ impl Opener {
     /// nothing remembered on the server.
     async fn sudo_channel(
         &self,
-        route: RouteSpec,
+        route: RouteToOpen,
         asker: Asker,
         user: &str,
         password: &Mutex<Option<Secret>>,
@@ -685,7 +688,7 @@ impl Opener {
     /// a channel of its own.
     async fn sftp_program(
         &self,
-        route: RouteSpec,
+        route: RouteToOpen,
         asker: Asker,
     ) -> Result<&'static str, FilesError> {
         for program in SFTP_SERVERS {
@@ -896,13 +899,13 @@ impl Files {
         }
     }
 
-    /// Opens the explorer's channel on `connection`'s route (logging in with `route`, its
-    /// secrets read, when the server has no connection yet), as `asker`'s work, running the
+    /// Opens the explorer's channel on `connection`'s route (logging in with `route` when the
+    /// server has no connection yet), as `asker`'s work, running the
     /// server's before-connect tool as `before` says when the route must connect.
     pub(crate) async fn open(
         routes: Routes,
         connection: ResolvedConnection,
-        route: RouteSpec,
+        route: RouteToOpen,
         interaction: Arc<dyn Interaction>,
         as_user: Option<&str>,
         asker: Asker,
@@ -938,7 +941,7 @@ impl Files {
     pub(crate) async fn open_in(
         routes: Routes,
         connection: ResolvedConnection,
-        route: RouteSpec,
+        route: RouteToOpen,
         interaction: Arc<dyn Interaction>,
         asker: Asker,
         before: BeforeRun,
@@ -957,7 +960,7 @@ impl Files {
     }
 
     /// [`Files::open`] and [`Files::open_in`], once they know how and where.
-    async fn begin(opener: Opener, route: RouteSpec) -> Result<Files, FilesError> {
+    async fn begin(opener: Opener, route: RouteToOpen) -> Result<Files, FilesError> {
         if matches!(opener.connection.endpoint, ResolvedEndpoint::Telnet { .. }) {
             return Err(FilesError::NotSsh);
         }
@@ -1859,7 +1862,7 @@ enum NotStarted {
 /// is on, the explorer and what the server offers.
 async fn explore(
     opener: &Opener,
-    route: RouteSpec,
+    route: RouteToOpen,
 ) -> Result<(u32, Explorer, russh_sftp::protocol::Version), NotStarted> {
     let channel = match opener.channel(route, opener.asker).await {
         Ok(channel) => channel,

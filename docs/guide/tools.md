@@ -65,8 +65,9 @@ before_connect = "vpn"     # one of your tools; "" for none
 The tab says it is running, its output is shown in the session's terminal, and it must end
 within its time limit (60 seconds when not set). If it fails, runs out of time or cannot start,
 the session does not connect, and says why. It must be a tool you defined: never one the app
-brings. What it leaves running when it ends well goes on, as [a network profile's
-program](routes.md) does.
+brings. As with [a network profile's program](routes.md), what it leaves running when it ends well
+goes on, the route's passwords are read after it, and on Linux and macOS it has no terminal to ask
+in.
 
 The first time a team folder asks to run a given tool of yours, the app asks (**Run … before
 connecting?**), naming the program it starts. **Allow and run** keeps your answer for that folder

@@ -22,9 +22,10 @@ use crate::tools::ProgramMissing;
 /// The programs of the person's profiles that run now. Cloning it gives another handle to the
 /// same ones.
 ///
-/// One at a time for each profile: thirty servers opened together behind a VPN do not start it
-/// thirty times at once. Who was already waiting when a run began shares its result; who came
-/// later runs it again, since what it found may be old.
+/// One at a time for each profile, and who asks before a run ends shares its result (ADR-047):
+/// thirty servers opened together behind a VPN start it once, and with the VPN down none of them
+/// waits for its limit twice. Who asks once it has ended runs it again, since what it found may be
+/// old.
 #[derive(Clone, Default)]
 pub(crate) struct ProfilePrograms {
     turns: Arc<Mutex<HashMap<String, Weak<Turn>>>>,
@@ -39,27 +40,31 @@ struct Turn {
 /// The last run that ended while somebody else waited.
 struct Last {
     program: ResolvedProfileProgram,
-    began: Instant,
+    ended: Instant,
     ran: Ran,
 }
 
-impl ProfilePrograms {
-    /// Runs `program` to its end, or waits for the run that serves. `Err` when the route must not
-    /// open. Dropping the future stops the program, if this one is running it.
-    pub(crate) async fn run(&self, program: &ResolvedProfileProgram) -> Result<Ran, Box<Stopped>> {
-        let asked = Instant::now();
-        let turn = self.turn(&program.profile);
+/// A program asked for, not waited for yet: a run that ends from now on serves.
+pub(crate) struct Asked {
+    program: ResolvedProfileProgram,
+    turn: Arc<Turn>,
+    at: Instant,
+}
+
+impl Asked {
+    /// Runs the program to its end, or waits for the run that serves. `Err` when the route must
+    /// not open. Dropping the future stops the program, if this one is running it.
+    pub(crate) async fn run(&self) -> Result<Ran, Box<Stopped>> {
         let ran = {
             // Never closed: an error would only mean that nobody else runs it.
-            let _mine = turn.free.acquire().await.ok();
-            match turn.shared(program, asked) {
+            let _mine = self.turn.free.acquire().await.ok();
+            match self.turn.shared(&self.program, self.at) {
                 Some(ran) => ran,
                 None => {
-                    let began = Instant::now();
-                    let ran = launched(program).await;
-                    *turn.last() = Some(Last {
-                        program: program.clone(),
-                        began,
+                    let ran = launched(&self.program).await;
+                    *self.turn.last() = Some(Last {
+                        program: self.program.clone(),
+                        ended: Instant::now(),
                         ran: ran.clone(),
                     });
                     ran
@@ -68,8 +73,24 @@ impl ProfilePrograms {
         };
         match &ran.result {
             Ok(()) => Ok(ran),
-            Err(problem) => Err(stopped(program, problem.clone(), Some(ran))),
+            Err(problem) => Err(stopped(&self.program, problem.clone(), Some(ran))),
         }
+    }
+}
+
+impl ProfilePrograms {
+    /// Asks for `program` now, to run it, or share a run of it, later.
+    pub(crate) fn ask(&self, program: &ResolvedProfileProgram) -> Asked {
+        Asked {
+            program: program.clone(),
+            turn: self.turn(&program.profile),
+            at: Instant::now(),
+        }
+    }
+
+    /// [`ask`](Self::ask) and [`Asked::run`] in one.
+    pub(crate) async fn run(&self, program: &ResolvedProfileProgram) -> Result<Ran, Box<Stopped>> {
+        self.ask(program).run().await
     }
 
     fn turn(&self, profile: &str) -> Arc<Turn> {
@@ -92,11 +113,11 @@ impl Turn {
         self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the last run gave, if it began once `program` was already asked for and is the same.
+    /// What the last run gave, if it ended once `program` was already asked for and is the same.
     fn shared(&self, program: &ResolvedProfileProgram, asked: Instant) -> Option<Ran> {
         self.last()
             .as_ref()
-            .filter(|last| last.began >= asked && last.program == *program)
+            .filter(|last| last.ended >= asked && last.program == *program)
             .map(|last| last.ran.clone())
     }
 }
@@ -287,7 +308,29 @@ mod tests {
         }
     }
 
-    /// Only who already waited when the run began, and only for the same program with the same
+    /// The Store's programs are links that `metadata` cannot follow, and that start all the same.
+    /// Here, a link to a folder that is gone.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_that_only_starting_it_follows_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let (gone, link) = (dir.path().join("gone"), dir.path().join("vpn.exe"));
+        std::fs::create_dir(&gone).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/j"])
+            .args([&link, &gone])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        std::fs::remove_dir(&gone).unwrap();
+        assert!(std::fs::metadata(&link).is_err());
+
+        assert_eq!(there(&link), Some(link.clone()));
+        assert_eq!(there(&dir.path().join("vpn")), Some(link));
+        assert_eq!(there(&gone), None);
+    }
+
+    /// Only who had asked when the run ended, and only for the same program with the same
     /// arguments: a profile edited meanwhile runs what it says now.
     #[test]
     fn a_result_is_shared_only_by_who_waited_for_that_program() {
@@ -300,19 +343,19 @@ mod tests {
         };
         let moment = Duration::from_millis(1);
         let asked = Instant::now();
-        let began = asked + moment;
+        let ended = asked + moment;
         let turn = Turn {
             free: Semaphore::new(1),
             last: Mutex::new(Some(Last {
                 program: program.clone(),
-                began,
+                ended,
                 ran: Ran::not_run(BeforeConnectProblem::Ended),
             })),
         };
         assert!(turn.shared(&program, asked).is_some());
-        assert!(turn.shared(&program, began).is_some());
+        assert!(turn.shared(&program, ended).is_some());
         assert!(
-            turn.shared(&program, began + moment).is_none(),
+            turn.shared(&program, ended + moment).is_none(),
             "an old one"
         );
         for other in [

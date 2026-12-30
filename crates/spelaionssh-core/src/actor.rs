@@ -33,11 +33,11 @@ use crate::local::LocalContainer;
 use crate::login_commands::LoginCommands;
 use crate::output::RecentOutput;
 use crate::pacing::{self, Typing};
-use crate::route::{self, Plan};
-use crate::routes::{Asker, BeforeRun, Opened, Routes, Step, Unavailable};
-use crate::saved_secrets::read_theirs;
+use crate::route::{self, Plan, RouteSecrets, runs_first};
+use crate::routes::{Asker, BeforeRun, Opened, RouteToOpen, Routes, Step, Unavailable};
+use crate::said::Said;
 use crate::screen::ScreenCopy;
-use crate::secrets::{Keychain, KeychainInteraction, Programs};
+use crate::secrets::{Keychain, KeychainInteraction, Programs, SecretsReader};
 use crate::server_figures::panes::Seat;
 use crate::session::{
     ConnectStage, DisconnectReason, FailedHop, FailedPlace, Failure, FailureKind, LifeId,
@@ -438,7 +438,7 @@ impl Actor {
                         kind: FailureKind::UnknownEncoding {
                             encoding: unknown.0.clone(),
                         },
-                        message: unknown.to_string(),
+                        message: unknown.to_string().into(),
                     },
                 });
             }
@@ -449,21 +449,44 @@ impl Actor {
                 return stopped.map(|failure| SessionState::Failed { failure: *failure });
             }
         };
-        let (plan, remember_in) = match self.plan(connection, personal, &keychain, &programs).await
-        {
-            Ok(planned) => planned,
-            Err(failure) => return Some(SessionState::Failed { failure: *failure }),
-        };
         // A password typed for a hop whose reference is the keychain is remembered there, once
         // the server accepted it, if the files still have that server there.
         let (folder, opened) = (personal.to_path_buf(), connection.clone());
         let remembering = Arc::new(
-            KeychainInteraction::new(interaction, keychain, remember_in)
+            KeychainInteraction::before_reading(interaction, keychain.clone())
                 .only_while(move |hop| crate::saved_secrets::is_still_at(&folder, &opened, hop)),
         );
         let interaction: Arc<dyn Interaction> = remembering.clone();
-        match plan {
+        let reader = SecretsReader {
+            personal: personal.to_path_buf(),
+            keychain,
+            programs,
+        };
+        let routed = matches!(connection.endpoint, ResolvedEndpoint::Ssh { .. });
+        if !routed && let Err(stopped) = self.profile_program(connection).await {
+            return stopped.map(|stopped| self.unavailable(Unavailable::BeforeConnect(stopped)));
+        }
+        // Its passwords are read after what runs first, which they may need (ADR-047): by the
+        // route's actor, when it is the actor that runs it.
+        let read_later = routed && runs_first(connection);
+        let secrets = if read_later {
+            RouteSecrets::default()
+        } else {
+            match reader.of(connection).await {
+                Ok(read) => {
+                    remembering.remembers_in(read.remember_in);
+                    read.secrets
+                }
+                Err(why) => return Some(self.unavailable(Unavailable::NotRead(why))),
+            }
+        };
+        match route::plan(connection, secrets) {
             Plan::Connection { route } => {
+                let route = if read_later {
+                    RouteToOpen::unread(route, reader, Some(remembering.clone()))
+                } else {
+                    route.into()
+                };
                 // Ran just now and shown here: not again for this connection. Else, when the
                 // route's connection has gone meanwhile (or a second one opens), its actor runs
                 // it, and its output comes with the failure it causes.
@@ -537,7 +560,7 @@ impl Actor {
                 Err(Some(Box::new(Failure {
                     stage,
                     kind: stopped.kind,
-                    message,
+                    message: message.into(),
                 })))
             }
         }
@@ -596,7 +619,7 @@ impl Actor {
     /// has none, and asking before a second one, ADR-021), then a shell with a PTY on it.
     async fn live_ssh(
         &mut self,
-        route: RouteSpec,
+        route: RouteToOpen,
         connection: &ResolvedConnection,
         interaction: Arc<dyn Interaction>,
         remembering: &KeychainInteraction,
@@ -659,7 +682,7 @@ impl Actor {
                     return Some(SessionState::Failed {
                         failure: Failure {
                             stage: ConnectStage::Opening,
-                            message: problem.to_string(),
+                            message: problem.to_string().into(),
                             kind: FailureKind::SavedContainer { problem },
                         },
                     });
@@ -683,7 +706,7 @@ impl Actor {
                                 kind: FailureKind::Other {
                                     detail: error.to_string(),
                                 },
-                                message: error.to_string(),
+                                message: error.to_string().into(),
                             },
                         });
                     }
@@ -865,9 +888,6 @@ impl Actor {
         interaction: Arc<dyn Interaction>,
         remembering: &KeychainInteraction,
     ) -> Option<SessionState> {
-        if let Err(stopped) = self.profile_program(connection).await {
-            return stopped.map(|stopped| self.unavailable(Unavailable::BeforeConnect(stopped)));
-        }
         let total = hops(connection);
         let (steps_sender, mut steps) = mpsc::unbounded_channel();
         let observer = move |stage: RouteStage| {
@@ -917,53 +937,6 @@ impl Actor {
             });
         }
         self.telnet_connected(reader, link).await
-    }
-
-    /// The route for the transport, with its secrets read: a connection to an SSH server, or
-    /// a stream to a Telnet device.
-    /// The route for the transport, with its secrets read (`secrets::read_secrets_with`), and
-    /// for each hop the keychain entry a password asked for it is remembered in. They are read
-    /// on a thread of their own: a keychain, `op` or a password command may take a while.
-    async fn plan(
-        &self,
-        connection: &ResolvedConnection,
-        personal: &Path,
-        keychain: &Arc<dyn Keychain>,
-        programs: &Arc<dyn Programs>,
-    ) -> Result<(Plan, Vec<Option<String>>), Box<Failure>> {
-        let stage = self.stage();
-        let failure = |kind: FailureKind, message: String| {
-            Box::new(Failure {
-                stage: stage.clone(),
-                kind,
-                message,
-            })
-        };
-        let (owned, personal, keychain, programs) = (
-            connection.clone(),
-            personal.to_path_buf(),
-            keychain.clone(),
-            programs.clone(),
-        );
-        let read = tokio::task::spawn_blocking(move || {
-            read_theirs(&owned, &personal, keychain.as_ref(), programs.as_ref())
-        })
-        .await
-        .map_err(|_| {
-            failure(
-                FailureKind::SecretsStopped,
-                "reading the route's passwords stopped".into(),
-            )
-        })?
-        .map_err(|error| {
-            failure(
-                FailureKind::Secrets {
-                    problem: error.failure(),
-                },
-                error.for_person(),
-            )
-        })?;
-        Ok((route::plan(connection, read.secrets), read.remember_in))
     }
 
     /// Waits for `work` while still answering the core: views attach, acknowledge and resize
@@ -1215,7 +1188,7 @@ impl Actor {
                 return Some(SessionState::Failed {
                     failure: Failure {
                         stage: ConnectStage::Opening,
-                        message: error.to_string(),
+                        message: error.to_string().into(),
                         kind: match error {
                             crate::local::SpawnError::NoTerminal { detail } => {
                                 FailureKind::NoTerminal { detail }
@@ -1692,9 +1665,8 @@ impl Actor {
                 let message = crate::before_connect::failure_message(&stopped.kind);
                 self.failure(stopped.kind, message)
             }
-            Unavailable::Closing => {
-                self.failure(FailureKind::CoreClosing, "the core is closing".into())
-            }
+            Unavailable::NotRead(why) => self.failure(why.kind(), why.for_person()),
+            Unavailable::Closing => self.failure(FailureKind::CoreClosing, "the core is closing"),
             Unavailable::Refused(refused) => self.failure(
                 FailureKind::SessionRefused {
                     hop: FailedHop::at(refused.hop, &refused.host),
@@ -1705,12 +1677,12 @@ impl Actor {
         }
     }
 
-    fn failure(&self, kind: FailureKind, message: String) -> SessionState {
+    fn failure(&self, kind: FailureKind, message: impl Into<Said>) -> SessionState {
         SessionState::Failed {
             failure: Failure {
                 stage: self.stage(),
                 kind,
-                message,
+                message: message.into(),
             },
         }
     }

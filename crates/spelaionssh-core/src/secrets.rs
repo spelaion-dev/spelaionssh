@@ -11,8 +11,8 @@
 //! password, with its time limit, are `spelaion-files`' (ADR-043): SpelaionDB reads the same
 //! entries. What is here is whose password each one is, and what this product says of a failure.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 pub use spelaion_files::keychain::{Keychain, KeychainError, SystemKeychain, remember};
@@ -26,7 +26,9 @@ use spelaionssh_config::{ResolvedConnection, ResolvedEndpoint, ResolvedRoute, Se
 
 use crate::entries;
 use crate::route::RouteSecrets;
-use crate::session::{self, KeychainFailure, SecretFailure};
+use crate::said::Said;
+use crate::saved_secrets::{read_profiles, read_theirs};
+use crate::session::{self, FailureKind, KeychainFailure, SecretFailure};
 pub use crate::session::{SecretProgram, SecretWhose};
 
 /// What a [`KeychainError`] says in this product's terms: with no keychain, the other ways to log
@@ -74,7 +76,7 @@ impl SecretError {
     /// The message for the person who owns the program: [`SecretError`]'s, and the start of the
     /// program's error output (`not signed in`), which helps them fix it. Shown in their own
     /// app only: an agent's refusal, the audit and every other message use `to_string`.
-    pub fn for_person(&self) -> String {
+    pub fn for_person(&self) -> Said {
         match self {
             SecretError::Program {
                 failure:
@@ -83,10 +85,10 @@ impl SecretError {
                         ..
                     },
                 ..
-            } => format!("{self}: {output}"),
+            } => Said::then(format!("{self}: "), output),
             SecretError::Program { .. }
             | SecretError::Keychain { .. }
-            | SecretError::Env { .. } => self.to_string(),
+            | SecretError::Env { .. } => self.to_string().into(),
         }
     }
 
@@ -135,7 +137,7 @@ impl SecretError {
                 whose: whose.clone(),
                 program: *place,
                 how: (&failure.how).into(),
-                output: failure.error_output.clone(),
+                output: failure.error_output.clone().map(Said::by_a_program),
             },
         }
     }
@@ -177,20 +179,20 @@ pub fn read_secrets_with(
     environment: &dyn Fn(&str) -> Option<String>,
     programs: &dyn Programs,
 ) -> Result<ReadSecrets, SecretError> {
-    let sources = Sources {
+    let sources = &Sources {
         personal,
         keychain,
         environment,
         programs,
     };
-    let mut read = read_route(&connection.route, &sources)?;
+    let mut read = read_route(&connection.route, sources)?;
     match &connection.endpoint {
         ResolvedEndpoint::Ssh { server } => {
             let whose = || SecretWhose::Hop {
                 number: u32::try_from(connection.route.hops.len() + 1).unwrap_or(u32::MAX),
                 host: server.host.clone(),
             };
-            let (secret, remember_in) = read_one(server.password.as_ref(), &sources, whose)?;
+            let (secret, remember_in) = read_one(server.password.as_ref(), sources, whose)?;
             read.secrets.server = secret;
             read.remember_in.push(remember_in);
         }
@@ -248,6 +250,95 @@ struct Sources<'a> {
     keychain: &'a dyn Keychain,
     environment: &'a dyn Fn(&str) -> Option<String>,
     programs: &'a dyn Programs,
+}
+
+/// Reads passwords as the app does: from the person's keychain, the app's environment and the
+/// person's programs. On a thread of its own, since a keychain, `op` or a password command may take
+/// a while.
+#[derive(Clone)]
+pub(crate) struct SecretsReader {
+    /// The person's folder ([`entries::read`]).
+    pub(crate) personal: PathBuf,
+    pub(crate) keychain: Arc<dyn Keychain>,
+    pub(crate) programs: Arc<dyn Programs>,
+}
+
+/// Why the passwords of a route were not read.
+#[derive(Debug)]
+pub(crate) enum NotRead {
+    Failed(SecretError),
+    /// Reading them stopped before it ended.
+    Stopped,
+}
+
+impl NotRead {
+    /// For the person alone, as [`SecretError::for_person`].
+    pub(crate) fn for_person(&self) -> Said {
+        match self {
+            Self::Failed(error) => error.for_person(),
+            Self::Stopped => "reading the route's passwords stopped".into(),
+        }
+    }
+
+    /// The same, without what a password program wrote.
+    pub(crate) fn without_output(self) -> Self {
+        match self {
+            Self::Failed(error) => Self::Failed(error.without_output()),
+            Self::Stopped => Self::Stopped,
+        }
+    }
+
+    pub(crate) fn kind(&self) -> FailureKind {
+        match self {
+            Self::Failed(error) => FailureKind::Secrets {
+                problem: error.failure(),
+            },
+            Self::Stopped => FailureKind::SecretsStopped,
+        }
+    }
+}
+
+impl SecretsReader {
+    /// Those of `connection` ([`read_theirs`]).
+    pub(crate) async fn of(&self, connection: &ResolvedConnection) -> Result<ReadSecrets, NotRead> {
+        let connection = connection.clone();
+        self.read(move |personal, keychain, programs| {
+            read_theirs(&connection, personal, keychain, programs)
+        })
+        .await
+    }
+
+    /// Those of `route`, the personal network profile `name` alone ([`read_profiles`]).
+    pub(crate) async fn of_profile(
+        &self,
+        name: &str,
+        route: &ResolvedRoute,
+    ) -> Result<ReadSecrets, NotRead> {
+        let (name, route) = (name.to_owned(), route.clone());
+        self.read(move |personal, keychain, programs| {
+            read_profiles(&name, &route, personal, keychain, programs)
+        })
+        .await
+    }
+
+    async fn read(
+        &self,
+        reads: impl FnOnce(&Path, &dyn Keychain, &dyn Programs) -> Result<ReadSecrets, SecretError>
+        + Send
+        + 'static,
+    ) -> Result<ReadSecrets, NotRead> {
+        let from = self.clone();
+        tokio::task::spawn_blocking(move || {
+            reads(
+                &from.personal,
+                from.keychain.as_ref(),
+                from.programs.as_ref(),
+            )
+        })
+        .await
+        .map_err(|_| NotRead::Stopped)?
+        .map_err(NotRead::Failed)
+    }
 }
 
 /// One reference: its value, or the entry to remember an asked one in.
@@ -312,7 +403,9 @@ fn read_one(
 pub struct KeychainInteraction {
     inner: Arc<dyn Interaction>,
     keychain: Arc<dyn Keychain>,
-    remember_in: Vec<Option<String>>,
+    /// Empty until the route's passwords are read, when they are read after something that runs
+    /// before connecting ([`Self::before_reading`]).
+    remember_in: OnceLock<Vec<Option<String>>>,
     still_theirs: StillTheirs,
     failures: Mutex<Vec<KeychainError>>,
 }
@@ -327,10 +420,18 @@ impl KeychainInteraction {
         keychain: Arc<dyn Keychain>,
         remember_in: Vec<Option<String>>,
     ) -> Self {
+        let made = Self::before_reading(inner, keychain);
+        made.remembers_in(remember_in);
+        made
+    }
+
+    /// One for a route whose passwords are not read yet: [`Self::remembers_in`] says where each is
+    /// remembered.
+    pub(crate) fn before_reading(inner: Arc<dyn Interaction>, keychain: Arc<dyn Keychain>) -> Self {
         Self {
             inner,
             keychain,
-            remember_in,
+            remember_in: OnceLock::new(),
             still_theirs: Box::new(|_| true),
             failures: Mutex::new(Vec::new()),
         }
@@ -346,13 +447,18 @@ impl KeychainInteraction {
         self
     }
 
+    /// The route's passwords were read: `remember_in` is [`ReadSecrets::remember_in`]. Once.
+    pub(crate) fn remembers_in(&self, remember_in: Vec<Option<String>>) {
+        let _ = self.remember_in.set(remember_in);
+    }
+
     /// The writes that failed so far, taken.
     pub fn failures(&self) -> Vec<KeychainError> {
         std::mem::take(&mut *self.failures.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     fn entry(&self, hop: usize) -> Option<&str> {
-        self.remember_in.get(hop)?.as_deref()
+        self.remember_in.get()?.get(hop)?.as_deref()
     }
 }
 

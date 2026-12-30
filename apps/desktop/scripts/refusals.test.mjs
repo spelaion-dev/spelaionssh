@@ -109,6 +109,25 @@ test("a connection test's failed part is worded as a session that did not connec
   for (const english of ["Failed", "Hop ", "did not"]) assert.ok(!es.includes(english), es);
 });
 
+test("what may still be running after its time limit is said to be, in each language", () => {
+  const may = { en: "may still be running", es: "puede que siga en marcha" };
+  for (const problem of [{ kind: "timedOut", seconds: 60 }, { kind: "notStopped", seconds: 60 }]) {
+    for (const [part, failure] of [
+      [{ kind: "tool", name: "vpn" }, { kind: "beforeConnect", tool: "vpn", problem }],
+      [
+        { kind: "program", profile: "work", program: "vpn" },
+        { kind: "profileProgram", profile: "work", program: "vpn", problem },
+      ],
+    ]) {
+      const { outcome } = checkStepText({ part, outcome: { kind: "failed", failure } });
+      for (const [locale, words] of Object.entries(may)) {
+        const line = sayText(translator(locale), outcome);
+        assert.ok(line.includes("vpn") && line.includes("60") && line.includes(words), line);
+      }
+    }
+  }
+});
+
 test("a connection test shows what the server's tool wrote beside it, and points nowhere else for it", () => {
   const elsewhere = { en: "above", es: "arriba" };
   for (const problem of [

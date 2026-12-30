@@ -1249,7 +1249,7 @@ prompt `Question::ToolBeforeConnecting` (SSH-129).
   output) in `FilesError::Unavailable`, `ForwardState::Failed` or `ContainerError`. A tool
   started on the server (`tools::run`) runs it first with `before_connect::prepare`, and a
   failure is `ToolState::Failed` with the same text.
-- **A connection test runs it too** (`check::run`, SSH-441), as its first step (`CheckPart::Tool`),
+- **A connection test runs it too** (`check::begin`, SSH-441), as its first step (`CheckPart::Tool`),
   asking as a session would. A failure or a no is that step's (`CheckOutcome::Failed`), and nothing
   after it is tried, the profile's program included.
 - **Agents:** `agent_call` refuses a server with `before_connect` (`AgentError::
@@ -1271,8 +1271,17 @@ SSH-405).
   anything else is `Unavailable::BeforeConnect` with `BeforeConnectProblem::OnlyWhenStarted`. The
   routes no actor opens run it themselves: a Telnet device's session, a connection test and a
   started tool.
-- **One run at a time for each profile** (`Routes::profile_programs`). Who was already waiting when a
-  run began shares its result.
+- **One run at a time for each profile** (`Routes::profile_programs`). Who asked before a run ended
+  shares its result (`ProfilePrograms::ask`, `Asked::run`; ADR-047): a request of a route asks when it
+  is made, not when the actor takes it, and asks again after the server's own tool if that ran for it.
+- **The route's passwords are read after both** (ADR-047), by who runs them. For a route's actor the
+  request carries `RouteToOpen::Unread`, whose reader (`SecretsReader`) is used once they have ended
+  well; a failure is `Unavailable::NotRead`, shown as when they are read before. A route with nothing
+  to run first carries `RouteToOpen::Ready`.
+- **What it or a password's command wrote is in no `Debug`:** the texts that may hold it are a `Said`,
+  which prints there only the app's own sentence (`CheckStep::said`, `Unreached`, a session's
+  `Failure`, `ForwardState::Failed`, `ToolState::Failed`, `SecretFailure::Program`).
+- **On Unix it has no terminal:** it leads a session of its own.
 - **It and what it starts are one:** they are stopped together at the time limit, and when the future
   is dropped. Not what it set apart from itself on purpose (`setsid`, `CREATE_BREAKAWAY_FROM_JOB`):
   `TimedOut` says that it may still be running, and so does `NotStopped` of all of it. The server's

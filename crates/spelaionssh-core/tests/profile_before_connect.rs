@@ -24,7 +24,8 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, Pty};
 use spelaion_transport::{
-    AnotherConnection, HostInfo, Interaction, Secret, SecretRequest, ToolBeforeConnecting,
+    AnotherConnection, HostInfo, Interaction, PasswordAnswer, Secret, SecretRequest,
+    ToolBeforeConnecting,
 };
 use spelaionssh_config::{
     AGENTS_FILE, BEFORE_CONNECT_FILE, ClusterKey, ConnectionId, FolderRoot, KubernetesSettings,
@@ -34,15 +35,17 @@ use spelaionssh_core::agents::{AgentError, AuditLog, CommandLimits, FileLimits};
 use spelaionssh_core::approval::Withdrawal;
 use spelaionssh_core::files::FilesError;
 use spelaionssh_core::forwards::{Forward, ForwardId, ForwardState};
-use spelaionssh_core::secrets::{Keychain, KeychainError, SystemKeychain};
+use spelaionssh_core::secrets::{
+    Keychain, KeychainError, ProgramFailure, ProgramHow, Programs, SystemKeychain,
+};
 use spelaionssh_core::tools::{ProgramMissing, ToolId, ToolState};
 use spelaionssh_core::{
-    BeforeConnectProblem, CheckOutcome, CheckPart, Config, ConnectStage, ConnectionCheck,
-    ConnectionKey, Core, CoreEvent, FailureKind, KnownHosts, NonInteractive, OutputBatch,
-    SessionId, SessionState, Subscription, TerminalSize, ViewGone, ViewSink,
+    BeforeConnectProblem, CheckError, CheckOutcome, CheckPart, Config, ConnectStage,
+    ConnectionCheck, ConnectionKey, Core, CoreEvent, FailureKind, KnownHosts, NonInteractive,
+    OutputBatch, SessionId, SessionState, Subscription, TerminalSize, ViewGone, ViewSink,
 };
 use spelaionssh_store::{AuditEntry, AuditOutcome};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 use passwords::Saved;
 
@@ -51,8 +54,8 @@ const SIZE: TerminalSize = TerminalSize {
     cols: 100,
     rows: 24,
 };
-/// What the program that ends well says; in no log.
-const SAID: &str = "vpn is up, token 7391";
+/// What the program that ends well says; in no log. With no digits, that a time could have.
+const SAID: &str = "vpn is up, token ossifrage";
 
 // --- The stand-in program ---------------------------------------------------------------------
 
@@ -60,9 +63,11 @@ const SAID: &str = "vpn is up, token 7391";
 /// All but the last two add a line to `out` once they have run. `fail` ends with status 4; `waits`
 /// says in `out`.started that it began, and ends well once `out`.go is there; `slow` starts a
 /// `lingers` and sleeps past any limit; `apart` does too, with one that asked to be apart from it;
-/// `leaves` starts a `lingers` and ends well, and `leaves_later` a `later`. A `later` starts a
-/// `lingers` apart from it once `out`.go is there; a `lingers` adds to `out`.alive until `out`.stop
-/// is there, or half a minute has gone.
+/// `leaves` starts a `lingers` and ends well, and `leaves_later` a `later`. `talks` writes far more
+/// than is kept, on both of its outputs, and ends well; `tells` says in `out`.told where it started
+/// and, on Unix, whether it leads a session of its own. A `later` starts a `lingers` apart from it
+/// once `out`.go is there; a `lingers` adds to `out`.alive until `out`.stop is there, or half a
+/// minute has gone.
 #[test]
 #[ignore = "the stand-in program of these tests, run by them"]
 fn stand_in_profile() {
@@ -105,6 +110,28 @@ fn stand_in_profile() {
         }
         "leaves_later" => {
             start("later", out, false);
+            ran();
+        }
+        "talks" => {
+            let line = [b'x'; 1024];
+            for _ in 0..512 {
+                std::io::stdout().write_all(&line).unwrap();
+                std::io::stderr().write_all(&line).unwrap();
+            }
+            ran();
+        }
+        "tells" => {
+            let folder = std::env::current_dir().unwrap();
+            add(&beside(out, "told"), &format!("{}\n", folder.display()));
+            #[cfg(unix)]
+            {
+                use rustix::process::{getpid, getsid};
+                let leads = getsid(None) == Ok(getpid());
+                add(
+                    &beside(out, "told"),
+                    &format!("leads its session: {leads}\n"),
+                );
+            }
             ran();
         }
         "later" => {
@@ -240,7 +267,8 @@ impl Seen {
     }
 }
 
-/// It accepts any key, and opens shells that say nothing.
+/// It accepts any key or password, opens shells that say nothing and streams to anywhere, and has
+/// no SFTP.
 struct Ssh {
     seen: Arc<Seen>,
     /// The sessions of this connection.
@@ -256,6 +284,38 @@ impl russh::server::Handler for Ssh {
         _key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         Ok(Auth::Accept)
+    }
+
+    async fn auth_password(&mut self, _user: &str, _password: &str) -> Result<Auth, Self::Error> {
+        Ok(Auth::Accept)
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _from: &str,
+        _from_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let to = (host.to_owned(), u16::try_from(port).unwrap());
+        let mut there = tokio::net::TcpStream::connect(to).await?;
+        reply.accept().await;
+        tokio::spawn(async move {
+            let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut there).await;
+        });
+        Ok(())
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        channel: ChannelId,
+        _name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_failure(channel)
     }
 
     async fn channel_open_session(
@@ -457,18 +517,36 @@ fn write_server(root: &Path, id: &str, port: u16, extra: &str) {
     );
 }
 
-fn core(root: &Path) -> Core {
-    core_with(root, &[], Arc::new(SystemKeychain))
+/// One the explorer opens a single connection to, whose login is the vault's password.
+fn write_vaulted(root: &Path, port: u16, extra: &str) {
+    let server = server(root, port, &format!("{FROM_THE_VAULT}{extra}{ONLY_SFTP}"));
+    write(
+        root,
+        "servers/vaulted.toml",
+        &server.replace("auth = [\"key\"]", "auth = [\"password\"]"),
+    );
 }
 
-fn core_with(root: &Path, folders: &[FolderRoot], keychain: Arc<dyn Keychain>) -> Core {
+/// The explorer tries nothing else with a server that has no SFTP.
+const ONLY_SFTP: &str = "[files]\nprotocol = \"sftp\"\n";
+
+fn core(root: &Path) -> Core {
+    core_with(root, &[], Arc::new(SystemKeychain), Arc::new(NoPrograms))
+}
+
+fn core_with(
+    root: &Path,
+    folders: &[FolderRoot],
+    keychain: Arc<dyn Keychain>,
+    programs: Arc<dyn Programs>,
+) -> Core {
     let logs = SessionLogSettings {
         every_session: false,
         directory: root.join("logs").display().to_string(),
         file_name: "{name}.log".into(),
         format: LogFormat::Text,
     };
-    Core::with_keychain(
+    Core::with_secrets(
         Config::load(root, folders).with_session_log(logs),
         KnownHosts {
             team_files: Vec::new(),
@@ -476,7 +554,40 @@ fn core_with(root: &Path, folders: &[FolderRoot], keychain: Arc<dyn Keychain>) -
             app_file: root.join("known_hosts"),
         },
         keychain,
+        programs,
     )
+}
+
+struct NoPrograms;
+
+impl Programs for NoPrograms {
+    fn run(&self, program: &str, _: &[&str]) -> Result<Secret, ProgramFailure> {
+        panic!("{program} was run");
+    }
+    fn run_shell(&self, command: &str) -> Result<Secret, ProgramFailure> {
+        panic!("{command} was run");
+    }
+}
+
+/// What the person opens a route with.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    Session,
+    Forward,
+    Explorer,
+    Test,
+}
+
+impl Way {
+    const ALL: [Self; 4] = [Self::Session, Self::Forward, Self::Explorer, Self::Test];
+}
+
+fn a_forward() -> Forward {
+    Forward::Local {
+        port: 0,
+        to_host: "127.0.0.1".into(),
+        to_port: 7777,
+    }
 }
 
 impl Fixture {
@@ -570,15 +681,40 @@ impl Fixture {
         went
     }
 
+    /// Opens a route to `id` in `way`, and nothing stops it.
+    async fn opens(&self, id: &str, way: Way) {
+        match way {
+            Way::Session => self.open(id).await.connected(),
+            Way::Forward => {
+                let (_, state) = self.forward(id).await;
+                assert!(matches!(state, ForwardState::Listening { .. }), "{state:?}");
+            }
+            // The server has no SFTP, nor anything to browse with instead: it was reached.
+            Way::Explorer => {
+                let opened = self
+                    .core
+                    .open_files(&key(id), Arc::new(NonInteractive))
+                    .await;
+                if let Err(FilesError::Unavailable(unreached)) = opened {
+                    panic!("{unreached}");
+                }
+            }
+            Way::Test => {
+                let check = self
+                    .core
+                    .check_connection(&key(id), Arc::new(NonInteractive))
+                    .await
+                    .unwrap();
+                assert!(check.passed(), "{check:?}");
+            }
+        }
+        assert!(self.seen.connections() > 0, "{way:?}");
+    }
+
     async fn forward(&self, id: &str) -> (ForwardId, ForwardState) {
-        let forward = Forward::Local {
-            port: 0,
-            to_host: "127.0.0.1".into(),
-            to_port: 7777,
-        };
         let id = self
             .core
-            .open_forward(&key(id), forward, Arc::new(NonInteractive))
+            .open_forward(&key(id), a_forward(), Arc::new(NonInteractive))
             .await
             .expect("started");
         until("the forward is settled", || {
@@ -657,7 +793,7 @@ impl Went {
         };
         assert_eq!(failure.stage, running(), "where it stopped");
         let problem = the_programs(&failure.kind);
-        (problem, failure.message.clone())
+        (problem, failure.message.to_string())
     }
 }
 
@@ -717,9 +853,9 @@ async fn a_session_opens_only_once_its_profiles_program_ended_well() {
     })
     .await;
     let logged = std::fs::read_to_string(&file).unwrap();
-    assert!(!logged.contains("7391"), "{logged}");
+    assert!(!logged.contains("ossifrage"), "{logged}");
     assert!(
-        !went.log.is_empty() && !went.log.contains("7391"),
+        !went.log.is_empty() && !went.log.contains("ossifrage"),
         "{}",
         went.log
     );
@@ -843,6 +979,39 @@ async fn what_it_left_running_may_set_another_apart_later() {
     std::fs::write(beside(fixture.out(), "stop"), "").unwrap();
 }
 
+/// One that writes far more than is kept is read to its end: it would wait for ever for somebody to
+/// read it, and run out of time.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_writes_more_than_is_kept_ends_well() {
+    let fixture = fixture("talks", 30).await;
+    let went = fixture.open("web").await;
+    went.connected();
+    went.shows("[only the first 64 KiB of its output are shown]")
+        .await;
+    assert_eq!(fixture.runs(), 1);
+}
+
+/// It starts in the person's home folder, never where the app was started. On Unix it has no
+/// terminal either, not even the one the app was started from: a `sudo` that would ask there for a
+/// password ends at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_starts_in_the_persons_folder_and_with_no_terminal() {
+    let fixture = fixture("tells", 30).await;
+    fixture.open("web").await.connected();
+    let told = std::fs::read_to_string(beside(fixture.out(), "told")).unwrap();
+    let mut told = told.lines();
+    let folder = Path::new(told.next().unwrap()).canonicalize().unwrap();
+    let home = std::env::home_dir().unwrap().canonicalize().unwrap();
+    assert_eq!(folder, home);
+    assert_ne!(
+        folder,
+        std::env::current_dir().unwrap().canonicalize().unwrap()
+    );
+    if cfg!(unix) {
+        assert_eq!(told.next(), Some("leads its session: true"));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_that_is_not_on_this_machine_stops_the_session() {
     let fixture = fixture("ok", 30).await;
@@ -959,86 +1128,371 @@ async fn a_lost_connection_never_runs_it_on_its_own() {
     assert_eq!((fixture.runs(), fixture.seen.connections()), (2, 2));
 }
 
-/// Thirty servers behind a VPN do not start it thirty times at once: those that were waiting when a
-/// run began share it.
+/// Thirty servers behind a VPN opened together start it once, and all of them go on with its
+/// result.
 #[tokio::test(flavor = "multi_thread")]
-async fn servers_opened_together_share_the_run_they_waited_for() {
-    let fixture = fixture("ok", 30).await;
-    for number in 0..6 {
+async fn thirty_servers_opened_together_run_it_once() {
+    const SERVERS: usize = 30;
+    let fixture = fixture("waits", 30).await;
+    let root = fixture.dir.path();
+    for number in 0..SERVERS {
         write_server(
-            fixture.dir.path(),
+            root,
             &format!("many{number}"),
             fixture.port,
             "tunnel = \"vpn\"\n",
         );
     }
-    let core = core(fixture.dir.path());
-    let opened: Vec<_> = (0..6)
-        .map(|number| {
-            let core = core.clone();
-            tokio::spawn(async move {
-                let forward = Forward::Local {
-                    port: 0,
-                    to_host: "127.0.0.1".into(),
-                    to_port: 7777,
-                };
-                core.open_forward(
-                    &key(&format!("many{number}")),
-                    forward,
-                    Arc::new(NonInteractive),
-                )
+    let core = core(root);
+    for number in 0..SERVERS {
+        let core = core.clone();
+        tokio::spawn(async move {
+            let server = key(&format!("many{number}"));
+            core.open_forward(&server, a_forward(), Arc::new(NonInteractive))
                 .await
-                .expect("started")
-            })
-        })
-        .collect();
-    let mut ids = Vec::new();
-    for opened in opened {
-        ids.push(opened.await.unwrap());
+        });
     }
-    until("all of them listen", || {
-        ids.iter().all(|id| {
-            matches!(
-                core.forwards().state(*id),
-                Some(ForwardState::Listening { .. })
-            )
-        })
+    until("all of them wait for it", || {
+        core.forwards().list().len() == SERVERS && beside(fixture.out(), "started").exists()
     })
     .await;
-    assert_eq!(fixture.seen.connections(), 6);
-    assert!((1..=2).contains(&fixture.runs()), "{} runs", fixture.runs());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::write(beside(fixture.out(), "go"), "").unwrap();
+    until("all of them listen", || {
+        core.forwards()
+            .list()
+            .iter()
+            .all(|forward| matches!(forward.state, ForwardState::Listening { .. }))
+    })
+    .await;
+    assert_eq!(fixture.seen.connections(), SERVERS);
+    assert_eq!(runs(&beside(fixture.out(), "started")), 1);
 }
 
-/// Who asks while it runs gets no result of a run that began before: it runs again.
+/// With the VPN down nobody waits for its limit twice: who asks while it runs, for another server
+/// or for the same one, fails with it. Who asks once it has ended runs it again.
 #[tokio::test(flavor = "multi_thread")]
-async fn one_that_asks_while_it_runs_runs_it_again() {
-    let fixture = fixture("waits", 30).await;
-    let begun = || runs(&beside(fixture.out(), "started"));
-    let later = async {
-        until("the first began", || begun() == 1).await;
-        fixture.open("web2").await
+async fn who_asks_while_it_runs_waits_for_no_other_run() {
+    let fixture = fixture("slow", 3).await;
+    let later = |id: &'static str| async {
+        until("it runs", || alive(&fixture.out()) > 0).await;
+        fixture.open(id).await
     };
-    let release = async {
-        until("both wait for it", || {
-            let sessions = fixture.core.sessions();
-            let waits =
-                |state: &SessionState| *state == SessionState::Connecting { stage: running() };
-            sessions
-                .iter()
-                .filter(|summary| waits(&summary.state))
-                .count()
-                == 2
+    let (first, another, same) = tokio::join!(fixture.open("web"), later("web2"), later("web"));
+    for went in [first, another, same] {
+        assert_eq!(
+            went.stopped().0,
+            BeforeConnectProblem::TimedOut { seconds: 3 }
+        );
+        went.shows("waiting for the vpn").await;
+    }
+    assert_eq!(fixture.runs(), 1);
+
+    fixture.open("web").await.stopped();
+    assert_eq!((fixture.runs(), fixture.seen.connections()), (2, 0));
+}
+
+/// The server's own tool ends before the profile's program runs, since it may be what the program
+/// needs: a run that ended meanwhile, for another server, does not serve it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_program_runs_after_the_servers_own_tool() {
+    for way in Way::ALL {
+        let fixture = fixture("ok", 30).await;
+        let root = fixture.dir.path();
+        let tool = root.join("tool.txt");
+        write_tool(root, "client", "waits", &tool, "");
+        write_server(
+            root,
+            "tooled",
+            fixture.port,
+            &format!("tunnel = \"vpn\"\nbefore_connect = \"client\"\n{ONLY_SFTP}"),
+        );
+        let fixture = Fixture {
+            core: core(root),
+            ..fixture
+        };
+        let meanwhile = async {
+            until("the tool runs", || beside(&tool, "started").exists()).await;
+            fixture.open("web").await.connected();
+            assert_eq!(fixture.runs(), 1, "{way:?}: only for the other one");
+            std::fs::write(beside(&tool, "go"), "").unwrap();
+        };
+        tokio::join!(fixture.opens("tooled", way), meanwhile);
+        assert_eq!((runs(&tool), fixture.runs()), (1, 2), "{way:?}");
+    }
+}
+
+// --- The passwords of its route ---------------------------------------------------------------
+
+/// A vault that gives passwords only once what brings its network up has run, each `needs`. It says
+/// so on its error output until then.
+struct Vault {
+    needs: Vec<PathBuf>,
+    asked: AtomicUsize,
+}
+
+impl Vault {
+    fn behind(needs: &[PathBuf]) -> Arc<Self> {
+        Arc::new(Self {
+            needs: needs.to_vec(),
+            asked: AtomicUsize::new(0),
         })
-        .await;
-        // The second says so just before it asks for its turn.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(begun(), 1, "one at a time");
-        std::fs::write(beside(fixture.out(), "go"), "").unwrap();
+    }
+}
+
+impl Programs for Vault {
+    fn run(&self, program: &str, _: &[&str]) -> Result<Secret, ProgramFailure> {
+        panic!("{program} was run");
+    }
+    fn run_shell(&self, command: &str) -> Result<Secret, ProgramFailure> {
+        assert_eq!(command, "vault web");
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        if self.needs.iter().all(|file| file.exists()) {
+            return Ok(Secret::new("open sesame"));
+        }
+        Err(ProgramFailure {
+            error_output: Some("no route to the vault".into()),
+            ..ProgramFailure::new(ProgramHow::NoSecret)
+        })
+    }
+}
+
+const FROM_THE_VAULT: &str = "password = { secret = \"cmd:vault web\" }\n";
+
+/// A password that a command gives (`cmd:`, `op://`) may need the VPN too: it is read once what
+/// runs before connecting has ended well, in every way to open a route.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_is_read_after_what_runs_before_connecting() {
+    for way in Way::ALL {
+        for (program, tool) in [(true, false), (false, true), (true, true)] {
+            let fixture = fixture("ok", 30).await;
+            let root = fixture.dir.path();
+            let tools = root.join("tool.txt");
+            write_tool(root, "client", "ok", &tools, "");
+            let (mut server, mut needs) = (String::new(), Vec::new());
+            if program {
+                server += "tunnel = \"vpn\"\n";
+                needs.push(fixture.out());
+            }
+            if tool {
+                server += "before_connect = \"client\"\n";
+                needs.push(tools);
+            }
+            write_vaulted(root, fixture.port, &server);
+            let vault = Vault::behind(&needs);
+            let fixture = Fixture {
+                core: core_with(root, &[], Arc::new(SystemKeychain), vault.clone()),
+                ..fixture
+            };
+            fixture.opens("vaulted", way).await;
+            assert_eq!(
+                vault.asked.load(Ordering::SeqCst),
+                1,
+                "{way:?}, {program}, {tool}"
+            );
+        }
+    }
+}
+
+/// The same for the password of a hop of the profile, in what opens a route of its own: a Telnet
+/// device's session, an external tool and the profile's test.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hops_password_is_read_after_the_profiles_program() {
+    for way in ["telnet", "tool", "profile"] {
+        let fixture = fixture("ok", 30).await;
+        let root = fixture.dir.path();
+        let viewer = root.join("viewer.txt");
+        write_tool(root, "viewer", "ok", &viewer, "");
+        let hop = format!(
+            "[[hops]]\nhost = \"127.0.0.1\"\nport = {}\nuser = \"u\"\nauth = [\"password\"]\n\
+             {FROM_THE_VAULT}",
+            fixture.port
+        );
+        add(&root.join("tunnels").join("vpn.toml"), &hop);
+        write(
+            root,
+            "servers/device.toml",
+            &format!(
+                "schema_version = 1\nprotocol = \"telnet\"\nhost = \"127.0.0.1\"\nport = {}\n\
+                 tunnel = \"vpn\"\n[[tools]]\nname = \"viewer\"\nport = 5900\n",
+                fixture.port
+            ),
+        );
+        let vault = Vault::behind(&[fixture.out()]);
+        let fixture = Fixture {
+            core: core_with(root, &[], Arc::new(SystemKeychain), vault.clone()),
+            ..fixture
+        };
+        match way {
+            "telnet" => fixture.open("device").await.connected(),
+            "tool" => {
+                let id = fixture
+                    .core
+                    .start_tool(&key("device"), "viewer", Arc::new(NonInteractive))
+                    .await
+                    .expect("started");
+                let state = fixture.tool_ended(id).await;
+                assert_eq!(state, ToolState::Ended { code: Some(0) });
+                assert_eq!(runs(&viewer), 1);
+            }
+            _ => {
+                let check = fixture
+                    .core
+                    .check_profile("vpn", Arc::new(NonInteractive))
+                    .await
+                    .unwrap();
+                assert!(check.passed(), "{check:?}");
+                assert_eq!(check.steps.len(), 2);
+            }
+        }
+        assert_eq!(vault.asked.load(Ordering::SeqCst), 1, "{way}");
+        assert_eq!(fixture.runs(), 1, "{way}");
+    }
+}
+
+/// One that is still not read says so as it does for a server that runs nothing first, and nothing
+/// connects. What its command wrote is for the person, and in no `Debug`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_not_read_after_it_stops_the_opening() {
+    let fixture = fixture("ok", 30).await;
+    let root = fixture.dir.path();
+    write_vaulted(root, fixture.port, "tunnel = \"vpn\"\n");
+    let vault = Vault::behind(&[root.join("never")]);
+    let fixture = Fixture {
+        core: core_with(root, &[], Arc::new(SystemKeychain), vault),
+        ..fixture
     };
-    let (first, second, ()) = tokio::join!(fixture.open("web"), later, release);
-    first.connected();
-    second.connected();
-    assert_eq!((fixture.runs(), fixture.seen.connections()), (2, 2));
+    const WHY: &str = "no route to the vault";
+    let hidden = |shown: String| assert!(!shown.contains(WHY), "{shown}");
+
+    let went = fixture.open("vaulted").await;
+    let Some(SessionState::Failed { failure }) = went.states.last() else {
+        panic!("not failed: {:?}", went.states);
+    };
+    assert!(
+        matches!(failure.kind, FailureKind::Secrets { .. }),
+        "{failure:?}"
+    );
+    assert_ne!(failure.stage, running(), "the program had ended");
+    assert!(failure.message.contains(WHY), "{}", failure.message);
+    hidden(format!("{:?}", went.states));
+    assert_eq!(fixture.runs(), 1);
+
+    let Err(FilesError::Unavailable(unreached)) = fixture
+        .core
+        .open_files(&key("vaulted"), Arc::new(NonInteractive))
+        .await
+    else {
+        panic!("the explorer does not open");
+    };
+    assert!(
+        matches!(unreached.kind(), FailureKind::Secrets { .. }),
+        "{unreached:?}"
+    );
+    assert!(unreached.to_string().contains(WHY), "{unreached}");
+    hidden(format!("{unreached:?}"));
+
+    let (_, state) = fixture.forward("vaulted").await;
+    let ForwardState::Failed { message } = &state else {
+        panic!("{state:?}");
+    };
+    assert!(message.contains(WHY), "{message}");
+    hidden(format!("{state:?}"));
+
+    let error = fixture
+        .core
+        .check_connection(&key("vaulted"), Arc::new(NonInteractive))
+        .await
+        .expect_err("not tested");
+    assert!(matches!(error, CheckError::Secrets(_)), "{error:?}");
+    assert_eq!((fixture.runs(), fixture.seen.connections()), (4, 0));
+}
+
+/// A keychain in memory, with nothing in it.
+#[derive(Default)]
+struct Memory(Mutex<Vec<(String, String)>>);
+
+impl Keychain for Memory {
+    fn available(&self) -> bool {
+        true
+    }
+    fn get(&self, entry: &str) -> Result<Option<Secret>, KeychainError> {
+        let entries = self.0.lock().unwrap();
+        let found = entries.iter().find(|(name, _)| name == entry);
+        Ok(found.map(|(_, value)| Secret::new(value.clone())))
+    }
+    fn set(&self, entry: &str, secret: &Secret) -> Result<(), KeychainError> {
+        let kept = (entry.to_owned(), secret.expose().to_owned());
+        self.0.lock().unwrap().push(kept);
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), KeychainError> {
+        panic!("nothing is deleted");
+    }
+}
+
+/// Types a password, and asks for it to be remembered.
+struct Types;
+
+#[async_trait]
+impl Interaction for Types {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        panic!("its key is known: {host:?}");
+    }
+
+    async fn ask_secret(&self, _: &SecretRequest) -> Option<Secret> {
+        Some(Secret::new("typed"))
+    }
+
+    async fn ask_password(&self, request: &SecretRequest) -> Option<PasswordAnswer> {
+        assert!(
+            matches!(
+                request,
+                SecretRequest::Password {
+                    can_remember: true,
+                    ..
+                }
+            ),
+            "{request:?}"
+        );
+        Some(PasswordAnswer {
+            password: Secret::new("typed"),
+            remember: true,
+        })
+    }
+}
+
+/// A password typed for a server whose program runs first is offered to be remembered, and is, as
+/// for any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_typed_after_it_is_remembered() {
+    let fixture = fixture("ok", 30).await;
+    let root = fixture.dir.path();
+    let server = server(
+        root,
+        fixture.port,
+        "password = { secret = \"keychain:mine\" }\ntunnel = \"vpn\"\n",
+    );
+    write(
+        root,
+        "servers/typed.toml",
+        &server.replace("auth = [\"key\"]", "auth = [\"password\"]"),
+    );
+    let keychain = Arc::new(Memory::default());
+    let fixture = Fixture {
+        core: core_with(root, &[], keychain.clone(), Arc::new(NoPrograms)),
+        ..fixture
+    };
+    let went = fixture.open_asking("typed", Arc::new(Types)).await;
+    went.connected();
+    assert_eq!(
+        *keychain.0.lock().unwrap(),
+        [("mine".to_owned(), "typed".to_owned())]
+    );
+
+    // Nobody is asked the next time.
+    fixture.core.close(went.session);
+    fixture.open("typed").await.connected();
 }
 
 // --- Every other way to open a route ----------------------------------------------------------
@@ -1063,12 +1517,20 @@ async fn the_explorer_and_a_forward_stop_with_its_reason_and_its_output() {
             .is_some_and(|said| said.contains("no route to the vpn")),
         "{unreached:?}"
     );
+    in_no_debug(&unreached);
     let (_, state) = fixture.forward("web").await;
-    let ForwardState::Failed { message } = state else {
+    let ForwardState::Failed { message } = &state else {
         panic!("{state:?}");
     };
     assert!(message.contains("no route to the vpn"), "{message}");
+    in_no_debug(&state);
     assert_eq!((fixture.runs(), fixture.seen.connections()), (2, 0));
+}
+
+/// What it wrote is shown to the person, and is not in what a log or a panic may print.
+fn in_no_debug(what: &impl std::fmt::Debug) {
+    let shown = format!("{what:?}");
+    assert!(!shown.contains("no route to the vpn"), "{shown}");
 }
 
 /// A Telnet device's route has no actor: its session runs it.
@@ -1179,6 +1641,7 @@ async fn a_test_runs_it_first_and_a_profile_of_it_alone_can_be_tested() {
             .is_some_and(|said| said.contains("no route to the vpn")),
         "{check:?}"
     );
+    in_no_debug(&check);
     assert_eq!(fails.seen.connections(), 0);
 }
 
@@ -1376,6 +1839,7 @@ async fn testing_a_team_folders_server_asks_before_it_runs_the_tool() {
         personal,
         std::slice::from_ref(&folder),
         Arc::new(SystemKeychain),
+        Arc::new(NoPrograms),
     );
     let web = ConnectionKey::in_folder(folder.clone(), ConnectionId::new("web"));
     let answers = personal.join(BEFORE_CONNECT_FILE);
@@ -1457,6 +1921,7 @@ async fn an_external_tool_waits_for_it() {
         let state = fixture.tool_ended(id).await;
         assert_eq!(fixture.runs(), 1);
         assert_eq!(runs(&seen), usize::from(ends), "{state:?}");
+        in_no_debug(&state);
         match (ends, state) {
             (true, ToolState::Ended { code: Some(0) }) => {}
             (false, ToolState::Failed { message }) => {
@@ -1469,33 +1934,27 @@ async fn an_external_tool_waits_for_it() {
 
 // --- The ways around it -----------------------------------------------------------------------
 
-/// Holds who reads the server's password once the program has run, until it is let go: the session
-/// reads it before, and the forward that starts with it, after.
-struct HoldsTheForward {
-    ran: PathBuf,
-    holds: AtomicBool,
-    lets_go: AtomicBool,
+/// Asked for a second connection, it says no once it is let go.
+#[derive(Default)]
+struct Holds {
+    asked: AtomicBool,
+    lets_go: Notify,
 }
 
-impl Keychain for HoldsTheForward {
-    fn available(&self) -> bool {
-        true
+#[async_trait]
+impl Interaction for Holds {
+    async fn confirm_unknown_host(&self, host: &HostInfo) -> bool {
+        panic!("its key is known: {host:?}");
     }
-    fn get(&self, _entry: &str) -> Result<Option<Secret>, KeychainError> {
-        if self.ran.exists() {
-            self.holds.store(true, Ordering::SeqCst);
-            let asked = Instant::now();
-            while !self.lets_go.load(Ordering::SeqCst) && asked.elapsed() < LIMIT {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-        Ok(Some(Secret::new("not used: it logs in with its key")))
+
+    async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
+        panic!("it logs in with a key: {request:?}");
     }
-    fn set(&self, _: &str, _: &Secret) -> Result<(), KeychainError> {
-        panic!("nothing is saved");
-    }
-    fn delete(&self, _: &str) -> Result<(), KeychainError> {
-        panic!("nothing is deleted");
+
+    async fn confirm_another_connection(&self, _: &AnotherConnection) -> bool {
+        self.asked.store(true, Ordering::SeqCst);
+        self.lets_go.notified().await;
+        false
     }
 }
 
@@ -1504,35 +1963,45 @@ impl Keychain for HoldsTheForward {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forward_that_starts_with_its_session_never_runs_it() {
     for cut in [false, true] {
-        let fixture = fixture("ok", 30).await;
+        let fixture = fixture("waits", 30).await;
+        fixture.seen.takes.store(1, Ordering::SeqCst);
         let root = fixture.dir.path();
         write_server(
             root,
             "web",
             fixture.port,
-            "password = { secret = \"keychain:web\" }\ntunnel = \"vpn\"\n\
+            "tunnel = \"vpn\"\n\
              [[forwards]]\ntype = \"local\"\nport = 0\nto_host = \"127.0.0.1\"\nto_port = 7777\n\
              with_session = true\n",
         );
-        let keychain = Arc::new(HoldsTheForward {
-            ran: fixture.out(),
-            holds: AtomicBool::new(false),
-            lets_go: AtomicBool::new(!cut),
-        });
         let fixture = Fixture {
-            core: core_with(root, &[], keychain.clone()),
+            core: core(root),
             ..fixture
         };
-        fixture.open("web").await.connected();
-        until("the forward starts", || {
-            keychain.holds.load(Ordering::SeqCst)
+        // A second session of the server waits for its turn behind the first, and then, asked
+        // about another connection, holds the forward back.
+        let holds = Arc::new(Holds::default());
+        let second = async {
+            until("the program runs", || {
+                beside(fixture.out(), "started").exists()
+            })
+            .await;
+            let opened = fixture.core.open(&key("web"), SIZE, holds.clone()).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::write(beside(fixture.out(), "go"), "").unwrap();
+            opened.expect("it resolves");
+        };
+        let (first, ()) = tokio::join!(fixture.open("web"), second);
+        first.connected();
+        let forwards = fixture.core.forwards();
+        until("the forward waits", || {
+            holds.asked.load(Ordering::SeqCst) && forwards.list().len() == 1
         })
         .await;
         if cut {
             fixture.cut().await;
-            keychain.lets_go.store(true, Ordering::SeqCst);
         }
-        let forwards = fixture.core.forwards();
+        holds.lets_go.notify_one();
         until(
             "the forward is settled",
             || matches!(forwards.list().as_slice(), [only] if only.state != ForwardState::Opening),
@@ -1725,7 +2194,7 @@ fn says_nothing_of_it(text: &str) {
     let name = std::env::current_exe().unwrap();
     let name = name.file_stem().unwrap().to_str().unwrap();
     assert!(
-        !text.contains(name) && !text.contains("stand_in") && !text.contains("7391"),
+        !text.contains(name) && !text.contains("stand_in") && !text.contains("ossifrage"),
         "{text}"
     );
 }

@@ -56,6 +56,9 @@ russh-sftp = { version = "4", features = ["raw-string"] }
 # (before_connect/tree.rs). The version the shared code uses, so it stays one copy.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
+# That program leads a session of its own, with no terminal to ask on (ADR-047), which `std` and
+# `tokio` cannot do without `unsafe`.
+process-wrap = { version = "11.1", default-features = false, features = ["process-session", "tokio1"] }
 
 # A program that runs before connecting and all it starts are stopped together
 # (before_connect/tree.rs, ADR-046): on Windows it is in a job object from before it runs. The

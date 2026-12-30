@@ -645,7 +645,8 @@ impl From<FailureKind> for FailureKindItem {
 pub struct FailureItem {
     pub stage: ConnectStageItem,
     pub kind: FailureKindItem,
-    pub message: String,
+    #[specta(type = String)]
+    pub message: spelaionssh_core::Said,
 }
 
 impl From<Failure> for FailureItem {

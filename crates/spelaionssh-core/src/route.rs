@@ -180,6 +180,45 @@ pub fn plan(connection: &ResolvedConnection, secrets: RouteSecrets) -> Plan {
     }
 }
 
+/// Whether something of the person's runs before a connection to `connection` opens: the server's
+/// own tool (ADR-018) or the program of its network profile (ADR-046). What gives a password may
+/// need it (a vault behind the VPN), so its route's passwords are read after it (ADR-047).
+pub(crate) fn runs_first(connection: &ResolvedConnection) -> bool {
+    connection.before_connect.is_some() || connection.route.before.is_some()
+}
+
+/// `route`, an SSH server's as [`plan`] makes it with no secrets, with those of `secrets`.
+pub(crate) fn with_secrets(mut route: RouteSpec, secrets: RouteSecrets) -> RouteSpec {
+    if let Some(proxy) = &mut route.proxy {
+        proxy.password = secrets.proxy;
+    }
+    if let Some((server, hops)) = route.hops.split_last_mut() {
+        server.password = secrets.server;
+        for (hop, password) in hops.iter_mut().zip(secrets.hops) {
+            hop.password = password;
+        }
+    }
+    route
+}
+
+/// The jump servers of `connection`'s route, and the server's address as they reach it: what a
+/// stream to one of its ports goes through, for which the server itself needs no SSH (ADR-018).
+/// `None` when an SSH server's route has not even the server.
+pub(crate) fn tunnel(
+    connection: &ResolvedConnection,
+    secrets: RouteSecrets,
+) -> Option<(RouteSpec, String)> {
+    match plan(connection, secrets) {
+        Plan::Connection { mut route } => {
+            let server = route.hops.pop()?;
+            // The server's own switch is not for its jump servers (ADR-019).
+            route.legacy_algorithms = false;
+            Some((route, server.host))
+        }
+        Plan::Stream { route, target } => Some((route, target.host)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use spelaionssh_config::{
@@ -241,6 +280,33 @@ mod tests {
             team_known_hosts: Vec::new(),
             log: None,
             container: None,
+        }
+    }
+
+    /// Read after what runs first, each password goes where [`plan`] puts it.
+    #[test]
+    fn passwords_read_later_go_to_their_own_hop() {
+        let mut connection = connection(ResolvedEndpoint::Ssh { server: hop("web") });
+        for hops in [2, 0] {
+            connection.route.hops.truncate(hops);
+            let Plan::Connection { route: at_once } = plan(&connection, secrets()) else {
+                panic!("an SSH server");
+            };
+            let Plan::Connection { route } = plan(&connection, RouteSecrets::default()) else {
+                panic!("an SSH server");
+            };
+            let later = with_secrets(route, secrets());
+            let passwords = |route: &RouteSpec| {
+                let of = |secret: &Option<Secret>| {
+                    secret.as_ref().map(|secret| secret.expose().to_owned())
+                };
+                let proxy = route.proxy.as_ref().map(|proxy| of(&proxy.password));
+                let hops: Vec<_> = route.hops.iter().map(|hop| of(&hop.password)).collect();
+                (proxy, hops)
+            };
+            assert_eq!(passwords(&later), passwords(&at_once));
+            let server = passwords(&later).1.pop().unwrap();
+            assert_eq!(server.as_deref(), Some("server-secret"));
         }
     }
 

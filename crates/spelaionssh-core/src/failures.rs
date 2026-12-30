@@ -7,7 +7,8 @@ use spelaion_transport::{
 };
 
 use crate::before_connect::Stopped;
-use crate::secrets::SecretError;
+use crate::said::Said;
+use crate::secrets::NotRead;
 use crate::session::{
     AlgorithmFailure, CertificateFailure, ChannelAsked, ChannelStepFailure, ConnectFailure,
     FailedHop, FailureKind, HopCommandFailure, HopFailure, HostLineFailure, KeyFailure,
@@ -25,8 +26,8 @@ pub struct Unreached(Box<Why>);
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Why {
     kind: FailureKind,
-    said: Option<String>,
-    english: String,
+    said: Option<Said>,
+    english: Said,
 }
 
 impl Unreached {
@@ -37,8 +38,8 @@ impl Unreached {
 
     /// The last of what the tool that runs before connecting printed, when it stopped the
     /// connection and printed something: its own words.
-    pub fn said(&self) -> Option<&str> {
-        self.0.said.as_deref()
+    pub fn said(&self) -> Option<&Said> {
+        self.0.said.as_ref()
     }
 
     /// A transport error.
@@ -46,7 +47,7 @@ impl Unreached {
         Self(Box::new(Why {
             kind: crate::actor::failure_kind(error),
             said: None,
-            english: error.to_string(),
+            english: error.to_string().into(),
         }))
     }
 
@@ -61,22 +62,11 @@ impl Unreached {
 
     /// A password of the route was not read. Its English is the person's, with what the
     /// program wrote to its error output: it is shown to the person alone.
-    pub(crate) fn secrets(error: &SecretError) -> Self {
+    pub(crate) fn not_read(why: &NotRead) -> Self {
         Self(Box::new(Why {
-            kind: FailureKind::Secrets {
-                problem: error.failure(),
-            },
+            kind: why.kind(),
             said: None,
-            english: error.for_person(),
-        }))
-    }
-
-    /// Reading the route's passwords stopped before it ended.
-    pub(crate) fn secrets_stopped() -> Self {
-        Self(Box::new(Why {
-            kind: FailureKind::SecretsStopped,
-            said: None,
-            english: "reading the route's passwords stopped".into(),
+            english: why.for_person(),
         }))
     }
 
@@ -96,6 +86,7 @@ impl Unreached {
         match unavailable {
             crate::routes::Unavailable::Failed(error) => Ok(Self::transport(&error)),
             crate::routes::Unavailable::BeforeConnect(stopped) => Ok(Self::stopped(&stopped)),
+            crate::routes::Unavailable::NotRead(why) => Ok(Self::not_read(&why)),
             crate::routes::Unavailable::Closing => Ok(Self::closing()),
             crate::routes::Unavailable::Refused(refused) => Err(refused),
         }
@@ -109,7 +100,7 @@ impl Unreached {
                 detail: message.clone(),
             },
             said: None,
-            english: message,
+            english: message.into(),
         }))
     }
 }
