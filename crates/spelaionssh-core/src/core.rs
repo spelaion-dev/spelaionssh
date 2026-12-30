@@ -1162,9 +1162,9 @@ impl Core {
     }
 
     /// Tests the connection `key` (ROUTE-5): each part of its route reached in order on a
-    /// connection of its own, its secrets read as a session reads them, its questions asked
-    /// through `interaction`. No session is opened and nothing typed is remembered. A failure
-    /// to connect is a step of the result, not an error here.
+    /// connection of its own, once what runs before connecting ended well, its secrets read as a
+    /// session reads them, its questions asked through `interaction`. No session is opened and
+    /// nothing typed is remembered. A failure to connect is a step of the result, not an error here.
     pub async fn check_connection(
         &self,
         key: &ConnectionKey,
@@ -1241,13 +1241,12 @@ impl Core {
         interaction: Arc<dyn Interaction>,
     ) -> ConnectionCheck {
         let routes = &self.shared.routes;
-        check::run(
-            subject,
-            routes.known_hosts(),
-            routes.profile_programs(),
+        let person = check::Person {
+            folder: &self.personal(),
+            programs: routes.profile_programs(),
             interaction,
-        )
-        .await
+        };
+        check::run(subject, routes.known_hosts(), person).await
     }
 
     /// Every `known_hosts` the core checks servers against, line by line (SSH-132): the app's

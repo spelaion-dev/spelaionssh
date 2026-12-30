@@ -70,6 +70,6 @@ program](routes.md) does.
 
 The first time a team folder asks to run a given tool of yours, the app asks (**Run … before
 connecting?**), naming the program it starts. **Allow and run** keeps your answer for that folder
-and that tool; cancelling is not kept, so the next connection asks again. An agent's call to such
-a server is refused. The editor has no field for it yet; see
+and that tool; cancelling is not kept, so the next connection asks again. **Test connection** runs the
+tool too, as its first step, and asks the same. An agent's call to such a server is refused. The editor has no field for it yet; see
 [`../configuration.md`](../configuration.md#a-tool-that-runs-before-connecting).

@@ -84,8 +84,9 @@ export const commands = {
 	 */
 	deleteProfile: (name: string) => typedError<string[], CommandError_Serialize>(__TAURI_INVOKE("delete_profile", { name })),
 	/**
-	 *  Tests a connection (ROUTE-5): each part of its route in order, its questions asked in this
-	 *  window. The files are read again first. `null` when the window cancelled it.
+	 *  Tests a connection (ROUTE-5): what runs before connecting, then each part of its route in order,
+	 *  its questions asked in this window. The files are read again first. `null` when the window
+	 *  cancelled it.
 	 */
 	testConnection: (key: ConnectionKeyItem_Deserialize) => typedError<CheckStepItem_Serialize[] | null, CommandError_Serialize>(__TAURI_INVOKE("test_connection", { key })),
 	/**
@@ -1532,6 +1533,8 @@ export type CheckOutcomeItem_Serialize = { kind: "reached" } |
 
 /**  One part of a tested route. */
 export type CheckPartItem = 
+/**  The person's tool that the server runs before connecting. */
+{ kind: "tool"; name: string } | 
 /**  The program the network profile runs before its route opens. */
 { kind: "program"; profile: string; program: string } | { kind: "proxy"; host: string; port: number } | { kind: "hop"; number: number; host: string; port: number } | { kind: "server"; host: string; port: number };
 
@@ -1540,14 +1543,20 @@ export type CheckStepItem = CheckStepItem_Serialize | CheckStepItem_Deserialize;
 export type CheckStepItem_Deserialize = {
 	part: CheckPartItem,
 	outcome: CheckOutcomeItem_Deserialize,
-	/**  The last of what the profile's program wrote when it stopped the test, as it wrote it. */
+	/**
+	 *  The last of what the tool or the profile's program wrote when it stopped the test, as it
+	 *  wrote it.
+	 */
 	said?: string | null,
 };
 
 export type CheckStepItem_Serialize = {
 	part: CheckPartItem,
 	outcome: CheckOutcomeItem_Serialize,
-	/**  The last of what the profile's program wrote when it stopped the test, as it wrote it. */
+	/**
+	 *  The last of what the tool or the profile's program wrote when it stopped the test, as it
+	 *  wrote it.
+	 */
 	said: string | null,
 };
 

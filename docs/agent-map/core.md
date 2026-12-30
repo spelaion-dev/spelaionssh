@@ -23,7 +23,9 @@ connection is opened with `connect_logged` (`routes.rs`, `Wanted::log`), or a Te
 channel is open, since the connection then serves other sessions too (ADR-021). A life that
 stops says why. `tests/connection_log.rs` finds no password, passphrase or wrong answer in a
 log. Reconnecting on request is there (SSH-37: `Core::reconnect`, the
-actor's loop of lives in `actor::run`). "Test connection" is `src/check.rs` (SSH-36, ROUTE-5):
+actor's loop of lives in `actor::run`). "Test connection" is `src/check.rs` (SSH-36, ROUTE-5).
+What runs before connecting is a step of its own, before the route's (`check::First`: the
+server's tool, SSH-441, then the profile's program), and nothing after one that fails is tried.
 `Core::check_connection` and `Core::check_profile` read the route's secrets as a session does,
 connect on a connection of their own (never the shared one of `routes.rs`, so every hop and
 host key is checked again), and place a failure on the last part the transport said it started

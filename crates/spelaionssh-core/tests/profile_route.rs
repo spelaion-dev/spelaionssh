@@ -206,6 +206,7 @@ fn outcomes(check: &spelaionssh_core::ConnectionCheck) -> Vec<(String, &'static 
         .iter()
         .map(|step| {
             let part = match &step.part {
+                CheckPart::Tool { name } => format!("tool {name}"),
                 CheckPart::Program { program, .. } => format!("program {program}"),
                 CheckPart::Proxy { host, .. } => format!("proxy {host}"),
                 CheckPart::Hop { number, host, .. } => format!("hop {number} {host}"),

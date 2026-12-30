@@ -316,6 +316,20 @@ test("the step of a profile's program says that it ended, or why not and what it
   });
 });
 
+test("the step of a server's own tool says that it ended, or why not and what it wrote", () => {
+  const part = { kind: "tool", name: "vpn" };
+  assert.deepEqual(checkStepText({ part, outcome: { kind: "reached" }, said: null }), {
+    part: { key: "check.tool", values: { tool: "vpn" } },
+    outcome: { key: "check.ran", values: {} },
+  });
+  const failure = { kind: "beforeConnect", tool: "vpn", problem: { kind: "exited", code: 3 } };
+  assert.deepEqual(checkStepText({ part, outcome: { kind: "failed", failure }, said: "no route" }).outcome, {
+    key: "check.failedSaid",
+    values: { said: "no route" },
+    lists: { detail: [{ key: "session.failure.beforeConnect.exited", values: { tool: "vpn", code: "3" } }] },
+  });
+});
+
 test("each open adds an active tab; closing the active one activates its neighbour", () => {
   let tabs = opened(NO_TABS, server("a", "A", "a.example"), 1);
   tabs = opened(tabs, server("b", "B"), 2);
@@ -401,6 +415,8 @@ test("every error's text exists in English and Spanish, with its placeholders", 
   });
   // A connection test's steps too.
   const steps = [
+    [{ kind: "tool", name: "vpn" }, { kind: "reached" }],
+    [{ kind: "program", profile: "vpn", program: "vpn-up" }, { kind: "reached" }],
     [{ kind: "proxy", host: "p", port: 1 }, { kind: "reached" }],
     [
       { kind: "hop", number: 1, host: "h", port: 22 },

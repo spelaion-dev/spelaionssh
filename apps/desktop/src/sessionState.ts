@@ -183,7 +183,6 @@ export function failureText(kind: FailureKindItem): StateText {
         key: "session.failure.sessionRefused",
         values: { hop: String(kind.hop.number), host: kind.hop.host, open: String(kind.open) },
       };
-    // Its output is in the terminal, above.
     case "beforeConnect": {
       const problem = kind.problem;
       const tool = kind.tool;
