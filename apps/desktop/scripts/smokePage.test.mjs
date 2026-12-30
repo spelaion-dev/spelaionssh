@@ -104,6 +104,12 @@ test("a call that fails is not made again: it may have acted", async () => {
   assert.equal(calls, 1);
 });
 
+test("an element is looked for once at least, however little time there is", async () => {
+  const page = redrawn("ana");
+  await smoke(page).act("the row", row("ana"), "(e) => e.click()", 0);
+  assert.deepEqual(page.done, ["click on ana"]);
+});
+
 test("an element that never comes fails, naming it and what the last look said", async () => {
   const page = redrawn("ana");
   await assert.rejects(smoke(page).act("the row", row("carlos"), "(e) => e.click()", 1), /timed out waiting for the row$/);

@@ -36,12 +36,12 @@ export class Page {
   /** Does `action` (a function of the element, as text) to the element `finder` (an expression)
    *  finds, waiting for it to be there. Both in one call: between two, the page can draw the
    *  element again as another one (a list read again), and the one found is gone (SSH-348).
-   *  Only finding it is tried again: `action` runs once, and a failure of it, or of a call, which
-   *  may have run it, is the step's. */
+   *  It is looked for once at least, however little `ms` is. Only finding it is tried again:
+   *  `action` runs once, and a failure of it, or of a call, which may have run it, is the step's. */
   async act(what, finder, action, ms = WAIT_MS) {
     const deadline = Date.now() + ms;
     let last;
-    while (Date.now() < deadline) {
+    do {
       const now = await this.driver.evaluate(
         `(() => { let e;
                   try { e = ${finder}; } catch (error) { return { looking: String(error) }; }
@@ -53,7 +53,7 @@ export class Page {
       if (now.failed) throw new Error(`${what}: ${now.failed}`);
       last = now.looking;
       await sleep(200);
-    }
+    } while (Date.now() < deadline);
     throw new Error(`timed out waiting for ${what}${last ? ` (${last})` : ""}`);
   }
 
