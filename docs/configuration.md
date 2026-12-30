@@ -213,8 +213,12 @@ timeout = 30               # seconds it may take; 30 when absent, at most 600
   never in the current one. It starts in your home folder, with no window and no input, and is
   given nothing of the server nor any secret.
 - **It has to end with 0 within its time limit**, or nothing is opened and the error says why. At
-  the limit, or when you cancel, it is stopped with everything it started. What it leaves running
-  when it ends by itself stays.
+  the limit, or when you cancel, it is stopped with what it started, but for what runs as another
+  user (`sudo`) or was set apart from it on purpose (`setsid`, or a program that leaves its job on
+  Windows).
+- **What it leaves running when it ends by itself stays**, also once you close the app. From then on
+  nobody reads what that writes to the program's output: it gets an error there, and may end because
+  of it. One that has to last should write to a file, or nowhere.
 - **Once for each route that opens,** for whatever you start: a session, the explorer, a transfer, a
   forward, a connection test, or a tool started on the server. A route already up does not run it
   again, and nothing runs it again on its own. It has to be safe to run twice. Several servers of
@@ -1352,7 +1356,9 @@ time_limit = 60            # seconds it may run before connecting; 60 when absen
   server's (`{host}` is the server's own host, never a forward), and no secret is handed to it.
 - **It runs to its end within its `time_limit`.** If it ends with an error, runs out of time
   (it is stopped) or cannot start, the connection does not start. Its output is shown in the
-  session's terminal, and never written to the session's log. Closing the session stops it.
+  session's terminal, and never written to the session's log. Closing the session stops it. What it
+  started is stopped or left running as [a network profile's program](#a-program-before-the-route)
+  says.
 - **From a team folder:** the first time a team folder asks for a given tool of yours, you are
   asked. A yes is kept in `ssh/before-connect.toml` in your personal folder, by the folder and
   the tool, and that folder is not asked about that tool again; a no is not kept, so the next

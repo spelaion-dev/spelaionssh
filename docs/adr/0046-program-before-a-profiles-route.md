@@ -34,30 +34,37 @@ of a repository can never choose a program to run", and ADR-018 was accepted on 
    path or one under the home folder, found before it starts and never in the current directory.
    Nothing of the server and no secret is given to it. It has to end with 0 within its time limit
    (30 seconds unless it says, 600 at most), or nothing is opened.
-3. **The limit covers all it started.** At the limit, or when the person cancels, the program and
+3. **The limit covers what it started.** At the limit, or when the person cancels, the program and
    the processes it started are stopped together. On Windows it does not run at all if the system
-   refuses to hold them together. One that runs as another user (`sudo`) is not ours to stop: the
-   failure says that it may still be running. What a program that
-   ended by itself left running stays.
-4. **Once per route.** It runs before the first connection of a server's route opens, not while one
+   refuses to hold them together. Two are not stopped, and the failure says that something may still
+   be running:
+   - **One that runs as another user** (`sudo`), which is not ours to stop.
+   - **One that the program set apart from itself on purpose**, by leaving its process group on Unix
+     (`setsid`) or its job on Windows (`CREATE_BREAKAWAY_FROM_JOB`), as what starts a service does.
+     Windows could refuse it, and then the program itself would fail with "Access is denied".
+4. **What a program that ended by itself left running stays**, also when the app closes. Its output
+   is read, and dropped, while the app runs. Once the app closes nobody reads it: one that still
+   writes there gets an error, and may end because of it. Until now the output of a server's tool
+   was closed half a second after the tool ended.
+5. **Once per route.** It runs before the first connection of a server's route opens, not while one
    is up, a second connection to the same server included. The connection test and an external tool
    open a route of their own, so they run it too. One run at a time for each profile: opening
    thirty servers behind a VPN does not start it thirty times at once, and whoever was already
    waiting when a run began shares its result.
-5. **Only for what the person starts.** A transfer that goes on by itself or a forward that starts
+6. **Only for what the person starts.** A transfer that goes on by itself or a forward that starts
    with a session never makes it run: if the route is gone, they fail and say so. The tabs that
    connect when the app starts do, where the person turned that on. It must be safe to run twice,
    since the next click may run it again, and the editor says so.
-6. **An agent never makes it run.** Its call to such a server is refused whether or not the route is
+7. **An agent never makes it run.** Its call to such a server is refused whether or not the route is
    up, before a secret is read, without naming the program. When an agent proposes a server that
    goes through such a profile, the review says which program would run.
-7. **Its output is shown to who opened the route and kept nowhere:** in the terminal, or with the
+8. **Its output is shown to who opened the route and kept nowhere:** in the terminal, or with the
    error of whatever it stopped. Never in the session's log, the app's log, the audit or an agent's
    answer.
-8. **No import brings one.** The encrypted import still refuses a profile that has the table: it
+9. **No import brings one.** The encrypted import still refuses a profile that has the table: it
    writes to the person's own folder, where the program would run with nobody having read it. The
    imports from other programs never write one.
-9. **The file does not change.** The editor shows and saves the table's three fields.
+10. **The file does not change.** The editor shows and saves the table's three fields.
 
 A server that also has a `before_connect` runs that tool first, then the profile's program. Both are
 started by the same code, so the tool is now also stopped with what it started.
@@ -74,6 +81,9 @@ started by the same code, so the tool is now also stopped with what it started.
   copy for the three products is worth an item there.
 
 ## Alternatives
+- **Refuse what asks to be apart** on Windows, so that nothing outlives the limit. The clients that
+  start a service of their own that way would not run, `setsid` cannot be refused on Unix, and what
+  asks for it means to last.
 - **A team folder's too, once trusted**, as SpelaionDB. It changes the rule above, and needs the
   first trust to list the programs, which today shows no contents.
 - **Ask the first time a team folder's server uses a profile of the person's**, as ADR-018 does with

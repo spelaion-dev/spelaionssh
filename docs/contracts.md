@@ -1250,7 +1250,9 @@ SSH-405).
 - **One run at a time for each profile** (`Routes::profile_programs`). Who was already waiting when a
   run began shares its result.
 - **It and what it starts are one:** they are stopped together at the time limit, and when the future
-  is dropped. The server's tool runs through the same code.
+  is dropped. Not what it set apart from itself on purpose (`setsid`, `CREATE_BREAKAWAY_FROM_JOB`):
+  `TimedOut` says that it may still be running, and so does `NotStopped` of all of it. The server's
+  tool runs through the same code.
 - **Agents:** every gate resolves through `agents::resolved`, which refuses such a server
   (`AgentError::ProfileRunsProgram`) without naming the program, also when it is refused to the
   person with a reason that names it.

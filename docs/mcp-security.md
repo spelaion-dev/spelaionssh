@@ -41,7 +41,7 @@ with `SPELAION_TEST_REQUIRE=1`.
   reached through it is refused and connects to nothing, also while the person's own session has
   the route up, and the refusal does not say which program it is.
   - `crates/spelaionssh-core/tests/profile_before_connect.rs: an_agent_never_makes_it_run_nor_reads_what_it_is`
-  - `crates/spelaionssh-core/tests/profile_before_connect.rs: an_agent_is_not_told_the_program_a_team_server_was_refused_for`
+  - `crates/spelaionssh-core/tests/profile_before_connect.rs: an_agent_is_not_told_the_program_a_server_was_refused_for`
   - `crates/spelaionssh-core/src/before_connect/profile.rs: only_what_the_person_started_makes_it_run`
   - A server's own tool (`before_connect`, ADR-018):
     - `crates/spelaionssh-core/tests/before_connect.rs: an_agents_call_to_such_a_server_is_refused_and_audited`

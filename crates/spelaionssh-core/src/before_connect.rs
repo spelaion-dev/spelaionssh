@@ -230,7 +230,10 @@ pub(crate) fn failure_message(kind: &FailureKind) -> String {
         BeforeConnectProblem::Exited { code } => format!("ended with exit status {code}"),
         BeforeConnectProblem::Ended => "was ended by a signal".to_owned(),
         BeforeConnectProblem::TimedOut { seconds } => {
-            format!("did not end within {seconds} s, and was stopped")
+            format!(
+                "did not end within {seconds} s, and was stopped (a program it started separately \
+                 may still be running)"
+            )
         }
         BeforeConnectProblem::NotStopped { seconds } => {
             format!("did not end within {seconds} s, and may still be running")

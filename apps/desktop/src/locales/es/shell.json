@@ -1078,7 +1078,7 @@
         "notDefined": "No conectada: {{tool}}, que se ejecuta antes de conectar, no es una de tus herramientas. Defínela en tu ssh/tools.toml (una herramienta que trae la app nunca se ejecuta antes de conectar).",
         "exited": "No conectada: {{tool}}, que se ejecuta antes de conectar, terminó con el código de salida {{code}}. Su salida está arriba.",
         "ended": "No conectada: {{tool}}, que se ejecuta antes de conectar, terminó por una señal. Su salida está arriba.",
-        "timedOut": "No conectada: {{tool}}, que se ejecuta antes de conectar, no terminó en {{seconds}} s y se paró. Su salida está arriba.",
+        "timedOut": "No conectada: {{tool}}, que se ejecuta antes de conectar, no terminó en {{seconds}} s y se paró. Si inició otro programa por separado, puede que siga en marcha. Su salida está arriba.",
         "notStopped": "No conectada: {{tool}}, que se ejecuta antes de conectar, no terminó en {{seconds}} s y no se pudo parar: puede que siga en marcha. Su salida está arriba.",
         "notHeld": "No conectada: {{tool}}, que se ejecuta antes de conectar, no se ejecutó, porque el sistema no deja que la app lo pare junto con lo que inicie: {{detail}}",
         "notStarted": "No conectada: {{tool}}, que se ejecuta antes de conectar, no pudo arrancar: {{detail}}",
@@ -1091,7 +1091,7 @@
       "profileProgram": {
         "exited": "No conectada: {{program}}, que el perfil de red {{profile}} ejecuta antes de abrir su ruta, terminó con el código de salida {{code}}.",
         "ended": "No conectada: {{program}}, que el perfil de red {{profile}} ejecuta antes de abrir su ruta, terminó por una señal.",
-        "timedOut": "No conectada: {{program}}, que el perfil de red {{profile}} ejecuta antes de abrir su ruta, no terminó en {{seconds}} s y se paró.",
+        "timedOut": "No conectada: {{program}}, que el perfil de red {{profile}} ejecuta antes de abrir su ruta, no terminó en {{seconds}} s y se paró. Si inició otro programa por separado, puede que siga en marcha.",
         "notStopped": "No conectada: {{program}}, que el perfil de red {{profile}} ejecuta antes de abrir su ruta, no terminó en {{seconds}} s y no se pudo parar: puede que siga en marcha.",
         "couldNotStart": "No conectada: {{program}}, que el perfil de red {{profile}} ejecuta antes de abrir su ruta, no pudo arrancar.",
         "notStarted": "No conectada: {{program}}, que el perfil de red {{profile}} ejecuta antes de abrir su ruta, no pudo arrancar: {{detail}}",

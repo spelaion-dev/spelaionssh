@@ -7,6 +7,10 @@
 //! number that may be another program's by then**: a group is killed only while its leader has not
 //! been collected.
 //!
+//! **What it set apart from itself on purpose is not stopped**: what left the group (`setsid`), or
+//! asked Windows to be out of the job (`CREATE_BREAKAWAY_FROM_JOB`), as what starts a service does.
+//! Windows would refuse it unless the job says otherwise, and the program would fail for it.
+//!
 //! Once it ends by itself, well or not, nothing more is stopped: a client that goes on running in
 //! the background is what most of them are for.
 
@@ -95,7 +99,9 @@ impl Tree {
         let status = self.child.wait().await?;
         #[cfg(windows)]
         if let Some(job) = self.job.take() {
-            let no_limit = win32job::ExtendedLimitInfo::new();
+            // What it left is still in the job, closed or not, so it may set others apart too.
+            let mut no_limit = win32job::ExtendedLimitInfo::new();
+            no_limit.limit_breakaway_ok();
             if job.set_extended_limit_info(&no_limit).is_err() {
                 // Closing it would end what the program left: it stays open while the app runs.
                 std::mem::forget(job);
@@ -104,8 +110,8 @@ impl Tree {
         Ok(status)
     }
 
-    /// Stops the program and all it started. Whether all of it is known to be gone: one that runs
-    /// as another user (`sudo`) is not ours to stop.
+    /// Stops the program and all it started, but what it set apart from itself. Whether all the rest
+    /// is known to be gone: one that runs as another user (`sudo`) is not ours to stop.
     pub(super) async fn stop(&mut self) -> bool {
         #[cfg(unix)]
         let group = self.group();
@@ -156,7 +162,7 @@ impl Drop for Tree {
 }
 
 /// Puts `child`, not running yet, in a job that ends all of its processes when closed, and lets it
-/// run.
+/// run. A process that asks to be out of the job is.
 #[cfg(windows)]
 fn held(child: &Child) -> io::Result<win32job::Job> {
     use std::os::windows::io::AsRawHandle;
@@ -164,7 +170,7 @@ fn held(child: &Child) -> io::Result<win32job::Job> {
     use process_wrap::tokio::ChildWrapper;
 
     let mut ends_with_it = win32job::ExtendedLimitInfo::new();
-    ends_with_it.limit_kill_on_job_close();
+    ends_with_it.limit_kill_on_job_close().limit_breakaway_ok();
     let job = win32job::Job::create_with_limit_info(&ends_with_it).map_err(io::Error::other)?;
     let program = child
         .process_handle()

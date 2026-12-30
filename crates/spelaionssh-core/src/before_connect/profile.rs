@@ -287,6 +287,48 @@ mod tests {
         }
     }
 
+    /// Only who already waited when the run began, and only for the same program with the same
+    /// arguments: a profile edited meanwhile runs what it says now.
+    #[test]
+    fn a_result_is_shared_only_by_who_waited_for_that_program() {
+        let program = ResolvedProfileProgram {
+            profile: "vpn".into(),
+            written: "vpn-up".into(),
+            program: BeforeProgram::OnPath("vpn-up".into()),
+            args: vec!["office".into()],
+            time_limit: 30,
+        };
+        let moment = Duration::from_millis(1);
+        let asked = Instant::now();
+        let began = asked + moment;
+        let turn = Turn {
+            free: Semaphore::new(1),
+            last: Mutex::new(Some(Last {
+                program: program.clone(),
+                began,
+                ran: Ran::not_run(BeforeConnectProblem::Ended),
+            })),
+        };
+        assert!(turn.shared(&program, asked).is_some());
+        assert!(turn.shared(&program, began).is_some());
+        assert!(
+            turn.shared(&program, began + moment).is_none(),
+            "an old one"
+        );
+        for other in [
+            ResolvedProfileProgram {
+                program: BeforeProgram::OnPath("other".into()),
+                ..program.clone()
+            },
+            ResolvedProfileProgram {
+                args: vec!["home".into()],
+                ..program.clone()
+            },
+        ] {
+            assert!(turn.shared(&other, asked).is_none(), "{other:?}");
+        }
+    }
+
     /// A program of a relative folder of the `PATH`, or of the current directory, is never the one
     /// that runs.
     #[test]
